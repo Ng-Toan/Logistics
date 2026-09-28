@@ -1,6 +1,5 @@
 ﻿using Logistics.Infrastructure;
 using Logistics.Api.ExceptionHandling;
-using Logistics.Application.Common.Exceptions;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -45,9 +44,5 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHealthChecks("/health");
-app.MapGet("/test-error", static () =>
-    Task.FromException(
-        new NotFoundException(
-            "Không tìm thấy dữ liệu kiểm thử.")));
 
 app.Run();
