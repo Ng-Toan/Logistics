@@ -1,0 +1,67 @@
+[1mdiff --git a/docs/development/git-workflow.md b/docs/development/git-workflow.md[m
+[1mindex 8c43326..68f431a 100644[m
+[1m--- a/docs/development/git-workflow.md[m
+[1m+++ b/docs/development/git-workflow.md[m
+[36m@@ -1,60 +1 @@[m
+[31m-\# Git Workflow — Logistics V2[m
+[31m-[m
+[31m-[m
+[31m-[m
+[31m-\## Các nhánh chính[m
+[31m-[m
+[31m-[m
+[31m-[m
+[31m-\- `main`: phiên bản ổn định.[m
+[31m-[m
+[31m-\- `develop`: phiên bản đang phát triển chung.[m
+[31m-[m
+[31m-\- `feature/\*`: phát triển chức năng.[m
+[31m-[m
+[31m-\- `fix/\*`: sửa lỗi.[m
+[31m-[m
+[31m-\- `docs/\*`: cập nhật tài liệu.[m
+[31m-[m
+[31m-\- `chore/\*`: cấu hình công cụ và hạ tầng.[m
+[31m-[m
+[31m-[m
+[31m-[m
+[31m-\## Quy trình thực hiện task[m
+[31m-[m
+[31m-[m
+[31m-[m
+[31m-1\. Chuyển về `develop`.[m
+[31m-[m
+[31m-2\. Cập nhật code mới nhất từ GitHub.[m
+[31m-[m
+[31m-3\. Tạo branch riêng cho task.[m
+[31m-[m
+[31m-4\. Viết code và kiểm tra.[m
+[31m-[m
+[31m-5\. Commit theo Conventional Commits.[m
+[31m-[m
+[31m-6\. Push branch lên GitHub.[m
+[31m-[m
+[31m-7\. Mở Pull Request vào `develop`.[m
+[31m-[m
+[31m-8\. Review và merge khi đạt yêu cầu.[m
+[31m-[m
+[31m-[m
+[31m-[m
+[31m-\## Quy tắc[m
+[31m-[m
+[31m-[m
+[31m-[m
+[31m-\- Không code trực tiếp trên `main`.[m
+[31m-[m
+[31m-\- Không code trực tiếp trên `develop`.[m
+[31m-[m
+[31m-\- Mỗi task sử dụng một branch.[m
+[31m-[m
+[31m-\- Một branch có thể có nhiều commit và nhiều lần push.[m
+[31m-[m
+[31m-\- Pull Request phải được kiểm tra trước khi merge.[m
+[31m-[m
+[31m-\- Không commit password, token hoặc secret.[m
+[31m-[m
+[32m+[m[32mhttps://github.com/Ng-Toan/DangTranNgocToan_6551071086_BTLT6[m
+\ No newline at end of file[m
