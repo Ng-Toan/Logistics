@@ -1,0 +1,93 @@
+using Logistics.Application.Common.Exceptions;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Logistics.Api.ExceptionHandling;
+
+public sealed class GlobalExceptionHandler(
+    IProblemDetailsService problemDetailsService,
+    ILogger<GlobalExceptionHandler> logger)
+    : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(
+        HttpContext httpContext,
+        Exception exception,
+        CancellationToken cancellationToken)
+    {
+        var (statusCode, title) = exception switch
+        {
+            ValidationException =>
+                (StatusCodes.Status400BadRequest,
+                    "Dữ liệu không hợp lệ"),
+
+            BadRequestException =>
+                (StatusCodes.Status400BadRequest,
+                    "Yêu cầu không hợp lệ"),
+
+            UnauthorizedAccessException =>
+                (StatusCodes.Status401Unauthorized,
+                    "Chưa được xác thực"),
+
+            ForbiddenException =>
+                (StatusCodes.Status403Forbidden,
+                    "Không có quyền truy cập"),
+
+            NotFoundException =>
+                (StatusCodes.Status404NotFound,
+                    "Không tìm thấy dữ liệu"),
+
+            ConflictException =>
+                (StatusCodes.Status409Conflict,
+                    "Dữ liệu bị xung đột"),
+
+            BusinessRuleException =>
+                (StatusCodes.Status422UnprocessableEntity,
+                    "Vi phạm quy tắc nghiệp vụ"),
+
+            _ =>
+                (StatusCodes.Status500InternalServerError,
+                    "Lỗi hệ thống")
+        };
+
+        if (statusCode >= 500)
+        {
+            logger.LogError(
+                exception,
+                "Unhandled exception occurred. TraceId: {TraceId}",
+                httpContext.TraceIdentifier);
+        }
+        else
+        {
+            logger.LogWarning(
+                "Request failed with status {StatusCode}: {Message}. TraceId: {TraceId}",
+                statusCode,
+                exception.Message,
+                httpContext.TraceIdentifier);
+        }
+
+        httpContext.Response.StatusCode = statusCode;
+
+        var problemDetails = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            Detail = statusCode == StatusCodes.Status500InternalServerError
+                ? "Đã xảy ra lỗi trong quá trình xử lý yêu cầu."
+                : exception.Message,
+            Instance = httpContext.Request.Path
+        };
+
+        if (exception is ValidationException validationException)
+        {
+            problemDetails.Extensions["errors"] =
+                validationException.Errors;
+        }
+
+        return await problemDetailsService.TryWriteAsync(
+            new ProblemDetailsContext
+            {
+                HttpContext = httpContext,
+                ProblemDetails = problemDetails
+            });
+    }
+}
