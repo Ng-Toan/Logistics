@@ -1,0 +1,209 @@
+<UserControl x:Class="Logistics.Admin.Wpf.Views.Reports.ReportView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Background="#F5F7FB">
+        <ScrollViewer VerticalScrollBarVisibility="Hidden"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="28">
+
+                <Grid Margin="0,0,0,18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel>
+                        <TextBlock Text="Báo cáo thống kê"
+                                   FontSize="26"
+                                   FontWeight="SemiBold"
+                                   Foreground="#172033"/>
+                        <TextBlock Text="Tổng hợp vận hành, doanh thu, chi phí, lợi nhuận và tỷ lệ giao đúng hạn."
+                                   Margin="0,6,0,0"
+                                   Foreground="#7A869A"/>
+                    </StackPanel>
+
+                    <Button Grid.Column="1"
+                            Content="Làm mới báo cáo"
+                            Height="38"
+                            Padding="16,0"
+                            Background="#2563EB"
+                            Foreground="White"
+                            BorderThickness="0"
+                            Click="RefreshReport_Click"/>
+                </Grid>
+
+                <UniformGrid Columns="4" Margin="0,0,0,18">
+
+                    <Border Background="White"
+                            BorderBrush="#E4E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="18"
+                            Margin="0,0,10,0">
+                        <StackPanel>
+                            <TextBlock Text="Chuyến hoàn thành"
+                                       Foreground="#667085"/>
+                            <TextBlock x:Name="CompletedTripsText"
+                                       Text="128"
+                                       FontSize="25"
+                                       FontWeight="SemiBold"
+                                       Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="White"
+                            BorderBrush="#E4E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="18"
+                            Margin="0,0,10,0">
+                        <StackPanel>
+                            <TextBlock Text="Doanh thu"
+                                       Foreground="#667085"/>
+                            <TextBlock x:Name="RevenueText"
+                                       Text="286.400.000 đ"
+                                       FontSize="25"
+                                       FontWeight="SemiBold"
+                                       Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="White"
+                            BorderBrush="#E4E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="18"
+                            Margin="0,0,10,0">
+                        <StackPanel>
+                            <TextBlock Text="Chi phí"
+                                       Foreground="#667085"/>
+                            <TextBlock x:Name="CostText"
+                                       Text="154.800.000 đ"
+                                       FontSize="25"
+                                       FontWeight="SemiBold"
+                                       Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="White"
+                            BorderBrush="#E4E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="18">
+                        <StackPanel>
+                            <TextBlock Text="Lợi nhuận"
+                                       Foreground="#667085"/>
+                            <TextBlock x:Name="ProfitText"
+                                       Text="131.600.000 đ"
+                                       FontSize="25"
+                                       FontWeight="SemiBold"
+                                       Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                </UniformGrid>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Background="White"
+                            BorderBrush="#E4E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="18"
+                            Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Hiệu suất vận hành"
+                                       FontSize="16"
+                                       FontWeight="SemiBold"/>
+
+                            <Grid Margin="0,18,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="70"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Text="Giao đúng hạn"
+                                           VerticalAlignment="Center"/>
+
+                                <ProgressBar Grid.Column="1"
+                                             Height="16"
+                                             Value="96"
+                                             Maximum="100"/>
+
+                                <TextBlock Grid.Column="2"
+                                           Text="96%"
+                                           HorizontalAlignment="Right"/>
+                            </Grid>
+
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="70"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Text="Driver hoạt động"
+                                           VerticalAlignment="Center"/>
+
+                                <ProgressBar Grid.Column="1"
+                                             Height="16"
+                                             Value="75"
+                                             Maximum="100"/>
+
+                                <TextBlock Grid.Column="2"
+                                           Text="24/32"
+                                           HorizontalAlignment="Right"/>
+                            </Grid>
+
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="70"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Text="Yêu cầu hoàn tất"
+                                           VerticalAlignment="Center"/>
+
+                                <ProgressBar Grid.Column="1"
+                                             Height="16"
+                                             Value="88"
+                                             Maximum="100"/>
+
+                                <TextBlock Grid.Column="2"
+                                           Text="88%"
+                                           HorizontalAlignment="Right"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1"
+                            Background="White"
+                            BorderBrush="#E4E8F0"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="18">
+                        <StackPanel>
+                            <TextBlock Text="Tóm tắt"
+                                       FontSize="16"
+                                       FontWeight="SemiBold"/>
+
+                            <TextBlock x:Name="SummaryText"
+                                       Margin="0,16,0,0"
+                                       TextWrapping="Wrap"
+                                       Foreground="#667085"
+                                       Text="Hệ thống đang vận hành ổn định. Tỷ lệ giao đúng hạn đạt 96%. Lợi nhuận hiện tại là 131,6 triệu đồng."/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>
