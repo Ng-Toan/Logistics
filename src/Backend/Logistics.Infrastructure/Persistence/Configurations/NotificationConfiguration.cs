@@ -53,6 +53,7 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
 
         builder.Property(e => e.IsRead)
             .HasColumnName("is_read")
+            .HasSentinel(false)
             .HasDefaultValueSql("false");
 
         builder.Property(e => e.ReadAt)

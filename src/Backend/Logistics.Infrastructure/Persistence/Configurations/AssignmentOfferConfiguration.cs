@@ -35,6 +35,7 @@ internal sealed class AssignmentOfferConfiguration : IEntityTypeConfiguration<As
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<AssignmentOfferStatus>())
+            .HasSentinel((AssignmentOfferStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.OfferedAt)

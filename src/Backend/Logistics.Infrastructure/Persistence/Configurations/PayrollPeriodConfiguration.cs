@@ -40,6 +40,7 @@ internal sealed class PayrollPeriodConfiguration : IEntityTypeConfiguration<Payr
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<PayrollPeriodStatus>())
+            .HasSentinel((PayrollPeriodStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.CalculatedAt)

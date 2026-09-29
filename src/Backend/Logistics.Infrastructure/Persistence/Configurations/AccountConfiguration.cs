@@ -48,10 +48,12 @@ internal sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<AccountStatus>())
+            .HasSentinel((AccountStatus)0)
             .HasDefaultValueSql("'ACTIVE'");
 
         builder.Property(e => e.MustChangePassword)
             .HasColumnName("must_change_password")
+            .HasSentinel(true)
             .HasDefaultValueSql("true");
 
         builder.Property(e => e.TemporaryPasswordExpiresAt)

@@ -60,6 +60,7 @@ internal sealed class PricingRuleConfiguration : IEntityTypeConfiguration<Pricin
 
         builder.Property(e => e.IsActive)
             .HasColumnName("is_active")
+            .HasSentinel(true)
             .HasDefaultValueSql("true");
 
         builder.Property(e => e.CreatedAt)

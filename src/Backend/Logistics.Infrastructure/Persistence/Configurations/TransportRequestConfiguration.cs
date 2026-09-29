@@ -45,6 +45,7 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
             .HasColumnName("request_type")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<TransportRequestType>())
+            .HasSentinel((TransportRequestType)0)
             .HasDefaultValueSql("'STANDARD'");
 
         builder.Property(e => e.SourceType)
@@ -56,6 +57,7 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
             .HasColumnName("status")
             .HasMaxLength(30)
             .HasConversion(new UpperSnakeCaseEnumConverter<TransportRequestStatus>())
+            .HasSentinel((TransportRequestStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.TotalWeightKg)
@@ -72,6 +74,7 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
             .HasColumnName("geographic_status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<GeographicStatus>())
+            .HasSentinel((GeographicStatus)0)
             .HasDefaultValueSql("'IN_AREA'");
 
         builder.Property(e => e.GeographicOverrideReason)

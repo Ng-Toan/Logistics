@@ -47,6 +47,7 @@ internal sealed class VehicleTypeConfiguration : IEntityTypeConfiguration<Vehicl
 
         builder.Property(e => e.IsActive)
             .HasColumnName("is_active")
+            .HasSentinel(true)
             .HasDefaultValueSql("true");
 
         builder.Property(e => e.RowVersion)

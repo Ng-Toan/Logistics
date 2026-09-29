@@ -47,6 +47,7 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
             .HasColumnName("status")
             .HasMaxLength(30)
             .HasConversion(new UpperSnakeCaseEnumConverter<PaymentStatus>())
+            .HasSentinel((PaymentStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.AmountComparisonStatus)

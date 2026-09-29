@@ -43,6 +43,7 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<TripStopStatus>())
+            .HasSentinel((TripStopStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.PlannedSequence)

@@ -49,6 +49,7 @@ internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<IncidentStatus>())
+            .HasSentinel((IncidentStatus)0)
             .HasDefaultValueSql("'OPEN'");
 
         builder.Property(e => e.Description)

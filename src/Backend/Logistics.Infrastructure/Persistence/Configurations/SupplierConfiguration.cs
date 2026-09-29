@@ -58,6 +58,7 @@ internal sealed class SupplierConfiguration : IEntityTypeConfiguration<Supplier>
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<SupplierStatus>())
+            .HasSentinel((SupplierStatus)0)
             .HasDefaultValueSql("'ACTIVE'");
 
         builder.Property(e => e.RowVersion)
