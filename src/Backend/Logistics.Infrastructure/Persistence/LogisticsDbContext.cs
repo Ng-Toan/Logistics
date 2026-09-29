@@ -1,3 +1,4 @@
+using Logistics.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.Persistence;
@@ -10,6 +11,54 @@ public sealed class LogisticsDbContext
         : base(options)
     {
     }
+
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<IdempotencyRequest> IdempotencyRequests => Set<IdempotencyRequest>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<CustomerEmailVerificationToken> CustomerEmailVerificationTokens => Set<CustomerEmailVerificationToken>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<VehicleType> VehicleTypes => Set<VehicleType>();
+    public DbSet<Driver> Drivers => Set<Driver>();
+    public DbSet<WorkSchedule> WorkSchedules => Set<WorkSchedule>();
+    public DbSet<WorkScheduleEntry> WorkScheduleEntries => Set<WorkScheduleEntry>();
+    public DbSet<CompanyCalendar> CompanyCalendar => Set<CompanyCalendar>();
+    public DbSet<TransportRequest> TransportRequests => Set<TransportRequest>();
+    public DbSet<RequestStop> RequestStops => Set<RequestStop>();
+    public DbSet<CargoLot> CargoLots => Set<CargoLot>();
+    public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
+    public DbSet<ImportRow> ImportRows => Set<ImportRow>();
+    public DbSet<PricingRule> PricingRules => Set<PricingRule>();
+    public DbSet<Quotation> Quotations => Set<Quotation>();
+    public DbSet<QuotationChargeItem> QuotationChargeItems => Set<QuotationChargeItem>();
+    public DbSet<QuotationResponse> QuotationResponses => Set<QuotationResponse>();
+    public DbSet<Contract> Contracts => Set<Contract>();
+    public DbSet<ContractResponse> ContractResponses => Set<ContractResponse>();
+    public DbSet<EmailDeliveryLog> EmailDeliveryLogs => Set<EmailDeliveryLog>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<PaymentCallbackLog> PaymentCallbackLogs => Set<PaymentCallbackLog>();
+    public DbSet<EmailActionToken> EmailActionTokens => Set<EmailActionToken>();
+    public DbSet<PaymentAdjustment> PaymentAdjustments => Set<PaymentAdjustment>();
+    public DbSet<Trip> Trips => Set<Trip>();
+    public DbSet<TripStop> TripStops => Set<TripStop>();
+    public DbSet<StopCargoResult> StopCargoResults => Set<StopCargoResult>();
+    public DbSet<AssignmentOffer> AssignmentOffers => Set<AssignmentOffer>();
+    public DbSet<TripAssignment> TripAssignments => Set<TripAssignment>();
+    public DbSet<RoutePlan> RoutePlans => Set<RoutePlan>();
+    public DbSet<RoutePlanStop> RoutePlanStops => Set<RoutePlanStop>();
+    public DbSet<GpsLocation> GpsLocations => Set<GpsLocation>();
+    public DbSet<Incident> Incidents => Set<Incident>();
+    public DbSet<Attachment> Attachments => Set<Attachment>();
+    public DbSet<ReturnHandover> ReturnHandovers => Set<ReturnHandover>();
+    public DbSet<ReturnHandoverItem> ReturnHandoverItems => Set<ReturnHandoverItem>();
+    public DbSet<TripReconciliation> TripReconciliations => Set<TripReconciliation>();
+    public DbSet<TripExpense> TripExpenses => Set<TripExpense>();
+    public DbSet<PayrollPeriod> PayrollPeriods => Set<PayrollPeriod>();
+    public DbSet<PayrollItem> PayrollItems => Set<PayrollItem>();
+    public DbSet<PayrollSegment> PayrollSegments => Set<PayrollSegment>();
+    public DbSet<DispatchRecommendation> DispatchRecommendations => Set<DispatchRecommendation>();
 
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)

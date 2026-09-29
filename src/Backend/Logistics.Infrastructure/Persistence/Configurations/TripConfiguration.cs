@@ -1,0 +1,106 @@
+using Logistics.Domain.Entities;
+using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Persistence.Converters;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Logistics.Infrastructure.Persistence.Configurations;
+
+internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
+{
+    public void Configure(EntityTypeBuilder<Trip> builder)
+    {
+        builder.ToTable("trips", table =>
+        {
+            table.HasCheckConstraint("ck_trips_status_1", "status IN ( 'WAITING_ASSIGNMENT','AWAITING_DRIVER_RESPONSE','ASSIGNED','IN_PROGRESS','PAUSED','AWAITING_RECONCILIATION','COMPLETED' )");
+            table.HasCheckConstraint("ck_trips_planned_distance_km_2", "planned_distance_km IS NULL OR planned_distance_km >= 0");
+            table.HasCheckConstraint("ck_trips_actual_distance_km_3", "actual_distance_km IS NULL OR actual_distance_km >= 0");
+            table.HasCheckConstraint("ck_trip_planned_time", "planned_end_at IS NULL OR planned_end_at > planned_start_at");
+            table.HasCheckConstraint("ck_trip_actual_time", "completed_at IS NULL OR actual_start_at IS NOT NULL AND completed_at >= actual_start_at");
+        });
+
+        builder.HasKey(e => e.Id)
+            .HasName("trips_pkey");
+
+        builder.Property(e => e.Id)
+            .HasColumnName("trip_id")
+            .ValueGeneratedOnAdd();
+
+        builder.Property(e => e.TripCode)
+            .HasColumnName("trip_code")
+            .HasMaxLength(30)
+            .IsRequired();
+
+        builder.Property(e => e.RequestId)
+            .HasColumnName("request_id");
+
+        builder.Property(e => e.CurrentDriverId)
+            .HasColumnName("current_driver_id");
+
+        builder.Property(e => e.Status)
+            .HasColumnName("status")
+            .HasMaxLength(30)
+            .HasConversion(new UpperSnakeCaseEnumConverter<TripStatus>())
+            .HasDefaultValueSql("'WAITING_ASSIGNMENT'");
+
+        builder.Property(e => e.PlannedStartAt)
+            .HasColumnName("planned_start_at")
+            .HasColumnType("timestamptz");
+
+        builder.Property(e => e.PlannedEndAt)
+            .HasColumnName("planned_end_at")
+            .HasColumnType("timestamptz");
+
+        builder.Property(e => e.ActualStartAt)
+            .HasColumnName("actual_start_at")
+            .HasColumnType("timestamptz");
+
+        builder.Property(e => e.CompletedAt)
+            .HasColumnName("completed_at")
+            .HasColumnType("timestamptz");
+
+        builder.Property(e => e.PlannedDistanceKm)
+            .HasColumnName("planned_distance_km")
+            .HasPrecision(12, 3);
+
+        builder.Property(e => e.ActualDistanceKm)
+            .HasColumnName("actual_distance_km")
+            .HasPrecision(12, 3);
+
+        builder.Property(e => e.RowVersion)
+            .HasColumnName("row_version")
+            .IsConcurrencyToken()
+            .HasDefaultValueSql("0");
+
+        builder.Property(e => e.CreatedAt)
+            .HasColumnName("created_at")
+            .HasColumnType("timestamptz")
+            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+        builder.Property(e => e.UpdatedAt)
+            .HasColumnName("updated_at")
+            .HasColumnType("timestamptz")
+            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+        builder.HasIndex(e => e.TripCode)
+            .HasDatabaseName("ux_trips_trip_code")
+            .IsUnique();
+
+        builder.HasIndex(e => e.RequestId)
+            .HasDatabaseName("ux_trips_request_id")
+            .IsUnique();
+
+        builder.HasIndex(e => new { e.CurrentDriverId, e.Status, e.PlannedStartAt })
+            .HasDatabaseName("ix_trips_driver_status");
+
+        builder.HasOne(e => e.Request)
+            .WithOne()
+            .HasForeignKey<Trip>(e => e.RequestId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.CurrentDriver)
+            .WithMany()
+            .HasForeignKey(e => e.CurrentDriverId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+}
