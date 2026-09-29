@@ -9,7 +9,7 @@ namespace Logistics.Admin.Wpf.Views.Trips
     public partial class TripView : UserControl
     {
         public ObservableCollection<TripItem> TripItems { get; } = new();
-        private ICollectionView _view;
+        private ICollectionView? _view;
 
         public TripView()
         {
