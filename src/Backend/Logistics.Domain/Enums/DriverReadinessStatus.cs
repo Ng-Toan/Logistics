@@ -1,6 +1,8 @@
+namespace Logistics.Domain.Enums;
+
 public enum DriverReadinessStatus
 {
-    NotReady = 1,     //Chưa đc cấp xe
-    Ready = 2,        //Tài xế bật trạng thái sẵn sàng
-    Unavailable = 3,  //Chưa bật trạng thái sẵn sàng
+    NotReady = 1,
+    Unavailable = 2,
+    Ready = 3
 }
