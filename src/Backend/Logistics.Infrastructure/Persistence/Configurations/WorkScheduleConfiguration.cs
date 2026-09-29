@@ -41,6 +41,7 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<WorkScheduleStatus>())
+            .HasSentinel((WorkScheduleStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.PublishedAt)

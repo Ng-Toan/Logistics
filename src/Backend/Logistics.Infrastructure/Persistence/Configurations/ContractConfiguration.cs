@@ -49,6 +49,7 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
             .HasColumnName("status")
             .HasMaxLength(30)
             .HasConversion(new UpperSnakeCaseEnumConverter<ContractStatus>())
+            .HasSentinel((ContractStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.CustomerSnapshot)

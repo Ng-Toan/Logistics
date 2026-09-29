@@ -46,6 +46,7 @@ internal sealed class ImportBatchConfiguration : IEntityTypeConfiguration<Import
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<ImportBatchStatus>())
+            .HasSentinel((ImportBatchStatus)0)
             .HasDefaultValueSql("'UPLOADED'");
 
         builder.Property(e => e.TotalRows)

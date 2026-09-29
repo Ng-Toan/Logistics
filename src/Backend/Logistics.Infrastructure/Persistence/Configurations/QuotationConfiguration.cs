@@ -46,6 +46,7 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
             .HasColumnName("status")
             .HasMaxLength(30)
             .HasConversion(new UpperSnakeCaseEnumConverter<QuotationStatus>())
+            .HasSentinel((QuotationStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.SubtotalAmount)

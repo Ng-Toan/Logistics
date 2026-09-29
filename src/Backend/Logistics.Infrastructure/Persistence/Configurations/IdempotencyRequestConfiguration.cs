@@ -56,6 +56,7 @@ internal sealed class IdempotencyRequestConfiguration : IEntityTypeConfiguration
             .HasColumnName("processing_status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<IdempotencyProcessingStatus>())
+            .HasSentinel((IdempotencyProcessingStatus)0)
             .HasDefaultValueSql("'PROCESSING'");
 
         builder.Property(e => e.ResponseStatusCode)

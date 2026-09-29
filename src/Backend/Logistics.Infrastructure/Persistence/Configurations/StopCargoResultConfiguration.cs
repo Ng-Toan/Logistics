@@ -52,6 +52,7 @@ internal sealed class StopCargoResultConfiguration : IEntityTypeConfiguration<St
             .HasColumnName("result_status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<StopCargoResultStatus>())
+            .HasSentinel((StopCargoResultStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.Note)

@@ -33,6 +33,7 @@ internal sealed class ReturnHandoverConfiguration : IEntityTypeConfiguration<Ret
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<ReturnHandoverStatus>())
+            .HasSentinel((ReturnHandoverStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.HandedOverAt)

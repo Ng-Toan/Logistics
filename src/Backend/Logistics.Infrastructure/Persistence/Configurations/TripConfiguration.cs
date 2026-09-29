@@ -41,6 +41,7 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
             .HasColumnName("status")
             .HasMaxLength(30)
             .HasConversion(new UpperSnakeCaseEnumConverter<TripStatus>())
+            .HasSentinel((TripStatus)0)
             .HasDefaultValueSql("'WAITING_ASSIGNMENT'");
 
         builder.Property(e => e.PlannedStartAt)

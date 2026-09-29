@@ -66,12 +66,14 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
             .HasColumnName("employment_status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<DriverEmploymentStatus>())
+            .HasSentinel((DriverEmploymentStatus)0)
             .HasDefaultValueSql("'ACTIVE'");
 
         builder.Property(e => e.Readiness)
             .HasColumnName("readiness")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<DriverReadinessStatus>())
+            .HasSentinel((DriverReadinessStatus)0)
             .HasDefaultValueSql("'NOT_READY'");
 
         builder.Property(e => e.HiredAt)

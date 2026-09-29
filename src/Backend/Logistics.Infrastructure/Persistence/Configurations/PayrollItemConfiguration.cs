@@ -60,6 +60,7 @@ internal sealed class PayrollItemConfiguration : IEntityTypeConfiguration<Payrol
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<PayrollItemStatus>())
+            .HasSentinel((PayrollItemStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.PaidAt)

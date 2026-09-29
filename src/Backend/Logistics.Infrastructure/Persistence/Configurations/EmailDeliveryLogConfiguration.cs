@@ -55,6 +55,7 @@ internal sealed class EmailDeliveryLogConfiguration : IEntityTypeConfiguration<E
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<EmailDeliveryStatus>())
+            .HasSentinel((EmailDeliveryStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.AttemptCount)

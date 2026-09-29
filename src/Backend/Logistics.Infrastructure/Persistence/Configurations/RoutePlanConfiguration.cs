@@ -36,6 +36,7 @@ internal sealed class RoutePlanConfiguration : IEntityTypeConfiguration<RoutePla
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<RoutePlanStatus>())
+            .HasSentinel((RoutePlanStatus)0)
             .HasDefaultValueSql("'DRAFT'");
 
         builder.Property(e => e.Provider)

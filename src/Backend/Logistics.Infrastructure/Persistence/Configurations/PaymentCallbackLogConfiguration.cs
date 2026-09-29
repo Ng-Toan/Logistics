@@ -46,6 +46,7 @@ internal sealed class PaymentCallbackLogConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.IsDuplicate)
             .HasColumnName("is_duplicate")
+            .HasSentinel(false)
             .HasDefaultValueSql("false");
 
         builder.Property(e => e.ProcessingStatus)

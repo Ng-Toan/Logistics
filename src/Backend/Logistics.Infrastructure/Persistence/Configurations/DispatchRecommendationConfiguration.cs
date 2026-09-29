@@ -74,6 +74,7 @@ internal sealed class DispatchRecommendationConfiguration : IEntityTypeConfigura
 
         builder.Property(e => e.SelectedByAdmin)
             .HasColumnName("selected_by_admin")
+            .HasSentinel(false)
             .HasDefaultValueSql("false");
 
         builder.HasIndex(e => new { e.TripId, e.RankNumber })

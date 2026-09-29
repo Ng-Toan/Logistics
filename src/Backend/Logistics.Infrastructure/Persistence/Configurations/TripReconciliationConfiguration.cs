@@ -34,6 +34,7 @@ internal sealed class TripReconciliationConfiguration : IEntityTypeConfiguration
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<TripReconciliationStatus>())
+            .HasSentinel((TripReconciliationStatus)0)
             .HasDefaultValueSql("'PENDING'");
 
         builder.Property(e => e.SuccessfulStopCount)

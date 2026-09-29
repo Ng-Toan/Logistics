@@ -65,6 +65,7 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
             .HasColumnName("status")
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<CustomerStatus>())
+            .HasSentinel((CustomerStatus)0)
             .HasDefaultValueSql("'ACTIVE'");
 
         builder.Property(e => e.RowVersion)

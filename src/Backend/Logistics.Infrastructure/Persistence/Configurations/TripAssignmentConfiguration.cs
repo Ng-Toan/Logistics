@@ -56,6 +56,7 @@ internal sealed class TripAssignmentConfiguration : IEntityTypeConfiguration<Tri
 
         builder.Property(e => e.IsCurrent)
             .HasColumnName("is_current")
+            .HasSentinel(true)
             .HasDefaultValueSql("true");
 
         builder.Property(e => e.ApprovedDistanceKm)
