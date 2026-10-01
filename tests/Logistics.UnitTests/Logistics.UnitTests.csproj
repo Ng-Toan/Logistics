@@ -10,6 +10,8 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
@@ -21,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Backend\Logistics.Domain\Logistics.Domain.csproj" />
     <ProjectReference Include="..\..\src\Backend\Logistics.Application\Logistics.Application.csproj" />
+    <ProjectReference Include="..\..\src\Backend\Logistics.Infrastructure\Logistics.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

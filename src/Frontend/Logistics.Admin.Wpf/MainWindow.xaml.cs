@@ -19,17 +19,36 @@ using Logistics.Admin.Wpf.Views.Incidents;
 using Logistics.Admin.Wpf.Views.Payroll;
 using Logistics.Admin.Wpf.Views.Reports;
 using Logistics.Admin.Wpf.Views.Settings;
+using Logistics.Admin.Wpf.Services;
 
 namespace Logistics.Admin.Wpf
 {
     public partial class MainWindow : Window
     {
-        public MainWindow()
+        private readonly IAuthenticationApiClient _authenticationApiClient;
+        private readonly IAuthenticationSession _authenticationSession;
+
+        public MainWindow(
+            IAuthenticationApiClient authenticationApiClient,
+            IAuthenticationSession authenticationSession)
         {
             InitializeComponent();
 
+            _authenticationApiClient = authenticationApiClient;
+            _authenticationSession = authenticationSession;
+            AdminNameText.Text = authenticationSession.Username ?? "Quản trị viên";
+            ProfileAdminNameText.Text = AdminNameText.Text;
+            AdminInitialsText.Text = GetInitials(AdminNameText.Text);
+            ProfileAdminInitialsText.Text = AdminInitialsText.Text;
+
             // Trang mặc định khi mở ứng dụng.
             ShowDashboard();
+        }
+
+        private static string GetInitials(string username)
+        {
+            var parts = username.Split([' ', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+            return string.Concat(parts.Take(2).Select(part => char.ToUpperInvariant(part[0])));
         }
 
         /// <summary>

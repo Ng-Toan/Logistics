@@ -314,7 +314,8 @@
                             VerticalAlignment="Center">
 
                             <TextBlock
-                                Text="MA"
+                                x:Name="AdminInitialsText"
+                                Text="AD"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Foreground="{StaticResource PrimaryBrush}"
@@ -330,7 +331,8 @@
                             VerticalAlignment="Center">
 
                             <TextBlock
-                                Text="Minh Anh"
+                                x:Name="AdminNameText"
+                                Text="Quản trị viên"
                                 FontWeight="SemiBold"
                                 FontSize="12"/>
 
@@ -571,7 +573,8 @@
                                 CornerRadius="20">
 
                                 <TextBlock
-                                    Text="MA"
+                                    x:Name="ProfileAdminInitialsText"
+                                    Text="AD"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
                                     Foreground="{StaticResource PrimaryBrush}"
@@ -585,7 +588,8 @@
                                 VerticalAlignment="Center">
 
                                 <TextBlock
-                                    Text="Minh Anh"
+                                    x:Name="ProfileAdminNameText"
+                                    Text="Quản trị viên"
                                     FontSize="17"
                                     FontWeight="SemiBold"
                                     Foreground="#344054"/>
@@ -639,7 +643,7 @@
                                     FontSize="12"/>
 
                                 <TextBlock
-                                    Text="Demo – không xác thực thật"
+                                    Text="Đã xác thực bằng JWT"
                                     Margin="0,12,0,0"
                                     FontSize="15"
                                     Foreground="#344054"/>
@@ -670,7 +674,7 @@
                             Margin="20,0">
 
                             <Button
-                                Content="Đăng xuất thử"
+                                Content="Đăng xuất"
                                 Height="38"
                                 Padding="16,0"
                                 Margin="0,0,8,0"
@@ -679,7 +683,7 @@
                                 BorderThickness="1"
                                 Foreground="#344054"
                                 Cursor="Hand"
-                                Click="DemoLogout_Click"/>
+                                Click="Logout_Click"/>
 
                             <Button
                                 Content="Đổi mật khẩu"
