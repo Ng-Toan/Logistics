@@ -20,26 +20,59 @@ namespace Logistics.Admin.Wpf
                 Visibility.Collapsed;
         }
 
-        private void DemoLogout_Click(
+        private async void Logout_Click(
             object sender,
             RoutedEventArgs e)
         {
-            MessageBox.Show(
-                "Đây là đăng xuất thử. Khi nối Authentication thật, hệ thống sẽ xóa phiên và quay về màn hình đăng nhập.",
-                "Đăng xuất",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            var refreshToken = _authenticationSession.RefreshToken;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(refreshToken))
+                {
+                    await _authenticationApiClient.LogoutAsync(refreshToken);
+                }
+            }
+            catch (Services.AuthenticationApiException exception)
+            {
+                MessageBox.Show(
+                    $"Không thể xác nhận đăng xuất với máy chủ: {exception.Message}\nPhiên trên máy này vẫn sẽ được xóa.",
+                    "Đăng xuất",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            finally
+            {
+                _authenticationSession.Clear();
+                OpenLoginAndClose();
+            }
         }
 
         private void ChangePassword_Click(
             object sender,
             RoutedEventArgs e)
         {
+            var dialog = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                .GetRequiredService<Views.Authentication.ChangePasswordWindow>(App.Services);
+            dialog.Owner = this;
+            if (dialog.ShowDialog() != true) return;
+
+            _authenticationSession.Clear();
             MessageBox.Show(
-                "Chức năng đổi mật khẩu hiện đang ở chế độ demo.",
+                "Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại.",
                 "Đổi mật khẩu",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
+            OpenLoginAndClose();
+        }
+
+        private void OpenLoginAndClose()
+        {
+            ProfileOverlay.Visibility = Visibility.Collapsed;
+            var loginWindow = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                .GetRequiredService<Views.Authentication.LoginWindow>(App.Services);
+            Application.Current.MainWindow = loginWindow;
+            loginWindow.Show();
+            Close();
         }
     }
 }
