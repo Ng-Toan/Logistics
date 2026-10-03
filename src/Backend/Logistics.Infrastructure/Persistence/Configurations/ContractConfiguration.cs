@@ -12,16 +12,16 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
     {
         builder.ToTable("contracts", table =>
         {
-            table.HasCheckConstraint("ck_contracts_version_number_1", "version_number > 0");
-            table.HasCheckConstraint("ck_contracts_status_2", "status IN ('DRAFT','SENT','ACCEPTED','REJECTED','REVISION_REQUESTED','AWAITING_DEPOSIT','ACTIVE','COMPLETED')");
-            table.HasCheckConstraint("ck_contracts_customer_snapshot_3", "jsonb_typeof(customer_snapshot) = 'object'");
-            table.HasCheckConstraint("ck_contracts_total_amount_4", "total_amount >= 0");
-            table.HasCheckConstraint("ck_contracts_deposit_percentage_5", "deposit_percentage > 0 AND deposit_percentage < 100");
-            table.HasCheckConstraint("ck_contracts_deposit_amount_6", "deposit_amount >= 0");
-            table.HasCheckConstraint("ck_contracts_remaining_amount_7", "remaining_amount >= 0");
-            table.HasCheckConstraint("ck_contract_amounts", "deposit_amount + remaining_amount = total_amount");
-            table.HasCheckConstraint("ck_contract_deposit_formula", "deposit_amount = round(total_amount * deposit_percentage / 100.0, 2)");
-            table.HasCheckConstraint("ck_contract_accepted_time", "(status IN ('ACCEPTED','AWAITING_DEPOSIT','ACTIVE','COMPLETED') AND accepted_at IS NOT NULL) OR (status NOT IN ('ACCEPTED','AWAITING_DEPOSIT','ACTIVE','COMPLETED'))");
+            table.HasCheckConstraint("ck_contract_accepted_time", "(((status)::text <> 'ACTIVE'::text) OR (accepted_at IS NOT NULL))");
+            table.HasCheckConstraint("ck_contract_amounts", "((deposit_amount + remaining_amount) = total_amount)");
+            table.HasCheckConstraint("ck_contract_deposit_formula", "(deposit_amount = round(((total_amount * deposit_percentage) / 100.0), 2))");
+            table.HasCheckConstraint("contracts_customer_snapshot_check", "(jsonb_typeof(customer_snapshot) = 'object'::text)");
+            table.HasCheckConstraint("contracts_deposit_amount_check", "(deposit_amount >= (0)::numeric)");
+            table.HasCheckConstraint("contracts_deposit_percentage_check", "((deposit_percentage > (0)::numeric) AND (deposit_percentage < (100)::numeric))");
+            table.HasCheckConstraint("contracts_remaining_amount_check", "(remaining_amount >= (0)::numeric)");
+            table.HasCheckConstraint("contracts_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PENDING_CONFIRMATION'::character varying, 'ACTIVE'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying, 'SUPERSEDED'::character varying])::text[]))");
+            table.HasCheckConstraint("contracts_total_amount_check", "(total_amount >= (0)::numeric)");
+            table.HasCheckConstraint("contracts_version_number_check", "(version_number > 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -29,7 +29,7 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
 
         builder.Property(e => e.Id)
             .HasColumnName("contract_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.ContractNumber)
             .HasColumnName("contract_number")
@@ -84,7 +84,8 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -94,28 +95,31 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.ContractNumber)
-            .HasDatabaseName("ux_contracts_contract_number")
+        builder.HasIndex(e => e.ContractNumber, "contracts_contract_number_key")
+            .HasDatabaseName("contracts_contract_number_key")
             .IsUnique();
 
-        builder.HasIndex(e => e.QuotationId)
-            .HasDatabaseName("ux_contracts_quotation_id")
+        builder.HasIndex(e => e.QuotationId, "contracts_quotation_id_key")
+            .HasDatabaseName("contracts_quotation_id_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.RequestId, e.VersionNumber })
+        builder.HasIndex(e => new { e.RequestId, e.VersionNumber }, "uq_contract_version")
             .HasDatabaseName("uq_contract_version")
             .IsUnique();
 
         builder.HasOne(e => e.Request)
             .WithMany()
             .HasForeignKey(e => e.RequestId)
+            .HasConstraintName("contracts_request_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Quotation)
             .WithOne()
             .HasForeignKey<Contract>(e => e.QuotationId)
+            .HasConstraintName("contracts_quotation_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

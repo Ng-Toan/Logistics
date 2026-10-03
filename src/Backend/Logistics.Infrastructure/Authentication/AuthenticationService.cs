@@ -244,8 +244,6 @@ internal sealed class AuthenticationService : IAuthenticationService
 
     private void EnsureAccountCanAuthenticate(Account account, DateTimeOffset now)
     {
-        if (account.Status == AccountStatus.Disabled)
-            throw new ForbiddenException("Tài khoản đã bị vô hiệu hóa.");
         if (account.Status == AccountStatus.Locked)
             throw new ForbiddenException("Tài khoản đã bị quản trị viên khóa.");
         if (account.LockoutEndAt > now)

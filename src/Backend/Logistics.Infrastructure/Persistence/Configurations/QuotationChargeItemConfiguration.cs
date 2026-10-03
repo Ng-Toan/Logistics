@@ -12,10 +12,10 @@ internal sealed class QuotationChargeItemConfiguration : IEntityTypeConfiguratio
     {
         builder.ToTable("quotation_charge_items", table =>
         {
-            table.HasCheckConstraint("ck_quotation_charge_items_charge_type_1", "charge_type IN ('WEIGHT','MINIMUM','OUTSIDE_AREA','EXTRA_STOP','SPECIAL_HANDLING','DISCOUNT','ADJUSTMENT')");
-            table.HasCheckConstraint("ck_quotation_charge_items_quantity_2", "quantity > 0");
-            table.HasCheckConstraint("ck_quotation_charge_items_sequence_number_3", "sequence_number > 0");
-            table.HasCheckConstraint("ck_quote_charge_amount", "amount = quantity * unit_price");
+            table.HasCheckConstraint("ck_quote_charge_amount", "(amount = (quantity * unit_price))");
+            table.HasCheckConstraint("quotation_charge_items_charge_type_check", "((charge_type)::text = ANY ((ARRAY['WEIGHT'::character varying, 'MINIMUM'::character varying, 'OUTSIDE_AREA'::character varying, 'EXTRA_STOP'::character varying, 'SPECIAL_HANDLING'::character varying, 'DISCOUNT'::character varying, 'ADJUSTMENT'::character varying])::text[]))");
+            table.HasCheckConstraint("quotation_charge_items_quantity_check", "(quantity > (0)::numeric)");
+            table.HasCheckConstraint("quotation_charge_items_sequence_number_check", "(sequence_number > 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -23,7 +23,7 @@ internal sealed class QuotationChargeItemConfiguration : IEntityTypeConfiguratio
 
         builder.Property(e => e.Id)
             .HasColumnName("quotation_charge_item_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.QuotationId)
             .HasColumnName("quotation_id");
@@ -53,13 +53,14 @@ internal sealed class QuotationChargeItemConfiguration : IEntityTypeConfiguratio
         builder.Property(e => e.SequenceNumber)
             .HasColumnName("sequence_number");
 
-        builder.HasIndex(e => new { e.QuotationId, e.SequenceNumber })
+        builder.HasIndex(e => new { e.QuotationId, e.SequenceNumber }, "uq_quote_charge_sequence")
             .HasDatabaseName("uq_quote_charge_sequence")
             .IsUnique();
 
         builder.HasOne(e => e.Quotation)
             .WithMany()
             .HasForeignKey(e => e.QuotationId)
+            .HasConstraintName("quotation_charge_items_quotation_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

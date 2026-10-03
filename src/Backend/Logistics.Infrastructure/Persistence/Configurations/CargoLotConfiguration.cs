@@ -12,11 +12,12 @@ internal sealed class CargoLotConfiguration : IEntityTypeConfiguration<CargoLot>
     {
         builder.ToTable("cargo_lots", table =>
         {
-            table.HasCheckConstraint("ck_cargo_lots_quantity_1", "quantity > 0");
-            table.HasCheckConstraint("ck_cargo_lots_weight_kg_2", "weight_kg > 0");
-            table.HasCheckConstraint("ck_cargo_lots_volume_m3_3", "volume_m3 IS NULL OR volume_m3 > 0");
-            table.HasCheckConstraint("ck_cargo_lots_declared_value_4", "declared_value IS NULL OR declared_value >= 0");
-            table.HasCheckConstraint("ck_cargo_different_stops", "pickup_stop_id <> delivery_stop_id");
+            table.HasCheckConstraint("cargo_lots_declared_value_check", "((declared_value IS NULL) OR (declared_value >= (0)::numeric))");
+            table.HasCheckConstraint("cargo_lots_quantity_check", "(quantity > (0)::numeric)");
+            table.HasCheckConstraint("cargo_lots_volume_m3_check", "((volume_m3 IS NULL) OR (volume_m3 > (0)::numeric))");
+            table.HasCheckConstraint("cargo_lots_weight_kg_check", "(weight_kg > (0)::numeric)");
+            table.HasCheckConstraint("ck_cargo_different_stops", "(pickup_stop_id <> delivery_stop_id)");
+            table.HasCheckConstraint("ck_cargo_supplement_source", "(((origin_cargo_lot_id IS NULL) AND (supplement_source IS NULL) AND (supplier_stock_confirmed_at IS NULL)) OR ((origin_cargo_lot_id IS NOT NULL) AND (supplement_source IS NOT NULL) AND (((supplement_source)::text = 'UNCOLLECTED'::text) OR (((supplement_source)::text = 'WAREHOUSE_RETURN'::text) AND (supplier_stock_confirmed_at IS NULL)))))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +25,7 @@ internal sealed class CargoLotConfiguration : IEntityTypeConfiguration<CargoLot>
 
         builder.Property(e => e.Id)
             .HasColumnName("cargo_lot_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.RequestId)
             .HasColumnName("request_id");
@@ -73,36 +74,49 @@ internal sealed class CargoLotConfiguration : IEntityTypeConfiguration<CargoLot>
             .HasColumnName("handling_note")
             .HasColumnType("text");
 
+        builder.Property(e => e.SupplementSource)
+            .HasColumnName("supplement_source")
+            .HasMaxLength(20)
+            .HasConversion(new UpperSnakeCaseEnumConverter<SupplementSource>());
+
+        builder.Property(e => e.SupplierStockConfirmedAt)
+            .HasColumnName("supplier_stock_confirmed_at")
+            .HasColumnType("timestamptz");
+
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.RequestId, e.CargoCode })
+        builder.HasIndex(e => new { e.RequestId, e.CargoCode }, "uq_cargo_code")
             .HasDatabaseName("uq_cargo_code")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.RequestId, e.PickupStopId, e.DeliveryStopId })
+        builder.HasIndex(e => new { e.RequestId, e.PickupStopId, e.DeliveryStopId }, "ix_cargo_request")
             .HasDatabaseName("ix_cargo_request");
 
         builder.HasOne(e => e.Request)
             .WithMany(e => e.CargoLots)
             .HasForeignKey(e => e.RequestId)
+            .HasConstraintName("cargo_lots_request_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.PickupStop)
             .WithMany(e => e.PickupCargoLots)
             .HasForeignKey(e => e.PickupStopId)
+            .HasConstraintName("cargo_lots_pickup_stop_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.DeliveryStop)
             .WithMany(e => e.DeliveryCargoLots)
             .HasForeignKey(e => e.DeliveryStopId)
+            .HasConstraintName("cargo_lots_delivery_stop_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.OriginCargoLot)
             .WithMany(e => e.DerivedCargoLots)
             .HasForeignKey(e => e.OriginCargoLotId)
+            .HasConstraintName("cargo_lots_origin_cargo_lot_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

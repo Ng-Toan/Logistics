@@ -2,6 +2,6 @@ namespace Logistics.Domain.Enums;
 
 public enum TransportRequestType
 {
-    Standard = 1,
+    Normal = 1,
     Redelivery = 2
 }

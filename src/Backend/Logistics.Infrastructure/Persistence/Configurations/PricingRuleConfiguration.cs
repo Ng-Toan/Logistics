@@ -12,11 +12,11 @@ internal sealed class PricingRuleConfiguration : IEntityTypeConfiguration<Pricin
     {
         builder.ToTable("pricing_rules", table =>
         {
-            table.HasCheckConstraint("ck_pricing_rules_price_per_kg_1", "price_per_kg >= 0");
-            table.HasCheckConstraint("ck_pricing_rules_minimum_charge_2", "minimum_charge >= 0");
-            table.HasCheckConstraint("ck_pricing_rules_outside_area_surcharge_3", "outside_area_surcharge >= 0");
-            table.HasCheckConstraint("ck_pricing_rules_extra_stop_charge_4", "extra_stop_charge >= 0");
-            table.HasCheckConstraint("ck_pricing_period", "effective_to IS NULL OR effective_to > effective_from");
+            table.HasCheckConstraint("ck_pricing_period", "((effective_to IS NULL) OR (effective_to > effective_from))");
+            table.HasCheckConstraint("pricing_rules_extra_stop_charge_check", "(extra_stop_charge >= (0)::numeric)");
+            table.HasCheckConstraint("pricing_rules_minimum_charge_check", "(minimum_charge >= (0)::numeric)");
+            table.HasCheckConstraint("pricing_rules_outside_area_surcharge_check", "(outside_area_surcharge >= (0)::numeric)");
+            table.HasCheckConstraint("pricing_rules_price_per_kg_check", "(price_per_kg >= (0)::numeric)");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class PricingRuleConfiguration : IEntityTypeConfiguration<Pricin
 
         builder.Property(e => e.Id)
             .HasColumnName("pricing_rule_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.RuleCode)
             .HasColumnName("rule_code")
@@ -68,8 +68,8 @@ internal sealed class PricingRuleConfiguration : IEntityTypeConfiguration<Pricin
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => e.RuleCode)
-            .HasDatabaseName("ux_pricing_rules_rule_code")
+        builder.HasIndex(e => e.RuleCode, "pricing_rules_rule_code_key")
+            .HasDatabaseName("pricing_rules_rule_code_key")
             .IsUnique();
     }
 }

@@ -7,6 +7,5 @@ public enum QuotationStatus
     Accepted = 3,
     Rejected = 4,
     RevisionRequested = 5,
-    Expired = 6,
     Superseded = 7
 }

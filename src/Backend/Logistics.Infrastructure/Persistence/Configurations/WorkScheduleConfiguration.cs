@@ -12,9 +12,9 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
     {
         builder.ToTable("work_schedules", table =>
         {
-            table.HasCheckConstraint("ck_work_schedules_period_end_1", "period_end >= period_start");
-            table.HasCheckConstraint("ck_work_schedules_status_2", "status IN ('DRAFT','PUBLISHED','ARCHIVED')");
-            table.HasCheckConstraint("ck_schedule_published", "(status = 'DRAFT' AND published_at IS NULL) OR (status IN ('PUBLISHED','ARCHIVED') AND published_at IS NOT NULL)");
+            table.HasCheckConstraint("ck_schedule_published", "((((status)::text = 'DRAFT'::text) AND (published_at IS NULL)) OR (((status)::text = 'PUBLISHED'::text) AND (published_at IS NOT NULL)))");
+            table.HasCheckConstraint("work_schedules_check", "(period_end >= period_start)");
+            table.HasCheckConstraint("work_schedules_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -22,7 +22,7 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
 
         builder.Property(e => e.Id)
             .HasColumnName("work_schedule_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.ScheduleCode)
             .HasColumnName("schedule_code")
@@ -51,7 +51,8 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -61,6 +62,8 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
+        // Indexes on lower(...) are created by logistics_schema_reference.sql.
     }
 }

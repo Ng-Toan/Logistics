@@ -12,10 +12,10 @@ internal sealed class CompanyCalendarConfiguration : IEntityTypeConfiguration<Co
     {
         builder.ToTable("company_calendar", table =>
         {
-            table.HasCheckConstraint("ck_company_calendar_day_type_1", "day_type IN ('HOLIDAY','SPECIAL_WORKDAY')");
-            table.HasCheckConstraint("ck_company_calendar_day_name_2", "length(trim(day_name)) > 0");
-            table.HasCheckConstraint("ck_calendar_type", "(day_type = 'HOLIDAY' AND NOT is_working_day) OR (day_type = 'SPECIAL_WORKDAY' AND is_working_day)");
-            table.HasCheckConstraint("ck_calendar_time", "(NOT is_working_day AND start_time IS NULL AND end_time IS NULL) OR (is_working_day AND start_time IS NOT NULL AND end_time > start_time)");
+            table.HasCheckConstraint("ck_calendar_time", "(((NOT is_working_day) AND (start_time IS NULL) AND (end_time IS NULL)) OR (is_working_day AND (start_time IS NOT NULL) AND (end_time > start_time)))");
+            table.HasCheckConstraint("ck_calendar_type", "((((day_type)::text = 'HOLIDAY'::text) AND (NOT is_working_day)) OR (((day_type)::text = 'SPECIAL_WORKDAY'::text) AND is_working_day))");
+            table.HasCheckConstraint("company_calendar_day_name_check", "(length(TRIM(BOTH FROM day_name)) > 0)");
+            table.HasCheckConstraint("company_calendar_day_type_check", "((day_type)::text = ANY ((ARRAY['HOLIDAY'::character varying, 'SPECIAL_WORKDAY'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.CalendarDate)
@@ -53,7 +53,8 @@ internal sealed class CompanyCalendarConfiguration : IEntityTypeConfiguration<Co
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -63,6 +64,7 @@ internal sealed class CompanyCalendarConfiguration : IEntityTypeConfiguration<Co
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
     }
 }

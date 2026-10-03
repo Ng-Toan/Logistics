@@ -12,12 +12,12 @@ internal sealed class ImportBatchConfiguration : IEntityTypeConfiguration<Import
     {
         builder.ToTable("import_batches", table =>
         {
-            table.HasCheckConstraint("ck_import_batches_mapping_configuration_1", "jsonb_typeof(mapping_configuration) = 'object'");
-            table.HasCheckConstraint("ck_import_batches_status_2", "status IN ('UPLOADED','VALIDATED','IMPORTED','FAILED','CANCELLED')");
-            table.HasCheckConstraint("ck_import_batches_total_rows_3", "total_rows >= 0");
-            table.HasCheckConstraint("ck_import_batches_valid_rows_4", "valid_rows >= 0");
-            table.HasCheckConstraint("ck_import_batches_invalid_rows_5", "invalid_rows >= 0");
-            table.HasCheckConstraint("ck_import_counts", "valid_rows + invalid_rows <= total_rows");
+            table.HasCheckConstraint("ck_import_counts", "((valid_rows + invalid_rows) <= total_rows)");
+            table.HasCheckConstraint("import_batches_invalid_rows_check", "(invalid_rows >= 0)");
+            table.HasCheckConstraint("import_batches_mapping_configuration_check", "(jsonb_typeof(mapping_configuration) = 'object'::text)");
+            table.HasCheckConstraint("import_batches_status_check", "((status)::text = ANY ((ARRAY['UPLOADED'::character varying, 'VALIDATED'::character varying, 'IMPORTED'::character varying, 'FAILED'::character varying, 'CANCELLED'::character varying])::text[]))");
+            table.HasCheckConstraint("import_batches_total_rows_check", "(total_rows >= 0)");
+            table.HasCheckConstraint("import_batches_valid_rows_check", "(valid_rows >= 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -25,7 +25,7 @@ internal sealed class ImportBatchConfiguration : IEntityTypeConfiguration<Import
 
         builder.Property(e => e.Id)
             .HasColumnName("import_batch_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.FileName)
             .HasColumnName("file_name")
@@ -70,9 +70,9 @@ internal sealed class ImportBatchConfiguration : IEntityTypeConfiguration<Import
             .HasColumnName("completed_at")
             .HasColumnType("timestamptz");
 
-        builder.HasIndex(e => e.FileHash)
+        builder.HasIndex(e => e.FileHash, "ux_import_file_hash")
             .HasDatabaseName("ux_import_file_hash")
             .IsUnique()
-            .HasFilter("status = 'IMPORTED'");
+            .HasFilter("((status)::text = 'IMPORTED'::text)");
     }
 }

@@ -12,11 +12,11 @@ internal sealed class PaymentAdjustmentConfiguration : IEntityTypeConfiguration<
     {
         builder.ToTable("payment_adjustments", table =>
         {
-            table.HasCheckConstraint("ck_payment_adjustments_adjustment_type_1", "adjustment_type IN ('UNDERPAYMENT','OVERPAYMENT','REFUND','MANUAL_CORRECTION')");
-            table.HasCheckConstraint("ck_payment_adjustments_status_2", "status IN ('PENDING','RESOLVED','REJECTED')");
-            table.HasCheckConstraint("ck_payment_adjustments_amount_3", "amount > 0");
-            table.HasCheckConstraint("ck_payment_adjustments_reason_4", "length(trim(reason)) > 0");
-            table.HasCheckConstraint("ck_payment_adjustment_resolution", "(status = 'PENDING' AND resolved_at IS NULL) OR (status IN ('RESOLVED','REJECTED') AND resolved_at IS NOT NULL AND length(trim(resolution_note)) > 0)");
+            table.HasCheckConstraint("ck_payment_adjustment_resolution", "((((status)::text = 'PENDING'::text) AND (resolved_at IS NULL)) OR (((status)::text = ANY ((ARRAY['RESOLVED'::character varying, 'REJECTED'::character varying])::text[])) AND (resolved_at IS NOT NULL) AND (length(TRIM(BOTH FROM resolution_note)) > 0)))");
+            table.HasCheckConstraint("payment_adjustments_adjustment_type_check", "((adjustment_type)::text = ANY ((ARRAY['UNDERPAYMENT'::character varying, 'OVERPAYMENT'::character varying, 'REFUND'::character varying, 'MANUAL_CORRECTION'::character varying])::text[]))");
+            table.HasCheckConstraint("payment_adjustments_amount_check", "(amount > (0)::numeric)");
+            table.HasCheckConstraint("payment_adjustments_reason_check", "(length(TRIM(BOTH FROM reason)) > 0)");
+            table.HasCheckConstraint("payment_adjustments_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'RESOLVED'::character varying, 'REJECTED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class PaymentAdjustmentConfiguration : IEntityTypeConfiguration<
 
         builder.Property(e => e.Id)
             .HasColumnName("payment_adjustment_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.PaymentTransactionId)
             .HasColumnName("payment_transaction_id");
@@ -63,9 +63,11 @@ internal sealed class PaymentAdjustmentConfiguration : IEntityTypeConfiguration<
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+
         builder.HasOne(e => e.PaymentTransaction)
             .WithMany()
             .HasForeignKey(e => e.PaymentTransactionId)
+            .HasConstraintName("payment_adjustments_payment_transaction_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

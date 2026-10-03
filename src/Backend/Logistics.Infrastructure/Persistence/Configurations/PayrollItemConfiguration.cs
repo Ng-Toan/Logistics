@@ -12,13 +12,13 @@ internal sealed class PayrollItemConfiguration : IEntityTypeConfiguration<Payrol
     {
         builder.ToTable("payroll_items", table =>
         {
-            table.HasCheckConstraint("ck_payroll_items_total_approved_distance_km_1", "total_approved_distance_km >= 0");
-            table.HasCheckConstraint("ck_payroll_items_rate_per_km_2", "rate_per_km >= 0");
-            table.HasCheckConstraint("ck_payroll_items_gross_amount_3", "gross_amount >= 0");
-            table.HasCheckConstraint("ck_payroll_items_net_amount_4", "net_amount >= 0");
-            table.HasCheckConstraint("ck_payroll_items_status_5", "status IN ('DRAFT','APPROVED','PAID')");
-            table.HasCheckConstraint("ck_payroll_item_total", "net_amount = gross_amount + adjustment_amount");
-            table.HasCheckConstraint("ck_payroll_item_paid", "(status = 'PAID' AND paid_at IS NOT NULL) OR status <> 'PAID'");
+            table.HasCheckConstraint("ck_payroll_item_paid", "((((status)::text = 'PAID'::text) AND (paid_at IS NOT NULL)) OR ((status)::text <> 'PAID'::text))");
+            table.HasCheckConstraint("ck_payroll_item_total", "(net_amount = (gross_amount + adjustment_amount))");
+            table.HasCheckConstraint("payroll_items_gross_amount_check", "(gross_amount >= (0)::numeric)");
+            table.HasCheckConstraint("payroll_items_net_amount_check", "(net_amount >= (0)::numeric)");
+            table.HasCheckConstraint("payroll_items_rate_per_km_check", "(rate_per_km >= (0)::numeric)");
+            table.HasCheckConstraint("payroll_items_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'APPROVED'::character varying, 'PAID'::character varying])::text[]))");
+            table.HasCheckConstraint("payroll_items_total_approved_distance_km_check", "(total_approved_distance_km >= (0)::numeric)");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class PayrollItemConfiguration : IEntityTypeConfiguration<Payrol
 
         builder.Property(e => e.Id)
             .HasColumnName("payroll_item_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.PayrollPeriodId)
             .HasColumnName("payroll_period_id");
@@ -72,18 +72,20 @@ internal sealed class PayrollItemConfiguration : IEntityTypeConfiguration<Payrol
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.PayrollPeriodId, e.DriverId })
+        builder.HasIndex(e => new { e.PayrollPeriodId, e.DriverId }, "uq_payroll_driver")
             .HasDatabaseName("uq_payroll_driver")
             .IsUnique();
 
         builder.HasOne(e => e.PayrollPeriod)
             .WithMany()
             .HasForeignKey(e => e.PayrollPeriodId)
+            .HasConstraintName("payroll_items_payroll_period_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Driver)
             .WithMany()
             .HasForeignKey(e => e.DriverId)
+            .HasConstraintName("payroll_items_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -12,11 +12,10 @@ internal sealed class SupplierConfiguration : IEntityTypeConfiguration<Supplier>
     {
         builder.ToTable("suppliers", table =>
         {
-            table.HasCheckConstraint("ck_suppliers_supplier_name_1", "length(trim(supplier_name)) >= 2");
-            table.HasCheckConstraint("ck_suppliers_phone_2", "phone ~ '^\\+?[0-9]{9,15}$'");
-            table.HasCheckConstraint("ck_suppliers_email_3", "email IS NULL OR email ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'");
-            table.HasCheckConstraint("ck_suppliers_address_4", "length(trim(address)) >= 5");
-            table.HasCheckConstraint("ck_suppliers_status_5", "status IN ('ACTIVE','INACTIVE')");
+            table.HasCheckConstraint("suppliers_address_check", "(length(TRIM(BOTH FROM address)) >= 5)");
+            table.HasCheckConstraint("suppliers_email_check", "((email IS NULL) OR ((email)::text ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'::text))");
+            table.HasCheckConstraint("suppliers_phone_check", "((phone)::text ~ '^\\+?[0-9]{9,15}$'::text)");
+            table.HasCheckConstraint("suppliers_supplier_name_check", "(length(TRIM(BOTH FROM supplier_name)) >= 2)");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +23,7 @@ internal sealed class SupplierConfiguration : IEntityTypeConfiguration<Supplier>
 
         builder.Property(e => e.Id)
             .HasColumnName("supplier_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.SupplierCode)
             .HasColumnName("supplier_code")
@@ -54,17 +53,16 @@ internal sealed class SupplierConfiguration : IEntityTypeConfiguration<Supplier>
             .HasColumnType("text")
             .IsRequired();
 
-        builder.Property(e => e.Status)
-            .HasColumnName("status")
-            .HasMaxLength(20)
-            .HasConversion(new UpperSnakeCaseEnumConverter<SupplierStatus>())
-            .HasSentinel((SupplierStatus)0)
-            .HasDefaultValueSql("'ACTIVE'");
+        builder.Property(e => e.IsActive)
+            .HasColumnName("is_active")
+            .HasSentinel(true)
+            .HasDefaultValueSql("true");
 
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -74,6 +72,8 @@ internal sealed class SupplierConfiguration : IEntityTypeConfiguration<Supplier>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
+        // Indexes on lower(...) are created by logistics_schema_reference.sql.
     }
 }

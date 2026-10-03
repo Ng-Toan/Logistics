@@ -12,12 +12,12 @@ internal sealed class TripReconciliationConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("trip_reconciliations", table =>
         {
-            table.HasCheckConstraint("ck_trip_reconciliations_status_1", "status IN ('PENDING','IN_REVIEW','APPROVED','REJECTED')");
-            table.HasCheckConstraint("ck_trip_reconciliations_successful_stop_count_2", "successful_stop_count >= 0");
-            table.HasCheckConstraint("ck_trip_reconciliations_failed_stop_count_3", "failed_stop_count >= 0");
-            table.HasCheckConstraint("ck_trip_reconciliations_returned_cargo_count_4", "returned_cargo_count >= 0");
-            table.HasCheckConstraint("ck_trip_reconciliations_approved_distance_km_5", "approved_distance_km IS NULL OR approved_distance_km >= 0");
-            table.HasCheckConstraint("ck_reconciliation_approval", "(status = 'APPROVED' AND approved_at IS NOT NULL AND approved_distance_km IS NOT NULL) OR status <> 'APPROVED'");
+            table.HasCheckConstraint("ck_reconciliation_approval", "((((status)::text = 'APPROVED'::text) AND (approved_at IS NOT NULL) AND (approved_distance_km IS NOT NULL)) OR ((status)::text <> 'APPROVED'::text))");
+            table.HasCheckConstraint("trip_reconciliations_approved_distance_km_check", "((approved_distance_km IS NULL) OR (approved_distance_km >= (0)::numeric))");
+            table.HasCheckConstraint("trip_reconciliations_failed_stop_count_check", "(failed_stop_count >= 0)");
+            table.HasCheckConstraint("trip_reconciliations_returned_cargo_count_check", "(returned_cargo_count >= 0)");
+            table.HasCheckConstraint("trip_reconciliations_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'IN_REVIEW'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying])::text[]))");
+            table.HasCheckConstraint("trip_reconciliations_successful_stop_count_check", "(successful_stop_count >= 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -25,7 +25,7 @@ internal sealed class TripReconciliationConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.Id)
             .HasColumnName("trip_reconciliation_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -64,7 +64,8 @@ internal sealed class TripReconciliationConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -74,15 +75,17 @@ internal sealed class TripReconciliationConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.TripId)
-            .HasDatabaseName("ux_trip_reconciliations_trip_id")
+        builder.HasIndex(e => e.TripId, "trip_reconciliations_trip_id_key")
+            .HasDatabaseName("trip_reconciliations_trip_id_key")
             .IsUnique();
 
         builder.HasOne(e => e.Trip)
             .WithOne()
             .HasForeignKey<TripReconciliation>(e => e.TripId)
+            .HasConstraintName("trip_reconciliations_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

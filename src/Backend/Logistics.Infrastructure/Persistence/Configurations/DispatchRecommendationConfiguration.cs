@@ -12,13 +12,13 @@ internal sealed class DispatchRecommendationConfiguration : IEntityTypeConfigura
     {
         builder.ToTable("dispatch_recommendations", table =>
         {
-            table.HasCheckConstraint("ck_dispatch_recommendations_rank_number_1", "rank_number > 0");
-            table.HasCheckConstraint("ck_dispatch_recommendations_total_score_2", "total_score BETWEEN 0 AND 100");
-            table.HasCheckConstraint("ck_dispatch_recommendations_schedule_score_3", "schedule_score BETWEEN 0 AND 100");
-            table.HasCheckConstraint("ck_dispatch_recommendations_capacity_score_4", "capacity_score BETWEEN 0 AND 100");
-            table.HasCheckConstraint("ck_dispatch_recommendations_distance_score_5", "distance_score BETWEEN 0 AND 100");
-            table.HasCheckConstraint("ck_dispatch_recommendations_workload_score_6", "workload_score BETWEEN 0 AND 100");
-            table.HasCheckConstraint("ck_dispatch_recommendations_explanation_7", "jsonb_typeof(explanation) = 'object'");
+            table.HasCheckConstraint("dispatch_recommendations_capacity_score_check", "((capacity_score >= (0)::numeric) AND (capacity_score <= (100)::numeric))");
+            table.HasCheckConstraint("dispatch_recommendations_distance_score_check", "((distance_score >= (0)::numeric) AND (distance_score <= (100)::numeric))");
+            table.HasCheckConstraint("dispatch_recommendations_explanation_check", "(jsonb_typeof(explanation) = 'object'::text)");
+            table.HasCheckConstraint("dispatch_recommendations_rank_number_check", "(rank_number > 0)");
+            table.HasCheckConstraint("dispatch_recommendations_schedule_score_check", "((schedule_score >= (0)::numeric) AND (schedule_score <= (100)::numeric))");
+            table.HasCheckConstraint("dispatch_recommendations_total_score_check", "((total_score >= (0)::numeric) AND (total_score <= (100)::numeric))");
+            table.HasCheckConstraint("dispatch_recommendations_workload_score_check", "((workload_score >= (0)::numeric) AND (workload_score <= (100)::numeric))");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class DispatchRecommendationConfiguration : IEntityTypeConfigura
 
         builder.Property(e => e.Id)
             .HasColumnName("dispatch_recommendation_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -77,27 +77,29 @@ internal sealed class DispatchRecommendationConfiguration : IEntityTypeConfigura
             .HasSentinel(false)
             .HasDefaultValueSql("false");
 
-        builder.HasIndex(e => new { e.TripId, e.RankNumber })
-            .HasDatabaseName("uq_dispatch_rank")
-            .IsUnique();
-
-        builder.HasIndex(e => new { e.TripId, e.DriverId })
+        builder.HasIndex(e => new { e.TripId, e.DriverId }, "uq_dispatch_driver")
             .HasDatabaseName("uq_dispatch_driver")
             .IsUnique();
 
-        builder.HasIndex(e => e.TripId)
+        builder.HasIndex(e => new { e.TripId, e.RankNumber }, "uq_dispatch_rank")
+            .HasDatabaseName("uq_dispatch_rank")
+            .IsUnique();
+
+        builder.HasIndex(e => e.TripId, "ux_dispatch_selected")
             .HasDatabaseName("ux_dispatch_selected")
             .IsUnique()
             .HasFilter("selected_by_admin");
 
         builder.HasOne(e => e.Trip)
-            .WithOne()
-            .HasForeignKey<DispatchRecommendation>(e => e.TripId)
+            .WithMany()
+            .HasForeignKey(e => e.TripId)
+            .HasConstraintName("dispatch_recommendations_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Driver)
             .WithMany()
             .HasForeignKey(e => e.DriverId)
+            .HasConstraintName("dispatch_recommendations_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

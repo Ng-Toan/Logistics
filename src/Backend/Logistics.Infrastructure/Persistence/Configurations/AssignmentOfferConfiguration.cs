@@ -12,10 +12,10 @@ internal sealed class AssignmentOfferConfiguration : IEntityTypeConfiguration<As
     {
         builder.ToTable("assignment_offers", table =>
         {
-            table.HasCheckConstraint("ck_assignment_offers_status_1", "status IN ('PENDING','ACCEPTED','REJECTED','EXPIRED','REVOKED')");
-            table.HasCheckConstraint("ck_assignment_offers_schedule_snapshot_2", "jsonb_typeof(schedule_snapshot) = 'object'");
-            table.HasCheckConstraint("ck_offer_expiry", "expires_at > offered_at");
-            table.HasCheckConstraint("ck_offer_response", "(status = 'PENDING' AND responded_at IS NULL) OR (status IN ('ACCEPTED','REJECTED') AND responded_at IS NOT NULL) OR status IN ('EXPIRED','REVOKED')");
+            table.HasCheckConstraint("assignment_offers_schedule_snapshot_check", "(jsonb_typeof(schedule_snapshot) = 'object'::text)");
+            table.HasCheckConstraint("assignment_offers_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'ACCEPTED'::character varying, 'REJECTED'::character varying, 'EXPIRED'::character varying, 'REVOKED'::character varying])::text[]))");
+            table.HasCheckConstraint("ck_offer_expiry", "(expires_at > offered_at)");
+            table.HasCheckConstraint("ck_offer_response", "((((status)::text = 'PENDING'::text) AND (responded_at IS NULL)) OR (((status)::text = ANY ((ARRAY['ACCEPTED'::character varying, 'REJECTED'::character varying])::text[])) AND (responded_at IS NOT NULL)) OR ((status)::text = ANY ((ARRAY['EXPIRED'::character varying, 'REVOKED'::character varying])::text[])))");
         });
 
         builder.HasKey(e => e.Id)
@@ -23,7 +23,7 @@ internal sealed class AssignmentOfferConfiguration : IEntityTypeConfiguration<As
 
         builder.Property(e => e.Id)
             .HasColumnName("assignment_offer_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -63,26 +63,29 @@ internal sealed class AssignmentOfferConfiguration : IEntityTypeConfiguration<As
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.TripId)
-            .HasDatabaseName("ux_offer_one_pending_trip")
-            .IsUnique()
-            .HasFilter("status = 'PENDING'");
-
-        builder.HasIndex(e => e.DriverId)
+        builder.HasIndex(e => e.DriverId, "ux_offer_one_pending_driver")
             .HasDatabaseName("ux_offer_one_pending_driver")
             .IsUnique()
-            .HasFilter("status = 'PENDING'");
+            .HasFilter("((status)::text = 'PENDING'::text)");
+
+        builder.HasIndex(e => e.TripId, "ux_offer_one_pending_trip")
+            .HasDatabaseName("ux_offer_one_pending_trip")
+            .IsUnique()
+            .HasFilter("((status)::text = 'PENDING'::text)");
 
         builder.HasOne(e => e.Trip)
-            .WithOne()
-            .HasForeignKey<AssignmentOffer>(e => e.TripId)
+            .WithMany()
+            .HasForeignKey(e => e.TripId)
+            .HasConstraintName("assignment_offers_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Driver)
-            .WithOne()
-            .HasForeignKey<AssignmentOffer>(e => e.DriverId)
+            .WithMany()
+            .HasForeignKey(e => e.DriverId)
+            .HasConstraintName("assignment_offers_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

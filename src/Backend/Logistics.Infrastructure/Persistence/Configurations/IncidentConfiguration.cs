@@ -12,11 +12,11 @@ internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
     {
         builder.ToTable("incidents", table =>
         {
-            table.HasCheckConstraint("ck_incidents_incident_type_1", "incident_type IN ('TRAFFIC','ACCIDENT','VEHICLE_BREAKDOWN','DELIVERY_FAILED','OTHER')");
-            table.HasCheckConstraint("ck_incidents_severity_2", "severity IN ('LOW','MEDIUM','HIGH','CRITICAL')");
-            table.HasCheckConstraint("ck_incidents_status_3", "status IN ('OPEN','IN_PROGRESS','RESOLVED')");
-            table.HasCheckConstraint("ck_incidents_description_4", "length(trim(description)) > 0");
-            table.HasCheckConstraint("ck_incident_resolution", "(status = 'RESOLVED' AND resolved_at IS NOT NULL AND length(trim(resolution)) > 0) OR status <> 'RESOLVED'");
+            table.HasCheckConstraint("ck_incident_resolution", "((((status)::text = 'RESOLVED'::text) AND (resolved_at IS NOT NULL) AND (length(TRIM(BOTH FROM resolution)) > 0)) OR ((status)::text <> 'RESOLVED'::text))");
+            table.HasCheckConstraint("incidents_description_check", "(length(TRIM(BOTH FROM description)) > 0)");
+            table.HasCheckConstraint("incidents_incident_type_check", "((incident_type)::text = ANY ((ARRAY['TRAFFIC'::character varying, 'ACCIDENT'::character varying, 'VEHICLE_BREAKDOWN'::character varying, 'DELIVERY_FAILED'::character varying, 'OTHER'::character varying])::text[]))");
+            table.HasCheckConstraint("incidents_severity_check", "((severity)::text = ANY ((ARRAY['LOW'::character varying, 'MEDIUM'::character varying, 'HIGH'::character varying, 'CRITICAL'::character varying])::text[]))");
+            table.HasCheckConstraint("incidents_status_check", "((status)::text = ANY ((ARRAY['OPEN'::character varying, 'IN_PROGRESS'::character varying, 'RESOLVED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
 
         builder.Property(e => e.Id)
             .HasColumnName("incident_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -73,25 +73,29 @@ internal sealed class IncidentConfiguration : IEntityTypeConfiguration<Incident>
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => new { e.TripId, e.Status, e.ReportedAt })
+        builder.HasIndex(e => new { e.TripId, e.Status, e.ReportedAt }, "ix_incidents_trip_status")
             .HasDatabaseName("ix_incidents_trip_status")
             .IsDescending(false, false, true);
 
         builder.HasOne(e => e.Trip)
             .WithMany()
             .HasForeignKey(e => e.TripId)
+            .HasConstraintName("incidents_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.TripStop)
             .WithMany()
             .HasForeignKey(e => e.TripStopId)
+            .HasConstraintName("incidents_trip_stop_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.ReportedByAccount)
             .WithMany()
             .HasForeignKey(e => e.ReportedByAccountId)
+            .HasConstraintName("incidents_reported_by_account_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

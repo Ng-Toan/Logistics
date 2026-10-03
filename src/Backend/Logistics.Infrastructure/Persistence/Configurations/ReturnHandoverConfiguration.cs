@@ -12,8 +12,8 @@ internal sealed class ReturnHandoverConfiguration : IEntityTypeConfiguration<Ret
     {
         builder.ToTable("return_handovers", table =>
         {
-            table.HasCheckConstraint("ck_return_handovers_status_1", "status IN ('PENDING','HANDED_OVER','CONFIRMED','DISPUTED')");
-            table.HasCheckConstraint("ck_return_handover_time", "confirmed_at IS NULL OR handed_over_at IS NOT NULL AND confirmed_at >= handed_over_at");
+            table.HasCheckConstraint("ck_return_handover_time", "((confirmed_at IS NULL) OR ((handed_over_at IS NOT NULL) AND (confirmed_at >= handed_over_at)))");
+            table.HasCheckConstraint("return_handovers_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'HANDED_OVER'::character varying, 'CONFIRMED'::character varying, 'DISPUTED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -21,7 +21,7 @@ internal sealed class ReturnHandoverConfiguration : IEntityTypeConfiguration<Ret
 
         builder.Property(e => e.Id)
             .HasColumnName("return_handover_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -51,25 +51,28 @@ internal sealed class ReturnHandoverConfiguration : IEntityTypeConfiguration<Ret
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => e.TripId)
-            .HasDatabaseName("ux_return_handovers_trip_id")
+        builder.HasIndex(e => e.TripId, "return_handovers_trip_id_key")
+            .HasDatabaseName("return_handovers_trip_id_key")
             .IsUnique();
 
         builder.HasOne(e => e.Trip)
             .WithOne()
             .HasForeignKey<ReturnHandover>(e => e.TripId)
+            .HasConstraintName("return_handovers_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Driver)
             .WithMany()
             .HasForeignKey(e => e.DriverId)
+            .HasConstraintName("return_handovers_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }
