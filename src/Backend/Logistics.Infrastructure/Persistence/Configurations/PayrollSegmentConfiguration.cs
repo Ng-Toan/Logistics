@@ -12,10 +12,10 @@ internal sealed class PayrollSegmentConfiguration : IEntityTypeConfiguration<Pay
     {
         builder.ToTable("payroll_segments", table =>
         {
-            table.HasCheckConstraint("ck_payroll_segments_approved_distance_km_1", "approved_distance_km >= 0");
-            table.HasCheckConstraint("ck_payroll_segments_rate_per_km_2", "rate_per_km >= 0");
-            table.HasCheckConstraint("ck_payroll_segments_amount_3", "amount >= 0");
-            table.HasCheckConstraint("ck_payroll_segment_amount", "amount = approved_distance_km * rate_per_km");
+            table.HasCheckConstraint("ck_payroll_segment_amount", "(amount = (approved_distance_km * rate_per_km))");
+            table.HasCheckConstraint("payroll_segments_amount_check", "(amount >= (0)::numeric)");
+            table.HasCheckConstraint("payroll_segments_approved_distance_km_check", "(approved_distance_km >= (0)::numeric)");
+            table.HasCheckConstraint("payroll_segments_rate_per_km_check", "(rate_per_km >= (0)::numeric)");
         });
 
         builder.HasKey(e => e.Id)
@@ -23,7 +23,7 @@ internal sealed class PayrollSegmentConfiguration : IEntityTypeConfiguration<Pay
 
         builder.Property(e => e.Id)
             .HasColumnName("payroll_segment_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.PayrollItemId)
             .HasColumnName("payroll_item_id");
@@ -46,23 +46,26 @@ internal sealed class PayrollSegmentConfiguration : IEntityTypeConfiguration<Pay
             .HasColumnName("amount")
             .HasPrecision(18, 2);
 
-        builder.HasIndex(e => e.TripAssignmentId)
-            .HasDatabaseName("ux_payroll_segments_trip_assignment_id")
+        builder.HasIndex(e => e.TripAssignmentId, "payroll_segments_trip_assignment_id_key")
+            .HasDatabaseName("payroll_segments_trip_assignment_id_key")
             .IsUnique();
 
         builder.HasOne(e => e.PayrollItem)
             .WithMany()
             .HasForeignKey(e => e.PayrollItemId)
+            .HasConstraintName("payroll_segments_payroll_item_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.TripAssignment)
             .WithOne()
             .HasForeignKey<PayrollSegment>(e => e.TripAssignmentId)
+            .HasConstraintName("payroll_segments_trip_assignment_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Trip)
             .WithMany()
             .HasForeignKey(e => e.TripId)
+            .HasConstraintName("payroll_segments_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

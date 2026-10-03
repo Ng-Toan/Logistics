@@ -12,13 +12,13 @@ internal sealed class RequestStopConfiguration : IEntityTypeConfiguration<Reques
     {
         builder.ToTable("request_stops", table =>
         {
-            table.HasCheckConstraint("ck_request_stops_stop_type_1", "stop_type IN ('PICKUP','DELIVERY')");
-            table.HasCheckConstraint("ck_request_stops_sequence_number_2", "sequence_number > 0");
-            table.HasCheckConstraint("ck_request_stops_contact_phone_3", "contact_phone ~ '^\\+?[0-9]{9,15}$'");
-            table.HasCheckConstraint("ck_request_stops_address_4", "length(trim(address)) >= 5");
-            table.HasCheckConstraint("ck_request_stops_latitude_5", "latitude BETWEEN -90 AND 90");
-            table.HasCheckConstraint("ck_request_stops_longitude_6", "longitude BETWEEN -180 AND 180");
-            table.HasCheckConstraint("ck_request_stop_window", "(window_start_at IS NULL AND window_end_at IS NULL) OR (window_start_at IS NOT NULL AND window_end_at > window_start_at)");
+            table.HasCheckConstraint("ck_request_stop_window", "(((window_start_at IS NULL) AND (window_end_at IS NULL)) OR ((window_start_at IS NOT NULL) AND (window_end_at > window_start_at)))");
+            table.HasCheckConstraint("request_stops_address_check", "(length(TRIM(BOTH FROM address)) >= 5)");
+            table.HasCheckConstraint("request_stops_contact_phone_check", "((contact_phone)::text ~ '^\\+?[0-9]{9,15}$'::text)");
+            table.HasCheckConstraint("request_stops_latitude_check", "((latitude >= ('-90'::integer)::numeric) AND (latitude <= (90)::numeric))");
+            table.HasCheckConstraint("request_stops_longitude_check", "((longitude >= ('-180'::integer)::numeric) AND (longitude <= (180)::numeric))");
+            table.HasCheckConstraint("request_stops_sequence_number_check", "(sequence_number > 0)");
+            table.HasCheckConstraint("request_stops_stop_type_check", "((stop_type)::text = ANY ((ARRAY['PICKUP'::character varying, 'DELIVERY'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class RequestStopConfiguration : IEntityTypeConfiguration<Reques
 
         builder.Property(e => e.Id)
             .HasColumnName("request_stop_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.RequestId)
             .HasColumnName("request_id");
@@ -82,21 +82,23 @@ internal sealed class RequestStopConfiguration : IEntityTypeConfiguration<Reques
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.RequestId, e.SequenceNumber })
+        builder.HasIndex(e => new { e.RequestId, e.SequenceNumber }, "uq_request_stop_sequence")
             .HasDatabaseName("uq_request_stop_sequence")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.RequestId, e.StopType, e.SequenceNumber })
+        builder.HasIndex(e => new { e.RequestId, e.StopType, e.SequenceNumber }, "ix_request_stops_request_type")
             .HasDatabaseName("ix_request_stops_request_type");
 
         builder.HasOne(e => e.Request)
             .WithMany(e => e.Stops)
             .HasForeignKey(e => e.RequestId)
+            .HasConstraintName("request_stops_request_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Supplier)
             .WithMany(e => e.RequestStops)
             .HasForeignKey(e => e.SupplierId)
+            .HasConstraintName("request_stops_supplier_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

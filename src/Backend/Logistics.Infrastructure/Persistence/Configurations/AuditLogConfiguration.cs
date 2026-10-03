@@ -12,13 +12,13 @@ internal sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
     {
         builder.ToTable("audit_logs", table =>
         {
-            table.HasCheckConstraint("ck_audit_logs_actor_type_1", "actor_type IN ('ADMIN','DRIVER','SYSTEM','CUSTOMER_EMAIL')");
-            table.HasCheckConstraint("ck_audit_logs_action_2", "length(trim(action)) > 0");
-            table.HasCheckConstraint("ck_audit_logs_entity_type_3", "length(trim(entity_type)) > 0");
-            table.HasCheckConstraint("ck_audit_logs_entity_id_4", "entity_id IS NULL OR entity_id > 0");
-            table.HasCheckConstraint("ck_audit_logs_description_5", "length(trim(description)) > 0");
-            table.HasCheckConstraint("ck_audit_logs_metadata_6", "metadata IS NULL OR jsonb_typeof(metadata) = 'object'");
-            table.HasCheckConstraint("ck_audit_actor", "(actor_type IN ('ADMIN','DRIVER') AND actor_account_id IS NOT NULL) OR (actor_type IN ('SYSTEM','CUSTOMER_EMAIL') AND actor_account_id IS NULL)");
+            table.HasCheckConstraint("audit_logs_action_check", "(length(TRIM(BOTH FROM action)) > 0)");
+            table.HasCheckConstraint("audit_logs_actor_type_check", "((actor_type)::text = ANY ((ARRAY['ADMIN'::character varying, 'DRIVER'::character varying, 'SYSTEM'::character varying, 'CUSTOMER_EMAIL'::character varying])::text[]))");
+            table.HasCheckConstraint("audit_logs_description_check", "(length(TRIM(BOTH FROM description)) > 0)");
+            table.HasCheckConstraint("audit_logs_entity_id_check", "((entity_id IS NULL) OR (entity_id > 0))");
+            table.HasCheckConstraint("audit_logs_entity_type_check", "(length(TRIM(BOTH FROM entity_type)) > 0)");
+            table.HasCheckConstraint("audit_logs_metadata_check", "((metadata IS NULL) OR (jsonb_typeof(metadata) = 'object'::text))");
+            table.HasCheckConstraint("ck_audit_actor", "((((actor_type)::text = ANY ((ARRAY['ADMIN'::character varying, 'DRIVER'::character varying])::text[])) AND (actor_account_id IS NOT NULL)) OR (((actor_type)::text = ANY ((ARRAY['SYSTEM'::character varying, 'CUSTOMER_EMAIL'::character varying])::text[])) AND (actor_account_id IS NULL)))");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
 
         builder.Property(e => e.Id)
             .HasColumnName("audit_log_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.ActorAccountId)
             .HasColumnName("actor_account_id");
@@ -79,17 +79,18 @@ internal sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.EntityType, e.EntityId, e.CreatedAt })
-            .HasDatabaseName("ix_audit_entity")
-            .IsDescending(false, false, true);
-
-        builder.HasIndex(e => new { e.ActorAccountId, e.CreatedAt })
+        builder.HasIndex(e => new { e.ActorAccountId, e.CreatedAt }, "ix_audit_actor")
             .HasDatabaseName("ix_audit_actor")
             .IsDescending(false, true);
+
+        builder.HasIndex(e => new { e.EntityType, e.EntityId, e.CreatedAt }, "ix_audit_entity")
+            .HasDatabaseName("ix_audit_entity")
+            .IsDescending(false, false, true);
 
         builder.HasOne(e => e.ActorAccount)
             .WithMany()
             .HasForeignKey(e => e.ActorAccountId)
+            .HasConstraintName("audit_logs_actor_account_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

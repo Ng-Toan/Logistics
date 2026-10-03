@@ -12,8 +12,8 @@ internal sealed class PayrollPeriodConfiguration : IEntityTypeConfiguration<Payr
     {
         builder.ToTable("payroll_periods", table =>
         {
-            table.HasCheckConstraint("ck_payroll_periods_period_end_1", "period_end >= period_start");
-            table.HasCheckConstraint("ck_payroll_periods_status_2", "status IN ('DRAFT','CALCULATED','APPROVED','PAID')");
+            table.HasCheckConstraint("payroll_periods_check", "(period_end >= period_start)");
+            table.HasCheckConstraint("payroll_periods_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'REVIEWING'::character varying, 'APPROVED'::character varying, 'LOCKED'::character varying, 'PAID'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -21,7 +21,7 @@ internal sealed class PayrollPeriodConfiguration : IEntityTypeConfiguration<Payr
 
         builder.Property(e => e.Id)
             .HasColumnName("payroll_period_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.PeriodCode)
             .HasColumnName("period_code")
@@ -58,7 +58,8 @@ internal sealed class PayrollPeriodConfiguration : IEntityTypeConfiguration<Payr
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -68,13 +69,14 @@ internal sealed class PayrollPeriodConfiguration : IEntityTypeConfiguration<Payr
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.PeriodCode)
-            .HasDatabaseName("ux_payroll_periods_period_code")
+        builder.HasIndex(e => e.PeriodCode, "payroll_periods_period_code_key")
+            .HasDatabaseName("payroll_periods_period_code_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.PeriodStart, e.PeriodEnd })
+        builder.HasIndex(e => new { e.PeriodStart, e.PeriodEnd }, "ux_payroll_period_range")
             .HasDatabaseName("ux_payroll_period_range")
             .IsUnique();
     }

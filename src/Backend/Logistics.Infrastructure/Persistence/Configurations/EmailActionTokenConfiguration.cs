@@ -12,12 +12,12 @@ internal sealed class EmailActionTokenConfiguration : IEntityTypeConfiguration<E
     {
         builder.ToTable("email_action_tokens", table =>
         {
-            table.HasCheckConstraint("ck_email_action_tokens_scope_1", "scope IN ('QUOTATION','CONTRACT')");
-            table.HasCheckConstraint("ck_email_action_tokens_related_entity_id_2", "related_entity_id > 0");
-            table.HasCheckConstraint("ck_email_action_tokens_token_hash_3", "length(trim(token_hash)) >= 40");
-            table.HasCheckConstraint("ck_email_action_tokens_selected_action_4", "selected_action IN ('ACCEPTED','REJECTED','REVISION_REQUESTED')");
-            table.HasCheckConstraint("ck_email_action_expiry", "expires_at > created_at");
-            table.HasCheckConstraint("ck_email_action_used", "(used_at IS NULL AND selected_action IS NULL) OR (used_at >= created_at AND used_at <= expires_at AND selected_action IS NOT NULL)");
+            table.HasCheckConstraint("ck_email_action_expiry", "(expires_at > created_at)");
+            table.HasCheckConstraint("ck_email_action_used", "(((used_at IS NULL) AND (selected_action IS NULL)) OR ((used_at >= created_at) AND (used_at <= expires_at) AND (selected_action IS NOT NULL)))");
+            table.HasCheckConstraint("email_action_tokens_related_entity_id_check", "(related_entity_id > 0)");
+            table.HasCheckConstraint("email_action_tokens_scope_check", "((scope)::text = ANY ((ARRAY['QUOTATION'::character varying, 'CONTRACT'::character varying])::text[]))");
+            table.HasCheckConstraint("email_action_tokens_selected_action_check", "((selected_action)::text = ANY ((ARRAY['ACCEPTED'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying])::text[]))");
+            table.HasCheckConstraint("email_action_tokens_token_hash_check", "(length(TRIM(BOTH FROM token_hash)) >= 40)");
         });
 
         builder.HasKey(e => e.Id)
@@ -25,7 +25,7 @@ internal sealed class EmailActionTokenConfiguration : IEntityTypeConfiguration<E
 
         builder.Property(e => e.Id)
             .HasColumnName("email_action_token_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.EmailDeliveryLogId)
             .HasColumnName("email_delivery_log_id");
@@ -66,13 +66,14 @@ internal sealed class EmailActionTokenConfiguration : IEntityTypeConfiguration<E
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => e.TokenHash)
-            .HasDatabaseName("ux_email_action_tokens_token_hash")
+        builder.HasIndex(e => e.TokenHash, "email_action_tokens_token_hash_key")
+            .HasDatabaseName("email_action_tokens_token_hash_key")
             .IsUnique();
 
         builder.HasOne(e => e.EmailDeliveryLog)
             .WithMany()
             .HasForeignKey(e => e.EmailDeliveryLogId)
+            .HasConstraintName("email_action_tokens_email_delivery_log_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -1,5 +1,6 @@
 using Logistics.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 
 namespace Logistics.Infrastructure.Persistence;
 
@@ -59,6 +60,14 @@ public sealed class LogisticsDbContext
     public DbSet<PayrollItem> PayrollItems => Set<PayrollItem>();
     public DbSet<PayrollSegment> PayrollSegments => Set<PayrollSegment>();
     public DbSet<DispatchRecommendation> DispatchRecommendations => Set<DispatchRecommendation>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        base.ConfigureConventions(configurationBuilder);
+
+        // The SQL initializer defines indexes explicitly, including partial unique indexes.
+        configurationBuilder.Conventions.Remove(typeof(ForeignKeyIndexConvention));
+    }
 
     protected override void OnModelCreating(
         ModelBuilder modelBuilder)

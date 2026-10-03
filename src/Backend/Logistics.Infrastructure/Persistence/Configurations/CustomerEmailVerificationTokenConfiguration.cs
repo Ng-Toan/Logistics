@@ -12,10 +12,10 @@ internal sealed class CustomerEmailVerificationTokenConfiguration : IEntityTypeC
     {
         builder.ToTable("customer_email_verification_tokens", table =>
         {
-            table.HasCheckConstraint("ck_customer_email_verification_tokens_token_hash_1", "length(trim(token_hash)) >= 40");
-            table.HasCheckConstraint("ck_customer_token_expiry", "expires_at > created_at");
-            table.HasCheckConstraint("ck_customer_token_final", "NOT (used_at IS NOT NULL AND invalidated_at IS NOT NULL)");
-            table.HasCheckConstraint("ck_customer_token_used", "used_at IS NULL OR (used_at >= created_at AND used_at <= expires_at)");
+            table.HasCheckConstraint("ck_customer_token_expiry", "(expires_at > created_at)");
+            table.HasCheckConstraint("ck_customer_token_final", "(NOT ((used_at IS NOT NULL) AND (invalidated_at IS NOT NULL)))");
+            table.HasCheckConstraint("ck_customer_token_used", "((used_at IS NULL) OR ((used_at >= created_at) AND (used_at <= expires_at)))");
+            table.HasCheckConstraint("customer_email_verification_tokens_token_hash_check", "(length(TRIM(BOTH FROM token_hash)) >= 40)");
         });
 
         builder.HasKey(e => e.Id)
@@ -23,7 +23,7 @@ internal sealed class CustomerEmailVerificationTokenConfiguration : IEntityTypeC
 
         builder.Property(e => e.Id)
             .HasColumnName("verification_token_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.CustomerId)
             .HasColumnName("customer_id");
@@ -63,18 +63,19 @@ internal sealed class CustomerEmailVerificationTokenConfiguration : IEntityTypeC
             .HasColumnName("used_ip_address")
             .HasColumnType("inet");
 
-        builder.HasIndex(e => e.TokenHash)
-            .HasDatabaseName("ux_customer_email_verification_tokens_token_hash")
+        builder.HasIndex(e => e.TokenHash, "customer_email_verification_tokens_token_hash_key")
+            .HasDatabaseName("customer_email_verification_tokens_token_hash_key")
             .IsUnique();
 
-        builder.HasIndex(e => e.CustomerId)
+        builder.HasIndex(e => e.CustomerId, "ux_customer_pending_token")
             .HasDatabaseName("ux_customer_pending_token")
             .IsUnique()
-            .HasFilter("used_at IS NULL AND invalidated_at IS NULL");
+            .HasFilter("((used_at IS NULL) AND (invalidated_at IS NULL))");
 
         builder.HasOne(e => e.Customer)
             .WithMany(e => e.EmailVerificationTokens)
             .HasForeignKey(e => e.CustomerId)
+            .HasConstraintName("customer_email_verification_tokens_customer_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

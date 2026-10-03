@@ -12,14 +12,14 @@ internal sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
     {
         builder.ToTable("accounts", table =>
         {
-            table.HasCheckConstraint("ck_accounts_role_1", "role IN ('ADMIN','DRIVER')");
-            table.HasCheckConstraint("ck_accounts_status_2", "status IN ('ACTIVE','LOCKED','DISABLED')");
-            table.HasCheckConstraint("ck_accounts_failed_login_count_3", "failed_login_count >= 0");
-            table.HasCheckConstraint("ck_accounts_row_version_4", "row_version >= 0");
-            table.HasCheckConstraint("ck_accounts_username", "length(trim(username)) >= 3");
-            table.HasCheckConstraint("ck_accounts_password_hash", "length(trim(password_hash)) >= 40");
-            table.HasCheckConstraint("ck_accounts_temp_password", "NOT must_change_password OR temporary_password_expires_at IS NOT NULL");
-            table.HasCheckConstraint("ck_accounts_updated", "updated_at >= created_at");
+            table.HasCheckConstraint("accounts_failed_login_count_check", "(failed_login_count >= 0)");
+            table.HasCheckConstraint("accounts_role_check", "((role)::text = ANY ((ARRAY['ADMIN'::character varying, 'DRIVER'::character varying])::text[]))");
+            table.HasCheckConstraint("accounts_row_version_check", "(row_version >= 0)");
+            table.HasCheckConstraint("accounts_status_check", "((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'LOCKED'::character varying])::text[]))");
+            table.HasCheckConstraint("ck_accounts_password_hash", "(length(TRIM(BOTH FROM password_hash)) >= 40)");
+            table.HasCheckConstraint("ck_accounts_temp_password", "((NOT must_change_password) OR (temporary_password_expires_at IS NOT NULL))");
+            table.HasCheckConstraint("ck_accounts_updated", "(updated_at >= created_at)");
+            table.HasCheckConstraint("ck_accounts_username", "(length(TRIM(BOTH FROM username)) >= 3)");
         });
 
         builder.HasKey(e => e.Id)
@@ -27,7 +27,7 @@ internal sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
 
         builder.Property(e => e.Id)
             .HasColumnName("account_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.Username)
             .HasColumnName("username")
@@ -79,7 +79,8 @@ internal sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -89,14 +90,17 @@ internal sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.Role)
+        builder.HasIndex(e => new { e.Role, e.Status }, "ix_accounts_role_status")
+            .HasDatabaseName("ix_accounts_role_status");
+
+        builder.HasIndex(e => e.Role, "ux_accounts_single_admin")
             .HasDatabaseName("ux_accounts_single_admin")
             .IsUnique()
-            .HasFilter("role = 'ADMIN'");
+            .HasFilter("((role)::text = 'ADMIN'::text)");
 
-        builder.HasIndex(e => new { e.Role, e.Status })
-            .HasDatabaseName("ix_accounts_role_status");
+        // Indexes on lower(...) are created by logistics_schema_reference.sql.
     }
 }

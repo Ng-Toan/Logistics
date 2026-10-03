@@ -20,7 +20,7 @@ public class Customer
 
     public DateTimeOffset? EmailVerifiedAt { get; set; }
 
-    public CustomerStatus Status { get; set; } = CustomerStatus.Active;
+    public bool IsActive { get; set; } = true;
 
     public long RowVersion { get; set; }
 

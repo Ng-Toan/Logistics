@@ -12,8 +12,8 @@ internal sealed class VehicleTypeConfiguration : IEntityTypeConfiguration<Vehicl
     {
         builder.ToTable("vehicle_types", table =>
         {
-            table.HasCheckConstraint("ck_vehicle_types_maximum_weight_kg_1", "maximum_weight_kg > 0");
-            table.HasCheckConstraint("ck_vehicle_types_maximum_volume_m3_2", "maximum_volume_m3 > 0");
+            table.HasCheckConstraint("vehicle_types_maximum_volume_m3_check", "(maximum_volume_m3 > (0)::numeric)");
+            table.HasCheckConstraint("vehicle_types_maximum_weight_kg_check", "(maximum_weight_kg > (0)::numeric)");
         });
 
         builder.HasKey(e => e.Id)
@@ -21,7 +21,7 @@ internal sealed class VehicleTypeConfiguration : IEntityTypeConfiguration<Vehicl
 
         builder.Property(e => e.Id)
             .HasColumnName("vehicle_type_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.Code)
             .HasColumnName("vehicle_type_code")
@@ -53,7 +53,8 @@ internal sealed class VehicleTypeConfiguration : IEntityTypeConfiguration<Vehicl
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -63,6 +64,8 @@ internal sealed class VehicleTypeConfiguration : IEntityTypeConfiguration<Vehicl
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
+        // Indexes on lower(...) are created by logistics_schema_reference.sql.
     }
 }

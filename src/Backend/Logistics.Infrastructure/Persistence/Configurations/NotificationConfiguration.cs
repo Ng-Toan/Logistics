@@ -12,11 +12,11 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
     {
         builder.ToTable("notifications", table =>
         {
-            table.HasCheckConstraint("ck_notifications_notification_type_1", "notification_type IN ('ACCOUNT','ASSIGNMENT','SCHEDULE','TRIP','INCIDENT','PAYMENT','SYSTEM')");
-            table.HasCheckConstraint("ck_notifications_title_2", "length(trim(title)) > 0");
-            table.HasCheckConstraint("ck_notifications_message_3", "length(trim(message)) > 0");
-            table.HasCheckConstraint("ck_notification_reference", "(related_entity_type IS NULL AND related_entity_id IS NULL) OR (length(trim(related_entity_type)) > 0 AND related_entity_id > 0)");
-            table.HasCheckConstraint("ck_notification_read", "(NOT is_read AND read_at IS NULL) OR (is_read AND read_at >= created_at)");
+            table.HasCheckConstraint("ck_notification_read", "(((NOT is_read) AND (read_at IS NULL)) OR (is_read AND (read_at >= created_at)))");
+            table.HasCheckConstraint("ck_notification_reference", "(((related_entity_type IS NULL) AND (related_entity_id IS NULL)) OR ((length(TRIM(BOTH FROM related_entity_type)) > 0) AND (related_entity_id > 0)))");
+            table.HasCheckConstraint("notifications_message_check", "(length(TRIM(BOTH FROM message)) > 0)");
+            table.HasCheckConstraint("notifications_notification_type_check", "((notification_type)::text = ANY ((ARRAY['ACCOUNT'::character varying, 'ASSIGNMENT'::character varying, 'SCHEDULE'::character varying, 'TRIP'::character varying, 'INCIDENT'::character varying, 'PAYMENT'::character varying, 'SYSTEM'::character varying])::text[]))");
+            table.HasCheckConstraint("notifications_title_check", "(length(TRIM(BOTH FROM title)) > 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
 
         builder.Property(e => e.Id)
             .HasColumnName("notification_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.AccountId)
             .HasColumnName("account_id");
@@ -70,14 +70,15 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.AccountId, e.CreatedAt })
+        builder.HasIndex(e => new { e.AccountId, e.CreatedAt }, "ix_notifications_unread")
             .HasDatabaseName("ix_notifications_unread")
             .IsDescending(false, true)
-            .HasFilter("NOT is_read");
+            .HasFilter("(NOT is_read)");
 
         builder.HasOne(e => e.Account)
             .WithMany()
             .HasForeignKey(e => e.AccountId)
+            .HasConstraintName("notifications_account_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

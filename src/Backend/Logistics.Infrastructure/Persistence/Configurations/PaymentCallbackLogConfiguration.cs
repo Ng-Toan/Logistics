@@ -12,8 +12,8 @@ internal sealed class PaymentCallbackLogConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("payment_callback_logs", table =>
         {
-            table.HasCheckConstraint("ck_payment_callback_logs_callback_type_1", "callback_type IN ('RETURN_URL','IPN')");
-            table.HasCheckConstraint("ck_payment_callback_logs_processing_status_2", "processing_status IN ('RECEIVED','PROCESSED','REJECTED','FAILED')");
+            table.HasCheckConstraint("payment_callback_logs_callback_type_check", "((callback_type)::text = ANY ((ARRAY['RETURN_URL'::character varying, 'IPN'::character varying])::text[]))");
+            table.HasCheckConstraint("payment_callback_logs_processing_status_check", "((processing_status)::text = ANY ((ARRAY['RECEIVED'::character varying, 'PROCESSED'::character varying, 'REJECTED'::character varying, 'FAILED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -21,7 +21,7 @@ internal sealed class PaymentCallbackLogConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.Id)
             .HasColumnName("payment_callback_log_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.PaymentTransactionId)
             .HasColumnName("payment_transaction_id");
@@ -67,13 +67,14 @@ internal sealed class PaymentCallbackLogConfiguration : IEntityTypeConfiguration
             .HasColumnName("processed_at")
             .HasColumnType("timestamptz");
 
-        builder.HasIndex(e => new { e.CallbackType, e.ProviderEventKey })
+        builder.HasIndex(e => new { e.CallbackType, e.ProviderEventKey }, "uq_payment_callback_event")
             .HasDatabaseName("uq_payment_callback_event")
             .IsUnique();
 
         builder.HasOne(e => e.PaymentTransaction)
             .WithMany()
             .HasForeignKey(e => e.PaymentTransactionId)
+            .HasConstraintName("payment_callback_logs_payment_transaction_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

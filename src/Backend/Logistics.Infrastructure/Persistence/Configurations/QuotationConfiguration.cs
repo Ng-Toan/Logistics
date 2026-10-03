@@ -12,13 +12,13 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
     {
         builder.ToTable("quotations", table =>
         {
-            table.HasCheckConstraint("ck_quotations_version_number_1", "version_number > 0");
-            table.HasCheckConstraint("ck_quotations_status_2", "status IN ('DRAFT','SENT','ACCEPTED','REJECTED','REVISION_REQUESTED','EXPIRED','SUPERSEDED')");
-            table.HasCheckConstraint("ck_quotations_subtotal_amount_3", "subtotal_amount >= 0");
-            table.HasCheckConstraint("ck_quotations_discount_amount_4", "discount_amount >= 0");
-            table.HasCheckConstraint("ck_quotations_total_amount_5", "total_amount >= 0");
-            table.HasCheckConstraint("ck_quotation_total", "total_amount = subtotal_amount - discount_amount");
-            table.HasCheckConstraint("ck_quotation_valid", "valid_until > created_at");
+            table.HasCheckConstraint("ck_quotation_total", "(total_amount = (subtotal_amount - discount_amount))");
+            table.HasCheckConstraint("ck_quotation_valid", "(valid_until > created_at)");
+            table.HasCheckConstraint("quotations_discount_amount_check", "(discount_amount >= (0)::numeric)");
+            table.HasCheckConstraint("quotations_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'SENT'::character varying, 'ACCEPTED'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying, 'SUPERSEDED'::character varying])::text[]))");
+            table.HasCheckConstraint("quotations_subtotal_amount_check", "(subtotal_amount >= (0)::numeric)");
+            table.HasCheckConstraint("quotations_total_amount_check", "(total_amount >= (0)::numeric)");
+            table.HasCheckConstraint("quotations_version_number_check", "(version_number > 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
 
         builder.Property(e => e.Id)
             .HasColumnName("quotation_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.QuotationNumber)
             .HasColumnName("quotation_number")
@@ -73,7 +73,8 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -83,24 +84,27 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.QuotationNumber)
-            .HasDatabaseName("ux_quotations_quotation_number")
+        builder.HasIndex(e => e.QuotationNumber, "quotations_quotation_number_key")
+            .HasDatabaseName("quotations_quotation_number_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.RequestId, e.VersionNumber })
+        builder.HasIndex(e => new { e.RequestId, e.VersionNumber }, "uq_quotation_version")
             .HasDatabaseName("uq_quotation_version")
             .IsUnique();
 
         builder.HasOne(e => e.Request)
             .WithMany()
             .HasForeignKey(e => e.RequestId)
+            .HasConstraintName("quotations_request_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.PricingRule)
             .WithMany()
             .HasForeignKey(e => e.PricingRuleId)
+            .HasConstraintName("quotations_pricing_rule_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

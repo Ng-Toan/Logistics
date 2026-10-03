@@ -1,5 +1,3 @@
-using Logistics.Domain.Enums;
-
 namespace Logistics.Domain.Entities;
 
 public class Supplier
@@ -25,8 +23,8 @@ public class Supplier
     // 7. address
     public string Address { get; set; } = string.Empty;
 
-    // 8. status
-    public SupplierStatus Status { get; set; } = SupplierStatus.Active;
+    // 8. is_active
+    public bool IsActive { get; set; } = true;
 
     // 9. row_version
     public long RowVersion { get; set; }

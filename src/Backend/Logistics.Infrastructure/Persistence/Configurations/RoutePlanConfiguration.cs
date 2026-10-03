@@ -12,11 +12,11 @@ internal sealed class RoutePlanConfiguration : IEntityTypeConfiguration<RoutePla
     {
         builder.ToTable("route_plans", table =>
         {
-            table.HasCheckConstraint("ck_route_plans_version_number_1", "version_number > 0");
-            table.HasCheckConstraint("ck_route_plans_status_2", "status IN ('DRAFT','ACTIVE','SUPERSEDED')");
-            table.HasCheckConstraint("ck_route_plans_provider_3", "provider IN ('MANUAL','GOOGLE_ROUTES','SIMULATION')");
-            table.HasCheckConstraint("ck_route_plans_total_distance_km_4", "total_distance_km >= 0");
-            table.HasCheckConstraint("ck_route_plans_estimated_duration_minutes_5", "estimated_duration_minutes >= 0");
+            table.HasCheckConstraint("route_plans_estimated_duration_minutes_check", "(estimated_duration_minutes >= 0)");
+            table.HasCheckConstraint("route_plans_provider_check", "((provider)::text = ANY ((ARRAY['MANUAL'::character varying, 'GOOGLE_ROUTES'::character varying, 'SIMULATION'::character varying])::text[]))");
+            table.HasCheckConstraint("route_plans_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'ACTIVE'::character varying, 'SUPERSEDED'::character varying])::text[]))");
+            table.HasCheckConstraint("route_plans_total_distance_km_check", "(total_distance_km >= (0)::numeric)");
+            table.HasCheckConstraint("route_plans_version_number_check", "(version_number > 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class RoutePlanConfiguration : IEntityTypeConfiguration<RoutePla
 
         builder.Property(e => e.Id)
             .HasColumnName("route_plan_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -64,18 +64,19 @@ internal sealed class RoutePlanConfiguration : IEntityTypeConfiguration<RoutePla
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.TripId, e.VersionNumber })
+        builder.HasIndex(e => new { e.TripId, e.VersionNumber }, "uq_route_version")
             .HasDatabaseName("uq_route_version")
             .IsUnique();
 
-        builder.HasIndex(e => e.TripId)
+        builder.HasIndex(e => e.TripId, "ux_route_active")
             .HasDatabaseName("ux_route_active")
             .IsUnique()
-            .HasFilter("status = 'ACTIVE'");
+            .HasFilter("((status)::text = 'ACTIVE'::text)");
 
         builder.HasOne(e => e.Trip)
-            .WithOne()
-            .HasForeignKey<RoutePlan>(e => e.TripId)
+            .WithMany()
+            .HasForeignKey(e => e.TripId)
+            .HasConstraintName("route_plans_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -1,3 +1,5 @@
+using Logistics.Domain.Enums;
+
 namespace Logistics.Domain.Entities;
 
 public class CargoLot
@@ -43,6 +45,10 @@ public class CargoLot
 
     // 14. created_at
     public DateTimeOffset CreatedAt { get; set; }
+
+    public SupplementSource? SupplementSource { get; set; }
+
+    public DateTimeOffset? SupplierStockConfirmedAt { get; set; }
 
     // Navigation properties
     public TransportRequest Request { get; set; } = null!;

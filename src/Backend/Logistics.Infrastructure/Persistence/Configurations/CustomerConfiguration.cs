@@ -12,13 +12,12 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
     {
         builder.ToTable("customers", table =>
         {
-            table.HasCheckConstraint("ck_customers_customer_name_1", "length(trim(customer_name)) >= 2");
-            table.HasCheckConstraint("ck_customers_customer_type_2", "customer_type IN ('INDIVIDUAL','BUSINESS')");
-            table.HasCheckConstraint("ck_customers_phone_3", "phone ~ '^\\+?[0-9]{9,15}$'");
-            table.HasCheckConstraint("ck_customers_email_4", "email ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'");
-            table.HasCheckConstraint("ck_customers_status_5", "status IN ('ACTIVE','INACTIVE')");
-            table.HasCheckConstraint("ck_customers_row_version_6", "row_version >= 0");
-            table.HasCheckConstraint("ck_customer_tax", "(customer_type = 'INDIVIDUAL' AND tax_code IS NULL) OR (customer_type = 'BUSINESS' AND tax_code ~ '^[0-9]{10}([0-9]{3})?$')");
+            table.HasCheckConstraint("ck_customer_tax", "((((customer_type)::text = 'INDIVIDUAL'::text) AND (tax_code IS NULL)) OR (((customer_type)::text = 'BUSINESS'::text) AND ((tax_code)::text ~ '^[0-9]{10}([0-9]{3})?$'::text)))");
+            table.HasCheckConstraint("customers_customer_name_check", "(length(TRIM(BOTH FROM customer_name)) >= 2)");
+            table.HasCheckConstraint("customers_customer_type_check", "((customer_type)::text = ANY ((ARRAY['INDIVIDUAL'::character varying, 'BUSINESS'::character varying])::text[]))");
+            table.HasCheckConstraint("customers_email_check", "((email)::text ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$'::text)");
+            table.HasCheckConstraint("customers_phone_check", "((phone)::text ~ '^\\+?[0-9]{9,15}$'::text)");
+            table.HasCheckConstraint("customers_row_version_check", "(row_version >= 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +25,7 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
 
         builder.Property(e => e.Id)
             .HasColumnName("customer_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.CustomerCode)
             .HasColumnName("customer_code")
@@ -61,17 +60,16 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
             .HasColumnName("email_verified_at")
             .HasColumnType("timestamptz");
 
-        builder.Property(e => e.Status)
-            .HasColumnName("status")
-            .HasMaxLength(20)
-            .HasConversion(new UpperSnakeCaseEnumConverter<CustomerStatus>())
-            .HasSentinel((CustomerStatus)0)
-            .HasDefaultValueSql("'ACTIVE'");
+        builder.Property(e => e.IsActive)
+            .HasColumnName("is_active")
+            .HasSentinel(true)
+            .HasDefaultValueSql("true");
 
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -81,11 +79,14 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.TaxCode)
+        builder.HasIndex(e => e.TaxCode, "ux_customers_tax")
             .HasDatabaseName("ux_customers_tax")
             .IsUnique()
-            .HasFilter("tax_code IS NOT NULL");
+            .HasFilter("(tax_code IS NOT NULL)");
+
+        // Indexes on lower(...) are created by logistics_schema_reference.sql.
     }
 }

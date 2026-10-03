@@ -12,10 +12,10 @@ internal sealed class TripExpenseConfiguration : IEntityTypeConfiguration<TripEx
     {
         builder.ToTable("trip_expenses", table =>
         {
-            table.HasCheckConstraint("ck_trip_expenses_expense_type_1", "expense_type IN ('FUEL','TOLL','PARKING','REPAIR','OTHER')");
-            table.HasCheckConstraint("ck_trip_expenses_amount_2", "amount > 0");
-            table.HasCheckConstraint("ck_trip_expenses_description_3", "length(trim(description)) > 0");
-            table.HasCheckConstraint("ck_trip_expenses_row_version_4", "row_version >= 0");
+            table.HasCheckConstraint("trip_expenses_amount_check", "(amount > (0)::numeric)");
+            table.HasCheckConstraint("trip_expenses_description_check", "(length(TRIM(BOTH FROM description)) > 0)");
+            table.HasCheckConstraint("trip_expenses_expense_type_check", "((expense_type)::text = ANY ((ARRAY['FUEL'::character varying, 'TOLL'::character varying, 'PARKING'::character varying, 'REPAIR'::character varying, 'OTHER'::character varying])::text[]))");
+            table.HasCheckConstraint("trip_expenses_row_version_check", "(row_version >= 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -23,7 +23,7 @@ internal sealed class TripExpenseConfiguration : IEntityTypeConfiguration<TripEx
 
         builder.Property(e => e.Id)
             .HasColumnName("trip_expense_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -54,19 +54,22 @@ internal sealed class TripExpenseConfiguration : IEntityTypeConfiguration<TripEx
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => new { e.TripId, e.IncurredAt })
+        builder.HasIndex(e => new { e.TripId, e.IncurredAt }, "ix_expenses_trip")
             .HasDatabaseName("ix_expenses_trip");
 
         builder.HasOne(e => e.Trip)
             .WithMany()
             .HasForeignKey(e => e.TripId)
+            .HasConstraintName("trip_expenses_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

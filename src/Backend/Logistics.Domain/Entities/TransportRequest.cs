@@ -18,7 +18,7 @@ public class TransportRequest
 
     // 5. request_type
     public TransportRequestType RequestType { get; set; }
-        = TransportRequestType.Standard;
+        = TransportRequestType.Normal;
 
     // 6. source_type
     public TransportRequestSourceType SourceType { get; set; }

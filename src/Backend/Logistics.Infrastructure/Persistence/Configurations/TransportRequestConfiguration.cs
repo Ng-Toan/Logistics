@@ -12,15 +12,15 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
     {
         builder.ToTable("transport_requests", table =>
         {
-            table.HasCheckConstraint("ck_transport_requests_request_type_1", "request_type IN ('STANDARD','REDELIVERY')");
-            table.HasCheckConstraint("ck_transport_requests_source_type_2", "source_type IN ('MANUAL','EXCEL','FIXED_FORM')");
-            table.HasCheckConstraint("ck_transport_requests_status_3", "status IN ( 'DRAFT','PENDING_REVIEW','REVISION_REQUIRED','APPROVED','QUOTED','QUOTE_ACCEPTED', 'CONTRACT_CREATED','AWAITING_DEPOSIT','READY_FOR_DISPATCH','IN_PROGRESS','COMPLETED','CANCELLED' )");
-            table.HasCheckConstraint("ck_transport_requests_total_weight_kg_4", "total_weight_kg >= 0");
-            table.HasCheckConstraint("ck_transport_requests_total_volume_m3_5", "total_volume_m3 >= 0");
-            table.HasCheckConstraint("ck_transport_requests_geographic_status_6", "geographic_status IN ('IN_AREA','OUTSIDE_WARNING','OVERRIDDEN')");
-            table.HasCheckConstraint("ck_request_parent", "(request_type = 'STANDARD' AND parent_request_id IS NULL) OR (request_type = 'REDELIVERY' AND parent_request_id IS NOT NULL)");
-            table.HasCheckConstraint("ck_request_geo_override", "geographic_status <> 'OVERRIDDEN' OR length(trim(geographic_override_reason)) > 0");
-            table.HasCheckConstraint("ck_request_cancel", "(status = 'CANCELLED' AND cancelled_at IS NOT NULL AND length(trim(cancellation_reason)) > 0) OR status <> 'CANCELLED'");
+            table.HasCheckConstraint("ck_request_cancel", "((((status)::text = 'CANCELLED'::text) AND (cancelled_at IS NOT NULL) AND (length(TRIM(BOTH FROM cancellation_reason)) > 0)) OR ((status)::text <> 'CANCELLED'::text))");
+            table.HasCheckConstraint("ck_request_geo_override", "(((geographic_status)::text <> 'OVERRIDDEN'::text) OR (COALESCE(length(btrim(geographic_override_reason)), 0) > 0))");
+            table.HasCheckConstraint("ck_request_parent", "((((request_type)::text = 'NORMAL'::text) AND (parent_request_id IS NULL)) OR (((request_type)::text = 'REDELIVERY'::text) AND (parent_request_id IS NOT NULL)))");
+            table.HasCheckConstraint("transport_requests_geographic_status_check", "((geographic_status)::text = ANY ((ARRAY['IN_AREA'::character varying, 'OUTSIDE_WARNING'::character varying, 'OVERRIDDEN'::character varying])::text[]))");
+            table.HasCheckConstraint("transport_requests_request_type_check", "((request_type)::text = ANY ((ARRAY['NORMAL'::character varying, 'REDELIVERY'::character varying])::text[]))");
+            table.HasCheckConstraint("transport_requests_source_type_check", "((source_type)::text = ANY ((ARRAY['MANUAL'::character varying, 'EXCEL'::character varying, 'FIXED_FORM'::character varying])::text[]))");
+            table.HasCheckConstraint("transport_requests_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PENDING_REVIEW'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'READY_FOR_DISPATCH'::character varying, 'IN_PROGRESS'::character varying, 'COMPLETED'::character varying, 'CLOSED'::character varying, 'CANCELLED'::character varying])::text[]))");
+            table.HasCheckConstraint("transport_requests_total_volume_m3_check", "(total_volume_m3 >= (0)::numeric)");
+            table.HasCheckConstraint("transport_requests_total_weight_kg_check", "(total_weight_kg >= (0)::numeric)");
         });
 
         builder.HasKey(e => e.Id)
@@ -28,7 +28,7 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
 
         builder.Property(e => e.Id)
             .HasColumnName("request_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.RequestCode)
             .HasColumnName("request_code")
@@ -46,7 +46,7 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
             .HasMaxLength(20)
             .HasConversion(new UpperSnakeCaseEnumConverter<TransportRequestType>())
             .HasSentinel((TransportRequestType)0)
-            .HasDefaultValueSql("'STANDARD'");
+            .HasDefaultValueSql("'NORMAL'");
 
         builder.Property(e => e.SourceType)
             .HasColumnName("source_type")
@@ -104,7 +104,8 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -114,24 +115,27 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.RequestCode)
-            .HasDatabaseName("ux_transport_requests_request_code")
+        builder.HasIndex(e => e.RequestCode, "transport_requests_request_code_key")
+            .HasDatabaseName("transport_requests_request_code_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.CustomerId, e.Status, e.CreatedAt })
+        builder.HasIndex(e => new { e.CustomerId, e.Status, e.CreatedAt }, "ix_requests_customer_status")
             .HasDatabaseName("ix_requests_customer_status")
             .IsDescending(false, false, true);
 
         builder.HasOne(e => e.Customer)
             .WithMany(e => e.TransportRequests)
             .HasForeignKey(e => e.CustomerId)
+            .HasConstraintName("transport_requests_customer_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.ParentRequest)
             .WithMany(e => e.ChildRequests)
             .HasForeignKey(e => e.ParentRequestId)
+            .HasConstraintName("transport_requests_parent_request_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

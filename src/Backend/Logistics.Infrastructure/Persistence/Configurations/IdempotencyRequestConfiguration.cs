@@ -12,14 +12,14 @@ internal sealed class IdempotencyRequestConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("idempotency_requests", table =>
         {
-            table.HasCheckConstraint("ck_idempotency_requests_idempotency_key_1", "length(trim(idempotency_key)) >= 8");
-            table.HasCheckConstraint("ck_idempotency_requests_http_method_2", "http_method IN ('POST','PUT','PATCH','DELETE')");
-            table.HasCheckConstraint("ck_idempotency_requests_request_path_3", "left(request_path,1) = '/'");
-            table.HasCheckConstraint("ck_idempotency_requests_request_hash_4", "length(trim(request_hash)) >= 40");
-            table.HasCheckConstraint("ck_idempotency_requests_processing_status_5", "processing_status IN ('PROCESSING','COMPLETED','FAILED')");
-            table.HasCheckConstraint("ck_idempotency_requests_response_status_code_6", "response_status_code BETWEEN 100 AND 599");
-            table.HasCheckConstraint("ck_idempotency_expiry", "expires_at > created_at");
-            table.HasCheckConstraint("ck_idempotency_result", "(processing_status = 'PROCESSING' AND response_status_code IS NULL AND completed_at IS NULL) OR (processing_status IN ('COMPLETED','FAILED') AND response_status_code IS NOT NULL AND completed_at >= created_at)");
+            table.HasCheckConstraint("ck_idempotency_expiry", "(expires_at > created_at)");
+            table.HasCheckConstraint("ck_idempotency_result", "((((processing_status)::text = 'PROCESSING'::text) AND (response_status_code IS NULL) AND (completed_at IS NULL)) OR (((processing_status)::text = ANY ((ARRAY['COMPLETED'::character varying, 'FAILED'::character varying])::text[])) AND (response_status_code IS NOT NULL) AND (completed_at >= created_at)))");
+            table.HasCheckConstraint("idempotency_requests_http_method_check", "((http_method)::text = ANY ((ARRAY['POST'::character varying, 'PUT'::character varying, 'PATCH'::character varying, 'DELETE'::character varying])::text[]))");
+            table.HasCheckConstraint("idempotency_requests_idempotency_key_check", "(length(TRIM(BOTH FROM idempotency_key)) >= 8)");
+            table.HasCheckConstraint("idempotency_requests_processing_status_check", "((processing_status)::text = ANY ((ARRAY['PROCESSING'::character varying, 'COMPLETED'::character varying, 'FAILED'::character varying])::text[]))");
+            table.HasCheckConstraint("idempotency_requests_request_hash_check", "(length(TRIM(BOTH FROM request_hash)) >= 40)");
+            table.HasCheckConstraint("idempotency_requests_request_path_check", "(\"left\"((request_path)::text, 1) = '/'::text)");
+            table.HasCheckConstraint("idempotency_requests_response_status_code_check", "((response_status_code >= 100) AND (response_status_code <= 599))");
         });
 
         builder.HasKey(e => e.Id)
@@ -27,7 +27,7 @@ internal sealed class IdempotencyRequestConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.Id)
             .HasColumnName("idempotency_request_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.AccountId)
             .HasColumnName("account_id");
@@ -88,19 +88,20 @@ internal sealed class IdempotencyRequestConfiguration : IEntityTypeConfiguration
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.AccountId, e.HttpMethod, e.RequestPath, e.IdempotencyKey })
+        builder.HasIndex(e => new { e.AccountId, e.HttpMethod, e.RequestPath, e.IdempotencyKey }, "ux_idempotency_account")
             .HasDatabaseName("ux_idempotency_account")
             .IsUnique()
-            .HasFilter("account_id IS NOT NULL");
+            .HasFilter("(account_id IS NOT NULL)");
 
-        builder.HasIndex(e => new { e.HttpMethod, e.RequestPath, e.IdempotencyKey })
+        builder.HasIndex(e => new { e.HttpMethod, e.RequestPath, e.IdempotencyKey }, "ux_idempotency_system")
             .HasDatabaseName("ux_idempotency_system")
             .IsUnique()
-            .HasFilter("account_id IS NULL");
+            .HasFilter("(account_id IS NULL)");
 
         builder.HasOne(e => e.Account)
             .WithMany()
             .HasForeignKey(e => e.AccountId)
+            .HasConstraintName("idempotency_requests_account_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

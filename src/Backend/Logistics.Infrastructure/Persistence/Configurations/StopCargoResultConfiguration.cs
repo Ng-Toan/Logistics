@@ -12,11 +12,11 @@ internal sealed class StopCargoResultConfiguration : IEntityTypeConfiguration<St
     {
         builder.ToTable("stop_cargo_results", table =>
         {
-            table.HasCheckConstraint("ck_stop_cargo_results_expected_quantity_1", "expected_quantity > 0");
-            table.HasCheckConstraint("ck_stop_cargo_results_actual_quantity_2", "actual_quantity IS NULL OR actual_quantity >= 0");
-            table.HasCheckConstraint("ck_stop_cargo_results_expected_weight_kg_3", "expected_weight_kg > 0");
-            table.HasCheckConstraint("ck_stop_cargo_results_actual_weight_kg_4", "actual_weight_kg IS NULL OR actual_weight_kg >= 0");
-            table.HasCheckConstraint("ck_stop_cargo_results_result_status_5", "result_status IN ('PENDING','FULL','PARTIAL','MISSING','DAMAGED','REFUSED')");
+            table.HasCheckConstraint("stop_cargo_results_actual_quantity_check", "((actual_quantity IS NULL) OR (actual_quantity >= (0)::numeric))");
+            table.HasCheckConstraint("stop_cargo_results_actual_weight_kg_check", "((actual_weight_kg IS NULL) OR (actual_weight_kg >= (0)::numeric))");
+            table.HasCheckConstraint("stop_cargo_results_expected_quantity_check", "(expected_quantity > (0)::numeric)");
+            table.HasCheckConstraint("stop_cargo_results_expected_weight_kg_check", "(expected_weight_kg > (0)::numeric)");
+            table.HasCheckConstraint("stop_cargo_results_result_status_check", "((result_status)::text = ANY ((ARRAY['PENDING'::character varying, 'FULL'::character varying, 'PARTIAL'::character varying, 'MISSING'::character varying, 'DAMAGED'::character varying, 'REFUSED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class StopCargoResultConfiguration : IEntityTypeConfiguration<St
 
         builder.Property(e => e.Id)
             .HasColumnName("stop_cargo_result_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripStopId)
             .HasColumnName("trip_stop_id");
@@ -59,18 +59,20 @@ internal sealed class StopCargoResultConfiguration : IEntityTypeConfiguration<St
             .HasColumnName("note")
             .HasColumnType("text");
 
-        builder.HasIndex(e => new { e.TripStopId, e.CargoLotId })
+        builder.HasIndex(e => new { e.TripStopId, e.CargoLotId }, "uq_stop_cargo")
             .HasDatabaseName("uq_stop_cargo")
             .IsUnique();
 
         builder.HasOne(e => e.TripStop)
             .WithMany()
             .HasForeignKey(e => e.TripStopId)
+            .HasConstraintName("stop_cargo_results_trip_stop_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.CargoLot)
             .WithMany()
             .HasForeignKey(e => e.CargoLotId)
+            .HasConstraintName("stop_cargo_results_cargo_lot_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -12,9 +12,9 @@ internal sealed class ReturnHandoverItemConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("return_handover_items", table =>
         {
-            table.HasCheckConstraint("ck_return_handover_items_quantity_1", "quantity > 0");
-            table.HasCheckConstraint("ck_return_handover_items_condition_2", "condition IN ('INTACT','DAMAGED','MISSING_PARTS')");
-            table.HasCheckConstraint("ck_return_handover_items_reason_3", "length(trim(reason)) > 0");
+            table.HasCheckConstraint("return_handover_items_condition_check", "((condition)::text = ANY ((ARRAY['INTACT'::character varying, 'DAMAGED'::character varying, 'MISSING_PARTS'::character varying])::text[]))");
+            table.HasCheckConstraint("return_handover_items_quantity_check", "(quantity > (0)::numeric)");
+            table.HasCheckConstraint("return_handover_items_reason_check", "(length(TRIM(BOTH FROM reason)) > 0)");
         });
 
         builder.HasKey(e => e.Id)
@@ -22,7 +22,7 @@ internal sealed class ReturnHandoverItemConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.Id)
             .HasColumnName("return_handover_item_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.ReturnHandoverId)
             .HasColumnName("return_handover_id");
@@ -48,18 +48,20 @@ internal sealed class ReturnHandoverItemConfiguration : IEntityTypeConfiguration
             .HasColumnName("note")
             .HasColumnType("text");
 
-        builder.HasIndex(e => new { e.ReturnHandoverId, e.CargoLotId })
+        builder.HasIndex(e => new { e.ReturnHandoverId, e.CargoLotId }, "uq_return_cargo")
             .HasDatabaseName("uq_return_cargo")
             .IsUnique();
 
         builder.HasOne(e => e.ReturnHandover)
             .WithMany()
             .HasForeignKey(e => e.ReturnHandoverId)
+            .HasConstraintName("return_handover_items_return_handover_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.CargoLot)
             .WithMany()
             .HasForeignKey(e => e.CargoLotId)
+            .HasConstraintName("return_handover_items_cargo_lot_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

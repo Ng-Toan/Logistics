@@ -12,13 +12,13 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
     {
         builder.ToTable("trip_stops", table =>
         {
-            table.HasCheckConstraint("ck_trip_stops_stop_type_1", "stop_type IN ('PICKUP','DELIVERY')");
-            table.HasCheckConstraint("ck_trip_stops_status_2", "status IN ('PENDING','ARRIVED','IN_SERVICE','COMPLETED','PARTIAL','FAILED')");
-            table.HasCheckConstraint("ck_trip_stops_planned_sequence_3", "planned_sequence > 0");
-            table.HasCheckConstraint("ck_trip_stops_actual_sequence_4", "actual_sequence IS NULL OR actual_sequence > 0");
-            table.HasCheckConstraint("ck_trip_stops_latitude_5", "latitude BETWEEN -90 AND 90");
-            table.HasCheckConstraint("ck_trip_stops_longitude_6", "longitude BETWEEN -180 AND 180");
-            table.HasCheckConstraint("ck_trip_stop_failure", "status <> 'FAILED' OR length(trim(failure_reason)) > 0");
+            table.HasCheckConstraint("ck_trip_stop_failure", "(((status)::text <> 'FAILED'::text) OR (COALESCE(length(btrim(failure_reason)), 0) > 0))");
+            table.HasCheckConstraint("trip_stops_actual_sequence_check", "((actual_sequence IS NULL) OR (actual_sequence > 0))");
+            table.HasCheckConstraint("trip_stops_latitude_check", "((latitude >= ('-90'::integer)::numeric) AND (latitude <= (90)::numeric))");
+            table.HasCheckConstraint("trip_stops_longitude_check", "((longitude >= ('-180'::integer)::numeric) AND (longitude <= (180)::numeric))");
+            table.HasCheckConstraint("trip_stops_planned_sequence_check", "(planned_sequence > 0)");
+            table.HasCheckConstraint("trip_stops_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'ARRIVED'::character varying, 'IN_SERVICE'::character varying, 'COMPLETED'::character varying, 'PARTIAL'::character varying, 'FAILED'::character varying])::text[]))");
+            table.HasCheckConstraint("trip_stops_stop_type_check", "((stop_type)::text = ANY ((ARRAY['PICKUP'::character varying, 'DELIVERY'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
 
         builder.Property(e => e.Id)
             .HasColumnName("trip_stop_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -88,7 +88,8 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -98,24 +99,27 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.RequestStopId)
-            .HasDatabaseName("ux_trip_stops_request_stop_id")
+        builder.HasIndex(e => e.RequestStopId, "trip_stops_request_stop_id_key")
+            .HasDatabaseName("trip_stops_request_stop_id_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.TripId, e.PlannedSequence })
+        builder.HasIndex(e => new { e.TripId, e.PlannedSequence }, "uq_trip_stop_sequence")
             .HasDatabaseName("uq_trip_stop_sequence")
             .IsUnique();
 
         builder.HasOne(e => e.Trip)
             .WithMany()
             .HasForeignKey(e => e.TripId)
+            .HasConstraintName("trip_stops_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.RequestStop)
             .WithOne()
             .HasForeignKey<TripStop>(e => e.RequestStopId)
+            .HasConstraintName("trip_stops_request_stop_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

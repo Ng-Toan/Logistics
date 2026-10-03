@@ -12,13 +12,13 @@ internal sealed class GpsLocationConfiguration : IEntityTypeConfiguration<GpsLoc
     {
         builder.ToTable("gps_locations", table =>
         {
-            table.HasCheckConstraint("ck_gps_locations_latitude_1", "latitude BETWEEN -90 AND 90");
-            table.HasCheckConstraint("ck_gps_locations_longitude_2", "longitude BETWEEN -180 AND 180");
-            table.HasCheckConstraint("ck_gps_locations_accuracy_meters_3", "accuracy_meters IS NULL OR accuracy_meters >= 0");
-            table.HasCheckConstraint("ck_gps_locations_speed_kph_4", "speed_kph IS NULL OR speed_kph >= 0");
-            table.HasCheckConstraint("ck_gps_locations_heading_degrees_5", "heading_degrees IS NULL OR heading_degrees BETWEEN 0 AND 360");
-            table.HasCheckConstraint("ck_gps_locations_source_6", "source IN ('REAL','SIMULATED')");
-            table.HasCheckConstraint("ck_gps_receive", "received_at >= recorded_at");
+            table.HasCheckConstraint("ck_gps_receive", "(received_at >= recorded_at)");
+            table.HasCheckConstraint("gps_locations_accuracy_meters_check", "((accuracy_meters IS NULL) OR (accuracy_meters >= (0)::numeric))");
+            table.HasCheckConstraint("gps_locations_heading_degrees_check", "((heading_degrees IS NULL) OR ((heading_degrees >= (0)::numeric) AND (heading_degrees <= (360)::numeric)))");
+            table.HasCheckConstraint("gps_locations_latitude_check", "((latitude >= ('-90'::integer)::numeric) AND (latitude <= (90)::numeric))");
+            table.HasCheckConstraint("gps_locations_longitude_check", "((longitude >= ('-180'::integer)::numeric) AND (longitude <= (180)::numeric))");
+            table.HasCheckConstraint("gps_locations_source_check", "((source)::text = ANY ((ARRAY['REAL'::character varying, 'SIMULATED'::character varying])::text[]))");
+            table.HasCheckConstraint("gps_locations_speed_kph_check", "((speed_kph IS NULL) OR (speed_kph >= (0)::numeric))");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class GpsLocationConfiguration : IEntityTypeConfiguration<GpsLoc
 
         builder.Property(e => e.Id)
             .HasColumnName("gps_location_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripId)
             .HasColumnName("trip_id");
@@ -68,22 +68,24 @@ internal sealed class GpsLocationConfiguration : IEntityTypeConfiguration<GpsLoc
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
-        builder.HasIndex(e => new { e.TripId, e.RecordedAt })
-            .HasDatabaseName("ix_gps_trip_time")
+        builder.HasIndex(e => new { e.DriverId, e.RecordedAt }, "ix_gps_driver_time")
+            .HasDatabaseName("ix_gps_driver_time")
             .IsDescending(false, true);
 
-        builder.HasIndex(e => new { e.DriverId, e.RecordedAt })
-            .HasDatabaseName("ix_gps_driver_time")
+        builder.HasIndex(e => new { e.TripId, e.RecordedAt }, "ix_gps_trip_time")
+            .HasDatabaseName("ix_gps_trip_time")
             .IsDescending(false, true);
 
         builder.HasOne(e => e.Trip)
             .WithMany()
             .HasForeignKey(e => e.TripId)
+            .HasConstraintName("gps_locations_trip_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Driver)
             .WithMany()
             .HasForeignKey(e => e.DriverId)
+            .HasConstraintName("gps_locations_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

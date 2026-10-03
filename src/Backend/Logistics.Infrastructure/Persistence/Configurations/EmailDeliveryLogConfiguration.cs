@@ -12,11 +12,11 @@ internal sealed class EmailDeliveryLogConfiguration : IEntityTypeConfiguration<E
     {
         builder.ToTable("email_delivery_logs", table =>
         {
-            table.HasCheckConstraint("ck_email_delivery_logs_email_type_1", "email_type IN ('EMAIL_VERIFICATION','QUOTATION','CONTRACT','PAYMENT','TRIP_UPDATE','SYSTEM')");
-            table.HasCheckConstraint("ck_email_delivery_logs_status_2", "status IN ('PENDING','SENT','FAILED')");
-            table.HasCheckConstraint("ck_email_delivery_logs_attempt_count_3", "attempt_count >= 0");
-            table.HasCheckConstraint("ck_email_delivery_reference", "(related_entity_type IS NULL AND related_entity_id IS NULL) OR (length(trim(related_entity_type)) > 0 AND related_entity_id > 0)");
-            table.HasCheckConstraint("ck_email_delivery_result", "(status = 'SENT' AND sent_at IS NOT NULL AND error_message IS NULL) OR (status = 'FAILED' AND length(trim(error_message)) > 0) OR status = 'PENDING'");
+            table.HasCheckConstraint("ck_email_delivery_reference", "(((related_entity_type IS NULL) AND (related_entity_id IS NULL)) OR ((length(TRIM(BOTH FROM related_entity_type)) > 0) AND (related_entity_id > 0)))");
+            table.HasCheckConstraint("ck_email_delivery_result", "((((status)::text = 'SENT'::text) AND (sent_at IS NOT NULL) AND (error_message IS NULL)) OR (((status)::text = 'FAILED'::text) AND (length(TRIM(BOTH FROM error_message)) > 0)) OR ((status)::text = 'PENDING'::text))");
+            table.HasCheckConstraint("email_delivery_logs_attempt_count_check", "(attempt_count >= 0)");
+            table.HasCheckConstraint("email_delivery_logs_email_type_check", "((email_type)::text = ANY ((ARRAY['EMAIL_VERIFICATION'::character varying, 'QUOTATION'::character varying, 'CONTRACT'::character varying, 'PAYMENT'::character varying, 'TRIP_UPDATE'::character varying, 'SYSTEM'::character varying])::text[]))");
+            table.HasCheckConstraint("email_delivery_logs_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'SENT'::character varying, 'FAILED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class EmailDeliveryLogConfiguration : IEntityTypeConfiguration<E
 
         builder.Property(e => e.Id)
             .HasColumnName("email_delivery_log_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.CustomerId)
             .HasColumnName("customer_id");
@@ -79,9 +79,11 @@ internal sealed class EmailDeliveryLogConfiguration : IEntityTypeConfiguration<E
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+
         builder.HasOne(e => e.Customer)
             .WithMany()
             .HasForeignKey(e => e.CustomerId)
+            .HasConstraintName("email_delivery_logs_customer_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

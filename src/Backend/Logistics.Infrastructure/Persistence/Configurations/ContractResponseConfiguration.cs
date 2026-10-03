@@ -12,8 +12,8 @@ internal sealed class ContractResponseConfiguration : IEntityTypeConfiguration<C
     {
         builder.ToTable("contract_responses", table =>
         {
-            table.HasCheckConstraint("ck_contract_responses_response_type_1", "response_type IN ('ACCEPTED','REJECTED','REVISION_REQUESTED')");
-            table.HasCheckConstraint("ck_contract_response_comment", "response_type = 'ACCEPTED' OR length(trim(customer_comment)) > 0");
+            table.HasCheckConstraint("ck_contract_response_comment", "(((response_type)::text = 'ACCEPTED'::text) OR (length(TRIM(BOTH FROM customer_comment)) > 0))");
+            table.HasCheckConstraint("contract_responses_response_type_check", "((response_type)::text = ANY ((ARRAY['ACCEPTED'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -21,7 +21,7 @@ internal sealed class ContractResponseConfiguration : IEntityTypeConfiguration<C
 
         builder.Property(e => e.Id)
             .HasColumnName("contract_response_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.ContractId)
             .HasColumnName("contract_id");
@@ -49,13 +49,14 @@ internal sealed class ContractResponseConfiguration : IEntityTypeConfiguration<C
             .HasColumnName("ip_address")
             .HasColumnType("inet");
 
-        builder.HasIndex(e => e.ContractId)
-            .HasDatabaseName("ux_contract_responses_contract_id")
+        builder.HasIndex(e => e.ContractId, "contract_responses_contract_id_key")
+            .HasDatabaseName("contract_responses_contract_id_key")
             .IsUnique();
 
         builder.HasOne(e => e.Contract)
             .WithOne()
             .HasForeignKey<ContractResponse>(e => e.ContractId)
+            .HasConstraintName("contract_responses_contract_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

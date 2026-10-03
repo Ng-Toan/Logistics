@@ -12,14 +12,14 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("payment_transactions", table =>
         {
-            table.HasCheckConstraint("ck_payment_transactions_purpose_1", "purpose IN ('DEPOSIT','FINAL_PAYMENT','ADDITIONAL_FEE')");
-            table.HasCheckConstraint("ck_payment_transactions_provider_2", "provider = 'VNPAY_SANDBOX'");
-            table.HasCheckConstraint("ck_payment_transactions_status_3", "status IN ('PENDING','PROCESSING','SUCCEEDED','FAILED','CANCELLED')");
-            table.HasCheckConstraint("ck_payment_transactions_amount_comparison_status_4", "amount_comparison_status IN ('EXACT','UNDERPAID','OVERPAID')");
-            table.HasCheckConstraint("ck_payment_transactions_expected_amount_5", "expected_amount > 0");
-            table.HasCheckConstraint("ck_payment_transactions_paid_amount_6", "paid_amount IS NULL OR paid_amount >= 0");
-            table.HasCheckConstraint("ck_payment_success", "(status = 'SUCCEEDED' AND paid_amount IS NOT NULL AND paid_at IS NOT NULL AND amount_comparison_status IS NOT NULL) OR status <> 'SUCCEEDED'");
-            table.HasCheckConstraint("ck_payment_failure", "status <> 'FAILED' OR length(trim(failure_message)) > 0");
+            table.HasCheckConstraint("ck_payment_failure", "(((status)::text <> 'FAILED'::text) OR (length(TRIM(BOTH FROM failure_message)) > 0))");
+            table.HasCheckConstraint("ck_payment_success", "(((status)::text <> 'SUCCESS'::text) OR ((paid_amount IS NOT NULL) AND (paid_amount = expected_amount) AND (paid_at IS NOT NULL) AND (provider_reference IS NOT NULL) AND (length(TRIM(BOTH FROM provider_reference)) > 0) AND (amount_comparison_status IS NOT NULL) AND ((amount_comparison_status)::text = 'EXACT'::text)))");
+            table.HasCheckConstraint("payment_transactions_amount_comparison_status_check", "((amount_comparison_status IS NULL) OR ((amount_comparison_status)::text = 'EXACT'::text))");
+            table.HasCheckConstraint("payment_transactions_expected_amount_check", "(expected_amount > (0)::numeric)");
+            table.HasCheckConstraint("payment_transactions_paid_amount_check", "((paid_amount IS NULL) OR (paid_amount >= (0)::numeric))");
+            table.HasCheckConstraint("payment_transactions_provider_check", "((provider)::text = 'VNPAY_SANDBOX'::text)");
+            table.HasCheckConstraint("payment_transactions_purpose_check", "((purpose)::text = ANY ((ARRAY['DEPOSIT'::character varying, 'FINAL_PAYMENT'::character varying])::text[]))");
+            table.HasCheckConstraint("payment_transactions_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'SUCCESS'::character varying, 'FAILED'::character varying, 'EXPIRED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -27,7 +27,7 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.Id)
             .HasColumnName("payment_transaction_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.ContractId)
             .HasColumnName("contract_id");
@@ -82,7 +82,8 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -92,24 +93,26 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => new { e.Provider, e.ProviderReference })
-            .HasDatabaseName("ux_payment_provider_reference")
-            .IsUnique()
-            .HasFilter("provider_reference IS NOT NULL");
+        builder.HasIndex(e => new { e.ContractId, e.Purpose, e.Status }, "ix_payments_contract")
+            .HasDatabaseName("ix_payments_contract");
 
-        builder.HasIndex(e => new { e.ContractId, e.Purpose })
+        builder.HasIndex(e => new { e.ContractId, e.Purpose }, "ux_payment_one_exact_success")
             .HasDatabaseName("ux_payment_one_exact_success")
             .IsUnique()
-            .HasFilter("status = 'SUCCEEDED' AND amount_comparison_status = 'EXACT'");
+            .HasFilter("(((status)::text = 'SUCCESS'::text) AND ((amount_comparison_status)::text = 'EXACT'::text))");
 
-        builder.HasIndex(e => new { e.ContractId, e.Purpose, e.Status })
-            .HasDatabaseName("ix_payments_contract");
+        builder.HasIndex(e => new { e.Provider, e.ProviderReference }, "ux_payment_provider_reference")
+            .HasDatabaseName("ux_payment_provider_reference")
+            .IsUnique()
+            .HasFilter("(provider_reference IS NOT NULL)");
 
         builder.HasOne(e => e.Contract)
             .WithMany()
             .HasForeignKey(e => e.ContractId)
+            .HasConstraintName("payment_transactions_contract_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -12,11 +12,11 @@ internal sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refre
     {
         builder.ToTable("refresh_tokens", table =>
         {
-            table.HasCheckConstraint("ck_refresh_hash", "length(trim(token_hash)) >= 40");
-            table.HasCheckConstraint("ck_refresh_expiry", "expires_at > created_at");
-            table.HasCheckConstraint("ck_refresh_revoked", "revoked_at IS NULL OR revoked_at >= created_at");
-            table.HasCheckConstraint("ck_refresh_reason", "(revoked_at IS NULL AND revoke_reason IS NULL) OR (revoked_at IS NOT NULL AND length(trim(revoke_reason)) > 0)");
-            table.HasCheckConstraint("ck_refresh_replaced", "replaced_by_token_id IS NULL OR (revoked_at IS NOT NULL AND replaced_by_token_id <> refresh_token_id)");
+            table.HasCheckConstraint("ck_refresh_expiry", "(expires_at > created_at)");
+            table.HasCheckConstraint("ck_refresh_hash", "(length(TRIM(BOTH FROM token_hash)) >= 40)");
+            table.HasCheckConstraint("ck_refresh_reason", "(((revoked_at IS NULL) AND (revoke_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (length(TRIM(BOTH FROM revoke_reason)) > 0)))");
+            table.HasCheckConstraint("ck_refresh_replaced", "((replaced_by_token_id IS NULL) OR ((revoked_at IS NOT NULL) AND (replaced_by_token_id <> refresh_token_id)))");
+            table.HasCheckConstraint("ck_refresh_revoked", "((revoked_at IS NULL) OR (revoked_at >= created_at))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refre
 
         builder.Property(e => e.Id)
             .HasColumnName("refresh_token_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.AccountId)
             .HasColumnName("account_id");
@@ -66,26 +66,28 @@ internal sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refre
             .HasColumnName("user_agent")
             .HasMaxLength(500);
 
-        builder.HasIndex(e => e.TokenHash)
-            .HasDatabaseName("ux_refresh_tokens_token_hash")
+        builder.HasIndex(e => e.ReplacedByTokenId, "refresh_tokens_replaced_by_token_id_key")
+            .HasDatabaseName("refresh_tokens_replaced_by_token_id_key")
             .IsUnique();
 
-        builder.HasIndex(e => e.ReplacedByTokenId)
-            .HasDatabaseName("ux_refresh_tokens_replaced_by_token_id")
+        builder.HasIndex(e => e.TokenHash, "refresh_tokens_token_hash_key")
+            .HasDatabaseName("refresh_tokens_token_hash_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.AccountId, e.ExpiresAt })
+        builder.HasIndex(e => new { e.AccountId, e.ExpiresAt }, "ix_refresh_account_active")
             .HasDatabaseName("ix_refresh_account_active")
-            .HasFilter("revoked_at IS NULL");
+            .HasFilter("(revoked_at IS NULL)");
 
         builder.HasOne(e => e.Account)
             .WithMany()
             .HasForeignKey(e => e.AccountId)
+            .HasConstraintName("refresh_tokens_account_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.ReplacedByToken)
             .WithOne()
             .HasForeignKey<RefreshToken>(e => e.ReplacedByTokenId)
+            .HasConstraintName("refresh_tokens_replaced_by_token_id_fkey")
             .OnDelete(DeleteBehavior.SetNull);
     }
 }

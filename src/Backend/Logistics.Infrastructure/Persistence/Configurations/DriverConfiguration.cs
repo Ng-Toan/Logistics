@@ -12,13 +12,13 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
     {
         builder.ToTable("drivers", table =>
         {
-            table.HasCheckConstraint("ck_drivers_full_name_1", "length(trim(full_name)) >= 2");
-            table.HasCheckConstraint("ck_drivers_phone_2", "phone ~ '^\\+?[0-9]{9,15}$'");
-            table.HasCheckConstraint("ck_drivers_employment_status_3", "employment_status IN ('ACTIVE','ON_LEAVE','TERMINATED')");
-            table.HasCheckConstraint("ck_drivers_readiness_4", "readiness IN ('NOT_READY','UNAVAILABLE','READY')");
-            table.HasCheckConstraint("ck_driver_vehicle_ready", "vehicle_type_id IS NOT NULL OR readiness = 'NOT_READY'");
-            table.HasCheckConstraint("ck_driver_employment_ready", "employment_status = 'ACTIVE' OR readiness = 'NOT_READY'");
-            table.HasCheckConstraint("ck_driver_termination", "(employment_status = 'TERMINATED' AND terminated_at IS NOT NULL AND hired_at IS NOT NULL AND terminated_at >= hired_at) OR (employment_status <> 'TERMINATED' AND terminated_at IS NULL)");
+            table.HasCheckConstraint("ck_driver_employment_ready", "(((employment_status)::text = 'ACTIVE'::text) OR ((readiness)::text = 'NOT_READY'::text))");
+            table.HasCheckConstraint("ck_driver_termination", "((((employment_status)::text = 'TERMINATED'::text) AND (terminated_at IS NOT NULL) AND (hired_at IS NOT NULL) AND (terminated_at >= hired_at)) OR (((employment_status)::text <> 'TERMINATED'::text) AND (terminated_at IS NULL)))");
+            table.HasCheckConstraint("ck_driver_vehicle_ready", "((vehicle_type_id IS NOT NULL) OR ((readiness)::text = 'NOT_READY'::text))");
+            table.HasCheckConstraint("drivers_employment_status_check", "((employment_status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'ON_LEAVE'::character varying, 'TERMINATED'::character varying])::text[]))");
+            table.HasCheckConstraint("drivers_full_name_check", "(length(TRIM(BOTH FROM full_name)) >= 2)");
+            table.HasCheckConstraint("drivers_phone_check", "((phone)::text ~ '^\\+?[0-9]{9,15}$'::text)");
+            table.HasCheckConstraint("drivers_readiness_check", "((readiness)::text = ANY ((ARRAY['NOT_READY'::character varying, 'READY'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -26,7 +26,7 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
 
         builder.Property(e => e.Id)
             .HasColumnName("driver_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.AccountId)
             .HasColumnName("account_id");
@@ -87,7 +87,8 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -97,27 +98,32 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.AccountId)
-            .HasDatabaseName("ux_drivers_account_id")
+        builder.HasIndex(e => e.AccountId, "drivers_account_id_key")
+            .HasDatabaseName("drivers_account_id_key")
             .IsUnique();
 
-        builder.HasIndex(e => e.Phone)
-            .HasDatabaseName("ux_drivers_phone")
+        builder.HasIndex(e => e.Phone, "drivers_phone_key")
+            .HasDatabaseName("drivers_phone_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.EmploymentStatus, e.Readiness, e.VehicleTypeId })
+        builder.HasIndex(e => new { e.EmploymentStatus, e.Readiness, e.VehicleTypeId }, "ix_drivers_availability")
             .HasDatabaseName("ix_drivers_availability");
+
+        // Indexes on lower(...) are created by logistics_schema_reference.sql.
 
         builder.HasOne(e => e.Account)
             .WithOne(e => e.Driver)
             .HasForeignKey<Driver>(e => e.AccountId)
+            .HasConstraintName("drivers_account_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.VehicleType)
             .WithMany(e => e.Drivers)
             .HasForeignKey(e => e.VehicleTypeId)
+            .HasConstraintName("drivers_vehicle_type_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -12,11 +12,11 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
     {
         builder.ToTable("trips", table =>
         {
-            table.HasCheckConstraint("ck_trips_status_1", "status IN ( 'WAITING_ASSIGNMENT','AWAITING_DRIVER_RESPONSE','ASSIGNED','IN_PROGRESS','PAUSED','AWAITING_RECONCILIATION','COMPLETED' )");
-            table.HasCheckConstraint("ck_trips_planned_distance_km_2", "planned_distance_km IS NULL OR planned_distance_km >= 0");
-            table.HasCheckConstraint("ck_trips_actual_distance_km_3", "actual_distance_km IS NULL OR actual_distance_km >= 0");
-            table.HasCheckConstraint("ck_trip_planned_time", "planned_end_at IS NULL OR planned_end_at > planned_start_at");
-            table.HasCheckConstraint("ck_trip_actual_time", "completed_at IS NULL OR actual_start_at IS NOT NULL AND completed_at >= actual_start_at");
+            table.HasCheckConstraint("ck_trip_actual_time", "((completed_at IS NULL) OR ((actual_start_at IS NOT NULL) AND (completed_at >= actual_start_at)))");
+            table.HasCheckConstraint("ck_trip_planned_time", "((planned_end_at IS NULL) OR (planned_end_at > planned_start_at))");
+            table.HasCheckConstraint("trips_actual_distance_km_check", "((actual_distance_km IS NULL) OR (actual_distance_km >= (0)::numeric))");
+            table.HasCheckConstraint("trips_planned_distance_km_check", "((planned_distance_km IS NULL) OR (planned_distance_km >= (0)::numeric))");
+            table.HasCheckConstraint("trips_status_check", "((status)::text = ANY ((ARRAY['WAITING_ASSIGNMENT'::character varying, 'AWAITING_DRIVER_RESPONSE'::character varying, 'ASSIGNED'::character varying, 'IN_PROGRESS'::character varying, 'PAUSED'::character varying, 'AWAITING_RECONCILIATION'::character varying, 'COMPLETED'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -24,7 +24,7 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
 
         builder.Property(e => e.Id)
             .HasColumnName("trip_id")
-            .ValueGeneratedOnAdd();
+            .UseIdentityAlwaysColumn();
 
         builder.Property(e => e.TripCode)
             .HasColumnName("trip_code")
@@ -71,7 +71,8 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()
-            .HasDefaultValueSql("0");
+            .HasDefaultValueSql("0")
+            .ValueGeneratedOnAddOrUpdate();
 
         builder.Property(e => e.CreatedAt)
             .HasColumnName("created_at")
@@ -81,27 +82,30 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
         builder.Property(e => e.UpdatedAt)
             .HasColumnName("updated_at")
             .HasColumnType("timestamptz")
-            .HasDefaultValueSql("CURRENT_TIMESTAMP");
+            .HasDefaultValueSql("CURRENT_TIMESTAMP")
+            .ValueGeneratedOnAddOrUpdate();
 
-        builder.HasIndex(e => e.TripCode)
-            .HasDatabaseName("ux_trips_trip_code")
+        builder.HasIndex(e => e.RequestId, "trips_request_id_key")
+            .HasDatabaseName("trips_request_id_key")
             .IsUnique();
 
-        builder.HasIndex(e => e.RequestId)
-            .HasDatabaseName("ux_trips_request_id")
+        builder.HasIndex(e => e.TripCode, "trips_trip_code_key")
+            .HasDatabaseName("trips_trip_code_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.CurrentDriverId, e.Status, e.PlannedStartAt })
+        builder.HasIndex(e => new { e.CurrentDriverId, e.Status, e.PlannedStartAt }, "ix_trips_driver_status")
             .HasDatabaseName("ix_trips_driver_status");
 
         builder.HasOne(e => e.Request)
             .WithOne()
             .HasForeignKey<Trip>(e => e.RequestId)
+            .HasConstraintName("trips_request_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.CurrentDriver)
             .WithMany()
             .HasForeignKey(e => e.CurrentDriverId)
+            .HasConstraintName("trips_current_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }
 }
