@@ -45,6 +45,11 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             });
+            services.AddHttpClient<ICustomerApiClient, CustomerApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            });
             services.AddTransient<LoginViewModel>();
             services.AddTransient<ChangeTemporaryPasswordViewModel>();
             services.AddTransient<ChangePasswordViewModel>();
