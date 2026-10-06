@@ -5,9 +5,17 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Logistics.Application.Authentication;
+using Logistics.Application.Authentication.Abstractions;
 using Logistics.Application.Geospatial;
+using Logistics.Domain.Entities;
+using Logistics.Domain.Enums;
 using Logistics.Domain.ValueObjects;
 using Logistics.Infrastructure.Geospatial;
+using Logistics.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -48,7 +56,7 @@ public sealed class GeoApiTests
     { id = Guid.NewGuid(), kind = i < 2 ? "Pickup" : "Delivery", coordinate = new { latitude = i == count - 1 ? 10.9071092 : 10.77 + i * .001, longitude = 106.69 + i * .001 } }).ToArray() });
 
     [Fact]
-    public async Task SuggestionEndpointReturnsConfirmedPlansAndIdChecksWithoutDatabase()
+    public async Task SuggestionEndpointReturnsConfirmedPlansAndIdChecks()
     {
         using var factory = new GeoFactory(); using var client = AdminClient(factory); var body = SuggestionBody();
         using var response = await Post(client, "routes/suggest", body); Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -94,19 +102,89 @@ public sealed class GeoApiTests
     {
         using var factory = new GeoFactory();
         using var client = factory.CreateClient();
-        foreach (var (role, purpose, expected) in new[]
+        foreach (var (token, expected) in new (string? Token, HttpStatusCode Expected)[]
         {
-            ("", "", HttpStatusCode.Unauthorized),
-            ("Driver", "access", HttpStatusCode.Forbidden),
-            ("Admin", "password_change", HttpStatusCode.Forbidden),
-            ("Admin", "refresh", HttpStatusCode.Forbidden)
+            (null, HttpStatusCode.Unauthorized),
+            ("invalid-jwt", HttpStatusCode.Unauthorized),
+            (factory.Token(factory.Driver), HttpStatusCode.Forbidden),
+            (factory.Token(factory.TemporaryDriver, passwordChangeOnly: true), HttpStatusCode.Forbidden),
+            (factory.Token(factory.Admin, passwordChangeOnly: true), HttpStatusCode.Unauthorized),
+            (RewriteToken(factory.Token(factory.Admin), claims => claims.Select(claim =>
+                claim.Type == "token_purpose" ? new Claim("token_purpose", "refresh") : claim)), HttpStatusCode.Forbidden)
         })
         {
-            client.DefaultRequestHeaders.Authorization = role == "" ? null : new AuthenticationHeaderValue("Bearer", Token(role, purpose));
+            client.DefaultRequestHeaders.Authorization = token is null ? null : new AuthenticationHeaderValue("Bearer", token);
             using var response = await Post(client, endpoint, "{}");
             Assert.Equal(expected, response.StatusCode);
         }
         Assert.Equal(0, factory.Providers.Calls);
+        Assert.Equal(0, factory.Providers.AreaCalls);
+        Assert.Equal(0, factory.Providers.MatrixCalls);
+        Assert.Equal(0, factory.Photon.Calls);
+    }
+
+    [Theory]
+    [InlineData("geocode")]
+    [InlineData("routes")]
+    [InlineData("routes/suggest")]
+    [InlineData("service-area/validate")]
+    public async Task InvalidAccountTokens_Return401BeforeCallingProvider(string endpoint)
+    {
+        using var factory = new GeoFactory();
+        using var client = factory.CreateClient();
+        var validToken = factory.Token(factory.Admin);
+        var missingId = RewriteToken(validToken, claims => claims.Where(claim =>
+            claim.Type != JwtRegisteredClaimNames.Sub && claim.Type != ClaimTypes.NameIdentifier));
+        var wrongStamp = RewriteToken(validToken, claims => claims.Select(claim =>
+            claim.Type == AccountCredentialStamp.ClaimType ? new Claim(claim.Type, "wrong-stamp") : claim));
+        var missingStamp = RewriteToken(validToken, claims => claims.Where(claim => claim.Type != AccountCredentialStamp.ClaimType));
+        var invalidId = RewriteToken(validToken, claims => claims.Select(claim =>
+            claim.Type == JwtRegisteredClaimNames.Sub || claim.Type == ClaimTypes.NameIdentifier ? new Claim(claim.Type, "invalid-id") : claim));
+        var wrongSignature = RewriteToken(validToken, claims => claims, signingKey: new string('x', 48));
+        var expired = RewriteToken(validToken, claims => claims, expires: DateTime.UtcNow.AddMinutes(-1));
+
+        foreach (var token in new[] { missingId, invalidId, missingStamp, wrongStamp, wrongSignature, expired,
+            factory.Token(factory.TemporaryDriver),
+            factory.Token(factory.ExpiredTemporaryDriver, passwordChangeOnly: true) })
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await Post(client, endpoint, "{}");
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+
+        // A token issued before locking/deleting an account must also stop working.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+            var admin = await db.Accounts.SingleAsync(account => account.Id == factory.Admin.Id);
+            admin.Status = AccountStatus.Locked;
+            await db.SaveChangesAsync();
+        }
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", validToken);
+        using var locked = await Post(client, endpoint, "{}");
+        Assert.Equal(HttpStatusCode.Unauthorized, locked.StatusCode);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+            db.Accounts.Remove(await db.Accounts.SingleAsync(account => account.Id == factory.Admin.Id));
+            await db.SaveChangesAsync();
+        }
+        using var deleted = await Post(client, endpoint, "{}");
+        Assert.Equal(HttpStatusCode.Unauthorized, deleted.StatusCode);
+        Assert.Equal(0, factory.Providers.Calls);
+        Assert.Equal(0, factory.Providers.AreaCalls);
+        Assert.Equal(0, factory.Providers.MatrixCalls);
+        Assert.Equal(0, factory.Photon.Calls);
+    }
+
+    [Fact]
+    public async Task ValidAdminToken_CallsProvider()
+    {
+        using var factory = new GeoFactory();
+        using var client = AdminClient(factory);
+        using var response = await Post(client, "geocode", "{\"address\":\"Chợ Bến Thành\"}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, factory.Providers.Calls);
     }
 
     [Theory]
@@ -204,16 +282,24 @@ public sealed class GeoApiTests
     private static HttpClient AdminClient(GeoFactory factory)
     {
         var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("Admin", "access"));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Token(factory.Admin));
         return client;
     }
 
     private static Task<HttpResponseMessage> Post(HttpClient client, string endpoint, string body) =>
         client.PostAsync("/api/geo/" + endpoint, new StringContent(body, Encoding.UTF8, "application/json"));
 
-    private static string Token(string role, string purpose) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
-        issuer: "geo-tests", audience: "geo-tests", claims: [new Claim(ClaimTypes.Role, role), new Claim("token_purpose", purpose)],
-        expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestKey)), SecurityAlgorithms.HmacSha256)));
+    // Re-sign deliberately malformed variants so validation reaches the intended check.
+    private static string RewriteToken(string token, Func<IEnumerable<Claim>, IEnumerable<Claim>> rewrite,
+        string signingKey = TestKey, DateTime? expires = null)
+    {
+        var source = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        var claims = source.Claims.Where(claim => claim.Type is not ("iss" or "aud" or "nbf" or "exp"));
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            issuer: source.Issuer, audience: source.Audiences.Single(), claims: rewrite(claims),
+            expires: expires ?? DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256)));
+    }
 
     [Theory]
     [InlineData(10.7725301, 106.6980365, true)]
@@ -255,8 +341,24 @@ public sealed class GeoApiTests
 
     private sealed class GeoFactory(bool replaceArea = true, bool realBoundary = false, bool usePhoton = false) : WebApplicationFactory<Program>
     {
+        private readonly string _databaseName = "geo-tests-" + Guid.NewGuid().ToString("N");
+        public Account Admin { get; } = TestAccount(1, AccountRole.Admin);
+        public Account Driver { get; } = TestAccount(2, AccountRole.Driver);
+        public Account TemporaryDriver { get; } = TestAccount(3, AccountRole.Driver, mustChangePassword: true);
+        public Account ExpiredTemporaryDriver { get; } = TestAccount(4, AccountRole.Driver, mustChangePassword: true, expired: true);
         public FakeProviders Providers { get; } = new();
         public PhotonHandler Photon { get; } = new();
+
+        private static Account TestAccount(long id, AccountRole role, bool mustChangePassword = false, bool expired = false) => new()
+        {
+            Id = id, Username = "geo-test-" + id, PasswordHash = new string('h', 60) + id,
+            Role = role, Status = AccountStatus.Active, MustChangePassword = mustChangePassword,
+            TemporaryPasswordExpiresAt = mustChangePassword ? DateTimeOffset.UtcNow.AddHours(expired ? -1 : 1) : null,
+            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
+        };
+
+        public string Token(Account account, bool passwordChangeOnly = false) =>
+            Services.GetRequiredService<IJwtTokenService>().CreateAccessToken(account, passwordChangeOnly).Token;
         protected override IHost CreateHost(IHostBuilder builder)
         {
             // Minimal hosting reads these settings before ConfigureWebHost callbacks run.
@@ -265,7 +367,13 @@ public sealed class GeoApiTests
                 ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused",
                 ["Jwt:Issuer"] = "geo-tests", ["Jwt:Audience"] = "geo-tests", ["Jwt:SigningKey"] = TestKey
             }));
-            return base.CreateHost(builder);
+            var host = base.CreateHost(builder);
+            using var scope = host.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+            db.Database.EnsureCreated();
+            db.Accounts.AddRange(Admin, Driver, TemporaryDriver, ExpiredTemporaryDriver);
+            db.SaveChanges();
+            return host;
         }
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -283,6 +391,16 @@ public sealed class GeoApiTests
             });
             builder.ConfigureTestServices(services =>
             {
+                // Remove the Npgsql options callback as well as the context/options registrations.
+                services.RemoveAll<LogisticsDbContext>();
+                services.RemoveAll<DbContextOptions<LogisticsDbContext>>();
+                services.RemoveAll<IDbContextOptionsConfiguration<LogisticsDbContext>>();
+                services.AddDbContext<LogisticsDbContext>(options => options.UseInMemoryDatabase(_databaseName)
+                    .ReplaceService<IModelCustomizer, InMemoryModelCustomizer>());
+                // This unrelated worker executes PostgreSQL-specific expiry SQL; JWT validation stays real.
+                foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
+                    && service.ImplementationType?.Name == "TemporaryPasswordExpiryWorker").ToArray())
+                    services.Remove(worker);
                 if (usePhoton) services.AddHttpClient<IGeocodingService, PhotonGeocodingService>()
                     .ConfigurePrimaryHttpMessageHandler(() => Photon).RemoveAllLoggers();
                 else { services.RemoveAll<IGeocodingService>(); services.AddSingleton<IGeocodingService>(Providers); }
@@ -296,6 +414,21 @@ public sealed class GeoApiTests
                     services.AddSingleton<IServiceAreaValidator>(Providers);
                 }
             });
+        }
+    }
+
+    // Preserve production mappings; only adapt PostgreSQL's native JSON values for InMemory.
+    private sealed class InMemoryModelCustomizer(ModelCustomizerDependencies dependencies) : ModelCustomizer(dependencies)
+    {
+        public override void Customize(ModelBuilder modelBuilder, DbContext context)
+        {
+            base.Customize(modelBuilder, context);
+            var converter = new ValueConverter<JsonDocument, string>(
+                document => document.RootElement.GetRawText(),
+                json => JsonDocument.Parse(json, default(JsonDocumentOptions)));
+            foreach (var entity in modelBuilder.Model.GetEntityTypes())
+                foreach (var property in entity.GetProperties().Where(property => property.ClrType == typeof(JsonDocument)))
+                    property.SetValueConverter(converter);
         }
     }
 
@@ -314,6 +447,7 @@ public sealed class GeoApiTests
     {
         public int Calls { get; private set; }
         public int AreaCalls { get; private set; }
+        public int MatrixCalls { get; private set; }
         public GeoFailure? Failure { get; set; }
         public IReadOnlyList<GeoCoordinate>? LastCoordinates { get; private set; }
         public Task<IReadOnlyList<GeocodingResult>> GeocodeAsync(string address, CancellationToken token)
@@ -337,6 +471,7 @@ public sealed class GeoApiTests
         }
         public Task<RouteCostMatrix> GetAsync(IReadOnlyList<GeoCoordinate> points, CancellationToken token)
         {
+            MatrixCalls++;
             if (Failure.HasValue) throw new GeoProviderException(Failure.Value);
             var n = points.Count;
             return Task.FromResult(new RouteCostMatrix(Enumerable.Range(0, n).Select(i => Enumerable.Range(0, n).Select(j => (double?)Math.Abs(i - j)).ToArray()).ToArray(),

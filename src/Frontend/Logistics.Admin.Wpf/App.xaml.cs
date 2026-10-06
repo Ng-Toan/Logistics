@@ -70,6 +70,12 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+
+            services.AddHttpClient<IDriverApiClient, DriverApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddTransient<LoginViewModel>();
             services.AddTransient<ChangeTemporaryPasswordViewModel>();
             services.AddTransient<ChangePasswordViewModel>();

@@ -5,6 +5,8 @@ using Logistics.Application.Abstractions.Persistence;
 using Logistics.Application.Authentication;
 using Logistics.Application.Authentication.Abstractions;
 using Logistics.Infrastructure.Authentication;
+using Logistics.Application.Abstractions.Drivers;
+using Logistics.Infrastructure.Drivers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
@@ -31,6 +33,9 @@ public static class DependencyInjection
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<IDriverManagementService, DriverManagementService>();
+        services.AddScoped<TemporaryPasswordExpiryService>();
+        services.AddHostedService<TemporaryPasswordExpiryWorker>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IPasswordHasher, AspNetPasswordHasher>();
         services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
