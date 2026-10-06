@@ -159,6 +159,11 @@
                             Foreground="#98A2B3"
                             FontWeight="SemiBold"/>
 
+						<Button
+                            x:Name="CustomerButton"
+                            Content="♙   Customer"
+                            Style="{StaticResource SidebarButtonStyle}"
+                            Click="Customer_Click"/>
 
                         <Button
                             x:Name="SupplierButton"

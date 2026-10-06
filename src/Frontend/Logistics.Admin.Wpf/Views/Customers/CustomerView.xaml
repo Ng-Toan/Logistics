@@ -1,0 +1,194 @@
+<UserControl x:Class="Logistics.Admin.Wpf.Views.Customers.CustomerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Loaded="CustomerView_Loaded">
+
+	<Grid Background="#F5F7FB">
+		<Grid Margin="28">
+			<Grid.RowDefinitions>
+				<RowDefinition Height="Auto"/>
+				<RowDefinition Height="Auto"/>
+				<RowDefinition Height="*"/>
+			</Grid.RowDefinitions>
+
+			<Grid Margin="0,0,0,18">
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="*"/>
+					<ColumnDefinition Width="Auto"/>
+				</Grid.ColumnDefinitions>
+
+				<StackPanel>
+					<TextBlock Text="Customer"
+                               FontSize="26"
+                               FontWeight="SemiBold"
+                               Foreground="#172033"/>
+
+					<TextBlock Text="Danh sách khách hàng và trạng thái xác minh email."
+                               Margin="0,6,0,0"
+                               Foreground="#7A869A"/>
+				</StackPanel>
+
+				<StackPanel Grid.Column="1"
+            Orientation="Horizontal"
+            VerticalAlignment="Center">
+
+					<Button x:Name="AddCustomerButton"
+						Content="+ Thêm Customer"
+						Height="38"
+						Padding="16,0"
+						Margin="0,0,10,0"
+						Background="#2563EB"
+						Foreground="White"
+						BorderThickness="0"
+						Cursor="Hand"
+						Click="AddCustomer_Click"/>
+
+					<Button x:Name="UpdateCustomerButton"
+						Content="Cập nhật"
+						Height="38"
+						Padding="16,0"
+						Margin="0,0,10,0"
+						Cursor="Hand"
+						Click="UpdateCustomer_Click"/>
+
+					<Button x:Name="SendVerificationButton"
+						Content="Gửi lại email xác minh"
+						Height="38"
+						Padding="16,0"
+						Margin="0,0,10,0"
+						Cursor="Hand"
+						Click="SendVerification_Click"/>
+					<Button x:Name="RefreshButton"
+						Content="Làm mới"
+						Height="38"
+						Padding="16,0"
+						Cursor="Hand"
+						Click="Refresh_Click"/>
+				</StackPanel>
+			</Grid>
+
+			<TextBlock x:Name="StatusText"
+                       Grid.Row="1"
+                       Margin="0,0,0,12"
+                       TextWrapping="Wrap"
+                       Foreground="#475467"/>
+
+			<DataGrid x:Name="CustomersGrid"
+                      Grid.Row="2"
+                      ItemsSource="{Binding Customers}"
+                      AutoGenerateColumns="False"
+                      IsReadOnly="True"
+                      CanUserAddRows="False"
+                      CanUserDeleteRows="False"
+                      SelectionMode="Single"
+                      HeadersVisibility="Column"
+                      RowHeight="38"
+                      ColumnHeaderHeight="40"
+                      Background="White"
+                      BorderBrush="#E4E8F0"
+                      BorderThickness="1">
+
+				<DataGrid.Columns>
+					<DataGridTextColumn Header="Mã Customer"
+                                        Binding="{Binding CustomerCode}"
+                                        Width="130"/>
+
+					<DataGridTextColumn Header="Tên Customer"
+                                        Binding="{Binding CustomerName}"
+                                        Width="*"
+                                        MinWidth="180"/>
+					<DataGridTemplateColumn Header="Loại" Width="110">
+						<DataGridTemplateColumn.CellTemplate>
+							<DataTemplate>
+								<TextBlock VerticalAlignment="Center" Margin="8,0">
+									<TextBlock.Style>
+										<Style TargetType="TextBlock">
+											<Setter Property="Text"
+                                Value="{Binding CustomerType}"/>
+
+											<Style.Triggers>
+												<DataTrigger Binding="{Binding CustomerType}"
+                                         Value="INDIVIDUAL">
+													<Setter Property="Text" Value="Cá nhân"/>
+												</DataTrigger>
+
+												<DataTrigger Binding="{Binding CustomerType}"
+                                         Value="BUSINESS">
+													<Setter Property="Text" Value="Doanh nghiệp"/>
+												</DataTrigger>
+											</Style.Triggers>
+										</Style>
+									</TextBlock.Style>
+								</TextBlock>
+							</DataTemplate>
+						</DataGridTemplateColumn.CellTemplate>
+					</DataGridTemplateColumn>
+
+					<DataGridTextColumn Header="Điện thoại"
+                                        Binding="{Binding Phone}"
+                                        Width="125"/>
+
+					<DataGridTextColumn Header="Email"
+                                        Binding="{Binding Email}"
+                                        Width="220"/>
+
+					<DataGridTemplateColumn Header="Hoạt động"
+                                            Width="140">
+						<DataGridTemplateColumn.CellTemplate>
+							<DataTemplate>
+								<TextBlock VerticalAlignment="Center"
+                                           Margin="8,0">
+									<TextBlock.Style>
+										<Style TargetType="TextBlock">
+											<Setter Property="Text"
+                                                    Value="Ngừng sử dụng"/>
+											<Setter Property="Foreground"
+                                                    Value="#667085"/>
+											<Style.Triggers>
+												<DataTrigger Binding="{Binding IsActive}"
+                                                             Value="True">
+													<Setter Property="Text"
+                                                            Value="Đang hoạt động"/>
+													<Setter Property="Foreground"
+                                                            Value="#027A48"/>
+												</DataTrigger>
+											</Style.Triggers>
+										</Style>
+									</TextBlock.Style>
+								</TextBlock>
+							</DataTemplate>
+						</DataGridTemplateColumn.CellTemplate>
+					</DataGridTemplateColumn>
+
+					<DataGridTemplateColumn Header="Xác minh email"
+                                            Width="150">
+						<DataGridTemplateColumn.CellTemplate>
+							<DataTemplate>
+								<TextBlock VerticalAlignment="Center"
+                                           Margin="8,0">
+									<TextBlock.Style>
+										<Style TargetType="TextBlock">
+											<Setter Property="Text"
+                                                    Value="Chưa xác minh"/>
+											<Setter Property="Foreground"
+                                                    Value="#B54708"/>
+											<Style.Triggers>
+												<DataTrigger Binding="{Binding IsEmailVerified}"
+                                                             Value="True">
+													<Setter Property="Text"
+                                                            Value="Đã xác minh"/>
+													<Setter Property="Foreground"
+                                                            Value="#027A48"/>
+												</DataTrigger>
+											</Style.Triggers>
+										</Style>
+									</TextBlock.Style>
+								</TextBlock>
+							</DataTemplate>
+						</DataGridTemplateColumn.CellTemplate>
+					</DataGridTemplateColumn>
+				</DataGrid.Columns>
+			</DataGrid>
+		</Grid>
+	</Grid>
+</UserControl>

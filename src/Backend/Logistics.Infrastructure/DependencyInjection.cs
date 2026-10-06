@@ -1,3 +1,7 @@
+using Logistics.Application.Customers;
+using Logistics.Infrastructure.Customers;
+using Logistics.Application.Abstractions.Email;
+using Logistics.Infrastructure.Email;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,6 +45,8 @@ public static class DependencyInjection
         services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
         services.AddScoped<DevelopmentAdminSeeder>();
         services.AddSingleton(TimeProvider.System);
+        services.AddScoped<IEmailSender, SmtpEmailSender>();
+        services.AddScoped<ICustomerService, CustomerService>();
 
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
@@ -49,7 +55,34 @@ public static class DependencyInjection
             .Validate(options => options.SigningKey.Length >= 32, "Jwt:SigningKey must contain at least 32 characters.")
             .Validate(options => options.AccessTokenMinutes > 0 && options.PasswordChangeTokenMinutes > 0 && options.RefreshTokenDays > 0, "JWT lifetimes must be positive.")
             .ValidateOnStart();
-
+        services.AddOptions<SmtpOptions>()
+    .Bind(configuration.GetSection(SmtpOptions.SectionName))
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Host),
+        "Smtp:Host is required.")
+    .Validate(options => options.Port is > 0 and <= 65535,
+        "Smtp:Port must be between 1 and 65535.")
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Username),
+        "Smtp:Username is required.")
+    .Validate(options => !string.IsNullOrWhiteSpace(options.Password),
+        "Smtp:Password is required.")
+    .Validate(options => !string.IsNullOrWhiteSpace(options.FromEmail),
+        "Smtp:FromEmail is required.")
+    .ValidateOnStart();
+        services.AddSingleton<CustomerVerificationTokenGenerator>();
+        services.AddOptions<CustomerEmailVerificationOptions>()
+            .Bind(configuration.GetSection(
+                CustomerEmailVerificationOptions.SectionName))
+            .Validate(options => options.TokenLifetimeHours > 0,
+                "CustomerEmailVerification:TokenLifetimeHours must be positive.")
+            .Validate(options =>
+                Uri.TryCreate(
+                    options.VerificationUrl,
+                    UriKind.Absolute,
+                    out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttp
+                    || uri.Scheme == Uri.UriSchemeHttps),
+                "CustomerEmailVerification:VerificationUrl must be an HTTP or HTTPS URL.")
+            .ValidateOnStart();
         return services;
     }
 }

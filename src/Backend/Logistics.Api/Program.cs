@@ -33,6 +33,7 @@ builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.J
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+builder.Services.AddAntiforgery();
 builder.Services.AddOpenApi();
 
 builder.Services.AddInfrastructure(builder.Configuration);

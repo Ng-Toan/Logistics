@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Logistics.Application.Abstractions.Email;
 using Logistics.Application.Authentication;
 using Logistics.Application.Authentication.Abstractions;
 using Logistics.Application.Geospatial;
@@ -341,6 +342,20 @@ public sealed class GeoApiTests
 
     private sealed class GeoFactory(bool replaceArea = true, bool realBoundary = false, bool usePhoton = false) : WebApplicationFactory<Program>
     {
+        // Supply the same test-only settings before minimal hosting and after Sources.Clear().
+        private static readonly Dictionary<string, string?> TestConfiguration = new()
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused",
+            ["Jwt:Issuer"] = "geo-tests", ["Jwt:Audience"] = "geo-tests", ["Jwt:SigningKey"] = TestKey,
+            ["Smtp:Host"] = "smtp.example.invalid",
+            ["Smtp:Port"] = "587",
+            ["Smtp:Username"] = "geo-tests-only",
+            ["Smtp:Password"] = "geo-tests-only-placeholder",
+            ["Smtp:FromName"] = "Geo API tests",
+            ["Smtp:FromEmail"] = "geo-tests@example.invalid",
+            ["CustomerEmailVerification:TokenLifetimeHours"] = "24",
+            ["CustomerEmailVerification:VerificationUrl"] = "https://verification.example.invalid/customer/verify-email"
+        };
         private readonly string _databaseName = "geo-tests-" + Guid.NewGuid().ToString("N");
         public Account Admin { get; } = TestAccount(1, AccountRole.Admin);
         public Account Driver { get; } = TestAccount(2, AccountRole.Driver);
@@ -362,11 +377,7 @@ public sealed class GeoApiTests
         protected override IHost CreateHost(IHostBuilder builder)
         {
             // Minimal hosting reads these settings before ConfigureWebHost callbacks run.
-            builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused",
-                ["Jwt:Issuer"] = "geo-tests", ["Jwt:Audience"] = "geo-tests", ["Jwt:SigningKey"] = TestKey
-            }));
+            builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(TestConfiguration));
             var host = base.CreateHost(builder);
             using var scope = host.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
@@ -383,14 +394,12 @@ public sealed class GeoApiTests
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 if (!realBoundary) config.Sources.Clear();
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused",
-                    ["Jwt:Issuer"] = "geo-tests", ["Jwt:Audience"] = "geo-tests", ["Jwt:SigningKey"] = TestKey
-                });
+                config.AddInMemoryCollection(TestConfiguration);
             });
             builder.ConfigureTestServices(services =>
             {
+                services.RemoveAll<IEmailSender>();
+                services.AddSingleton<IEmailSender, FakeEmailSender>();
                 // Remove the Npgsql options callback as well as the context/options registrations.
                 services.RemoveAll<LogisticsDbContext>();
                 services.RemoveAll<DbContextOptions<LogisticsDbContext>>();
@@ -414,6 +423,16 @@ public sealed class GeoApiTests
                     services.AddSingleton<IServiceAreaValidator>(Providers);
                 }
             });
+        }
+    }
+
+    private sealed class FakeEmailSender : IEmailSender
+    {
+        public Task SendAsync(string recipientEmail, string subject, string htmlBody,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
         }
     }
 
