@@ -26,5 +26,29 @@ services:
       timeout: 5s
       retries: 5
 
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend@sha256:55dbfd47d984c2cacd64e32901b4321c86b5ec761438e69aa053dc78698a786f
+    container_name: logistics-osrm
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:5001:5000"
+
+    volumes:
+      - type: bind
+        source: ${OSRM_DATA_DIR:?Please set OSRM_DATA_DIR}
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+
+    command:
+      - osrm-routed
+      - --algorithm
+      - mld
+      - --threads
+      - "2"
+      - /data/hcm-region.osrm
+
 volumes:
   logistics_postgres_data_v3:

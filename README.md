@@ -44,7 +44,7 @@ Hệ thống điều phối giao hàng hỗ trợ quản lý yêu cầu vận ch
 | `.github/PULL_REQUEST_TEMPLATE.md` | Mẫu mô tả Pull Request |
 | `database/reference/logistics_schema_reference.sql` | Schema SQL tham chiếu và khởi tạo database mới |
 | `database/scripts/` | Các script database theo từng thay đổi |
-| `deploy/docker/compose.yml` | Cấu hình PostgreSQL Docker |
+| `deploy/docker/compose.yml` | Cấu hình PostgreSQL và OSRM Docker |
 | `deploy/docker/.env.example` | Mẫu biến môi trường Docker |
 | `docs/` | Tài liệu dự án và hướng dẫn phát triển |
 | `src/Backend/Logistics.Domain/` | Entity, enum và các khái niệm nghiệp vụ |
@@ -101,7 +101,7 @@ if (-not (Test-Path deploy/docker/.env)) {
 Mở `deploy/docker/.env` và điền các biến `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` theo cấu hình phát triển của nhóm. Mật khẩu này là mật khẩu database trong container, không bắt buộc giống PostgreSQL đã cài riêng trên máy.
 
 ```powershell
-docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yml up -d
+docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yml up -d postgres
 docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yml ps
 ```
 
@@ -144,6 +144,8 @@ git diff --check
 Các bài kiểm thử cần database hoặc cấu hình riêng phải được chuẩn bị theo hướng dẫn của project test tương ứng. Kiểm thử API bằng Postman và thao tác trên giao diện để xác nhận luồng chức năng đã làm.
 
 ## Chạy ứng dụng
+
+**LOG-18 Map Test:** bắt đầu tại [hướng dẫn geospatial](docs/development/geospatial.md) để cấu hình OSRM, Photon, CARTO, boundary và chạy Admin → Tuyến đường → Map Test. Màn hình thử nghiệm hỗ trợ nhiều điểm lấy/giao, tuyến, từng chặng và đề xuất thứ tự; chưa lưu yêu cầu/chuyến hay triển khai GPS. [Báo cáo trước PR](docs/reviews/LOG-18_PRE_PR_REVIEW.md) ghi kết quả rà soát và phạm vi refresh phiên WPF dùng chung.
 
 Khởi động database trước, sau đó chạy Backend:
 

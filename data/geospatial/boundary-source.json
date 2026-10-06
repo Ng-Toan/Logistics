@@ -1,0 +1,190 @@
+{
+  "sourceUrl": "https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/9469f09/releaseData/gbOpen/VNM/ADM2/geoBoundaries-VNM-ADM2.geojson",
+  "metadataUrl": "https://www.geoboundaries.org/api/current/gbOpen/VNM/ADM2/",
+  "pinnedCommit": "9469f09",
+  "sourceSha256": "17db305257c1794fb5f3f4ff3c4f747a07cc5525774b8edb395d53f65219fc33",
+  "derivedSha256": "b2824166e64878dff0572582c33628ac018cf62d20e1a0d763dcdae88ecd451a",
+  "boundaryID": "VNM-ADM2-81297802",
+  "yearRepresented": 2020,
+  "attribution": "OCHA Regional Office for Asia and the Pacific; Government of Viet Nam; standardized and distributed by geoBoundaries / William & Mary geoLab.",
+  "sourceLicense": "Creative Commons Attribution 3.0 Intergovernmental Organisations (CC BY 3.0 IGO)",
+  "licenseUrl": "https://creativecommons.org/licenses/by/3.0/igo/",
+  "derivedDatasetVersion": "hcm-pre-merger-ocha2020-v1",
+  "selectedDistricts": [
+    {
+      "shapeName": "Binh Chanh",
+      "shapeISO": "",
+      "shapeID": "81297802B93683261125538",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Binh Tan",
+      "shapeISO": "",
+      "shapeID": "81297802B42527210401893",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Binh Thanh",
+      "shapeISO": "",
+      "shapeID": "81297802B74412015974526",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Can Gio",
+      "shapeISO": "",
+      "shapeID": "81297802B7702852417854",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Cu Chi",
+      "shapeISO": "",
+      "shapeID": "81297802B99873561685500",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Go Vap",
+      "shapeISO": "",
+      "shapeID": "81297802B93588362587103",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Hoc Mon",
+      "shapeISO": "",
+      "shapeID": "81297802B64363050509880",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Nha Be",
+      "shapeISO": "",
+      "shapeID": "81297802B80984092880643",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Phu Nhuan",
+      "shapeISO": "",
+      "shapeID": "81297802B72603937188235",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 1",
+      "shapeISO": "",
+      "shapeID": "81297802B34545275526363",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 10",
+      "shapeISO": "",
+      "shapeID": "81297802B93335721036450",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 11",
+      "shapeISO": "",
+      "shapeID": "81297802B37641712637141",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 12",
+      "shapeISO": "",
+      "shapeID": "81297802B78652503258302",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 2",
+      "shapeISO": "",
+      "shapeID": "81297802B76466747653960",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 3",
+      "shapeISO": "",
+      "shapeID": "81297802B4427483692725",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 4",
+      "shapeISO": "",
+      "shapeID": "81297802B29563104023098",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 5",
+      "shapeISO": "",
+      "shapeID": "81297802B17569327634169",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 6",
+      "shapeISO": "",
+      "shapeID": "81297802B35379290873600",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 7",
+      "shapeISO": "",
+      "shapeID": "81297802B84259990428862",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 8",
+      "shapeISO": "",
+      "shapeID": "81297802B52284124086366",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Quan 9",
+      "shapeISO": "",
+      "shapeID": "81297802B54605917200404",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Tan Binh",
+      "shapeISO": "",
+      "shapeID": "81297802B72151759297882",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Tan Phu",
+      "shapeISO": "",
+      "shapeID": "81297802B97138813252769",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    },
+    {
+      "shapeName": "Thu Duc",
+      "shapeISO": "",
+      "shapeID": "81297802B1678031067910",
+      "shapeGroup": "VNM",
+      "shapeType": "ADM2"
+    }
+  ],
+  "coordinateSystem": "WGS84 longitude/latitude",
+  "derivation": "Union of 24 explicit selected district IDs, preserving the external boundary. No simplification, no invented buffer.",
+  "geometryType": "Polygon",
+  "externalVertexCount": 2885,
+  "interiorRingCount": 0,
+  "geometryValid": true,
+  "validationLimits": "Nine checks against the dataset. Near-border tests are synthetic geometry checks, not field verification or legal precision certification. The represented year is 2020, not an asserted exact 30 June 2025 cadastral snapshot."
+}

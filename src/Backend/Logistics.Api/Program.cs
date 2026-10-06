@@ -3,11 +3,26 @@ using Logistics.Api.ExceptionHandling;
 using Logistics.Api;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Authentication;
+using Logistics.Infrastructure.Geospatial;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 
-var builder = WebApplication.CreateBuilder(args);
+// Build and publish both package configuration and datasets beside the API assembly.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory
+});
+
+// Dataset defaults have lower priority than appsettings, local secrets, environment and command-line settings.
+builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource
+{
+    Path = "appsettings.Geospatial.json",
+    FileProvider = builder.Environment.ContentRootFileProvider,
+    Optional = false,
+    ReloadOnChange = false
+});
 
 // Add services to the container.
 
@@ -16,6 +31,7 @@ builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddGeospatial(builder.Configuration);
 
 var jwtOptions = builder.Configuration
     .GetRequiredSection(JwtOptions.SectionName)
@@ -93,3 +109,5 @@ app.MapControllers();
 app.MapHealthChecks("/health");
 
 app.Run();
+
+public partial class Program { }
