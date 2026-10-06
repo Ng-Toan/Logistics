@@ -6,6 +6,11 @@ using Logistics.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Logistics.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Logistics.Application.Authentication;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,8 +42,59 @@ builder.Services
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
             ValidateLifetime = true,
             ClockSkew = TimeSpan.Zero,
-            NameClaimType = System.Security.Claims.ClaimTypes.Name,
-            RoleClaimType = System.Security.Claims.ClaimTypes.Role
+            NameClaimType = JwtRegisteredClaimNames.UniqueName,
+            RoleClaimType = "role"
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var accountIdValue = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                if (!long.TryParse(accountIdValue, out var accountId))
+                {
+                    context.Fail("Access token không có account id hợp lệ.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<LogisticsDbContext>();
+                var account = await db.Accounts.AsNoTracking()
+                    .SingleOrDefaultAsync(candidate => candidate.Id == accountId, context.HttpContext.RequestAborted);
+                if (account is null || account.Status != AccountStatus.Active)
+                {
+                    context.Fail("Tài khoản đã bị khóa hoặc không còn tồn tại.");
+                    return;
+                }
+
+                var credentialStamp = context.Principal?.FindFirstValue(AccountCredentialStamp.ClaimType);
+                if (!string.Equals(
+                    credentialStamp,
+                    AccountCredentialStamp.Compute(account.PasswordHash, jwtOptions.SigningKey),
+                    StringComparison.Ordinal))
+                {
+                    context.Fail("Token đã hết hiệu lực sau khi mật khẩu tài khoản thay đổi.");
+                    return;
+                }
+
+                var tokenPurpose = context.Principal?.FindFirstValue("token_purpose");
+                if (account.MustChangePassword)
+                {
+                    if (account.TemporaryPasswordExpiresAt <= DateTimeOffset.UtcNow)
+                    {
+                        context.Fail("Mật khẩu tạm đã hết hạn.");
+                        return;
+                    }
+                    if (tokenPurpose != "password_change")
+                    {
+                        context.Fail("Tài khoản phải đổi mật khẩu tạm thời.");
+                        return;
+                    }
+                }
+                else if (tokenPurpose == "password_change")
+                {
+                    context.Fail("Token đổi mật khẩu tạm đã hết hiệu lực.");
+                }
+            }
         };
     });
 

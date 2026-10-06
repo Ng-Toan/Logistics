@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Logistics.Application.Authentication;
 using Logistics.Application.Authentication.Abstractions;
 using Logistics.Application.Authentication.Models;
 using Logistics.Domain.Entities;
@@ -52,7 +53,7 @@ internal sealed class JwtTokenService : IJwtTokenService
                 account.Username),
 
             new(
-                ClaimTypes.Role,
+                "role",
                 account.Role.ToString()),
 
             new(
@@ -67,7 +68,11 @@ internal sealed class JwtTokenService : IJwtTokenService
                 "token_purpose",
                 passwordChangeOnly
                     ? "password_change"
-                    : "access")
+                    : "access"),
+
+            new(
+                AccountCredentialStamp.ClaimType,
+                AccountCredentialStamp.Compute(account.PasswordHash, _options.SigningKey))
         };
 
         var signingKey = new SymmetricSecurityKey(
