@@ -20,6 +20,7 @@ using Logistics.Admin.Wpf.Views.Payroll;
 using Logistics.Admin.Wpf.Views.Reports;
 using Logistics.Admin.Wpf.Views.Settings;
 using Logistics.Admin.Wpf.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.Admin.Wpf
 {
@@ -151,7 +152,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new TrackingView(),
+                App.Services.GetRequiredService<TrackingView>(),
                 "Theo dõi trực tiếp",
                 TrackingButton);
         }

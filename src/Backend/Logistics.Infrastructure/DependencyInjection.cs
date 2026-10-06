@@ -7,6 +7,8 @@ using Logistics.Application.Authentication.Abstractions;
 using Logistics.Infrastructure.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using Logistics.Application.Realtime;
+using Logistics.Infrastructure.Realtime;
 
 namespace Logistics.Infrastructure;
 
@@ -35,6 +37,8 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, AspNetPasswordHasher>();
         services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
         services.AddScoped<DevelopmentAdminSeeder>();
+        services.AddScoped<IRealtimeTripService, RealtimeTripService>();
+        services.AddScoped<IAssignmentOfferLifecycle, AssignmentOfferLifecycle>();
         services.AddSingleton(TimeProvider.System);
 
         services.AddOptions<JwtOptions>()

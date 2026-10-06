@@ -1,8 +1,45 @@
 ﻿@{
-    ViewData["Title"] = "Home Page";
+    ViewData["Title"] = "Driver realtime";
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
+<div id="realtimeApp" data-api-base-url="@ViewData["ApiBaseUrl"]" class="mx-auto" style="max-width:720px">
+    <h1>Driver realtime</h1>
+    <p>Thử nghiệm LOG-17: gửi GPS cho chuyến đang được phân công và theo dõi kết nối SignalR.</p>
+    <div class="card mb-3"><div class="card-body">
+        <h2 class="h5">Đăng nhập Driver</h2>
+        <label for="username" class="form-label">Tên đăng nhập</label>
+        <input id="username" class="form-control mb-2" autocomplete="username" />
+        <label for="password" class="form-label">Mật khẩu</label>
+        <input id="password" type="password" class="form-control mb-2" autocomplete="current-password" />
+        <button id="loginButton" class="btn btn-primary">Đăng nhập</button>
+        <p id="loginMessage" class="mt-2" role="status"></p>
+    </div></div>
+    <div class="card mb-3"><div class="card-body">
+        <h2 class="h5">Chuyến và kết nối</h2>
+        <label for="tripSelect" class="form-label">Chuyến hiện hành</label>
+        <select id="tripSelect" class="form-select mb-2"></select>
+        <button id="joinButton" class="btn btn-outline-primary" disabled>Theo dõi chuyến</button>
+        <p id="connectionStatus" class="mt-2" role="status">Chưa kết nối</p>
+        <p id="tripStatus">Trạng thái: —</p>
+    </div></div>
+    <div class="card mb-3"><div class="card-body">
+        <h2 class="h5">Gửi GPS</h2>
+        <label for="latitude" class="form-label">Vĩ độ</label>
+        <input id="latitude" type="number" step="any" min="-90" max="90" class="form-control mb-2" value="10.7769" />
+        <label for="longitude" class="form-label">Kinh độ</label>
+        <input id="longitude" type="number" step="any" min="-180" max="180" class="form-control mb-2" value="106.7009" />
+        <button id="sendSimulated" class="btn btn-primary" disabled>Gửi tọa độ mô phỏng</button>
+        <button id="sendReal" class="btn btn-outline-primary" disabled>Lấy GPS trình duyệt và gửi</button>
+        <button id="sendDemoStatus" class="btn btn-outline-secondary" disabled>Phát trạng thái demo (Development)</button>
+        <p class="text-muted mt-2">Trạng thái demo chỉ phát giá trị đang lưu; không thay đổi Trip.Status.</p>
+    </div></div>
+    <div class="card"><div class="card-body">
+        <h2 class="h5">Log realtime</h2>
+        <ul id="eventLog" class="list-group"></ul>
+    </div></div>
 </div>
+
+@section Scripts {
+    <script src="~/lib/signalr/signalr.min.js" asp-append-version="true"></script>
+    <script src="~/js/driver-realtime.js" asp-append-version="true"></script>
+}

@@ -18,4 +18,8 @@
     <ProjectReference Include="..\Logistics.Contracts\Logistics.Contracts.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Logistics.IntegrationTests" />
+  </ItemGroup>
+
 </Project>

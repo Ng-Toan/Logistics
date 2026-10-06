@@ -6,6 +6,7 @@ using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Views.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Logistics.Admin.Wpf.Views.Tracking;
 
 namespace Logistics.Admin.Wpf
 {
@@ -38,7 +39,9 @@ namespace Logistics.Admin.Wpf
             }
 
             var services = new ServiceCollection();
+            services.AddSingleton<IConfiguration>(configuration);
             services.AddSingleton<IAuthenticationSession, AuthenticationSession>();
+            services.AddSingleton<RealtimeTrackingClient>();
             services.AddSingleton<IUserPreferences, RegistryUserPreferences>();
             services.AddHttpClient<IAuthenticationApiClient, AuthenticationApiClient>(client =>
             {
@@ -52,6 +55,7 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<ChangeTemporaryPasswordWindow>();
             services.AddTransient<ChangePasswordWindow>();
             services.AddTransient<MainWindow>();
+            services.AddTransient<TrackingView>();
 
             _serviceProvider = services.BuildServiceProvider();
             var loginWindow = _serviceProvider.GetRequiredService<LoginWindow>();
@@ -61,7 +65,7 @@ namespace Logistics.Admin.Wpf
 
         protected override void OnExit(ExitEventArgs e)
         {
-            _serviceProvider?.Dispose();
+            _serviceProvider?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             base.OnExit(e);
         }
     }

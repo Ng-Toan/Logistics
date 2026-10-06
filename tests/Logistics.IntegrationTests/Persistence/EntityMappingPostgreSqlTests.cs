@@ -38,7 +38,7 @@ public sealed class EntityMappingPostgreSqlTests
         await connection.OpenAsync();
         await using var db = CreateContext(connection);
         var method = typeof(EntityMappingPostgreSqlTests).GetMethod(nameof(ReadEntityAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
-        Assert.Equal(47, db.Model.GetEntityTypes().Count());
+        Assert.Equal(48, db.Model.GetEntityTypes().Count());
         foreach (var entity in db.Model.GetEntityTypes())
             await (Task)method.MakeGenericMethod(entity.ClrType).Invoke(null, [db])!;
     }

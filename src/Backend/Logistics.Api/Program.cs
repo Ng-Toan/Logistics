@@ -6,6 +6,8 @@ using Logistics.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using Logistics.Api.Realtime;
+using Logistics.Application.Realtime;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -14,6 +16,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+builder.Services.AddSignalR();
+builder.Services.AddScoped<IRealtimeEventPublisher, SignalRRealtimeEventPublisher>();
+builder.Services.AddHostedService<GpsRealtimeOutboxWorker>();
+builder.Services.AddHostedService<OfferRealtimeOutboxWorker>();
+builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => policy
+    .WithOrigins("http://localhost:5094", "https://localhost:7049")
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 builder.Services.AddInfrastructure(builder.Configuration);
 
@@ -26,6 +35,17 @@ builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                // Browser WebSockets cannot set Authorization headers. Accept the token only for this Hub.
+                if (context.HttpContext.Request.Path.StartsWithSegments("/hubs/logistics") &&
+                    !string.IsNullOrWhiteSpace(context.Request.Query["access_token"]))
+                    context.Token = context.Request.Query["access_token"];
+                return Task.CompletedTask;
+            }
+        };
         options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -85,11 +105,13 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseCors("DriverWeb");
 
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<LogisticsHub>("/hubs/logistics");
 app.MapHealthChecks("/health");
 
 app.Run();
