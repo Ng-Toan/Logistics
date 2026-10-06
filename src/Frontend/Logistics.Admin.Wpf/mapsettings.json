@@ -1,0 +1,12 @@
+{
+  "MapTiles": {
+    "UrlTemplate": "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key={apiKey}",
+    "UserAgent": "Logistics-Admin-MapTest/1.0 (+https://github.com/Ng-Toan/Logistics)",
+    "AttributionText": "© OpenStreetMap contributors",
+    "AttributionUrl": "https://www.openstreetmap.org/copyright",
+    "AdditionalAttributions": [
+      { "Text": "© CARTO", "Url": "https://carto.com/attribution/" }
+    ],
+    "MaxZoom": 19
+  }
+}

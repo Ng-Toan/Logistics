@@ -427,3 +427,6 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# Local Map Test credentials (never publish automatically)
+mapsettings.local.json

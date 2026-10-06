@@ -1,0 +1,6 @@
+{
+  "MapTiles": {
+    "UrlTemplate": "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key={apiKey}",
+    "ApiKey": ""
+  }
+}

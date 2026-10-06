@@ -1,5 +1,6 @@
 using Logistics.Application.Common.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
+using Logistics.Application.Geospatial;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Logistics.Api.ExceptionHandling;
@@ -16,6 +17,14 @@ public sealed class GlobalExceptionHandler(
     {
         var (statusCode, title) = exception switch
         {
+            GeoProviderException { Failure: GeoFailure.NoRoute } =>
+                (StatusCodes.Status422UnprocessableEntity, "Không có tuyến đường"),
+            GeoProviderException { Failure: GeoFailure.Timeout } =>
+                (StatusCodes.Status504GatewayTimeout, "Dịch vụ bản đồ hết thời gian"),
+            GeoProviderException { Failure: GeoFailure.ServiceAreaUnavailable } =>
+                (StatusCodes.Status503ServiceUnavailable, "Chưa xác minh vùng phục vụ"),
+            GeoProviderException =>
+                (StatusCodes.Status502BadGateway, "Lỗi dịch vụ bản đồ"),
             ValidationException =>
                 (StatusCodes.Status400BadRequest,
                     "Dữ liệu không hợp lệ"),
@@ -82,6 +91,9 @@ public sealed class GlobalExceptionHandler(
             problemDetails.Extensions["errors"] =
                 validationException.Errors;
         }
+
+        if (exception is GeoProviderException geoException)
+            problemDetails.Extensions["code"] = geoException.Failure.ToString();
 
         return await problemDetailsService.TryWriteAsync(
             new ProblemDetailsContext
