@@ -12,6 +12,8 @@ using System.Security.Claims;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Logistics.Application.Authentication;
+using Logistics.Api.Realtime;
+using Logistics.Application.Realtime;
 
 // Build and publish both package configuration and datasets beside the API assembly.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -35,6 +37,13 @@ builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddAntiforgery();
 builder.Services.AddOpenApi();
+builder.Services.AddSignalR();
+builder.Services.AddScoped<IRealtimeEventPublisher, SignalRRealtimeEventPublisher>();
+builder.Services.AddHostedService<GpsRealtimeOutboxWorker>();
+builder.Services.AddHostedService<OfferRealtimeOutboxWorker>();
+builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => policy
+    .WithOrigins("http://localhost:5094", "https://localhost:7049")
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddGeospatial(builder.Configuration);
@@ -64,6 +73,15 @@ builder.Services
         };
         options.Events = new JwtBearerEvents
         {
+            OnMessageReceived = context =>
+            {
+                // Browser WebSockets cannot set Authorization headers. Accept query tokens only for this hub.
+                var path = context.Request.Path;
+                if ((path.Equals(new PathString("/hubs/logistics")) || path.Equals(new PathString("/hubs/logistics/negotiate"))) &&
+                    !string.IsNullOrWhiteSpace(context.Request.Query["access_token"]))
+                    context.Token = context.Request.Query["access_token"];
+                return Task.CompletedTask;
+            },
             OnTokenValidated = async context =>
             {
                 var accountIdValue = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -158,11 +176,13 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseCors("DriverWeb");
 
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<LogisticsHub>("/hubs/logistics");
 app.MapHealthChecks("/health");
 
 app.Run();

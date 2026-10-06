@@ -4,10 +4,11 @@ using Logistics.Driver.Web.Models;
 
 namespace Logistics.Driver.Web.Controllers;
 
-public class HomeController : Controller
+public class HomeController(IConfiguration configuration) : Controller
 {
     public IActionResult Index()
     {
+        ViewData["ApiBaseUrl"] = configuration["Api:BaseUrl"];
         return View();
     }
 

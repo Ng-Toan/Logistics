@@ -291,7 +291,7 @@ public sealed class GeoApiTests
         client.PostAsync("/api/geo/" + endpoint, new StringContent(body, Encoding.UTF8, "application/json"));
 
     // Re-sign deliberately malformed variants so validation reaches the intended check.
-    private static string RewriteToken(string token, Func<IEnumerable<Claim>, IEnumerable<Claim>> rewrite,
+    internal static string RewriteToken(string token, Func<IEnumerable<Claim>, IEnumerable<Claim>> rewrite,
         string signingKey = TestKey, DateTime? expires = null)
     {
         var source = new JwtSecurityTokenHandler().ReadJwtToken(token);
@@ -340,7 +340,7 @@ public sealed class GeoApiTests
         Assert.Equal(10.9071092, factory.Providers.LastCoordinates![1].Latitude);
     }
 
-    private sealed class GeoFactory(bool replaceArea = true, bool realBoundary = false, bool usePhoton = false) : WebApplicationFactory<Program>
+    internal sealed class GeoFactory(bool replaceArea = true, bool realBoundary = false, bool usePhoton = false) : WebApplicationFactory<Program>
     {
         // Supply the same test-only settings before minimal hosting and after Sources.Clear().
         private static readonly Dictionary<string, string?> TestConfiguration = new()
@@ -406,9 +406,11 @@ public sealed class GeoApiTests
                 services.RemoveAll<IDbContextOptionsConfiguration<LogisticsDbContext>>();
                 services.AddDbContext<LogisticsDbContext>(options => options.UseInMemoryDatabase(_databaseName)
                     .ReplaceService<IModelCustomizer, InMemoryModelCustomizer>());
-                // This unrelated worker executes PostgreSQL-specific expiry SQL; JWT validation stays real.
+                // These unrelated workers execute PostgreSQL-specific SQL; JWT validation stays real.
                 foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
-                    && service.ImplementationType?.Name == "TemporaryPasswordExpiryWorker").ToArray())
+                    && (service.ImplementationType?.Name == "TemporaryPasswordExpiryWorker"
+                        || service.ImplementationType == typeof(Logistics.Api.Realtime.GpsRealtimeOutboxWorker)
+                        || service.ImplementationType == typeof(Logistics.Api.Realtime.OfferRealtimeOutboxWorker))).ToArray())
                     services.Remove(worker);
                 if (usePhoton) services.AddHttpClient<IGeocodingService, PhotonGeocodingService>()
                     .ConfigurePrimaryHttpMessageHandler(() => Photon).RemoveAllLoggers();
@@ -451,7 +453,7 @@ public sealed class GeoApiTests
         }
     }
 
-    private sealed class PhotonHandler : HttpMessageHandler
+    internal sealed class PhotonHandler : HttpMessageHandler
     {
         public int Calls;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -462,7 +464,7 @@ public sealed class GeoApiTests
     }
 
     // Fake classifications test API behavior only; they do not verify the actual HCM boundary.
-    private sealed class FakeProviders : IGeocodingService, IRoutingService, IServiceAreaValidator, IRouteCostMatrixService
+    internal sealed class FakeProviders : IGeocodingService, IRoutingService, IServiceAreaValidator, IRouteCostMatrixService
     {
         public int Calls { get; private set; }
         public int AreaCalls { get; private set; }
