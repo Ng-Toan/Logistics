@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using System.Windows.Media;
 
+using Logistics.Admin.Wpf.Views.Customers;
 using Logistics.Admin.Wpf.Views;
 using Logistics.Admin.Wpf.Views.Tracking;
 using Logistics.Admin.Wpf.Views.Notifications;
@@ -20,6 +21,7 @@ using Logistics.Admin.Wpf.Views.Payroll;
 using Logistics.Admin.Wpf.Views.Reports;
 using Logistics.Admin.Wpf.Views.Settings;
 using Logistics.Admin.Wpf.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.Admin.Wpf
 {
@@ -80,6 +82,7 @@ namespace Logistics.Admin.Wpf
                 TrackingButton,
                 NotificationButton,
 
+                CustomerButton,
                 SupplierButton,
                 RequestButton,
                 PricingButton,
@@ -151,7 +154,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new TrackingView(),
+                App.Services.GetRequiredService<TrackingView>(),
                 "Theo dõi trực tiếp",
                 TrackingButton);
         }
@@ -164,6 +167,16 @@ namespace Logistics.Admin.Wpf
                 new NotificationView(),
                 "Thông báo",
                 NotificationButton);
+        }
+
+        private void Customer_Click(
+            object sender,
+            RoutedEventArgs e)
+        {
+            ShowPage(
+                new CustomerView(),
+                "Customer",
+                CustomerButton);
         }
 
         private void Supplier_Click(

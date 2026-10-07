@@ -1,5 +1,4 @@
 using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using Logistics.Application.Authentication.Models;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
@@ -45,7 +44,7 @@ public sealed class AuthenticationPrimitiveTests
         var generated = service.CreateAccessToken(CreateAccount());
         var token = new JwtSecurityTokenHandler().ReadJwtToken(generated.Token);
 
-        Assert.Contains(token.Claims, claim => claim.Type == ClaimTypes.Role && claim.Value == "Admin");
+        Assert.Contains(token.Claims, claim => claim.Type == "role" && claim.Value == "Admin");
         Assert.Contains(token.Claims, claim => claim.Type == "token_purpose" && claim.Value == "access");
         Assert.Contains(token.Claims, claim => claim.Type == "must_change_password" && claim.Value == "false");
     }

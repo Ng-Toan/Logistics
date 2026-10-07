@@ -55,6 +55,10 @@ internal sealed class AuthenticationApiClient(HttpClient httpClient, IAuthentica
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
+        // Logout must revoke the current rotated refresh token, not the token captured before refresh.
+        if (path == "api/auth/logout" && body is RefreshTokenRequest logout)
+            request.Options.Set(AuthenticatedHttpHandler.RefreshContent,
+                () => JsonContent.Create(new RefreshTokenRequest { RefreshToken = session.RefreshToken ?? logout.RefreshToken }, options: JsonOptions));
         if (!string.IsNullOrWhiteSpace(bearerToken))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
 
@@ -64,11 +68,17 @@ internal sealed class AuthenticationApiClient(HttpClient httpClient, IAuthentica
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new AuthenticationApiException("Máy chủ phản hồi quá lâu. Vui lòng thử lại.");
+            throw new AuthenticationApiException("Máy chủ phản hồi quá lâu. Vui lòng thử lại.", isTimeout: true);
         }
         catch (HttpRequestException)
         {
             throw new AuthenticationApiException("Không thể kết nối tới máy chủ Logistics. Hãy kiểm tra API đang chạy.");
+        }
+        catch (AuthenticationRefreshException error)
+        {
+            throw new AuthenticationApiException(error.Failure == AuthenticationRefreshFailure.Timeout
+                ? "Gia hạn phiên phản hồi quá lâu. Vui lòng thử lại."
+                : "Không thể gia hạn phiên lúc này. Kiểm tra kết nối API và thử lại.", isTimeout: error.Failure == AuthenticationRefreshFailure.Timeout);
         }
     }
 
@@ -83,30 +93,8 @@ internal sealed class AuthenticationApiClient(HttpClient httpClient, IAuthentica
             _ => "Máy chủ gặp lỗi. Vui lòng thử lại sau."
         };
 
-        try
-        {
-            var content = await response.Content.ReadAsStringAsync(cancellationToken);
-            using var document = JsonDocument.Parse(content);
-            if (document.RootElement.TryGetProperty("detail", out var detail) && !string.IsNullOrWhiteSpace(detail.GetString()))
-            {
-                message = detail.GetString()!;
-            }
-            else if (document.RootElement.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var property in errors.EnumerateObject())
-                {
-                    if (property.Value.ValueKind == JsonValueKind.Array && property.Value.GetArrayLength() > 0)
-                    {
-                        message = property.Value[0].GetString() ?? message;
-                        break;
-                    }
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            // Keep the status-based message when the body is not ProblemDetails JSON.
-        }
+        var problem = await ApiProblemDetails.ReadAsync(response, cancellationToken);
+        message = problem.Detail ?? problem.FirstValidationError ?? message;
 
         return new AuthenticationApiException(message, response.StatusCode);
     }

@@ -46,10 +46,12 @@ public sealed class LogisticsDbContext
     public DbSet<TripStop> TripStops => Set<TripStop>();
     public DbSet<StopCargoResult> StopCargoResults => Set<StopCargoResult>();
     public DbSet<AssignmentOffer> AssignmentOffers => Set<AssignmentOffer>();
+    public DbSet<OfferRealtimeOutbox> OfferRealtimeOutbox => Set<OfferRealtimeOutbox>();
     public DbSet<TripAssignment> TripAssignments => Set<TripAssignment>();
     public DbSet<RoutePlan> RoutePlans => Set<RoutePlan>();
     public DbSet<RoutePlanStop> RoutePlanStops => Set<RoutePlanStop>();
     public DbSet<GpsLocation> GpsLocations => Set<GpsLocation>();
+    public DbSet<GpsRealtimeOutbox> GpsRealtimeOutbox => Set<GpsRealtimeOutbox>();
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<ReturnHandover> ReturnHandovers => Set<ReturnHandover>();

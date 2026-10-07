@@ -18,4 +18,18 @@
     <ProjectReference Include="..\Logistics.Contracts\Logistics.Contracts.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\..\..\data\geospatial\hcm-pre-merger-ocha2020.geojson"
+             Link="data/geospatial/hcm-pre-merger-ocha2020.geojson"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\..\data\geospatial\boundary-source.json"
+             Link="data/geospatial/boundary-source.json"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Logistics.IntegrationTests" />
+  </ItemGroup>
+
 </Project>

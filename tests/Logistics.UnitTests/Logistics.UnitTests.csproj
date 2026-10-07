@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,9 +8,26 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Authentication*.cs" Link="Authentication/%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\AuthenticatedHttpHandler.cs" Link="Authentication/AuthenticatedHttpHandler.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\IAuthenticationApiClient.cs" Link="Authentication/IAuthenticationApiClient.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\IGeoRouteSuggestionClient.cs" Link="Maps/IGeoRouteSuggestionClient.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestSuggestion.cs" Link="Maps/MapTestSuggestion.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestLegs.cs" Link="Maps/MapTestLegs.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapTileOptions.cs" Link="Maps/MapTileOptions.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\Geo*.cs" Link="Maps/%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\IGeoApiClient.cs" Link="Maps/IGeoApiClient.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapRenderSnapshot.cs" Link="Maps/MapRenderSnapshot.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapMarkerBridge.cs" Link="Maps/MapMarkerBridge.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\ApiProblemDetails.cs" Link="Maps/ApiProblemDetails.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\IAuthenticationSession.cs" Link="Maps/IAuthenticationSession.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\BaseViewModel.cs" Link="Maps/BaseViewModel.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestInteraction.cs" Link="Maps/MapTestInteraction.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapUiAction.cs" Link="Maps/MapUiAction.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestViewModel.cs" Link="Maps/MapTestViewModel.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapSessionPoint.cs" Link="Maps/MapSessionPoint.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapInteractionMessage.cs" Link="Maps/MapInteractionMessage.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestRouting.cs" Link="Maps/MapTestRouting.cs" />
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Commands\AsyncRelayCommand.cs" Link="Maps/AsyncRelayCommand.cs" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.12" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
@@ -18,6 +35,11 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\data\geospatial\hcm-pre-merger-ocha2020.geojson" Link="data/geospatial/hcm-pre-merger-ocha2020.geojson" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\data\geospatial\boundary-source.json" Link="data/geospatial/boundary-source.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

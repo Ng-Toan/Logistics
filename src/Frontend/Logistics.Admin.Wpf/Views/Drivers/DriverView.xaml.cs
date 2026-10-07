@@ -1,107 +1,194 @@
-﻿using System.Collections.ObjectModel;
-using System.ComponentModel;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Contracts.Drivers;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace Logistics.Admin.Wpf.Views.Drivers
+namespace Logistics.Admin.Wpf.Views.Drivers;
+
+public partial class DriverView : UserControl
 {
-    public partial class DriverView : UserControl
+    private readonly IDriverApiClient _api;
+    private readonly ObservableCollection<DriverListItemResponse> _drivers = [];
+    private bool _loading;
+
+    public DriverView() : this(App.Services.GetRequiredService<IDriverApiClient>()) { }
+
+    internal DriverView(IDriverApiClient api)
     {
-        public ObservableCollection<DriverItem> DriverItems { get; } = new();
-        private ICollectionView _view;
-
-        public DriverView()
-        {
-            InitializeComponent();
-            DataContext = this;
-
-            DriverItems.Add(new DriverItem("DRV01", "Nguyễn Văn Nam", "0901000001", "Xe tải 1.5T", "08:00 - 17:00", "Sẵn sàng", "Hoạt động"));
-            DriverItems.Add(new DriverItem("DRV02", "Trần Minh Khoa", "0901000002", "Xe tải 2.5T", "07:00 - 16:00", "Đang giao", "Hoạt động"));
-            DriverItems.Add(new DriverItem("DRV03", "Lê Quốc Bảo", "0901000003", "Chưa cấp xe", "09:00 - 18:00", "Chưa sẵn sàng", "Hoạt động"));
-            DriverItems.Add(new DriverItem("DRV04", "Phạm Tuấn Anh", "0901000004", "Xe tải 1.5T", "08:00 - 17:00", "Chưa sẵn sàng", "Đã khóa"));
-
-            _view = CollectionViewSource.GetDefaultView(DriverItems);
-            _view.Filter = FilterItem;
-        }
-
-        private bool FilterItem(object obj)
-        {
-            if (obj is not DriverItem item) return false;
-            var key = (SearchBox?.Text ?? "").Trim().ToLowerInvariant();
-            var status = (StatusFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Tất cả trạng thái";
-
-            var match = string.IsNullOrWhiteSpace(key)
-                        || item.Code.ToLowerInvariant().Contains(key)
-                        || item.Name.ToLowerInvariant().Contains(key)
-                        || item.Phone.Contains(key);
-
-            return match && (status == "Tất cả trạng thái" || item.Availability == status);
-        }
-
-        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => _view?.Refresh();
-        private void StatusFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) => _view?.Refresh();
-
-        private void ToggleReady_Click(object sender, RoutedEventArgs e)
-        {
-            var item = (sender as FrameworkElement)?.Tag as DriverItem;
-            if (item == null) return;
-
-            if (item.AccountStatus == "Đã khóa")
-            {
-                MessageBox.Show("Tài khoản đang bị khóa.", "Driver");
-                return;
-            }
-
-            if (item.VehicleType == "Chưa cấp xe")
-            {
-                MessageBox.Show("Driver chưa được cấp xe nên không thể bật Sẵn sàng.", "Driver");
-                return;
-            }
-
-            if (item.Availability == "Đang giao")
-            {
-                MessageBox.Show("Driver đang thực hiện chuyến, không thể đổi trạng thái thủ công.", "Driver");
-                return;
-            }
-
-            item.Availability = item.Availability == "Sẵn sàng" ? "Chưa sẵn sàng" : "Sẵn sàng";
-            DriverGrid.Items.Refresh();
-            _view.Refresh();
-        }
-
-        private void ToggleLock_Click(object sender, RoutedEventArgs e)
-        {
-            var item = (sender as FrameworkElement)?.Tag as DriverItem;
-            if (item == null) return;
-
-            item.AccountStatus = item.AccountStatus == "Đã khóa" ? "Hoạt động" : "Đã khóa";
-            if (item.AccountStatus == "Đã khóa" && item.Availability != "Đang giao")
-                item.Availability = "Chưa sẵn sàng";
-
-            DriverGrid.Items.Refresh();
-        }
-
-        public class DriverItem
-        {
-            public DriverItem(string code, string name, string phone, string vehicleType, string shift, string availability, string accountStatus)
-            {
-                Code = code;
-                Name = name;
-                Phone = phone;
-                VehicleType = vehicleType;
-                Shift = shift;
-                Availability = availability;
-                AccountStatus = accountStatus;
-            }
-
-            public string Code { get; set; }
-            public string Name { get; set; }
-            public string Phone { get; set; }
-            public string VehicleType { get; set; }
-            public string Shift { get; set; }
-            public string Availability { get; set; }
-            public string AccountStatus { get; set; }
-        }
+        InitializeComponent();
+        _api = api;
+        DataContext = this;
+        DriverGrid.ItemsSource = _drivers;
+        Loaded += async (_, _) => await LoadVehicleFilterAsync();
+        Loaded += async (_, _) => await ReloadAsync();
     }
+
+    private async Task LoadVehicleFilterAsync()
+    {
+        try
+        {
+            var types = await _api.GetVehicleTypesAsync();
+            var all = VehicleFilter.Items[0];
+            VehicleFilter.Items.Clear();
+            VehicleFilter.Items.Add(all);
+            foreach (var type in types)
+                VehicleFilter.Items.Add(new ComboBoxItem { Content = type.Name, Tag = type.Id });
+            VehicleFilter.SelectedIndex = 0;
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_loading) return;
+        _loading = true;
+        try
+        {
+            StatusText.Text = "Đang tải…";
+            var result = await _api.GetDriversAsync();
+            _drivers.Clear();
+            foreach (var row in result) _drivers.Add(row);
+            ApplyFilters();
+        }
+        catch (Exception ex) { ShowError(ex); StatusText.Text = "Không tải được dữ liệu"; }
+        finally { _loading = false; }
+    }
+
+    private void ApplyFilters()
+    {
+        var search = SearchBox.Text.Trim();
+        var accountStatus = SelectedCode(AccountFilter, "Mọi tài khoản");
+        var readiness = SelectedCode(ReadinessFilter, "Mọi trạng thái");
+        var employmentStatus = SelectedCode(EmploymentFilter, "Tất cả");
+        var vehicleTypeId = VehicleFilter.SelectedItem is ComboBoxItem vehicleItem
+            && long.TryParse(vehicleItem.Tag?.ToString(), out var parsedVehicleTypeId)
+                ? parsedVehicleTypeId
+                : (long?)null;
+        var filtered = _drivers.Where(d =>
+            (string.IsNullOrWhiteSpace(search) || d.DriverCode.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || d.FullName.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || d.Phone.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || (d.Email?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
+             || d.Username.Contains(search, StringComparison.OrdinalIgnoreCase))
+            && (accountStatus is null || d.AccountStatus == accountStatus)
+            && (readiness is null || d.Readiness == readiness)
+            && (employmentStatus is null || d.EmploymentStatus == employmentStatus)
+            && (vehicleTypeId is null || d.VehicleTypeId == vehicleTypeId)).ToArray();
+        DriverGrid.ItemsSource = filtered;
+        StatusText.Text = $"Hiển thị {filtered.Length}/{_drivers.Count} Driver";
+    }
+
+    private static string? SelectedCode(ComboBox combo, string allLabel)
+    {
+        if (combo.SelectedItem is not ComboBoxItem item)
+            return null;
+        if (string.Equals(item.Content?.ToString(), allLabel, StringComparison.Ordinal))
+            return null;
+        return item.Tag?.ToString() ?? item.Content?.ToString();
+    }
+
+    private void Filter_Changed(object sender, RoutedEventArgs e)
+    {
+        // XAML can raise SelectionChanged while InitializeComponent is still
+        // constructing the remaining filters. Defer filtering until the view loads.
+        if (!IsLoaded) return;
+        ApplyFilters();
+    }
+    private async void Reload_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
+
+    private async void Create_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var types = await _api.GetVehicleTypesAsync();
+            var editor = new DriverEditorWindow(types, null) { Owner = Window.GetWindow(this) };
+            if (editor.ShowDialog() != true) return;
+            var created = await _api.CreateAsync(editor.CreateRequest!);
+            var credentials = new DriverCredentialsWindow(
+                created.Driver.DriverCode,
+                created.Driver.Username,
+                editor.TemporaryPassword,
+                header: "Tạo tài khoản thành công",
+                description: "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực 24 giờ.",
+                title: "Driver được tạo")
+            {
+                Owner = Window.GetWindow(this)
+            };
+            credentials.ShowDialog();
+            await ReloadAsync();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async void Edit_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DriverListItemResponse item) return;
+        try
+        {
+            var types = await _api.GetVehicleTypesAsync();
+            var current = await _api.GetDriverAsync(item.Id);
+            var editor = new DriverEditorWindow(types, current) { Owner = Window.GetWindow(this) };
+            if (editor.ShowDialog() != true) return;
+            await _api.UpdateAsync(item.Id, editor.UpdateRequest!);
+            await ReloadAsync();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async void Readiness_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DriverListItemResponse item) return;
+        try
+        {
+            await _api.SetReadinessAsync(item.Id, item.Readiness != "READY");
+            await ReloadAsync();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async void Account_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not DriverListItemResponse item) return;
+        if (item.AccountStatus == "ACTIVE")
+        {
+            var reason = AskReason($"Lý do khóa tài khoản {item.Username}");
+            if (reason is null) return;
+            try { await _api.LockAsync(item.Id, new LockDriverAccountRequest { Reason = reason }); await ReloadAsync(); }
+            catch (Exception ex) { ShowError(ex); }
+            return;
+        }
+
+        var unlockReason = AskReason($"Lý do mở khóa tài khoản {item.Username} và cấp mật khẩu tạm mới");
+        if (unlockReason is null) return;
+        try
+        {
+            var result = await _api.UnlockAsync(item.Id, new UnlockDriverAccountRequest { Reason = unlockReason });
+            if (result.NewTemporaryPassword is not null)
+            {
+                var credentials = new DriverCredentialsWindow(
+                    result.Driver.DriverCode,
+                    result.Driver.Username,
+                    result.NewTemporaryPassword,
+                    header: "Đã mở khóa tài khoản",
+                    description: "Gửi mật khẩu tạm mới cho Driver qua kênh ngoài. Mật khẩu có hiệu lực 24 giờ.",
+                    title: "Mật khẩu tạm mới")
+                {
+                    Owner = Window.GetWindow(this)
+                };
+                credentials.ShowDialog();
+            }
+            await ReloadAsync();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private string? AskReason(string title)
+    {
+        var dialog = new DriverActionReasonDialog(title) { Owner = Window.GetWindow(this) };
+        return dialog.ShowDialog() == true ? dialog.Reason : null;
+    }
+
+    private static void ShowError(Exception ex) => MessageBox.Show(ex.Message, "Không thể hoàn tất thao tác", MessageBoxButton.OK, MessageBoxImage.Warning);
 }

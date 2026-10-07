@@ -2,10 +2,12 @@
 using System.Data;
 using System.Windows;
 using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Views.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Logistics.Admin.Wpf.Views.Tracking;
 
 namespace Logistics.Admin.Wpf
 {
@@ -38,13 +40,51 @@ namespace Logistics.Admin.Wpf
             }
 
             var services = new ServiceCollection();
+            services.AddSingleton(_ => MapTileOptions.LoadFromDirectory(AppContext.BaseDirectory));
+            services.AddTransient<Views.Maps.MapTestWindow>();
+            services.AddTransient<MapTestViewModel>();
             services.AddSingleton<IAuthenticationSession, AuthenticationSession>();
+            services.AddHttpClient("AuthenticationRefreshTransport", client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).RemoveAllLoggers();
+            services.AddSingleton(provider => new AuthenticationRefreshCoordinator(
+                provider.GetRequiredService<IAuthenticationSession>(),
+                new AuthenticationApiClient(provider.GetRequiredService<System.Net.Http.IHttpClientFactory>().CreateClient("AuthenticationRefreshTransport"),
+                    provider.GetRequiredService<IAuthenticationSession>()),
+                provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AuthenticationRefreshCoordinator>>()));
+            services.AddTransient<AuthenticatedHttpHandler>();
+            services.AddSingleton<IConfiguration>(configuration);
+            services.AddSingleton<RealtimeTrackingClient>();
             services.AddSingleton<IUserPreferences, RegistryUserPreferences>();
+            services.AddHttpClient<IGeoApiClient, GeoApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(40);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+            services.AddHttpClient<IGeoRouteSuggestionClient, GeoRouteSuggestionClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(70);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddHttpClient<IAuthenticationApiClient, AuthenticationApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
-            });
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+
+            services.AddHttpClient<IDriverApiClient, DriverApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+
+            services.AddHttpClient<ICustomerApiClient, CustomerApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddTransient<LoginViewModel>();
             services.AddTransient<ChangeTemporaryPasswordViewModel>();
             services.AddTransient<ChangePasswordViewModel>();
@@ -52,6 +92,7 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<ChangeTemporaryPasswordWindow>();
             services.AddTransient<ChangePasswordWindow>();
             services.AddTransient<MainWindow>();
+            services.AddTransient<TrackingView>();
 
             _serviceProvider = services.BuildServiceProvider();
             var loginWindow = _serviceProvider.GetRequiredService<LoginWindow>();
@@ -61,7 +102,7 @@ namespace Logistics.Admin.Wpf
 
         protected override void OnExit(ExitEventArgs e)
         {
-            _serviceProvider?.Dispose();
+            _serviceProvider?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             base.OnExit(e);
         }
     }

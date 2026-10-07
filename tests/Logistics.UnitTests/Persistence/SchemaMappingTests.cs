@@ -20,8 +20,8 @@ public sealed class SchemaMappingTests
         using var db = CreateContext();
         var model = db.GetService<IDesignTimeModel>().Model;
         Assert.Equal(47, schema.Tables.Count);
-        Assert.Equal(schema.Tables.Keys.Order(), model.GetEntityTypes().Select(entity => entity.GetTableName()!).Order());
-        foreach (var entity in model.GetEntityTypes())
+        Assert.Equal(schema.Tables.Keys.Order(), ReferenceEntities(model.GetEntityTypes()).Select(entity => entity.GetTableName()!).Order());
+        foreach (var entity in ReferenceEntities(model.GetEntityTypes()))
         {
             var expected = schema.Tables[entity.GetTableName()!];
             Assert.Equal(expected.Columns.Keys.Order(), entity.GetProperties().Select(property => property.GetColumnName()!).Order());
@@ -42,7 +42,7 @@ public sealed class SchemaMappingTests
     {
         var schema = SqlSchemaReference.Load();
         using var db = CreateContext();
-        foreach (var entity in db.GetService<IDesignTimeModel>().Model.GetEntityTypes())
+        foreach (var entity in ReferenceEntities(db.GetService<IDesignTimeModel>().Model.GetEntityTypes()))
         {
             var expected = schema.Tables[entity.GetTableName()!];
             var checks = entity.GetCheckConstraints().ToDictionary(check => check.Name!, check => check.Sql);
@@ -77,7 +77,7 @@ public sealed class SchemaMappingTests
     {
         var schema = SqlSchemaReference.Load();
         using var db = CreateContext();
-        foreach (var entity in db.GetService<IDesignTimeModel>().Model.GetEntityTypes())
+        foreach (var entity in ReferenceEntities(db.GetService<IDesignTimeModel>().Model.GetEntityTypes()))
         foreach (var property in entity.GetProperties())
         {
             var type = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
@@ -101,7 +101,7 @@ public sealed class SchemaMappingTests
     {
         var schema = SqlSchemaReference.Load();
         using var db = CreateContext();
-        foreach (var entity in db.GetService<IDesignTimeModel>().Model.GetEntityTypes())
+        foreach (var entity in ReferenceEntities(db.GetService<IDesignTimeModel>().Model.GetEntityTypes()))
         {
             var table = schema.Tables[entity.GetTableName()!];
             foreach (var property in entity.GetProperties())
@@ -167,4 +167,8 @@ public sealed class SchemaMappingTests
         db.ChangeTracker.DetectChanges();
         Assert.Equal(2, db.ChangeTracker.Entries<AssignmentOffer>().Count(entry => entry.State == EntityState.Added));
     }
+
+    // LOG-17's additive outbox is defined by its versioned SQL migration, not the original dump.
+    private static IEnumerable<IEntityType> ReferenceEntities(IEnumerable<IEntityType> entities) =>
+        entities.Where(entity => entity.GetTableName() is not ("gps_realtime_outbox" or "offer_realtime_outbox"));
 }

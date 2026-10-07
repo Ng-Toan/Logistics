@@ -2,12 +2,27 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.Admin.Wpf.Views.Routes
 {
     public partial class RouteView : UserControl
     {
         public ObservableCollection<RouteItem> RouteItems { get; } = new();
+
+        private void MapTest_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var window = App.Services.GetRequiredService<Maps.MapTestWindow>();
+                window.Owner = Window.GetWindow(this);
+                window.Show();
+            }
+            catch (InvalidOperationException)
+            {
+                MessageBox.Show("Không mở được Map Test. Kiểm tra mapsettings.json và mapsettings.local.json.", "Map Test");
+            }
+        }
 
         public RouteView()
         {

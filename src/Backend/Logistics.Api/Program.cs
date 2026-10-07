@@ -3,19 +3,50 @@ using Logistics.Api.ExceptionHandling;
 using Logistics.Api;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Authentication;
+using Logistics.Infrastructure.Geospatial;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Logistics.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Logistics.Application.Authentication;
+using Logistics.Api.Realtime;
+using Logistics.Application.Realtime;
 
-var builder = WebApplication.CreateBuilder(args);
+// Build and publish both package configuration and datasets beside the API assembly.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory
+});
+
+// Dataset defaults have lower priority than appsettings, local secrets, environment and command-line settings.
+builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource
+{
+    Path = "appsettings.Geospatial.json",
+    FileProvider = builder.Environment.ContentRootFileProvider,
+    Optional = false,
+    ReloadOnChange = false
+});
 
 // Add services to the container.
 
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+builder.Services.AddAntiforgery();
 builder.Services.AddOpenApi();
+builder.Services.AddSignalR();
+builder.Services.AddScoped<IRealtimeEventPublisher, SignalRRealtimeEventPublisher>();
+builder.Services.AddHostedService<GpsRealtimeOutboxWorker>();
+builder.Services.AddHostedService<OfferRealtimeOutboxWorker>();
+builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => policy
+    .WithOrigins("http://localhost:5094", "https://localhost:7049")
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddGeospatial(builder.Configuration);
 
 var jwtOptions = builder.Configuration
     .GetRequiredSection(JwtOptions.SectionName)
@@ -37,8 +68,68 @@ builder.Services
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
             ValidateLifetime = true,
             ClockSkew = TimeSpan.Zero,
-            NameClaimType = System.Security.Claims.ClaimTypes.Name,
-            RoleClaimType = System.Security.Claims.ClaimTypes.Role
+            NameClaimType = JwtRegisteredClaimNames.UniqueName,
+            RoleClaimType = "role"
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                // Browser WebSockets cannot set Authorization headers. Accept query tokens only for this hub.
+                var path = context.Request.Path;
+                if ((path.Equals(new PathString("/hubs/logistics")) || path.Equals(new PathString("/hubs/logistics/negotiate"))) &&
+                    !string.IsNullOrWhiteSpace(context.Request.Query["access_token"]))
+                    context.Token = context.Request.Query["access_token"];
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = async context =>
+            {
+                var accountIdValue = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                if (!long.TryParse(accountIdValue, out var accountId))
+                {
+                    context.Fail("Access token không có account id hợp lệ.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<LogisticsDbContext>();
+                var account = await db.Accounts.AsNoTracking()
+                    .SingleOrDefaultAsync(candidate => candidate.Id == accountId, context.HttpContext.RequestAborted);
+                if (account is null || account.Status != AccountStatus.Active)
+                {
+                    context.Fail("Tài khoản đã bị khóa hoặc không còn tồn tại.");
+                    return;
+                }
+
+                var credentialStamp = context.Principal?.FindFirstValue(AccountCredentialStamp.ClaimType);
+                if (!string.Equals(
+                    credentialStamp,
+                    AccountCredentialStamp.Compute(account.PasswordHash, jwtOptions.SigningKey),
+                    StringComparison.Ordinal))
+                {
+                    context.Fail("Token đã hết hiệu lực sau khi mật khẩu tài khoản thay đổi.");
+                    return;
+                }
+
+                var tokenPurpose = context.Principal?.FindFirstValue("token_purpose");
+                if (account.MustChangePassword)
+                {
+                    if (account.TemporaryPasswordExpiresAt <= DateTimeOffset.UtcNow)
+                    {
+                        context.Fail("Mật khẩu tạm đã hết hạn.");
+                        return;
+                    }
+                    if (tokenPurpose != "password_change")
+                    {
+                        context.Fail("Tài khoản phải đổi mật khẩu tạm thời.");
+                        return;
+                    }
+                }
+                else if (tokenPurpose == "password_change")
+                {
+                    context.Fail("Token đổi mật khẩu tạm đã hết hiệu lực.");
+                }
+            }
         };
     });
 
@@ -85,11 +176,15 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseCors("DriverWeb");
 
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<LogisticsHub>("/hubs/logistics");
 app.MapHealthChecks("/health");
 
 app.Run();
+
+public partial class Program { }

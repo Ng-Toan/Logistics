@@ -15,6 +15,8 @@ services:
     volumes:
       - logistics_postgres_data_v3:/var/lib/postgresql
       - ../../database/reference/logistics_schema_reference.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ../../database/migrations/20261006_log17_gps_realtime_outbox.sql:/docker-entrypoint-initdb.d/02-log17-gps-outbox.sql:ro
+      - ../../database/migrations/20261006_log17_offer_realtime_outbox.sql:/docker-entrypoint-initdb.d/03-log17-offer-outbox.sql:ro
 
     healthcheck:
       test:
@@ -25,6 +27,30 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend@sha256:55dbfd47d984c2cacd64e32901b4321c86b5ec761438e69aa053dc78698a786f
+    container_name: logistics-osrm
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:5001:5000"
+
+    volumes:
+      - type: bind
+        source: ${OSRM_DATA_DIR:?Please set OSRM_DATA_DIR}
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+
+    command:
+      - osrm-routed
+      - --algorithm
+      - mld
+      - --threads
+      - "2"
+      - /data/hcm-region.osrm
 
 volumes:
   logistics_postgres_data_v3:
