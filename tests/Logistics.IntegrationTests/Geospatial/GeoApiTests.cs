@@ -347,6 +347,8 @@ public sealed class GeoApiTests
         {
             ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused",
             ["Jwt:Issuer"] = "geo-tests", ["Jwt:Audience"] = "geo-tests", ["Jwt:SigningKey"] = TestKey,
+            ["Jwt:AccessTokenMinutes"] = "15", ["Jwt:PasswordChangeTokenMinutes"] = "10",
+            ["Jwt:RefreshTokenDays"] = "7", ["Jwt:MaxFailedLoginAttempts"] = "5", ["Jwt:LockoutMinutes"] = "15",
             ["Smtp:Host"] = "smtp.example.invalid",
             ["Smtp:Port"] = "587",
             ["Smtp:Username"] = "geo-tests-only",

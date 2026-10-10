@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
 using Logistics.Api;
 using Logistics.Application.Realtime;
 using Logistics.Contracts.Realtime;
@@ -20,7 +21,10 @@ public sealed class AssignmentOffersController(IAssignmentOfferLifecycle lifecyc
     [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
     public async Task<IActionResult> Accept(long offerId, CancellationToken cancellationToken)
     {
-        var accountId = long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var identity = User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!long.TryParse(identity, out var accountId))
+            throw new UnauthorizedAccessException("Access token không chứa định danh tài khoản hợp lệ.");
         await lifecycle.AcceptAsync(accountId, offerId, cancellationToken);
         return NoContent();
     }
