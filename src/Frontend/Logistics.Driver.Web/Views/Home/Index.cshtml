@@ -1,9 +1,34 @@
 ﻿@{
-    ViewData["Title"] = "Driver realtime";
+    ViewData["Title"] = "Tổng quan";
 }
 
-<div id="realtimeApp" data-api-base-url="@ViewData["ApiBaseUrl"]" class="mx-auto" style="max-width:720px">
-    <h1>Driver realtime</h1>
+<div class="driver-page">
+    <div class="driver-page-heading">
+        <div>
+            <h1>Tổng quan</h1>
+            <p class="driver-page-subtitle">Chào mừng bạn đến với Logistics.</p>
+        </div>
+    </div>
+
+    <section class="driver-welcome-card" aria-labelledby="welcome-title">
+        <p class="driver-section-kicker">KHÔNG GIAN LÀM VIỆC</p>
+        <h2 id="welcome-title">Công việc của bạn, trong một nơi</h2>
+        <p>Thông tin dành cho tài xế sẽ xuất hiện tại đây khi các chức năng được kết nối.</p>
+    </section>
+
+    <section class="driver-panel" aria-labelledby="work-title">
+        <h2 id="work-title">Thông tin công việc</h2>
+        <div class="driver-empty-state">
+            <span class="driver-empty-icon" aria-hidden="true">▤</span>
+            <h3>Chưa có thông tin để hiển thị</h3>
+            <p>Hồ sơ và lịch làm việc sẽ hiển thị tại đây sau khi được kết nối.</p>
+        </div>
+    </section>
+
+    <details class="driver-realtime-tools" id="log17-tools">
+        <summary>Công cụ kiểm thử GPS realtime (LOG-17)</summary>
+        <div id="realtimeApp" data-api-base-url="@ViewData["ApiBaseUrl"]" class="driver-realtime-content">
+    <h2 class="h4">Driver realtime</h2>
     <p>Thử nghiệm LOG-17: gửi GPS cho chuyến đang được phân công và theo dõi kết nối SignalR.</p>
     <div class="card mb-3"><div class="card-body">
         <h2 class="h5">Đăng nhập Driver</h2>
@@ -37,6 +62,8 @@
         <h2 class="h5">Log realtime</h2>
         <ul id="eventLog" class="list-group"></ul>
     </div></div>
+        </div>
+    </details>
 </div>
 
 @section Scripts {
