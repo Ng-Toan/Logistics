@@ -17,6 +17,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using Logistics.Application.Realtime;
 using Logistics.Infrastructure.Realtime;
+using Logistics.Application.Abstractions.Schedules;
+using Logistics.Infrastructure.Schedules;
 
 namespace Logistics.Infrastructure;
 
@@ -42,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddScoped<IDriverManagementService, DriverManagementService>();
+        services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
         services.AddScoped<TemporaryPasswordExpiryService>();
         services.AddHostedService<TemporaryPasswordExpiryWorker>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
