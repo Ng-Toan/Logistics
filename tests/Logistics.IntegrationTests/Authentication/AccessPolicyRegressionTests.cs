@@ -21,6 +21,7 @@ public sealed class AccessPolicyRegressionTests
         var endpoints = new (string Method, string Path, bool DriverOnly)[]
         {
             ("GET", "/api/drivers", false), ("GET", "/api/drivers/vehicle-types", false),
+            ("GET", "/api/work-schedules/week?date=2099-01-01", false),
             ("POST", "/api/drivers", false), ("PUT", "/api/drivers/1", false),
             ("POST", "/api/drivers/1/lock", false), ("POST", "/api/drivers/1/unlock", false),
             ("PUT", "/api/drivers/1/readiness", false), ("PUT", "/api/driver/me/readiness", true),

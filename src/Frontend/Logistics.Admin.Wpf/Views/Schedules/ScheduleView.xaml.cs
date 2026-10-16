@@ -1,156 +1,167 @@
-﻿using System;
-using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
+using System.Windows.Media;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Contracts.Schedules;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace Logistics.Admin.Wpf.Views.Schedules
+namespace Logistics.Admin.Wpf.Views.Schedules;
+
+public partial class ScheduleView : UserControl
 {
-    public partial class ScheduleView : UserControl
+    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
+    private static readonly string[] DayNames = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"];
+    private static readonly (string Code, string Label, string Time)[] Shifts =
+    [
+        ("MORNING", "Ca sáng", "06:00–14:00"),
+        ("AFTERNOON", "Ca chiều", "14:00–22:00"),
+        ("NIGHT", "Ca tối", "22:00–06:00")
+    ];
+
+    private readonly IWorkScheduleApiClient _client;
+    private DateOnly _weekStart;
+    private WorkScheduleWeekResponse? _week;
+    private bool _loaded;
+    private int _loadVersion;
+
+    public ScheduleView()
     {
-        public ObservableCollection<ScheduleItem> ScheduleItems { get; } = new();
-        private ICollectionView _view;
+        InitializeComponent();
+        _client = App.Services.GetRequiredService<IWorkScheduleApiClient>();
+        var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(VietnamOffset).DateTime);
+        _weekStart = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        Draw();
+    }
 
-        public ScheduleView()
+    private async void ScheduleView_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_loaded) return;
+        _loaded = true;
+        await LoadWeekAsync();
+    }
+
+    private async void PreviousWeek_Click(object sender, RoutedEventArgs e)
+    {
+        _weekStart = _weekStart.AddDays(-7);
+        await LoadWeekAsync();
+    }
+
+    private async void NextWeek_Click(object sender, RoutedEventArgs e)
+    {
+        _weekStart = _weekStart.AddDays(7);
+        await LoadWeekAsync();
+    }
+
+    private async void Reload_Click(object sender, RoutedEventArgs e) => await LoadWeekAsync();
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (WeekGrid is not null) Draw();
+    }
+
+    private async Task LoadWeekAsync()
+    {
+        var version = ++_loadVersion;
+        var requestedWeek = _weekStart;
+        _week = null;
+        Draw();
+        InfoText.Text = "Đang tải lịch từ hệ thống...";
+        try
         {
-            InitializeComponent();
-            DataContext = this;
-
-            ScheduleItems.Add(new ScheduleItem("DRV01 - Nguyễn Văn Nam", "Thứ 2", "08:00", "17:00", "Đang làm"));
-            ScheduleItems.Add(new ScheduleItem("DRV02 - Trần Minh Khoa", "Thứ 2", "07:00", "16:00", "Đang làm"));
-            ScheduleItems.Add(new ScheduleItem("DRV03 - Lê Quốc Bảo", "Thứ 2", "09:00", "15:00", "Đang làm"));
-            ScheduleItems.Add(new ScheduleItem("DRV05 - Võ Hoàng Phúc", "Thứ 3", "10:00", "19:00", "Đang làm"));
-
-            _view = CollectionViewSource.GetDefaultView(ScheduleItems);
-            _view.Filter = FilterItem;
+            var result = await _client.GetWeekAsync(requestedWeek);
+            if (version != _loadVersion) return;
+            _week = result;
+            Draw();
         }
-
-        private bool FilterItem(object obj)
+        catch (Exception ex)
         {
-            if (obj is not ScheduleItem item) return false;
-
-            var keyword = (SearchBox?.Text ?? "").Trim().ToLowerInvariant();
-            var day = (DayFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString()
-                      ?? "Tất cả ngày";
-
-            var matchKeyword =
-                string.IsNullOrWhiteSpace(keyword)
-                || item.Driver.ToLowerInvariant().Contains(keyword);
-
-            var matchDay =
-                day == "Tất cả ngày" || item.Day == day;
-
-            return matchKeyword && matchDay;
+            if (version != _loadVersion) return;
+            Draw();
+            InfoText.Text = ex.Message;
         }
+    }
 
-        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
-            => _view?.Refresh();
-
-        private void DayFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
-            => _view?.Refresh();
-
-        private void AddSchedule_Click(object sender, RoutedEventArgs e)
+    private void Draw()
+    {
+        WeekText.Text = $"{_weekStart:dd/MM/yyyy} – {_weekStart.AddDays(6):dd/MM/yyyy}";
+        StatusText.Text = _week?.Schedule?.Status switch
         {
-            DriverBox.Text = "";
-            DayBox.SelectedIndex = 0;
-            StartBox.Text = "08:00";
-            EndBox.Text = "17:00";
-            EditPanel.Visibility = Visibility.Visible;
-        }
+            "DRAFT" => "Bản nháp",
+            "PUBLISHED" => "Đã công bố",
+            _ => "Chưa có lịch"
+        };
+        var keyword = SearchBox?.Text.Trim() ?? string.Empty;
+        var entries = (_week?.Entries ?? [])
+            .Where(x => keyword.Length == 0
+                || x.DriverName.Contains(keyword, StringComparison.CurrentCultureIgnoreCase)
+                || x.DriverCode.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        InfoText.Text = _week?.Schedule is null
+            ? "Tuần này chưa có lịch trong hệ thống."
+            : $"{entries.Count(x => x.EntryType == "SHIFT")} lượt phân ca · {entries.Count(x => x.EntryType == "LEAVE")} lượt nghỉ phép · {entries.Count(x => x.EntryType == "DAY_OFF")} ngày nghỉ";
 
-        private void SaveSchedule_Click(object sender, RoutedEventArgs e)
+        WeekGrid.Children.Clear();
+        WeekGrid.RowDefinitions.Clear();
+        WeekGrid.ColumnDefinitions.Clear();
+        WeekGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        for (var i = 0; i < 7; i++)
+            WeekGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < 5; i++)
+            WeekGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        AddCell("Ca / Ngày", 0, 0, true);
+        for (var day = 0; day < 7; day++)
+            AddCell($"{DayNames[day]}\n{_weekStart.AddDays(day):dd/MM}", 0, day + 1, true);
+        for (var shift = 0; shift < 3; shift++)
         {
-            if (string.IsNullOrWhiteSpace(DriverBox.Text)
-                || !TimeSpan.TryParse(StartBox.Text, out var start)
-                || !TimeSpan.TryParse(EndBox.Text, out var end)
-                || end <= start)
+            AddCell($"{Shifts[shift].Label}\n{Shifts[shift].Time}", shift + 1, 0, true);
+            for (var day = 0; day < 7; day++)
             {
-                MessageBox.Show(
-                    "Vui lòng nhập Driver và giờ bắt đầu/kết thúc hợp lệ.",
-                    "Lịch làm việc");
-                return;
-            }
-
-            var day =
-                (DayBox.SelectedItem as ComboBoxItem)?.Content?.ToString()
-                ?? "Thứ 2";
-
-            ScheduleItems.Add(
-                new ScheduleItem(
-                    DriverBox.Text.Trim(),
-                    day,
-                    start.ToString(@"hh\:mm"),
-                    end.ToString(@"hh\:mm"),
-                    "Đang làm"));
-
-            EditPanel.Visibility = Visibility.Collapsed;
-        }
-
-        private void CancelSchedule_Click(object sender, RoutedEventArgs e)
-            => EditPanel.Visibility = Visibility.Collapsed;
-
-        private void CheckTripTime_Click(object sender, RoutedEventArgs e)
-        {
-            var item =
-                (sender as FrameworkElement)?.Tag as ScheduleItem;
-
-            if (item == null) return;
-
-            var tripStart = TimeSpan.Parse("15:00");
-            var tripEnd = TimeSpan.Parse("16:00");
-
-            var workStart = TimeSpan.Parse(item.Start);
-            var workEnd = TimeSpan.Parse(item.End);
-
-            var valid =
-                tripStart >= workStart && tripEnd <= workEnd;
-
-            MessageBox.Show(
-                valid
-                    ? $"{item.Driver} phù hợp chuyến 15:00 - 16:00."
-                    : $"{item.Driver} KHÔNG phù hợp chuyến 15:00 - 16:00 vì lịch làm việc là {item.Start} - {item.End}.",
-                "Kiểm tra lịch");
-        }
-
-        private void DeleteSchedule_Click(object sender, RoutedEventArgs e)
-        {
-            var item =
-                (sender as FrameworkElement)?.Tag as ScheduleItem;
-
-            if (item == null) return;
-
-            if (MessageBox.Show(
-                    $"Xóa lịch của {item.Driver}?",
-                    "Xác nhận",
-                    MessageBoxButton.YesNo)
-                == MessageBoxResult.Yes)
-            {
-                ScheduleItems.Remove(item);
+                var date = _weekStart.AddDays(day);
+                var closed = day == 6 || (day == 5 && shift == 2);
+                var names = entries.Where(x => x.EntryType == "SHIFT"
+                        && x.ShiftType == Shifts[shift].Code
+                        && DateOnly.FromDateTime(x.StartAt.ToOffset(VietnamOffset).DateTime) == date)
+                    .Select(x => $"{x.DriverName}\n{x.DriverCode}").ToArray();
+                AddCell(names.Length > 0
+                        ? (closed ? "Cần kiểm tra dữ liệu\n" : "") + string.Join("\n\n", names)
+                        : closed ? "Không xếp ca" : "Chưa phân ca",
+                    shift + 1, day + 1, false, closed);
             }
         }
-
-        public class ScheduleItem
+        AddCell("Nghỉ", 4, 0, true);
+        for (var day = 0; day < 7; day++)
         {
-            public ScheduleItem(
-                string driver,
-                string day,
-                string start,
-                string end,
-                string status)
-            {
-                Driver = driver;
-                Day = day;
-                Start = start;
-                End = end;
-                Status = status;
-            }
-
-            public string Driver { get; set; }
-            public string Day { get; set; }
-            public string Start { get; set; }
-            public string End { get; set; }
-            public string Status { get; set; }
+            var date = _weekStart.AddDays(day);
+            var dayStart = date.ToDateTime(TimeOnly.MinValue);
+            var nextDayStart = date.AddDays(1).ToDateTime(TimeOnly.MinValue);
+            var names = entries.Where(x => x.EntryType is "LEAVE" or "DAY_OFF"
+                    && x.StartAt.ToOffset(VietnamOffset).DateTime < nextDayStart
+                    && x.EndAt.ToOffset(VietnamOffset).DateTime > dayStart)
+                .Select(x => $"{x.DriverName} · {(x.EntryType == "LEAVE" ? "Nghỉ phép" : "Ngày nghỉ")}").ToArray();
+            AddCell(names.Length == 0 ? "—" : string.Join("\n", names), 4, day + 1);
         }
+    }
+
+    private void AddCell(string value, int row, int column, bool header = false, bool closed = false)
+    {
+        var border = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromRgb(228, 232, 240)),
+            BorderThickness = new Thickness(0, 0, 1, 1),
+            Background = new SolidColorBrush(header ? Color.FromRgb(241, 245, 252)
+                : closed ? Color.FromRgb(249, 250, 252) : Colors.White),
+            Padding = new Thickness(10),
+            MinHeight = row == 0 ? 54 : 100
+        };
+        border.Child = new TextBlock
+        {
+            Text = value,
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = new SolidColorBrush(closed ? Color.FromRgb(152, 162, 179) : Color.FromRgb(35, 48, 67))
+        };
+        Grid.SetRow(border, row);
+        Grid.SetColumn(border, column);
+        WeekGrid.Children.Add(border);
     }
 }
