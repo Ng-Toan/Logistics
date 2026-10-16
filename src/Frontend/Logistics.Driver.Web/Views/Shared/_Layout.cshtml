@@ -1,50 +1,50 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - Logistics.Driver.Web</title>
-    <script type="importmap"></script>
+    <title>@ViewData["Title"] - Logistics Driver</title>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/driver.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Logistics.Driver.Web.styles.css" asp-append-version="true" />
 </head>
-<body>
-    <header>
-        <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
-            <div class="container-fluid">
-                <a class="navbar-brand" asp-area="" asp-controller="Home" asp-action="Index">Logistics.Driver.Web</a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
-                        aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
-                <div class="navbar-collapse collapse d-sm-inline-flex justify-content-between">
-                    <ul class="navbar-nav flex-grow-1">
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Index">Home</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
-                        </li>
-                    </ul>
-                </div>
+<body class="driver-body">
+    <a class="driver-skip-link" href="#main-content">Đến nội dung chính</a>
+    <div class="driver-shell">
+        <aside class="offcanvas-lg offcanvas-start driver-sidebar" tabindex="-1" id="driverNavigation" aria-labelledby="driverNavigationTitle">
+            <div class="offcanvas-header driver-mobile-header">
+                <span class="driver-brand-name" id="driverNavigationTitle">Logistics Driver</span>
+                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#driverNavigation" aria-label="Đóng menu"></button>
             </div>
-        </nav>
-    </header>
-    <div class="container">
-        <main role="main" class="pb-3">
-            @RenderBody()
-        </main>
-    </div>
-
-    <footer class="border-top footer text-muted">
-        <div class="container">
-            &copy; 2026 - Logistics.Driver.Web - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
+            <div class="offcanvas-body driver-sidebar-body">
+                <a class="driver-brand d-none d-lg-flex" asp-controller="Home" asp-action="Index" aria-label="Logistics Driver - Tổng quan">
+                    <span class="driver-brand-mark" aria-hidden="true">L</span>
+                    <span><strong>Logistics</strong><small>DRIVER</small></span>
+                </a>
+                <nav class="driver-nav" aria-label="Điều hướng Driver">
+                    <span class="driver-nav-label">KHÔNG GIAN LÀM VIỆC</span>
+                    <a class="driver-nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "is-active" : "")" asp-controller="Home" asp-action="Index" aria-current="@(ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "page" : null)">
+                        <span class="driver-nav-symbol" aria-hidden="true">▦</span><span>Tổng quan</span>
+                    </a>
+                    <span class="driver-nav-link is-disabled" aria-disabled="true"><span class="driver-nav-symbol" aria-hidden="true">◯</span><span>Hồ sơ</span><small>Sắp có</small></span>
+                    <span class="driver-nav-link is-disabled" aria-disabled="true"><span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span><small>Sắp có</small></span>
+                </nav>
+            </div>
+        </aside>
+        <div class="driver-workspace">
+            <header class="driver-topbar">
+                <div class="driver-topbar-inner">
+                    <button class="btn driver-menu-button d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#driverNavigation" aria-controls="driverNavigation" aria-label="Mở menu điều hướng"><span aria-hidden="true">☰</span></button>
+                    <a class="driver-mobile-brand d-lg-none" asp-controller="Home" asp-action="Index">Logistics <strong>Driver</strong></a>
+                    <span class="driver-topbar-title d-none d-lg-block">Không gian tài xế</span>
+                </div>
+            </header>
+            <main id="main-content" class="driver-main" role="main">@RenderBody()</main>
+            <footer class="driver-footer">© @DateTime.UtcNow.Year Logistics Driver</footer>
         </div>
-    </footer>
-    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    </div>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="~/js/site.js" asp-append-version="true"></script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>
