@@ -1,3 +1,5 @@
+using Logistics.Application.TransportRequests;
+using Logistics.Infrastructure.TransportRequests;
 using Logistics.Application.Customers;
 using Logistics.Infrastructure.Customers;
 using Logistics.Application.Abstractions.Email;
@@ -51,6 +53,9 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
+        services.AddScoped<ITransportRequestWriteService, TransportRequestWriteService>();
+        services.AddScoped<IRequestLocationConfirmationService, RequestLocationConfirmationService>();
 
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
