@@ -73,6 +73,12 @@ internal sealed class SqlSchemaReference
             result.Tables[match.Groups[1].Value].IdentityColumns.Add(match.Groups[2].Value);
         foreach (Match match in Regex.Matches(sql, @"CREATE TRIGGER \w+ BEFORE UPDATE ON public\.(\w+) FOR EACH ROW EXECUTE FUNCTION public\.set_updated_at_and_version\(\);"))
             result.Tables[match.Groups[1].Value].UpdatesTimestamp = true;
+        // The authoritative base SQL stays unchanged; verify the explicit LOG-21 extension too.
+        var migration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "LOG-21_request_stop_location_confirmation.sql"));
+        foreach (Match addition in Regex.Matches(migration,
+                     @"ALTER TABLE public\.(\w+)\s+ADD COLUMN (\w+) (timestamp with time zone);"))
+            result.Tables[addition.Groups[1].Value].Columns.Add(addition.Groups[2].Value,
+                new Column(addition.Groups[3].Value, true, null));
         return result;
     }
 

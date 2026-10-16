@@ -46,6 +46,10 @@
     <None Include="..\..\database\reference\logistics_schema_reference.sql"
           Link="Schema\logistics_schema_reference.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\database\migrations\LOG-21_request_stop_location_confirmation.sql"
+          Link="Schema\LOG-21_request_stop_location_confirmation.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Backend\Logistics.Domain\Logistics.Domain.csproj" />

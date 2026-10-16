@@ -91,6 +91,16 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+            services.AddHttpClient<ITransportRequestApiClient,TransportRequestApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpHandler>()
+            .RemoveAllLoggers();
+            services.AddTransient<TransportRequestListViewModel>();
+            services.AddTransient<TransportRequestDetailViewModel>();
+            services.AddTransient<TransportRequestEditorViewModel>();
             services.AddTransient<LoginViewModel>();
             services.AddTransient<ChangeTemporaryPasswordViewModel>();
             services.AddTransient<ChangePasswordViewModel>();

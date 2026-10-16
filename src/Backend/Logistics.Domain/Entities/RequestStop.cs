@@ -4,6 +4,7 @@ namespace Logistics.Domain.Entities;
 
 public class RequestStop
 {
+    public DateTimeOffset? LocationConfirmedAt { get; set; }
     // 1. request_stop_id
     public long Id { get; set; }
 

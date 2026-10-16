@@ -10,6 +10,8 @@ internal sealed class RequestStopConfiguration : IEntityTypeConfiguration<Reques
 {
     public void Configure(EntityTypeBuilder<RequestStop> builder)
     {
+        builder.Property(e => e.LocationConfirmedAt)
+            .HasColumnName("location_confirmed_at").HasColumnType("timestamptz");
         builder.ToTable("request_stops", table =>
         {
             table.HasCheckConstraint("ck_request_stop_window", "(((window_start_at IS NULL) AND (window_end_at IS NULL)) OR ((window_start_at IS NOT NULL) AND (window_end_at > window_start_at)))");
