@@ -58,7 +58,7 @@ public sealed class RealtimeServiceAccessTests
         {
             Email = fixture.Prefix + "-owner@example.invalid", FullName = "Assigned Driver",
             Phone = Random.Shared.NextInt64(100000000000, 999999999999).ToString(), LicenseNumber = Guid.NewGuid().ToString("N"),
-            LicenseExpiresAt = new DateOnly(2031, 1, 1), TemporaryPassword = WeekOneDatabase.Password
+            LicenseExpiresAt = new DateOnly(2100, 1, 1), TemporaryPassword = WeekOneDatabase.Password
         }, await fixture.AdminIdAsync())).Driver;
         await scope.ServiceProvider.GetRequiredService<IAuthenticationService>().ChangeTemporaryPasswordAsync(owner.AccountId, new()
         { CurrentPassword = WeekOneDatabase.Password, NewPassword = "Changed-test-password-456!", ConfirmNewPassword = "Changed-test-password-456!" }, new(null, null, null));

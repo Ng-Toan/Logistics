@@ -74,14 +74,16 @@ internal static class AssignedTripFixture
         await Insert("""
             UPDATE drivers SET vehicle_type_id = @vehicle, readiness = 'READY' WHERE driver_id = @driver RETURNING driver_id
             """, ("vehicle", vehicleId), ("driver", driverId));
-        // A fixed Monday morning in VN time avoids Sunday/shift-hour restrictions.
-        var start = new DateTimeOffset(2030, 1, 7, 6, 0, 0, TimeSpan.FromHours(7)).ToUniversalTime();
+        // Give each fixture a separate Monday-Sunday period under the weekly unique index.
+        var weekOffset = Convert.ToInt32(prefix.Substring(6, 6), 16) % 3000;
+        var weekStart = new DateOnly(2030, 1, 7).AddDays(weekOffset * 7);
+        var start = new DateTimeOffset(weekStart.ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7)).ToUniversalTime();
         var end = start.AddHours(8);
         var scheduleId = await Insert("""
             INSERT INTO work_schedules(schedule_code, period_start, period_end, status, published_at)
-            VALUES (@code, DATE '2030-01-07', DATE '2030-01-07', 'PUBLISHED', CURRENT_TIMESTAMP)
+            VALUES (@code, @periodStart, @periodEnd, 'PUBLISHED', CURRENT_TIMESTAMP)
             RETURNING work_schedule_id
-            """, ("code", code + "-schedule"));
+            """, ("code", code + "-schedule"), ("periodStart", weekStart), ("periodEnd", weekStart.AddDays(6)));
         await Insert("""
             INSERT INTO work_schedule_entries(work_schedule_id, driver_id, entry_type, shift_type, start_at, end_at)
             VALUES (@schedule, @driver, 'SHIFT', 'MORNING', @start, @end) RETURNING work_schedule_entry_id
