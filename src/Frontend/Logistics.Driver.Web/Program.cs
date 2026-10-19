@@ -10,6 +10,7 @@ builder.Services.AddHttpClient<DriverAuthApiClient>(client =>
         ?? throw new InvalidOperationException("Api:BaseUrl chưa được cấu hình.");
     client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
 });
+builder.Services.AddSingleton<DriverGpsClient>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {

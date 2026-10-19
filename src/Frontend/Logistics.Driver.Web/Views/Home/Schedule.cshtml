@@ -1,0 +1,37 @@
+@{
+    ViewData["Title"] = "Lịch làm việc";
+}
+<section class="driver-panel" data-driver-page="schedule" aria-labelledby="scheduleTitle">
+    <p class="driver-eyebrow">LỊCH CÁ NHÂN</p>
+    <h1 id="scheduleTitle">Lịch làm việc</h1>
+    <p class="driver-muted">Xem ca làm và ngày nghỉ đã được công bố cho bạn. Giờ hiển thị theo Việt Nam.</p>
+
+    <div class="driver-schedule-toolbar" aria-label="Chọn tuần lịch">
+        <div>
+            <span class="driver-schedule-caption">Tuần đang xem</span>
+            <h2 id="scheduleWeekLabel" aria-live="polite">Đang tải...</h2>
+        </div>
+        <div class="driver-schedule-actions">
+            <button id="schedulePrevious" class="btn btn-outline-secondary" type="button" disabled>Tuần trước</button>
+            <button id="scheduleToday" class="btn btn-outline-secondary" type="button" disabled>Tuần hiện tại</button>
+            <button id="scheduleNext" class="btn btn-outline-secondary" type="button" disabled>Tuần sau</button>
+        </div>
+    </div>
+
+    <div id="scheduleLoading" class="driver-feedback" role="status">Đang tải lịch làm việc...</div>
+    <div id="scheduleError" class="alert alert-danger" role="alert" hidden></div>
+    <button id="scheduleRetry" class="btn btn-outline-secondary" type="button" hidden>Thử tải lại</button>
+    <div id="scheduleUnpublished" class="driver-schedule-empty" role="status" hidden>
+        <h2>Tuần này chưa có lịch công bố</h2>
+        <p>Hãy quay lại sau khi quản trị viên công bố lịch.</p>
+    </div>
+    <div id="scheduleNoEntries" class="driver-schedule-empty" role="status" hidden>
+        <h2>Bạn chưa có mục lịch trong tuần này</h2>
+        <p>Lịch tuần đã được công bố nhưng chưa có ca làm hoặc ngày nghỉ dành cho bạn.</p>
+    </div>
+    <div id="schedulePublished" hidden>
+        <p class="driver-schedule-published">Lịch đã công bố</p>
+        <ol id="scheduleEntries" class="driver-schedule-list" aria-label="Các mục lịch trong tuần"></ol>
+    </div>
+</section>
+@section Scripts { <script src="~/js/driver-schedule.js" asp-append-version="true"></script> }

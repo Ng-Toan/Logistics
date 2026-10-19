@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Logistics.Contracts.Authentication;
 using Logistics.Contracts.Drivers;
+using Logistics.Contracts.Schedules;
+using System.Globalization;
 
 namespace Logistics.Driver.Web.Services;
 
@@ -50,6 +52,18 @@ public sealed class DriverAuthApiClient(HttpClient http)
     public Task<MyDriverProfileResponse> GetMyProfileAsync(string accessToken, CancellationToken cancellationToken) =>
         SendAsync<MyDriverProfileResponse>(HttpMethod.Get, "api/driver/me/profile", null, accessToken, cancellationToken);
 
+    public Task<List<DriverRealtimeTrip>> GetMyRealtimeTripsAsync(string accessToken, CancellationToken cancellationToken) =>
+        SendAsync<List<DriverRealtimeTrip>>(HttpMethod.Get, "api/realtime/trips", null, accessToken, cancellationToken);
+
+    public Task<WorkScheduleWeekResponse> GetMyScheduleWeekAsync(string accessToken, DateOnly? date,
+        CancellationToken cancellationToken)
+    {
+        var path = "api/driver/me/work-schedules/week";
+        if (date is not null)
+            path += "?date=" + date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return SendAsync<WorkScheduleWeekResponse>(HttpMethod.Get, path, null, accessToken, cancellationToken);
+    }
+
     public Task<DriverDetailResponse> SetMyReadinessAsync(string accessToken, bool isReady,
         CancellationToken cancellationToken) =>
         SendAsync<DriverDetailResponse>(HttpMethod.Put, "api/driver/me/readiness",
@@ -80,6 +94,8 @@ public sealed class DriverAuthApiClient(HttpClient http)
         throw new DriverApiException(response.StatusCode, detail);
     }
 }
+
+public sealed record DriverRealtimeTrip(long Id, string TripCode, string Status);
 
 public sealed class DriverApiException : Exception
 {

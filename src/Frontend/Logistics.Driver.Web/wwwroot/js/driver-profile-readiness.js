@@ -14,8 +14,8 @@
     async function readError(response) {
         try {
             const body = await response.json();
-            return body.message || "Backend không thể xử lý yêu cầu.";
-        } catch { return "Backend không thể xử lý yêu cầu."; }
+            return body.message || "Không thể xử lý yêu cầu. Hãy thử lại.";
+        } catch { return "Không thể xử lý yêu cầu. Hãy thử lại."; }
     }
 
     function showError(message) {
@@ -27,10 +27,9 @@
 
     function showReadiness(value) {
         currentStatus = value;
-        byId("readinessValue").textContent = value;
+        byId("readinessValue").textContent = value === "READY" ? "Sẵn sàng" : "Chưa sẵn sàng";
         root.querySelectorAll("[data-readiness]").forEach(button => {
-            button.disabled = button.dataset.readiness === value;
-            button.setAttribute("aria-pressed", String(button.disabled));
+            button.setAttribute("aria-pressed", String(button.dataset.readiness === value));
         });
     }
 
@@ -49,7 +48,7 @@
             const profile = await response.json();
             if (overview) {
                 if (!["READY", "NOT_READY"].includes(profile.readiness))
-                    throw new Error("Backend trả về trạng thái sẵn sàng không hợp lệ.");
+                    throw new Error("Không thể xác nhận trạng thái sẵn sàng. Hãy thử tải lại.");
                 showReadiness(profile.readiness);
             } else {
                 root.querySelectorAll("[data-profile]").forEach(node => {
@@ -67,9 +66,12 @@
         const buttons = [...root.querySelectorAll("[data-readiness]")];
         const message = byId("readinessMessage");
         buttons.forEach(button => button.addEventListener("click", async () => {
-            if (button.dataset.readiness === currentStatus) return;
+            if (button.dataset.readiness === currentStatus) {
+                if (!button.matches(":focus-visible")) button.blur();
+                return;
+            }
             buttons.forEach(item => item.disabled = true);
-            message.textContent = "Đang cập nhật với Backend...";
+            message.textContent = "";
             try {
                 const token = root.querySelector("[name='__RequestVerificationToken']").value;
                 const response = await fetch("/driver-data/readiness", {
@@ -84,13 +86,14 @@
                 if (!response.ok) throw new Error(await readError(response));
                 const result = await response.json();
                 if (!["READY", "NOT_READY"].includes(result.readiness))
-                    throw new Error("Backend trả về trạng thái sẵn sàng không hợp lệ. Hãy tải lại.");
+                    throw new Error("Không thể xác nhận trạng thái mới. Hãy tải lại.");
                 showReadiness(result.readiness);
-                message.textContent = "Backend đã xác nhận trạng thái mới.";
+                message.textContent = "";
             } catch (cause) {
                 message.textContent = cause.message || "Cập nhật thất bại. Trạng thái chưa được xác nhận.";
             } finally {
-                buttons.forEach(item => item.disabled = item.dataset.readiness === currentStatus);
+                buttons.forEach(item => item.disabled = false);
+                if (!button.matches(":focus-visible")) button.blur();
             }
         }));
     }

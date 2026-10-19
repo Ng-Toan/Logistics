@@ -5,68 +5,77 @@
 <div class="driver-page">
     <div class="driver-page-heading">
         <div>
+            <p class="driver-section-kicker">LOGISTICS DRIVER</p>
             <h1>Tổng quan</h1>
-            <p class="driver-page-subtitle">Chào mừng bạn đến với Logistics.</p>
+            <p class="driver-page-subtitle">Chọn mục bạn cần để bắt đầu công việc.</p>
         </div>
     </div>
 
     <section class="driver-welcome-card" aria-labelledby="welcome-title">
         <p class="driver-section-kicker">KHÔNG GIAN LÀM VIỆC</p>
-        <h2 id="welcome-title">Công việc của bạn, trong một nơi</h2>
-        <p>Thông tin dành cho tài xế sẽ xuất hiện tại đây khi các chức năng được kết nối.</p>
+        <h2 id="welcome-title">Sẵn sàng cho ngày làm việc</h2>
+        <p>Theo dõi trạng thái, xem hồ sơ và lịch làm việc của bạn tại Logistics Driver.</p>
     </section>
 
-    <section class="driver-panel" aria-labelledby="work-title">
-        <h2 id="work-title">Thông tin công việc</h2>
-        <div class="driver-empty-state">
-            <span class="driver-empty-icon" aria-hidden="true">▤</span>
-            <h3>Chưa có thông tin để hiển thị</h3>
-            <p><a asp-controller="Home" asp-action="Overview">Mở Tổng quan để cập nhật trạng thái sẵn sàng</a> hoặc <a asp-controller="Home" asp-action="Profile">xem hồ sơ tài xế</a>. Lịch làm việc chưa khả dụng trên giao diện.</p>
+    <section class="driver-panel driver-shortcuts" aria-labelledby="work-title">
+        <div class="driver-shortcuts-heading">
+            <div>
+                <p class="driver-section-kicker">TRUY CẬP NHANH</p>
+                <h2 id="work-title">Công việc của bạn</h2>
+            </div>
+            <p>Chọn một mục để xem thông tin hiện có.</p>
+        </div>
+        <div class="driver-shortcuts-grid">
+            <a class="driver-shortcut" asp-controller="Home" asp-action="Overview">
+                <span class="driver-shortcut-icon" aria-hidden="true">✓</span>
+                <span class="driver-shortcut-copy"><strong>Trạng thái sẵn sàng</strong><small>Xem và cập nhật trạng thái của bạn</small></span>
+                <span class="driver-shortcut-arrow" aria-hidden="true">→</span>
+            </a>
+            <a class="driver-shortcut" asp-controller="Home" asp-action="Profile">
+                <span class="driver-shortcut-icon" aria-hidden="true">◯</span>
+                <span class="driver-shortcut-copy"><strong>Hồ sơ tài xế</strong><small>Xem thông tin cá nhân</small></span>
+                <span class="driver-shortcut-arrow" aria-hidden="true">→</span>
+            </a>
+            <a class="driver-shortcut" asp-controller="Home" asp-action="Schedule">
+                <span class="driver-shortcut-icon" aria-hidden="true">▦</span>
+                <span class="driver-shortcut-copy"><strong>Lịch làm việc</strong><small>Xem lịch đã được công bố</small></span>
+                <span class="driver-shortcut-arrow" aria-hidden="true">→</span>
+            </a>
         </div>
     </section>
 
-    <details class="driver-realtime-tools" id="log17-tools">
-        <summary>Công cụ kiểm thử GPS realtime (LOG-17)</summary>
-        <div id="realtimeApp" data-api-base-url="@ViewData["ApiBaseUrl"]" class="driver-realtime-content">
-    <h2 class="h4">Driver realtime</h2>
-    <p>Thử nghiệm LOG-17: gửi GPS cho chuyến đang được phân công và theo dõi kết nối SignalR.</p>
-    <div class="card mb-3"><div class="card-body">
-        <h2 class="h5">Đăng nhập Driver</h2>
-        <label for="username" class="form-label">Tên đăng nhập</label>
-        <input id="username" class="form-control mb-2" autocomplete="username" />
-        <label for="password" class="form-label">Mật khẩu</label>
-        <input id="password" type="password" class="form-control mb-2" autocomplete="current-password" />
-        <button id="loginButton" class="btn btn-primary">Đăng nhập</button>
-        <p id="loginMessage" class="mt-2" role="status"></p>
-    </div></div>
-    <div class="card mb-3"><div class="card-body">
-        <h2 class="h5">Chuyến và kết nối</h2>
-        <label for="tripSelect" class="form-label">Chuyến hiện hành</label>
-        <select id="tripSelect" class="form-select mb-2"></select>
-        <button id="joinButton" class="btn btn-outline-primary" disabled>Theo dõi chuyến</button>
-        <p id="connectionStatus" class="mt-2" role="status">Chưa kết nối</p>
-        <p id="tripStatus">Trạng thái: —</p>
-    </div></div>
-    <div class="card mb-3"><div class="card-body">
-        <h2 class="h5">Gửi GPS</h2>
-        <label for="latitude" class="form-label">Vĩ độ</label>
-        <input id="latitude" type="number" step="any" min="-90" max="90" class="form-control mb-2" value="10.7769" />
-        <label for="longitude" class="form-label">Kinh độ</label>
-        <input id="longitude" type="number" step="any" min="-180" max="180" class="form-control mb-2" value="106.7009" />
-        <button id="sendSimulated" class="btn btn-primary" disabled>Gửi tọa độ mô phỏng</button>
-        <button id="sendReal" class="btn btn-outline-primary" disabled>Lấy GPS trình duyệt và gửi</button>
-        <button id="sendDemoStatus" class="btn btn-outline-secondary" disabled>Phát trạng thái demo (Development)</button>
-        <p class="text-muted mt-2">Trạng thái demo chỉ phát giá trị đang lưu; không thay đổi Trip.Status.</p>
-    </div></div>
-    <div class="card"><div class="card-body">
-        <h2 class="h5">Log realtime</h2>
-        <ul id="eventLog" class="list-group"></ul>
-    </div></div>
+    <section class="driver-panel driver-gps-panel" id="log17-tools" data-driver-gps aria-labelledby="gps-title">
+        <div class="driver-gps-heading">
+            <span class="driver-realtime-icon" aria-hidden="true">⌖</span>
+            <div>
+                <p class="driver-section-kicker">VỊ TRÍ GPS</p>
+                <h2 id="gps-title">Chia sẻ vị trí</h2>
+                <p>Chọn chuyến đang được phân công, rồi bật vị trí trên thiết bị để chia sẻ với điều phối.</p>
+            </div>
         </div>
-    </details>
+        <div class="driver-gps-controls">
+            <div class="driver-gps-trip">
+                <label for="gpsTripSelect">Chuyến đang phân công</label>
+                <div class="driver-gps-trip-row">
+                    <select id="gpsTripSelect" class="form-select" disabled aria-describedby="gpsTripMessage"></select>
+                    <button id="gpsReloadTrips" class="btn driver-gps-reload" type="button">Tải lại chuyến</button>
+                </div>
+                <p id="gpsTripMessage" class="driver-gps-note" role="status">Đang tải chuyến…</p>
+            </div>
+            <div class="driver-gps-actions">
+                <button id="gpsStart" class="btn driver-gps-start" type="button" disabled>Bật chia sẻ vị trí</button>
+                <button id="gpsStop" class="btn driver-gps-stop" type="button" disabled>Tắt chia sẻ</button>
+            </div>
+        </div>
+        <div class="driver-gps-feedback" aria-live="polite">
+            <p id="gpsStatus" role="status">Chưa bật chia sẻ vị trí.</p>
+            <p id="gpsLastSent">Chưa gửi vị trí nào.</p>
+        </div>
+        <p class="driver-gps-note">Giữ trang này mở khi chia sẻ. Khi rời trang hoặc khóa màn hình, vị trí sẽ ngừng cập nhật.</p>
+        <form id="gpsAntiforgery" hidden>@Html.AntiForgeryToken()</form>
+    </section>
 </div>
 
 @section Scripts {
-    <script src="~/lib/signalr/signalr.min.js" asp-append-version="true"></script>
-    <script src="~/js/driver-realtime.js" asp-append-version="true"></script>
+    <script src="~/js/driver-gps-sharing.js" asp-append-version="true"></script>
 }

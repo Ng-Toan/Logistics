@@ -4,6 +4,7 @@
     var action = ViewContext.RouteData.Values["action"]?.ToString();
     var overviewActive = controller == "Home" && action is "Index" or "Overview";
     var profileActive = controller == "Home" && action == "Profile";
+    var scheduleActive = controller == "Home" && action == "Schedule";
 }
 <!DOCTYPE html>
 <html lang="vi">
@@ -40,7 +41,7 @@
                         <a class="driver-nav-link @(profileActive ? "is-active" : "")" asp-controller="Home" asp-action="Profile" aria-current="@(profileActive ? "page" : null)">
                             <span class="driver-nav-symbol" aria-hidden="true">◯</span><span>Hồ sơ</span>
                         </a>
-                        <span class="driver-nav-link is-disabled" aria-disabled="true"><span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span><small>Sắp có</small></span>
+                        <a class="driver-nav-link @(scheduleActive ? "is-active" : "")" asp-controller="Home" asp-action="Schedule" aria-current="@(scheduleActive ? "page" : null)"><span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span></a>
                     </nav>
                 </div>
             </aside>
@@ -52,7 +53,7 @@
                     {
                         <button class="btn driver-menu-button d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#driverNavigation" aria-controls="driverNavigation" aria-label="Mở menu điều hướng"><span aria-hidden="true">☰</span></button>
                         <a class="driver-mobile-brand d-lg-none" asp-controller="Home" asp-action="Overview">Logistics <strong>Driver</strong></a>
-                        <span class="driver-topbar-title d-none d-lg-block">Không gian tài xế</span>
+                        <span class="driver-topbar-title d-none d-lg-block">@(profileActive ? "Hồ sơ" : overviewActive ? "Tổng quan" : ViewData["Title"])</span>
                         <form asp-controller="Account" asp-action="Logout" method="post" class="ms-auto">
                             @Html.AntiForgeryToken()
                             <button class="btn btn-outline-secondary" type="submit">Đăng xuất</button>
