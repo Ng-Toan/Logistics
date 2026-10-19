@@ -14,8 +14,30 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.IntegrationTests.Schedules;
 
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class WorkScheduleReadTests
 {
+    [Fact]
+    public async Task ScheduleWriteRequiresAdminAndPersonalReadRequiresDriver()
+    {
+        using var factory = new GeoApiTests.GeoFactory();
+        using var client = factory.CreateClient();
+        using var anonymousWrite = await client.PostAsJsonAsync("/api/work-schedules",
+            new { weekStart = "2099-01-05", entries = Array.Empty<object>() });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousWrite.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", factory.Token(factory.Driver));
+        using var driverWrite = await client.PostAsJsonAsync("/api/work-schedules",
+            new { weekStart = "2099-01-05", entries = Array.Empty<object>() });
+        Assert.Equal(HttpStatusCode.Forbidden, driverWrite.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", factory.Token(factory.Admin));
+        using var adminPersonalRead = await client.GetAsync("/api/driver/me/work-schedules/week?date=2099-01-05");
+        Assert.Equal(HttpStatusCode.Forbidden, adminPersonalRead.StatusCode);
+    }
+
     [Fact]
     public async Task AdminCanReadEmptyWeekThroughAuthorizedApi()
     {
@@ -39,8 +61,9 @@ public sealed class WorkScheduleReadTests
         await using var fixture = await WeekOneDatabase.CreateAsync();
         await using var scope = fixture.Scope();
         var service = scope.ServiceProvider.GetRequiredService<IWorkScheduleReadService>();
-
-        var week = await service.GetWeekAsync(new DateOnly(2099, 1, 1));
+        await using var reserved = await ScheduleWeekReservation.CreateAsync(
+            scope.ServiceProvider.GetRequiredService<LogisticsDbContext>());
+        var week = await service.GetWeekAsync(reserved.Week);
 
         Assert.Equal(DayOfWeek.Monday, week.WeekStart.DayOfWeek);
         Assert.Equal(week.WeekStart.AddDays(6), week.WeekEnd);
@@ -49,7 +72,7 @@ public sealed class WorkScheduleReadTests
     }
 
     [PostgreSqlFact]
-    public async Task MidweekLegacyScheduleIsReportedAsConflict_NotHiddenAsEmpty()
+    public async Task MidweekScheduleIsRejectedByWeeklyDatabaseConstraint()
     {
         await using var fixture = await WeekOneDatabase.CreateAsync();
         await using var scope = fixture.Scope();
@@ -57,8 +80,7 @@ public sealed class WorkScheduleReadTests
         await using var transaction = await db.Database.BeginTransactionAsync();
         try
         {
-            var monday = new DateOnly(2099, 1, 1);
-            monday = monday.AddDays(-(((int)monday.DayOfWeek + 6) % 7));
+            var monday = await ScheduleWeekReservation.InTransactionAsync(db);
             db.WorkSchedules.Add(new WorkSchedule
             {
                 ScheduleCode = "TEST-" + Guid.NewGuid().ToString("N")[..12],
@@ -66,14 +88,40 @@ public sealed class WorkScheduleReadTests
                 PeriodEnd = monday.AddDays(6),
                 Status = WorkScheduleStatus.Draft
             });
-            await db.SaveChangesAsync();
-
-            var service = scope.ServiceProvider.GetRequiredService<IWorkScheduleReadService>();
-            await Assert.ThrowsAsync<ConflictException>(() => service.GetWeekAsync(monday));
+            await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => db.SaveChangesAsync());
         }
         finally
         {
             await transaction.RollbackAsync();
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task TwoHeadersWithDifferentCodesForOneWeekAreRejectedByDatabase()
+    {
+        await using var fixture = await WeekOneDatabase.CreateAsync();
+        await using var scope = fixture.Scope();
+        var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        try
+        {
+            var monday = await ScheduleWeekReservation.InTransactionAsync(db);
+            db.WorkSchedules.Add(new WorkSchedule
+            {
+                ScheduleCode = "TEST-A-" + Guid.NewGuid().ToString("N")[..10],
+                PeriodStart = monday, PeriodEnd = monday.AddDays(6)
+            });
+            await db.SaveChangesAsync();
+            db.WorkSchedules.Add(new WorkSchedule
+            {
+                ScheduleCode = "TEST-B-" + Guid.NewGuid().ToString("N")[..10],
+                PeriodStart = monday, PeriodEnd = monday.AddDays(6)
+            });
+            await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        finally
+        {
+            await tx.RollbackAsync();
         }
     }
 
@@ -86,8 +134,7 @@ public sealed class WorkScheduleReadTests
         await using var transaction = await db.Database.BeginTransactionAsync();
         try
         {
-            var monday = new DateOnly(2099, 1, 1);
-            monday = monday.AddDays(-(((int)monday.DayOfWeek + 6) % 7));
+            var monday = await ScheduleWeekReservation.InTransactionAsync(db);
             var unique = Guid.NewGuid().ToString("N");
             var account = new Account
             {

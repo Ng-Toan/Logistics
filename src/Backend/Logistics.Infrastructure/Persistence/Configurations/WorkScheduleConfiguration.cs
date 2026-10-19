@@ -14,6 +14,7 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
         {
             table.HasCheckConstraint("ck_schedule_published", "((((status)::text = 'DRAFT'::text) AND (published_at IS NULL)) OR (((status)::text = 'PUBLISHED'::text) AND (published_at IS NOT NULL)))");
             table.HasCheckConstraint("work_schedules_check", "(period_end >= period_start)");
+            table.HasCheckConstraint("ck_work_schedules_full_week", "extract(isodow FROM period_start) = 1 AND period_end = period_start + 6");
             table.HasCheckConstraint("work_schedules_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying])::text[]))");
         });
 
@@ -65,5 +66,6 @@ internal sealed class WorkScheduleConfiguration : IEntityTypeConfiguration<WorkS
             .HasDefaultValueSql("CURRENT_TIMESTAMP")
             .ValueGeneratedOnAddOrUpdate();
         // Indexes on lower(...) are created by logistics_schema_reference.sql.
+        builder.HasIndex(e => e.PeriodStart, "ux_work_schedules_week").IsUnique();
     }
 }

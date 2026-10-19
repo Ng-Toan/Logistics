@@ -45,6 +45,7 @@ public static class DependencyInjection
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddScoped<IDriverManagementService, DriverManagementService>();
         services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
+        services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<TemporaryPasswordExpiryService>();
         services.AddHostedService<TemporaryPasswordExpiryWorker>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();

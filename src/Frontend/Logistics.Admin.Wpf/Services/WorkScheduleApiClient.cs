@@ -10,16 +10,41 @@ internal sealed class WorkScheduleApiClient(
     HttpClient httpClient,
     IAuthenticationSession session) : IWorkScheduleApiClient
 {
-    public async Task<WorkScheduleWeekResponse> GetWeekAsync(
-        DateOnly date,
-        CancellationToken cancellationToken = default)
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public Task<WorkScheduleWeekResponse> GetWeekAsync(DateOnly date, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, $"api/work-schedules/week?date={date:yyyy-MM-dd}", null, cancellationToken);
+
+    public Task<WorkScheduleWeekResponse> CreateAsync(CreateWorkScheduleRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, "api/work-schedules", request, cancellationToken);
+
+    public Task<WorkScheduleWeekResponse> AddEntryAsync(long scheduleId, AddWorkScheduleEntryRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, $"api/work-schedules/{scheduleId}/entries", request, cancellationToken);
+
+    public Task<WorkScheduleWeekResponse> UpdateEntryAsync(long scheduleId, long entryId, UpdateWorkScheduleEntryRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Put, $"api/work-schedules/{scheduleId}/entries/{entryId}", request, cancellationToken);
+
+    public Task<WorkScheduleWeekResponse> DeleteEntryAsync(long scheduleId, long entryId, DeleteWorkScheduleEntryRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Delete, $"api/work-schedules/{scheduleId}/entries/{entryId}", request, cancellationToken);
+
+    public Task<WorkScheduleWeekResponse> PublishAsync(long scheduleId, long rowVersion, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, $"api/work-schedules/{scheduleId}/publish", new PublishWorkScheduleRequest(rowVersion), cancellationToken);
+
+    public Task<CreateScheduleDayOffResponse> CreateDayOffAsync(CreateScheduleDayOffRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<CreateScheduleDayOffResponse>(HttpMethod.Post, "api/work-schedules/day-offs", request, cancellationToken);
+
+    private Task<WorkScheduleWeekResponse> SendAsync(
+        HttpMethod method, string path, object? body, CancellationToken cancellationToken) =>
+        SendAsync<WorkScheduleWeekResponse>(method, path, body, cancellationToken);
+
+    private async Task<T> SendAsync<T>(
+        HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
         var token = session.AccessToken
             ?? throw new AuthenticationApiException("Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.");
-        using var request = new HttpRequestMessage(
-            HttpMethod.Get,
-            $"api/work-schedules/week?date={date:yyyy-MM-dd}");
+        using var request = new HttpRequestMessage(method, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
 
         HttpResponseMessage response;
         try
@@ -39,7 +64,7 @@ internal sealed class WorkScheduleApiClient(
         {
             if (!response.IsSuccessStatusCode)
             {
-                var message = $"Không tải được lịch làm việc (HTTP {(int)response.StatusCode}).";
+                var message = $"Không thực hiện được thao tác lịch (HTTP {(int)response.StatusCode}).";
                 try
                 {
                     using var document = JsonDocument.Parse(
@@ -55,8 +80,8 @@ internal sealed class WorkScheduleApiClient(
                 throw new AuthenticationApiException(message, response.StatusCode);
             }
 
-            return await response.Content.ReadFromJsonAsync<WorkScheduleWeekResponse>(
-                cancellationToken: cancellationToken)
+            return await response.Content.ReadFromJsonAsync<T>(
+                JsonOptions, cancellationToken)
                 ?? throw new AuthenticationApiException("API trả về dữ liệu lịch không hợp lệ.");
         }
     }
