@@ -79,6 +79,31 @@ internal sealed class SqlSchemaReference
                      @"ALTER TABLE public\.(\w+)\s+ADD COLUMN (\w+) (timestamp with time zone);"))
             result.Tables[addition.Groups[1].Value].Columns.Add(addition.Groups[2].Value,
                 new Column(addition.Groups[3].Value, true, null));
+        var review = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261018_request_review_soft_delete.sql"));
+        var upgrade = Regex.Match(review, @"ALTER TABLE public\.transport_requests\s+(ADD COLUMN .*?);", RegexOptions.Singleline);
+        foreach (var rawClause in SplitExpressions(upgrade.Groups[1].Value))
+        {
+            var clause = NormalizeWhitespace(rawClause);
+            var addedColumn = Regex.Match(clause, @"^ADD COLUMN (\w+) (bigint|timestamptz|text) NULL$");
+            if (addedColumn.Success)
+            {
+                result.Tables["transport_requests"].Columns.Add(addedColumn.Groups[1].Value,
+                    new Column(addedColumn.Groups[2].Value, true, null));
+                continue;
+            }
+            var fk = Regex.Match(clause, @"^ADD CONSTRAINT (\w+) FOREIGN KEY \((\w+)\) REFERENCES public\.accounts\(account_id\) ON DELETE RESTRICT$", RegexOptions.Singleline);
+            if (fk.Success)
+            {
+                result.Tables["transport_requests"].ForeignKeys.Add(new ForeignKey(fk.Groups[1].Value,
+                    [fk.Groups[2].Value], "accounts", ["account_id"], "RESTRICT"));
+                continue;
+            }
+            var checkUpgrade = Regex.Match(clause, @"^ADD CONSTRAINT (\w+) CHECK \((.*)\)$", RegexOptions.Singleline);
+            if (checkUpgrade.Success)
+                result.Tables["transport_requests"].Checks.Add(checkUpgrade.Groups[1].Value,
+                    NormalizeWhitespace(checkUpgrade.Groups[2].Value));
+            else throw new InvalidOperationException("Unrecognized review migration clause.");
+        }
         return result;
     }
 

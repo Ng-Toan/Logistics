@@ -5,7 +5,7 @@ using Logistics.Contracts.TransportRequests;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
-public sealed class TransportRequestDetailViewModel : BaseViewModel
+public sealed partial class TransportRequestDetailViewModel : BaseViewModel
 {
     private readonly ITransportRequestApiClient _apiClient;
 
@@ -15,9 +15,10 @@ public sealed class TransportRequestDetailViewModel : BaseViewModel
     private TransportRequestDetailResponse? _detail;
 
     public TransportRequestDetailViewModel(
-        ITransportRequestApiClient apiClient)
+        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null)
     {
         _apiClient = apiClient;
+        Review=review;
 
         RefreshCommand = new AsyncRelayCommand(
             () => LoadAsync(_requestId),
@@ -41,6 +42,7 @@ public sealed class TransportRequestDetailViewModel : BaseViewModel
                 OnPropertyChanged(nameof(Heading));
                 OnPropertyChanged(nameof(PickupTimeText));
                 OnPropertyChanged(nameof(DeliveryTimeText));
+                OnPropertyChanged(nameof(DecisionText));NotifyReviewState();
             }
         }
     }
@@ -70,6 +72,7 @@ public sealed class TransportRequestDetailViewModel : BaseViewModel
             {
                 RefreshCommand.NotifyCanExecuteChanged();
                 OnPropertyChanged(nameof(RefreshButtonText));
+                NotifyReviewState();
             }
         }
     }
@@ -99,6 +102,8 @@ public sealed class TransportRequestDetailViewModel : BaseViewModel
         }
 
         _requestId = id;
+        var revision=++_readRevision;
+        var reviewRevision=Review?.Revision;
         IsBusy = true;
         StatusMessage = "Đang tải chi tiết yêu cầu...";
 
@@ -109,6 +114,8 @@ public sealed class TransportRequestDetailViewModel : BaseViewModel
                 cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
+            if(revision!=_readRevision)return;
+            _dataCurrent=true;Review?.ReadSucceeded(id,reviewRevision);
 
             Detail = detail;
 
@@ -136,17 +143,21 @@ public sealed class TransportRequestDetailViewModel : BaseViewModel
         }
         catch (AuthenticationApiException exception)
         {
+            if(revision!=_readRevision)return;
+            _dataCurrent=false;
             StatusMessage = "Không tải được chi tiết. "
                 + exception.Message;
         }
         catch (Exception)
         {
+            if(revision!=_readRevision)return;
+            _dataCurrent=false;
             StatusMessage =
                 "Không tải được chi tiết. Vui lòng thử lại.";
         }
         finally
         {
-            IsBusy = false;
+            if(revision==_readRevision){IsBusy = false;NotifyReviewState();}
         }
     }
 

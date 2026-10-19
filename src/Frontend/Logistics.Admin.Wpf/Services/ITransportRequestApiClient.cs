@@ -4,6 +4,9 @@ namespace Logistics.Admin.Wpf.Services;
 
 public interface ITransportRequestApiClient
 {
+    Task<TransportRequestDetailResponse> ApproveAsync(long id, ApproveTransportRequestRequest input, CancellationToken ct=default) => throw new NotSupportedException();
+    Task<TransportRequestDetailResponse> RejectAsync(long id, RejectTransportRequestRequest input, CancellationToken ct=default) => throw new NotSupportedException();
+    Task<TransportRequestSoftDeleteResponse> DeleteDraftAsync(long id, long rowVersion, CancellationToken ct=default) => throw new NotSupportedException();
     Task<TransportRequestPageResponse> GetPageAsync(TransportRequestListQuery query,
         CancellationToken cancellationToken = default);
     Task<TransportRequestDetailResponse> SubmitAsync(long id, SubmitTransportRequestRequest request,

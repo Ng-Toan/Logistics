@@ -2,6 +2,7 @@
 using System.Windows.Controls;
 using Logistics.Admin.Wpf.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
+using Logistics.Admin.Wpf.Services;
 
 namespace Logistics.Admin.Wpf.Views.Requests;
 
@@ -27,6 +28,7 @@ public partial class RequestView : UserControl
         object sender,
         RoutedEventArgs e)
     {
+        _viewModel.AttachReview();
         if (_loadCancellation is not null)
         {
             return;
@@ -55,6 +57,7 @@ public partial class RequestView : UserControl
         RoutedEventArgs e)
     {
         _loadCancellation?.Cancel();
+        _viewModel.DetachReview();
     }
 
     private void ViewDetail_Click(
@@ -75,6 +78,10 @@ public partial class RequestView : UserControl
 
         window.ShowDialog();
     }
+
+    private async void Approve_Click(object sender,RoutedEventArgs e)=>await _viewModel.ReviewAsync(RequestReviewAction.Approve,Window.GetWindow(this));
+    private async void Reject_Click(object sender,RoutedEventArgs e)=>await _viewModel.ReviewAsync(RequestReviewAction.Reject,Window.GetWindow(this));
+    private async void DeleteDraft_Click(object sender,RoutedEventArgs e)=>await _viewModel.ReviewAsync(RequestReviewAction.DeleteDraft,Window.GetWindow(this));
 
     private async void CreateDraft_Click(
         object sender,

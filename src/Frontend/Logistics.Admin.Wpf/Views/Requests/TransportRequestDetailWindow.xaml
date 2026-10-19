@@ -75,6 +75,7 @@
             <TabItem Header="Thông tin chung">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="16">
+                        <TextBlock Text="{Binding DecisionText}" TextWrapping="Wrap" Foreground="#334155" FontSize="15" Margin="0,0,0,16"/>
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -318,15 +319,15 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <DataGridTextColumn Header="Khối lượng (kg)"
+                        <DataGridTextColumn Header="Tổng khối lượng lô (kg)"
                                             Binding="{Binding WeightKg, StringFormat=0.###, ConverterCulture=en-US}"
                                             Width="130" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
-                        <DataGridTextColumn Header="Thể tích (m³)"
+                        <DataGridTextColumn Header="Tổng thể tích lô (m³)"
                                             Binding="{Binding VolumeM3, StringFormat=0.###, ConverterCulture=en-US}"
                                             Width="120" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
-                        <DataGridTextColumn Header="Giá trị khai báo"
+                        <DataGridTextColumn Header="Giá trị khai báo (VNĐ)"
                                             Binding="{Binding DeclaredValue}"
                                             Width="140" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
@@ -338,13 +339,16 @@
             </TabItem>
         </TabControl>
 
-        <Button Grid.Row="3"
+        <Border Grid.Row="3" Background="White" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="20,16" Margin="0,12,0,0"><WrapPanel HorizontalAlignment="Right">
+        <Button x:Name="ApproveRequest" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" Height="40" Padding="16,0" Margin="0,0,10,0" Background="#2563EB" Foreground="White"/>
+        <Button x:Name="RejectRequest" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" Height="40" Padding="16,0" Margin="0,0,10,0"/>
+        <Button
                 Content="Đóng"
                 Width="100"
-                Height="36"
+                Height="40"
                 HorizontalAlignment="Right"
-                Margin="0,16,0,0"
                 IsCancel="True"
                 Click="Close_Click"/>
+        </WrapPanel></Border>
     </Grid>
 </Window>

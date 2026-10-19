@@ -3,7 +3,7 @@ using Logistics.Contracts.TransportRequests;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
-public sealed class TransportRequestCargoEditorItem : BaseViewModel
+public sealed class TransportRequestCargoEditorItem : RequestEditorRow
 {
     public Guid ClientKey { get; } = Guid.NewGuid();
     private string _cargoName = string.Empty;

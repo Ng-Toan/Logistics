@@ -7,7 +7,7 @@ using Logistics.Contracts.TransportRequests;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
-public sealed class TransportRequestListViewModel : BaseViewModel
+public sealed partial class TransportRequestListViewModel : BaseViewModel
 {
     private readonly ITransportRequestApiClient _apiClient;
 
@@ -22,14 +22,14 @@ public sealed class TransportRequestListViewModel : BaseViewModel
     private long _filterRevision;
     private long _totalCount;
     public string PageText => $"Trang {_page} · Tổng {_totalCount} yêu cầu";
-    public bool CanFilter => !IsBusy;
     public AsyncRelayCommand PreviousPageCommand { get; }
     public AsyncRelayCommand NextPageCommand { get; }
 
     public TransportRequestListViewModel(
-        ITransportRequestApiClient apiClient)
+        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null)
     {
         _apiClient = apiClient;
+        Review = review;
 
         RequestsView = CollectionViewSource.GetDefaultView(RequestItems);
         PreviousPageCommand = new AsyncRelayCommand(async () => { _requestedPage = _page - 1; await LoadAsync(); }, () => !IsBusy && !_filtersPending && _page > 1);
@@ -39,7 +39,7 @@ public sealed class TransportRequestListViewModel : BaseViewModel
             () => LoadAsync(),
             () => !IsBusy);
 
-        SelectedStatus = StatusOptions[0];
+        _selectedStatus = StatusOptions[0];
     }
 
     public ObservableCollection<TransportRequestListItem> RequestItems
@@ -76,7 +76,7 @@ public sealed class TransportRequestListViewModel : BaseViewModel
                 PreviousPageCommand.NotifyCanExecuteChanged();
                 NextPageCommand.NotifyCanExecuteChanged();
                 OnPropertyChanged(nameof(RefreshButtonText));
-                OnPropertyChanged(nameof(CanFilter));
+                NotifyReviewState();
             }
         }
     }
@@ -99,6 +99,7 @@ public sealed class TransportRequestListViewModel : BaseViewModel
             {
                 _filtersPending = true;
                 _filterRevision++;
+                NotifyReviewState();
                 PreviousPageCommand.NotifyCanExecuteChanged(); NextPageCommand.NotifyCanExecuteChanged();
             }
         }
@@ -113,7 +114,11 @@ public sealed class TransportRequestListViewModel : BaseViewModel
             {
                 _filtersPending = true;
                 _filterRevision++;
+                NotifyReviewState();
                 PreviousPageCommand.NotifyCanExecuteChanged(); NextPageCommand.NotifyCanExecuteChanged();
+                _requestedPage = 1;
+                // Status selection applies immediately; reads can supersede an older in-flight page.
+                _ = LoadAsync();
             }
         }
     }
@@ -121,30 +126,37 @@ public sealed class TransportRequestListViewModel : BaseViewModel
     public TransportRequestListItem? SelectedRequest
     {
         get => _selectedRequest;
-        set => SetProperty(ref _selectedRequest, value);
+        set { if(SetProperty(ref _selectedRequest, value))NotifyReviewState(); }
     }
 
     public async Task LoadAsync(
         CancellationToken cancellationToken = default)
     {
-        if (IsBusy)
-        {
-            return;
-        }
+        var loadRevision = ++_loadRevision;
 
         IsBusy = true;
         StatusMessage = "Đang tải yêu cầu vận chuyển...";
 
         var selectedId = SelectedRequest?.Id;
         var filterRevision = _filterRevision;
+        var reviewRevision=Review?.Revision;
+        var query = new TransportRequestListQuery
+            { Page = _filtersPending ? 1 : _requestedPage, PageSize = 25, Search = SearchText, Status = SelectedStatus?.Code };
 
         try
         {
-            var page = await _apiClient.GetPageAsync(new TransportRequestListQuery
-                { Page = _filtersPending ? 1 : _requestedPage, PageSize = 25, Search = SearchText, Status = SelectedStatus?.Code },
-                cancellationToken);
+            var page = await _apiClient.GetPageAsync(query, cancellationToken);
+            if(loadRevision!=_loadRevision)return;
+            if(filterRevision!=_filterRevision)
+            {
+                StatusMessage = "Tiêu chí đã thay đổi. Bấm Làm mới để áp dụng; đang giữ kết quả cũ.";
+                return;
+            }
+            if(page.Items.Count==0&&page.Page>1)
+                page=await _apiClient.GetPageAsync(new(){Page=(int)Math.Max(1,(page.TotalCount+24)/25),PageSize=25,Search=query.Search,Status=query.Status},cancellationToken);
             var requests = page.Items;
             cancellationToken.ThrowIfCancellationRequested();
+            if(loadRevision!=_loadRevision)return;
             if (filterRevision != _filterRevision)
             {
                 StatusMessage = "Tiêu chí đã thay đổi. Bấm Làm mới để áp dụng; đang giữ kết quả cũ.";
@@ -152,6 +164,7 @@ public sealed class TransportRequestListViewModel : BaseViewModel
             }
             _totalCount = page.TotalCount;
             _page = page.Page;
+            _dataCurrent=true;
             _filtersPending = false;
             OnPropertyChanged(nameof(PageText));
 
@@ -160,6 +173,7 @@ public sealed class TransportRequestListViewModel : BaseViewModel
             foreach (var request in requests)
             {
                 RequestItems.Add(new TransportRequestListItem(request));
+                Review?.ReadSucceeded(request.Id,reviewRevision);
             }
 
             RequestsView.Refresh();
@@ -176,23 +190,27 @@ public sealed class TransportRequestListViewModel : BaseViewModel
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
         {
+            if(loadRevision!=_loadRevision)return;
             StatusMessage = "Đã hủy tải danh sách.";
         }
         catch (AuthenticationApiException exception)
         {
+            if(loadRevision!=_loadRevision)return;
+            _dataCurrent=false;
             // Không xóa danh sách cũ khi API lỗi.
             StatusMessage = "Không tải được danh sách. "
-                + exception.Message;
+                + exception.Message + (_filtersPending ? " Đang giữ kết quả cũ; bộ lọc mới chưa được áp dụng. Bấm Làm mới để thử lại." : "");
         }
         catch (Exception)
         {
+            if(loadRevision!=_loadRevision)return;
+            _dataCurrent=false;
             StatusMessage =
-                "Không tải được danh sách. Vui lòng thử lại.";
+                "Không tải được danh sách. Vui lòng thử lại." + (_filtersPending ? " Đang giữ kết quả cũ; bộ lọc mới chưa được áp dụng." : "");
         }
         finally
         {
-            _requestedPage = _page;
-            IsBusy = false;
+            if(loadRevision==_loadRevision){_requestedPage = _page;IsBusy = false;NotifyReviewState();}
         }
     }
 
@@ -229,6 +247,7 @@ public sealed record RequestStatusOption(
 public sealed class TransportRequestListItem(
     TransportRequestSummaryResponse response)
 {
+    public string RequestType => response.RequestType;
     public long Id => response.Id;
 
     public string RequestCode => response.RequestCode;

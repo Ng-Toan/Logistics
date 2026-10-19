@@ -7,7 +7,7 @@ using Logistics.Contracts.TransportRequests;
 
 namespace Logistics.Admin.Wpf.Tests;
 
-public sealed class TransportRequestApiClientTests
+public sealed partial class TransportRequestApiClientTests
 {
     private sealed class Session(bool signedIn = true) : IAuthenticationSession
     {

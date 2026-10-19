@@ -42,6 +42,7 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
 
         InitializeRowCommands();
         InitializeSaveCommand();
+        InitializeUx();
     }
 
     public ObservableCollection<CustomerResponse> Customers { get; } = [];
@@ -255,6 +256,8 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
                 detail?.RequestedDeliveryAt);
 
             _initialized = true;
+            MarkClean();
+            SelectedStop = Stops.FirstOrDefault(); SelectedLot = CargoLots.FirstOrDefault();
 
             OnPropertyChanged(nameof(Heading));
             NotifyEditorStateChanged();

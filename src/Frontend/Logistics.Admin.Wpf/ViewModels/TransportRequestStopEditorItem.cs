@@ -4,7 +4,7 @@ using Logistics.Admin.Wpf.Services.Maps;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
-public sealed class TransportRequestStopEditorItem : BaseViewModel
+public sealed class TransportRequestStopEditorItem : RequestEditorRow
 {
     private int _sequenceNumber;
     private string _stopType = "PICKUP";
@@ -43,11 +43,11 @@ public sealed class TransportRequestStopEditorItem : BaseViewModel
         OnPropertyChanged(nameof(LocationConfirmationText));
     }
 
-    public RequestStopLocationRequest CaptureLocationRequest() =>
+    public RequestStopLocationSnapshot CaptureLocationRequest() =>
         new(ClientKey, StopType, Address, LatitudeText, LongitudeText);
 
     public bool TryApplyLocationSelection(
-        RequestStopLocationRequest snapshot,
+        RequestStopLocationSnapshot snapshot,
         RequestStopLocationSelection? selection)
     {
         // A late result must not overwrite a different stop or subsequent edits.
@@ -57,17 +57,31 @@ public sealed class TransportRequestStopEditorItem : BaseViewModel
             || snapshot.LatitudeText != LatitudeText || snapshot.LongitudeText != LongitudeText)
             return false;
 
-        if (string.IsNullOrWhiteSpace(selection.Address) || selection.Address.Trim().Length < 5
-            || selection.Latitude is < -90m or > 90m
-            || selection.Longitude is < -180m or > 180m
-            || decimal.Round(selection.Latitude, 6) != selection.Latitude
-            || decimal.Round(selection.Longitude, 6) != selection.Longitude)
+        if (!IsValidLocation(selection))
             return false;
 
         Address = selection.Address.Trim();
         LatitudeText = selection.Latitude.ToString(CultureInfo.InvariantCulture);
         LongitudeText = selection.Longitude.ToString(CultureInfo.InvariantCulture);
         return true;
+    }
+
+    public static bool IsValidLocation(RequestStopLocationSelection selection) =>
+        !string.IsNullOrWhiteSpace(selection.Address) && selection.Address.Trim().Length >= 5
+        && selection.Latitude is >= -90m and <= 90m && selection.Longitude is >= -180m and <= 180m
+        && decimal.Round(selection.Latitude, 6) == selection.Latitude
+        && decimal.Round(selection.Longitude, 6) == selection.Longitude;
+    internal sealed record LocationState(string Address, string Latitude, string Longitude, string? Token, DateTimeOffset? At);
+    internal LocationState CaptureLocationState() => new(_address, _latitudeText, _longitudeText, LocationConfirmationToken, LocationConfirmedAt);
+    internal void SetLocationState(LocationState state)
+    {
+        _address = state.Address; _latitudeText = state.Latitude; _longitudeText = state.Longitude;
+        LocationConfirmationToken = state.Token; LocationConfirmedAt = state.At;
+    }
+    internal void NotifyLocationState()
+    {
+        foreach (var name in new[] { nameof(Address), nameof(LatitudeText), nameof(LongitudeText),
+            nameof(LocationConfirmationText), nameof(DisplayLabel) }) OnPropertyChanged(name);
     }
 
     public int SequenceNumber
@@ -97,7 +111,7 @@ public sealed class TransportRequestStopEditorItem : BaseViewModel
     public string ContactName
     {
         get => _contactName;
-        set => SetProperty(ref _contactName, value);
+        set { if (SetProperty(ref _contactName, value)) OnPropertyChanged(nameof(DisplayLabel)); }
     }
 
     public string ContactPhone
@@ -177,7 +191,7 @@ public sealed class TransportRequestStopEditorItem : BaseViewModel
                 ? "Chưa nhập địa chỉ"
                 : Address;
 
-            return $"{SequenceNumber}. {typeText} — {addressText}";
+            return $"{SequenceNumber}. {typeText} — {(string.IsNullOrWhiteSpace(ContactName) ? "Chưa có liên hệ" : ContactName)} — {addressText}";
         }
     }
 

@@ -35,9 +35,10 @@ public sealed class InputBoundaryTests
         decimal lat = 90m, decimal lon = 180m, DateTimeOffset? start = null, DateTimeOffset? end = null) => new()
     { ClientKey = Guid.NewGuid(), StopType = "PICKUP", SequenceNumber = 1, ContactName = name, ContactPhone = phone,
       Address = "Địa chỉ thử", Latitude = lat, Longitude = lon, WindowStartAt = start, WindowEndAt = end };
-    [Fact] public void PhoneAndContactName_UseSqlBoundariesAndTrim()
+    [Fact] public void PhoneAndContactName_UseRequestVietnamFormatAndSqlNameBoundaryAfterTrim()
     {
-        Assert.Empty(Validate(Stop(" +123456789012345 ", " " + new string('A', 150) + " ")));
+        Assert.Empty(Validate(Stop(" +84 28 3822 1234 ", " " + new string('A', 150) + " ")));
+        Assert.NotEmpty(Validate(Stop("+123456789012345"))); // old international-only shape is no longer the contact policy
         Assert.NotEmpty(Validate(Stop("12345678")));
         Assert.NotEmpty(Validate(Stop("1234567890123456")));
         Assert.NotEmpty(Validate(Stop(name: new string('A', 151))));

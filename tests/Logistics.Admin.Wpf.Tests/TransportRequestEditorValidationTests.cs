@@ -6,6 +6,7 @@ using Logistics.Contracts.TransportRequests;
 
 namespace Logistics.Admin.Wpf.Tests;
 
+[Collection("Request Map WPF window")]
 public sealed partial class TransportRequestEditorValidationTests
 {
     private static void OnSta(Action action)

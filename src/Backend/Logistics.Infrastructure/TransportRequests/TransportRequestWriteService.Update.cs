@@ -38,7 +38,7 @@ public sealed partial class TransportRequestWriteService
                     $"""
                     SELECT *
                     FROM public.transport_requests
-                    WHERE request_id = {id}
+                    WHERE request_id = {id} AND deleted_at IS NULL
                     FOR UPDATE
                     """)
                 .ToListAsync(cancellationToken);

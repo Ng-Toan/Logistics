@@ -43,6 +43,7 @@ namespace Logistics.Admin.Wpf
             services.AddSingleton(_ => MapTileOptions.LoadFromDirectory(AppContext.BaseDirectory));
             services.AddTransient<Views.Maps.MapTestWindow>();
             services.AddTransient<MapTestViewModel>();
+            services.AddTransient<IRequestStopLocationPicker, RequestStopLocationPicker>();
             services.AddSingleton<IAuthenticationSession, AuthenticationSession>();
             services.AddHttpClient("AuthenticationRefreshTransport", client =>
             {
@@ -98,6 +99,7 @@ namespace Logistics.Admin.Wpf
             })
             .AddHttpMessageHandler<AuthenticatedHttpHandler>()
             .RemoveAllLoggers();
+            services.AddSingleton<RequestReviewCoordinator>();
             services.AddTransient<TransportRequestListViewModel>();
             services.AddTransient<TransportRequestDetailViewModel>();
             services.AddTransient<TransportRequestEditorViewModel>();

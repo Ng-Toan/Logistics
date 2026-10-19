@@ -4,6 +4,7 @@ using System.Windows.Data;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.TransportRequests;
 using Microsoft.Extensions.DependencyInjection;
+using Logistics.Admin.Wpf.Services;
 
 namespace Logistics.Admin.Wpf.Views.Requests;
 
@@ -15,14 +16,15 @@ public partial class TransportRequestDetailWindow : Window
     private CancellationTokenSource? _loadCancellation;
     private bool _started;
 
-    public TransportRequestDetailWindow(long requestId)
+    public TransportRequestDetailWindow(long requestId) : this(requestId,App.Services.GetRequiredService<TransportRequestDetailViewModel>()) { }
+
+    public TransportRequestDetailWindow(long requestId,TransportRequestDetailViewModel viewModel)
     {
         InitializeComponent();
 
         _requestId = requestId;
 
-        _viewModel = App.Services
-            .GetRequiredService<TransportRequestDetailViewModel>();
+        _viewModel = viewModel;
 
         DataContext = _viewModel;
     }
@@ -37,6 +39,7 @@ public partial class TransportRequestDetailWindow : Window
         }
 
         _started = true;
+        _viewModel.AttachReview();
 
         var cancellation = new CancellationTokenSource();
         _loadCancellation = cancellation;
@@ -57,12 +60,15 @@ public partial class TransportRequestDetailWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _loadCancellation?.Cancel();
+        _viewModel.DetachReview();
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
     {
         Close();
     }
+    private async void Approve_Click(object sender,RoutedEventArgs e)=>await _viewModel.ReviewAsync(RequestReviewAction.Approve,this);
+    private async void Reject_Click(object sender,RoutedEventArgs e)=>await _viewModel.ReviewAsync(RequestReviewAction.Reject,this);
 }
 
 public sealed class RequestDetailTimeConverter : IValueConverter

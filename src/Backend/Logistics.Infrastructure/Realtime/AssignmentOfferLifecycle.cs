@@ -1,3 +1,4 @@
+using Logistics.Infrastructure.TransportRequests;
 using System.Text.Json;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Realtime;
@@ -122,7 +123,8 @@ internal sealed class AssignmentOfferLifecycle(LogisticsDbContext db, TimeProvid
     {
         if (trip.PlannedEndAt is not DateTimeOffset end || end <= trip.PlannedStartAt)
             throw new BadRequestException("Chuyến cần khoảng thời gian dự kiến hợp lệ.");
-        var request = await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == trip.RequestId, cancellationToken);
+        var request = await db.TransportRequests.Active().AsNoTracking().SingleOrDefaultAsync(r => r.Id == trip.RequestId, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
         if (request.Status != TransportRequestStatus.ReadyForDispatch || request.ApprovedAt is null)
             throw new BadRequestException("Yêu cầu chưa sẵn sàng điều phối.");
         var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == driver.AccountId, cancellationToken);

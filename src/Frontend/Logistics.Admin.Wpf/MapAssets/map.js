@@ -4,6 +4,7 @@
   let routeLine, routeOutline, pickEnabled = false, ignoreClickUntil = 0, pin, hint;
   let previewId = null, routeRevision = -1, focusRevision = -1, popupRevision = -1, draftController;
   const points = new Map(), controllers = new Map();
+  let requestMode = false;
   let visuals, routeCoordinates = [];
   const send = message => window.chrome.webview.postMessage(message);
   const action = (verb, fields = {}) => {
@@ -26,6 +27,13 @@
   };
   // Each marker owns one DOM tree. Snapshot updates touch text nodes, never the active form.
   const createPopup = (layer, draft) => {
+    if (requestMode) {
+      const root = el('section', 'map-popup'), title = el('h3'), address = el('p'), area = el('span', 'area');
+      root.append(title, address, area);
+      L.DomEvent.disableClickPropagation(root); L.DomEvent.disableScrollPropagation(root);
+      layer.bindPopup(root, {maxWidth:240, minWidth:180});
+      return {root, update(p) { title.textContent = p.Label; address.textContent = p.Address || ''; badge(area,p); }};
+    }
     const root = el('section', 'map-popup'), title = el('h3'), address = el('p', 'address'), area = el('span', 'area');
     const note = el('p', 'note'), error = el('p', 'error'), form = el('form'), input = el('input'), controls = el('div', 'actions');
     input.type = 'text'; input.maxLength = 1000; input.placeholder = 'Tên địa điểm'; input.setAttribute('aria-label', 'Tên địa điểm');
@@ -115,10 +123,12 @@
   };
   const render = state => {
     if (!map) return;
+    requestMode = state.RequestMode === true;
     pickEnabled = state.PickEnabled === true;
     map.getContainer().style.cursor = pickEnabled ? 'crosshair' : '';
     pin.setAttribute('aria-pressed', String(pickEnabled)); pin.classList.toggle('active',pickEnabled);
     hint.hidden = !pickEnabled;
+    hint.textContent = requestMode ? 'Nhấn bản đồ để đặt lại ghim cho điểm đang chọn' : 'Nhấn bản đồ để thêm điểm';
     const current = new Set();
     for (const p of state.Points || []) {
       if (!valid(p) || typeof p.Id !== 'string') continue;
@@ -127,10 +137,13 @@
       if (!layer) {
         layer = L.marker([p.Latitude,p.Longitude], {icon:icon(p),bubblingMouseEvents:false}).addTo(map);
         const controller = createPopup(layer,false); controllers.set(p.Id,controller);
-        layer.on('click', () => action('point-open',{id:p.Id}));
+        layer.on('click', () => requestMode ? send({type:'point-selected',id:p.Id}) : action('point-open',{id:p.Id}));
         points.set(p.Id, layer);
       }
-      // Coordinates are immutable; changing the icon only when its presentation changes avoids replacing DOM on every timing/badge update.
+      // Request mode can relocate a visit while keeping its identity and popup.
+      const position = p.Latitude + '|' + p.Longitude;
+      if (layer.position !== undefined && layer.position !== position) layer.setLatLng([p.Latitude,p.Longitude]);
+      layer.position = position;
       const signature = [p.Label,p.Kind,p.Selected].join('|');
       if (layer.presentation !== signature) { layer.setIcon(icon(p)); layer.presentation = signature; }
       controllers.get(p.Id).update(p,state); layer.setZIndexOffset(p.Selected ? 2000 : 1000);
@@ -203,6 +216,23 @@
     if (message.type !== 'configure' || map) return;
     const config = message.options;
     map = L.map('map').setView([10.7725301, 106.6980365], 12);
+    // WebView2 and WPF layout may resize the container after Leaflet's window event.
+    // Observe the actual map box; preserve center/zoom and avoid animated panning.
+    if (typeof window.ResizeObserver === 'function') {
+      let resizeFrame = 0;
+      const observer = new window.ResizeObserver(() => {
+        if (resizeFrame) return;
+        resizeFrame = window.requestAnimationFrame(() => {
+          resizeFrame = 0;
+          map.invalidateSize({pan:false, animate:false, debounceMoveend:true});
+        });
+      });
+      observer.observe(map.getContainer());
+      window.addEventListener('pagehide', () => {
+        observer.disconnect();
+        if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
+      }, {once:true});
+    }
     map.on('dragstart', () => { ignoreClickUntil = Infinity; });
     map.on('dragend zoomend', () => { ignoreClickUntil = Date.now() + 250; });
     map.on('click', e => {

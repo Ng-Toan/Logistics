@@ -57,6 +57,7 @@ public static class DependencyInjection
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
+        services.AddScoped<ITransportRequestReviewService, TransportRequestReviewService>();
         services.AddScoped<ITransportRequestWriteService, TransportRequestWriteService>();
         services.AddScoped<IRequestLocationConfirmationService, RequestLocationConfirmationService>();
 

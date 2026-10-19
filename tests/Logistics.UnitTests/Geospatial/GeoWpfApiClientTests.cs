@@ -9,7 +9,7 @@ using Logistics.Contracts.Geospatial;
 
 namespace Logistics.UnitTests.Geospatial;
 
-public class GeoWpfApiClientTests
+public partial class GeoWpfApiClientTests
 {
     [Fact]
     public async Task SendsExistingContractsWithRequestScopedSessionTokenAndCancellation()

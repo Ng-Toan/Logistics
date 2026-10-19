@@ -33,11 +33,10 @@ public sealed partial class TransportRequestEditorViewModel
             return;
         }
 
-        ValidationMessages.Clear();
-        RequestedDeliveryError = string.Empty;
-        RequestedPickupError = string.Empty;
+        ClearValidation();
 
         var input = BuildDraftInput();
+        if (submit) ValidateForSubmission();
 
         if (input is null || ValidationMessages.Count > 0)
         {
@@ -92,6 +91,7 @@ public sealed partial class TransportRequestEditorViewModel
                 var row = savedLots[lot.ClientKey];
                 lot.Id = row.Id; lot.CargoCode = row.CargoCode;
             }
+            MarkClean();
             if (submit)
             {
                 StatusMessage = "Đang gửi duyệt...";
@@ -113,7 +113,9 @@ public sealed partial class TransportRequestEditorViewModel
                 StatusMessage = $"Đã lưu nháp {_requestCode}, nhưng chưa gửi duyệt thành công. " + StatusMessage;
             if (exception.ValidationErrors is not null)
                 foreach (var error in exception.ValidationErrors)
-                    foreach (var message in error.Value) AddValidationMessage(DescribeServerError(error.Key, message));
+                    foreach (var message in error.Value) AddValidationMessage(DescribeServerError(error.Key, message),error.Key);
+            if (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
+                StatusMessage += " Dữ liệu đang nhập vẫn được giữ. Đóng và mở lại yêu cầu để kiểm tra phiên bản mới trước khi lưu lại.";
 
             // Không có HTTP response: chưa xác định được kết quả lưu.
             // Không cho bấm lại và vô tình tạo dữ liệu trùng.
@@ -161,23 +163,24 @@ public sealed partial class TransportRequestEditorViewModel
             || !customer.IsEmailVerified)
         {
             AddValidationMessage(
-                "Vui lòng chọn Customer đang hoạt động và đã xác minh email.");
+                "Vui lòng chọn Customer đang hoạt động và đã xác minh email.","CustomerId");
         }
 
         var pickupAt = ReadOptionalTime(
             RequestedPickupText,
             "Giờ lấy dự kiến",
-            _loadedDetail?.RequestedPickupAt);
+            _loadedDetail?.RequestedPickupAt,"RequestedPickupAt");
 
         var deliveryAt = ReadOptionalTime(
             RequestedDeliveryText,
             "Giờ giao dự kiến",
-            _loadedDetail?.RequestedDeliveryAt);
+            _loadedDetail?.RequestedDeliveryAt,"RequestedDeliveryAt");
 
         var stopInputs = new List<RequestStopInput>();
 
         foreach (var stop in Stops)
         {
+            var prefix = $"Stops[{Stops.IndexOf(stop)}]";
             var label = $"Điểm {stop.SequenceNumber}";
 
             var original = stop.Id.HasValue
@@ -188,12 +191,12 @@ public sealed partial class TransportRequestEditorViewModel
             var latitude = ReadDecimal(
                 stop.LatitudeText,
                 $"{label}: vị trí từ Map (vĩ độ)",
-                required: true, scale: 6);
+                required: true, scale: 6,path: prefix+".Latitude");
 
             var longitude = ReadDecimal(
                 stop.LongitudeText,
                 $"{label}: vị trí từ Map (kinh độ)",
-                required: true, scale: 6);
+                required: true, scale: 6,path: prefix+".Longitude");
 
             if (latitude.HasValue
                 && decimal.Round(latitude.Value, 6) != latitude.Value)
@@ -225,17 +228,17 @@ public sealed partial class TransportRequestEditorViewModel
                 WindowStartAt = ReadOptionalTime(
                     stop.WindowStartText,
                     $"{label}: giờ bắt đầu",
-                    original?.WindowStartAt),
+                    original?.WindowStartAt,prefix+".WindowStartAt"),
 
                 WindowEndAt = ReadOptionalTime(
                     stop.WindowEndText,
                     $"{label}: giờ kết thúc",
-                    original?.WindowEndAt),
+                    original?.WindowEndAt,prefix+".WindowEndAt"),
 
                 Note = OptionalText(stop.Note)
             };
 
-            ValidateInput(input, label);
+            ValidateInput(input, label,prefix);
             stopInputs.Add(input);
         }
 
@@ -245,6 +248,7 @@ public sealed partial class TransportRequestEditorViewModel
         {
             var lot = CargoLots[index];
             var label = $"Lô {index + 1}";
+            var prefix = $"CargoLots[{index}]";
 
             var input = new CargoLotInput
             {
@@ -259,27 +263,27 @@ public sealed partial class TransportRequestEditorViewModel
                 Quantity = ReadDecimal(
                     lot.QuantityText,
                     $"{label}: số lượng",
-                    required: true),
+                    required: true,path: prefix+".Quantity"),
 
                 WeightKg = ReadDecimal(
                     lot.WeightKgText,
                     $"{label}: khối lượng",
-                    required: true),
+                    required: true,path: prefix+".WeightKg"),
 
                 VolumeM3 = ReadDecimal(
                     lot.VolumeM3Text,
                     $"{label}: thể tích",
-                    required: false),
+                    required: false,path: prefix+".VolumeM3"),
 
                 DeclaredValue = ReadDecimal(
                     lot.DeclaredValueText,
                     $"{label}: giá trị khai báo",
-                    required: false, scale: 2),
+                    required: false, scale: 2,path: prefix+".DeclaredValue"),
 
                 HandlingNote = OptionalText(lot.HandlingNote)
             };
 
-            ValidateInput(input, label);
+            ValidateInput(input, label,prefix);
             lotInputs.Add(input);
         }
 
@@ -312,7 +316,13 @@ public sealed partial class TransportRequestEditorViewModel
         ValidateInput(request, "Yêu cầu");
         foreach (var error in TransportRequestTimeRules.Validate(request, _clock))
             foreach (var message in error.Value)
-                AddValidationMessage(DescribeServerError(error.Key, message));
+                AddValidationMessage(DescribeServerError(error.Key, message),error.Key);
+        try
+        {
+            if(lotInputs.Sum(l=>l.WeightKg ?? 0)>99999999999.999m || lotInputs.Sum(l=>l.VolumeM3 ?? 0)>99999999999.999m)
+                AddValidationMessage("Lô hàng: tổng khối lượng/thể tích vượt numeric(14,3) hiện có. Kiểm tra lại số liệu.","CargoLots");
+        }
+        catch(OverflowException) { AddValidationMessage("Lô hàng: tổng vượt phạm vi số cho phép.","CargoLots"); }
 
         return ValidationMessages.Count == 0 ? request : null;
     }
@@ -320,7 +330,7 @@ public sealed partial class TransportRequestEditorViewModel
     private decimal? ReadDecimal(
         string? text,
         string label,
-        bool required, int scale = 3)
+        bool required, int scale = 3,string? path = null)
     {
         var value = text?.Trim();
 
@@ -328,7 +338,7 @@ public sealed partial class TransportRequestEditorViewModel
         {
             if (required)
             {
-                AddValidationMessage($"{label}: chưa nhập.");
+                AddValidationMessage($"{label}: chưa nhập.",path);
             }
 
             return null;
@@ -338,7 +348,7 @@ public sealed partial class TransportRequestEditorViewModel
         {
             AddValidationMessage(
                 $"{label}: nhập số hợp lệ, dùng dấu chấm cho phần " +
-                $"thập phân (tối đa {scale} chữ số) và không dùng dấu phân cách hàng nghìn.");
+                $"thập phân (tối đa {scale} chữ số) và không dùng dấu phân cách hàng nghìn.",path);
 
             return null;
         }
@@ -349,7 +359,7 @@ public sealed partial class TransportRequestEditorViewModel
     private DateTimeOffset? ReadOptionalTime(
         string? text,
         string label,
-        DateTimeOffset? original)
+        DateTimeOffset? original,string? path = null)
     {
         var value = text?.Trim();
 
@@ -374,7 +384,7 @@ public sealed partial class TransportRequestEditorViewModel
                 out var time))
         {
             AddValidationMessage(
-                $"{label}: vui lòng chọn đủ ngày (dd/MM/yyyy), giờ và phút (HH:mm), hoặc xóa toàn bộ để bỏ trống.");
+                $"{label}: vui lòng chọn đủ ngày (dd/MM/yyyy), giờ và phút (HH:mm), hoặc xóa toàn bộ để bỏ trống.",path);
 
             return null;
         }
@@ -387,12 +397,12 @@ public sealed partial class TransportRequestEditorViewModel
         }
         catch (ArgumentOutOfRangeException)
         {
-            AddValidationMessage($"{label}: thời điểm vượt phạm vi xử lý múi giờ.");
+            AddValidationMessage($"{label}: thời điểm vượt phạm vi xử lý múi giờ.",path);
             return null;
         }
     }
 
-    private void ValidateInput(object input, string label)
+    private void ValidateInput(object input, string label,string prefix = "")
     {
         var results = new List<ValidationResult>();
 
@@ -406,18 +416,16 @@ public sealed partial class TransportRequestEditorViewModel
         {
             if (result.MemberNames.Contains(nameof(TransportRequestDraftInput.RequestedDeliveryAt)))
                 RequestedDeliveryError = result.ErrorMessage ?? "Giờ giao dự kiến không hợp lệ.";
-            AddValidationMessage(
-                $"{label}: {result.ErrorMessage ?? "Dữ liệu không hợp lệ."}");
+            var members = result.MemberNames.ToArray();
+            foreach(var member in members.Length==0 ? new[]{""} : members)
+                AddValidationMessage($"{label}: {result.ErrorMessage ?? "Dữ liệu không hợp lệ."}",
+                    string.IsNullOrEmpty(prefix) ? member : prefix+"."+member);
         }
     }
 
-    private void AddValidationMessage(string message)
+    private void AddValidationMessage(string message,string? path = null)
     {
-        if (ValidationMessages.Count == 0)
-            SelectedTabIndex = message.StartsWith("Điểm", StringComparison.Ordinal)
-                || message.StartsWith("Stops", StringComparison.OrdinalIgnoreCase) ? 1
-                : message.StartsWith("Lô", StringComparison.Ordinal)
-                || message.StartsWith("CargoLots", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+        RecordIssue(message,path);
         if (!ValidationMessages.Contains(message))
         {
             ValidationMessages.Add(message);

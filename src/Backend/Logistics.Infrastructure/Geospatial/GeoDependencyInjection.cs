@@ -33,6 +33,11 @@ public static class GeoDependencyInjection
             var options = provider.GetRequiredService<IOptions<GeoOptions>>().Value;
             Configure(client, options.PhotonBaseUrl, options.GeocodingTimeoutSeconds ?? options.TimeoutSeconds);
         }).RemoveAllLoggers(); // Photon URL contains the query: never log it through default HttpClient logging.
+        services.AddHttpClient<IReverseGeocodingService, PhotonGeocodingService>((provider, client) =>
+        {
+            var options = provider.GetRequiredService<IOptions<GeoOptions>>().Value;
+            Configure(client, options.PhotonBaseUrl, options.GeocodingTimeoutSeconds ?? options.TimeoutSeconds);
+        }).RemoveAllLoggers();
         services.AddHttpClient<IRoutingService, OsrmRoutingService>((provider, client) =>
         {
             var options = provider.GetRequiredService<IOptions<GeoOptions>>().Value;

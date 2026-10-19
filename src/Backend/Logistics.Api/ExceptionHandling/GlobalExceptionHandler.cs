@@ -1,3 +1,4 @@
+using Logistics.Application.TransportRequests;
 using Logistics.Application.Common.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
 using Logistics.Application.Geospatial;
@@ -25,6 +26,8 @@ public sealed class GlobalExceptionHandler(
                 (StatusCodes.Status503ServiceUnavailable, "Chưa xác minh vùng phục vụ"),
             GeoProviderException =>
                 (StatusCodes.Status502BadGateway, "Lỗi dịch vụ bản đồ"),
+            RequestReviewAcknowledgmentException => (StatusCodes.Status400BadRequest, "Cần xác nhận cảnh báo"),
+            RequestReviewStorageException => (StatusCodes.Status503ServiceUnavailable, "Chưa xác định được kết quả dữ liệu"),
             ValidationException =>
                 (StatusCodes.Status400BadRequest,
                     "Dữ liệu không hợp lệ"),
@@ -92,6 +95,18 @@ public sealed class GlobalExceptionHandler(
                 validationException.Errors;
         }
 
+        if (exception is RequestReviewAcknowledgmentException acknowledgment)
+        {
+            problemDetails.Extensions["code"] = "OutsideWarningAcknowledgmentRequired";
+            problemDetails.Extensions["warnings"] = acknowledgment.Warnings;
+            problemDetails.Extensions["errors"] = new Dictionary<string, string[]>
+                { ["AcknowledgeOutsideWarning"] = [acknowledgment.Message] };
+        }
+        if (exception is RequestReviewStorageException storage)
+        {
+            problemDetails.Extensions["code"] = storage.OutcomeUnknown ? "RequestOutcomeUnknown" : "RequestStorageUnavailable";
+            problemDetails.Extensions["outcomeUnknown"] = storage.OutcomeUnknown;
+        }
         if (exception is GeoProviderException geoException)
             problemDetails.Extensions["code"] = geoException.Failure.ToString();
 

@@ -7,8 +7,18 @@ using Logistics.Contracts.Geospatial;
 
 namespace Logistics.Admin.Wpf.Services.Maps;
 
-public sealed class GeoApiClient(HttpClient httpClient, IAuthenticationSession session) : IGeoApiClient, IMeasuredGeocodingClient
+public sealed class GeoApiClient(HttpClient httpClient, IAuthenticationSession session) : IGeoApiClient, IMeasuredGeocodingClient, IReverseGeoApiClient
 {
+    public async Task<GeocodeResponse> ReverseAsync(CoordinateDto coordinate, CancellationToken cancellationToken)
+    {
+        if (!IsValidCoordinate(coordinate)) throw new GeoApiException(GeoApiFailure.InvalidInput);
+        var result = await SendAsync<GeocodeResponse>("api/geo/reverse", coordinate, cancellationToken).ConfigureAwait(false);
+        if (result.Candidates is null || result.Candidates.Any(item => item is null
+            || string.IsNullOrWhiteSpace(item.DisplayName) || !IsValidCoordinate(item.Coordinate)))
+            throw new GeoApiException(GeoApiFailure.InvalidResponse);
+        return result;
+    }
+
     // Current osrm-routed --max-viaroute-size default; Compose does not override it.
     public const int MaxRoutePoints = 500;
     public async Task<RouteResponse> CalculateRouteAsync(RouteRequest request, CancellationToken cancellationToken)
@@ -95,7 +105,7 @@ public sealed class GeoApiClient(HttpClient httpClient, IAuthenticationSession s
         request.Content = JsonContent.Create(body);
         // Geocoding may take up to 30 seconds at the backend. Other map requests keep their previous 20-second budget.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds ?? (path == "api/geo/geocode" ? 40 : 20)));
+        deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds ?? (path is "api/geo/geocode" or "api/geo/reverse" ? 40 : 20)));
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
         HttpStatusCode? receivedStatus = null;
         try

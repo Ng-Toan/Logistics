@@ -8,12 +8,13 @@ const visuals = fs.readFileSync(path.resolve(__dirname, '../../../src/Frontend/L
 
 // Renderer contract tests execute the shipped script with a fake Leaflet/DOM.
 // They do not fetch tiles or prove rendering in WebView2.
-function harness() {
+function harness(options = {}) {
   let receive, clock = 1000;
   const messages = [], layers = new Set(), handlers = {};
   const container = {style:{},classList:{toggle(){}}};
   let zoom=12; const panes={}, subscriptions={};
-  const stats = {fits:0, views:0, bounds:[], fetches:0};
+  const stats = {fits:0, views:0, bounds:[], fetches:0, invalidations:[]};
+  const frames=new Map(), windowEvents={}; let frameId=0, resizeObserver;
   let token = 0; const documentHandlers = {};
   const element = tag => ({
     tag, style:{}, children:[], handlers:{}, attributes:{}, value:'', hidden:false,
@@ -25,6 +26,7 @@ function harness() {
   });
   const zoomBar=element('bar');
   const map = {
+    invalidateSize(options) { stats.invalidations.push(JSON.parse(JSON.stringify(options))); },
     setView(_,z) { stats.views++; zoom=z; return this; }, createPane(name){panes[name]=element();}, getPane(name){return panes[name];},
     getZoom:()=>zoom, getSize:()=>({x:800,y:600}),
     latLngToContainerPoint:c=>({x:400+(c[1]-106.69)*20000,y:300-(c[0]-10.77)*20000}),
@@ -51,10 +53,15 @@ function harness() {
       marker:(c,o)=>layer(o.pane==='poiPane'?'poi':o.pane==='routeArrowPane'?'arrow':'marker',c,o), circleMarker:(c,o)=>layer('preview',c,o),
       divIcon:o=>o, polyline:(c,o)=>layer('route',c,o),tileLayer:(url,o)=>layer('tiles',[],o)}
   };
+  if(options.resize) Object.assign(context.window, {
+    ResizeObserver: class { constructor(callback){this.callback=callback;resizeObserver=this;} observe(target){this.target=target;} disconnect(){this.disconnected=true;} },
+    requestAnimationFrame:callback=>{frames.set(++frameId,callback);return frameId;},
+    cancelAnimationFrame:id=>frames.delete(id), addEventListener:(name,callback)=>windowEvents[name]=callback
+  });
   vm.runInNewContext(visuals,context);vm.runInNewContext(script,context);
   const send = message => receive({data:message});
   send({type:'configure',options:{UrlTemplate:'https://example.invalid/{z}/{x}/{y}.png',Attributions:[],MaxZoom:19}});
-  return {send,messages,layers,handlers,stats,container,zoomBar,documentHandlers,subscriptions,panes,document:context.document, tick:()=>clock+=300,
+  return {resize:()=>resizeObserver.callback(), flushResize:()=>{const callbacks=[...frames.values()];frames.clear();callbacks.forEach(c=>c());}, pagehide:()=>windowEvents.pagehide(), observer:()=>resizeObserver, frames, send,messages,layers,handlers,stats,container,zoomBar,documentHandlers,subscriptions,panes,document:context.document, tick:()=>clock+=300,
     zoom:z=>{zoom=z;handlers.zoomend();}, flush:()=>new Promise(resolve=>setImmediate(resolve)),
     snapshot:state=>send({type:'snapshot',state:{PickEnabled:false,Points:[],Preview:null,Geometry:null,RouteRevision:0,FocusRevision:0,...state}})};
 }
@@ -127,6 +134,17 @@ test('tile error stops layer without changing provider or retry',()=>{
 
 const find = (node, tag) => node.tag === tag ? node : node.children.map(n=>find(n,tag)).find(Boolean);
 const click = node => node.handlers.click({preventDefault(){},stopPropagation(){}});
+
+test('request mode keeps coincident identities, moves the same marker and exposes no mutation forms',()=>{
+  const h=harness(); const state={RequestMode:true,Points:[point(),point('two','Delivery')]};
+  h.snapshot(state); const markers=[...h.layers].filter(l=>l.kind==='marker');
+  assert.equal(markers.length,2); assert.deepEqual(markers[0].coordinates,markers[1].coordinates);
+  for(const m of markers){assert.equal(find(m.popup,'form'),undefined);assert.equal(find(m.popup,'button'),undefined);}
+  markers[1].handlers.click(); assert.equal(h.messages.at(-1).type,'point-selected');assert.equal(h.messages.at(-1).id,'two');
+  h.snapshot({...state,Points:[{...point(),Latitude:11.123456},point('two','Delivery')]});
+  assert.ok(h.layers.has(markers[0]));assert.equal(markers[0].coordinates[0],11.123456);
+  assert.equal([...h.layers].filter(l=>l.kind==='route').length,0);assert.equal(h.stats.fetches,0);
+});
 test('POI overlay is removed: no data fetch, pane or icon after snapshots and zoom',()=>{
   const h=harness();
   for(let i=0;i<5;i++){h.snapshot({Points:[point()],PickEnabled:i%2===0});h.zoom(19);h.handlers.moveend();}
@@ -192,4 +210,14 @@ test('rename and inline delete confirmation preserve typed form on area updates'
   const all=[]; const collect=n=>{if(n.tag==='button')all.push(n);n.children.forEach(collect);}; collect(layer.popup);
   click(all.find(b=>b.textContent==='Xóa'));
   assert.equal(h.messages.at(-1).action,'delete');
+});
+
+test('map container resize invalidates once per frame without moving view and detaches on page hide',()=>{
+  const h=harness({resize:true});
+  assert.equal(h.observer().target,h.container);
+  const views=h.stats.views,fits=h.stats.fits;
+  h.resize();h.resize();h.resize();assert.equal(h.frames.size,1);assert.equal(h.stats.invalidations.length,0);
+  h.flushResize();assert.deepEqual(h.stats.invalidations,[{pan:false,animate:false,debounceMoveend:true}]);
+  assert.equal(h.stats.views,views);assert.equal(h.stats.fits,fits);
+  h.resize();h.pagehide();assert.ok(h.observer().disconnected);assert.equal(h.frames.size,0);
 });

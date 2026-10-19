@@ -5,14 +5,22 @@ public sealed record TransportRequestSummaryResponse(
     string Status, string SourceType, string RequestType,
     decimal TotalWeightKg, decimal TotalVolumeM3, int PickupCount,
     int DeliveryCount, int CargoLotCount, long RowVersion,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)
+{
+    public DateTimeOffset? ApprovedAt { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+    public string? RejectionReason { get; init; }
+}
 
 public sealed record TransportRequestDetailResponse(
     TransportRequestSummaryResponse Request, string CustomerEmail,
     bool CustomerIsActive, bool CustomerIsEmailVerified,
     long? ParentRequestId, string GeographicStatus, string? GeographicOverrideReason,
     DateTimeOffset? RequestedPickupAt, DateTimeOffset? RequestedDeliveryAt,
-    IReadOnlyList<RequestStopResponse> Stops, IReadOnlyList<CargoLotResponse> CargoLots);
+    IReadOnlyList<RequestStopResponse> Stops, IReadOnlyList<CargoLotResponse> CargoLots)
+{
+    public IReadOnlyList<TransportRequestReviewWarning> ReviewWarnings { get; init; } = [];
+}
 
 public sealed record RequestStopResponse(
     long Id, long? SupplierId, string StopType, int SequenceNumber,

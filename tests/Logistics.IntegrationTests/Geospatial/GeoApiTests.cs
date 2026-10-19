@@ -32,6 +32,40 @@ namespace Logistics.IntegrationTests.Geospatial;
 
 public sealed class GeoApiTests
 {
+    [Fact]
+    public async Task ReverseUsesPhotonAdapterAndSharedCacheWithoutAreaOrRouteCalls()
+    {
+        using var factory = new GeoFactory(usePhoton: true); using var client = AdminClient(factory);
+        for (var i = 0; i < 2; i++)
+        {
+            using var response = await Post(client, "reverse", "{\"latitude\":10.77,\"longitude\":106.69}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<Logistics.Contracts.Geospatial.GeocodeResponse>();
+            Assert.Empty(result!.Candidates);
+        }
+        Assert.Equal(1, factory.Photon.Calls); Assert.Equal(0, factory.Providers.AreaCalls);
+        Assert.Equal(0, factory.Providers.Calls);
+    }
+
+    [Theory]
+    [InlineData("{}")][InlineData("{\"latitude\":91,\"longitude\":106}")]
+    [InlineData("{\"latitude\":10,\"longitude\":181}")]
+    public async Task ReverseValidatesBeforeProvider(string body)
+    {
+        using var factory = new GeoFactory(usePhoton: true); using var client = AdminClient(factory);
+        using var response = await Post(client, "reverse", body);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode); Assert.Equal(0, factory.Photon.Calls);
+    }
+
+    [Theory][InlineData(GeoFailure.Timeout,504)][InlineData(GeoFailure.Connection,502)][InlineData(GeoFailure.InvalidResponse,502)]
+    public async Task ReverseUsesSafeExistingProblemDetails(GeoFailure failure,int status)
+    {
+        using var factory = new GeoFactory(); factory.Providers.Failure = failure; using var client = AdminClient(factory);
+        using var response = await Post(client, "reverse", "{\"latitude\":10.77,\"longitude\":106.69}");
+        Assert.Equal((HttpStatusCode)status,response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(failure.ToString(),json.RootElement.GetProperty("code").GetString());
+    }
     private const string TestKey = "geo-api-tests-only-key-at-least-32-characters";
     private const string Points = "{\"coordinates\":[{\"latitude\":10.7725301,\"longitude\":106.6980365},{\"latitude\":10.9071092,\"longitude\":106.7700918}]}";
 
@@ -96,6 +130,7 @@ public sealed class GeoApiTests
 
     [Theory]
     [InlineData("geocode")]
+    [InlineData("reverse")]
     [InlineData("routes")]
     [InlineData("routes/suggest")]
     [InlineData("service-area/validate")]
@@ -414,6 +449,10 @@ public sealed class GeoApiTests
                         || service.ImplementationType == typeof(Logistics.Api.Realtime.GpsRealtimeOutboxWorker)
                         || service.ImplementationType == typeof(Logistics.Api.Realtime.OfferRealtimeOutboxWorker))).ToArray())
                     services.Remove(worker);
+                services.RemoveAll<IReverseGeocodingService>();
+                if (usePhoton) services.AddHttpClient<IReverseGeocodingService, PhotonGeocodingService>()
+                    .ConfigurePrimaryHttpMessageHandler(() => Photon).RemoveAllLoggers();
+                else services.AddSingleton<IReverseGeocodingService>(Providers);
                 if (usePhoton) services.AddHttpClient<IGeocodingService, PhotonGeocodingService>()
                     .ConfigurePrimaryHttpMessageHandler(() => Photon).RemoveAllLoggers();
                 else { services.RemoveAll<IGeocodingService>(); services.AddSingleton<IGeocodingService>(Providers); }
@@ -466,8 +505,13 @@ public sealed class GeoApiTests
     }
 
     // Fake classifications test API behavior only; they do not verify the actual HCM boundary.
-    internal sealed class FakeProviders : IGeocodingService, IRoutingService, IServiceAreaValidator, IRouteCostMatrixService
+    internal sealed class FakeProviders : IGeocodingService, IRoutingService, IServiceAreaValidator, IRouteCostMatrixService, IReverseGeocodingService
     {
+        public Task<IReadOnlyList<GeocodingResult>> ReverseAsync(GeoCoordinate coordinate,CancellationToken token)
+        {
+            Calls++; if (Failure.HasValue) throw new GeoProviderException(Failure.Value);
+            return Task.FromResult<IReadOnlyList<GeocodingResult>>([new("Gợi ý fixture",coordinate,null,null)]);
+        }
         public int Calls { get; private set; }
         public int AreaCalls { get; private set; }
         public int MatrixCalls { get; private set; }

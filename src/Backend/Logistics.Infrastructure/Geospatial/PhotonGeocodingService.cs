@@ -6,8 +6,25 @@ using Microsoft.Extensions.Options;
 namespace Logistics.Infrastructure.Geospatial;
 
 public sealed class PhotonGeocodingService(HttpClient client, IOptions<GeoOptions> options,
-    GeocodingCache? cache = null, GeocodingDiagnostics? diagnostics = null) : IGeocodingService
+    GeocodingCache? cache = null, GeocodingDiagnostics? diagnostics = null) : IGeocodingService, IReverseGeocodingService
 {
+    public async Task<IReadOnlyList<GeocodingResult>> ReverseAsync(
+        Logistics.Domain.ValueObjects.GeoCoordinate coordinate, CancellationToken cancellationToken)
+    {
+        var query = FormattableString.Invariant($"reverse?lat={coordinate.Latitude:R}&lon={coordinate.Longitude:R}&limit=1");
+        async Task<GeocodingFetch> Fetch(CancellationToken token)
+        {
+            double elapsed = 0;
+            var results = await ProviderHttp.ReadAsync<IReadOnlyList<GeocodingResult>>(client, query, false, Map, token,
+                duration => elapsed = duration).ConfigureAwait(false);
+            return new(results, elapsed);
+        }
+        // Same bounded cache/concurrency budget as forward queries; distinct operation key.
+        if (cache is not null)
+            return (await cache.GetAsync(new(query, client.BaseAddress!.AbsoluteUri, 1, "reverse"), Fetch, cancellationToken).ConfigureAwait(false)).Results;
+        return (await Fetch(cancellationToken).ConfigureAwait(false)).Results;
+    }
+
     public async Task<IReadOnlyList<GeocodingResult>> GeocodeAsync(string address, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(address) || address.Length > 1000) throw new BadRequestException("Địa chỉ không hợp lệ.");

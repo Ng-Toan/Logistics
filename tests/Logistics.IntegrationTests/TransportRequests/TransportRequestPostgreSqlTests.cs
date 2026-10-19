@@ -27,7 +27,7 @@ public sealed class Log21PostgreSqlFactAttribute : FactAttribute
 
 // Real production services/SQL constraints. Opt-in is separate from existing team test variables.
 // Fixtures are uniquely named and retained in the dedicated DB; no broad cleanup or schema changes.
-public sealed class TransportRequestPostgreSqlTests
+public sealed partial class TransportRequestPostgreSqlTests
 {
     private sealed class Area : IServiceAreaValidator
     { public ServiceAreaResult Validate(GeoCoordinate point) => new(point, true, null, "synthetic-test"); }

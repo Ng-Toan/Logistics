@@ -64,6 +64,13 @@ public class TransportRequest
     // 19. updated_at
     public DateTimeOffset UpdatedAt { get; set; }
 
+    public long? ApprovedByAccountId { get; set; }
+    public DateTimeOffset? RejectedAt { get; set; }
+    public long? RejectedByAccountId { get; set; }
+    public string? RejectionReason { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+    public long? DeletedByAccountId { get; set; }
+
     // Navigation properties
     public Customer Customer { get; set; } = null!;
 
