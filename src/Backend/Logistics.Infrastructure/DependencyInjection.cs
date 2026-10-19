@@ -44,6 +44,11 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddScoped<IDriverManagementService, DriverManagementService>();
+        services.AddOptions<DriverAccountOptions>()
+            .Bind(configuration.GetSection(DriverAccountOptions.SectionName))
+            .Validate(options => options.TemporaryPasswordHours > 0,
+                "DriverAccounts:TemporaryPasswordHours must be positive.")
+            .ValidateOnStart();
         services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
         services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<TemporaryPasswordExpiryService>();

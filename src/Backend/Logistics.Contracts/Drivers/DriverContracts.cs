@@ -84,6 +84,19 @@ public sealed record DriverDetailResponse(
 
 public sealed record DriverCreatedResponse(DriverDetailResponse Driver);
 
+public sealed record MyDriverProfileResponse(
+    string DriverCode,
+    string Username,
+    string FullName,
+    string Phone,
+    string? Email,
+    string LicenseNumber,
+    DateOnly LicenseExpiresAt,
+    string EmploymentStatus,
+    string Readiness,
+    string? VehicleTypeCode,
+    string? VehicleTypeName);
+
 public sealed record DriverAccountActionResponse(
     DriverDetailResponse Driver,
     string? NewTemporaryPassword);

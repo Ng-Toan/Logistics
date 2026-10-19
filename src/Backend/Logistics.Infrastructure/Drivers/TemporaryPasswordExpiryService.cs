@@ -32,7 +32,7 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
                 .Where(token => token.AccountId == account.Id && token.RevokedAt == null)
                 .ExecuteUpdateAsync(update => update
                     .SetProperty(token => token.RevokedAt, now)
-                    .SetProperty(token => token.RevokeReason, "Mật khẩu tạm hết hạn sau 24 giờ."), cancellationToken);
+                    .SetProperty(token => token.RevokeReason, "Mật khẩu tạm đã hết hạn."), cancellationToken);
 
             db.AuditLogs.Add(new AuditLog
             {
@@ -40,7 +40,7 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
                 Action = "DRIVER_TEMP_PASSWORD_EXPIRED",
                 EntityType = "DRIVER",
                 EntityId = driversByAccountId.TryGetValue(account.Id, out var associatedDriver) ? associatedDriver.Id : null,
-                Description = "Account bị khóa vì Driver chưa đổi mật khẩu tạm trong vòng 24 giờ.",
+                Description = "Account bị khóa vì Driver chưa đổi mật khẩu tạm trước thời hạn.",
                 CreatedAt = now
             });
         }

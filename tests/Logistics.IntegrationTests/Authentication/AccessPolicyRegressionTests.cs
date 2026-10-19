@@ -6,6 +6,7 @@ using System.IdentityModel.Tokens.Jwt;
 using Logistics.Application.Authentication;
 using Logistics.Application.Authentication.Abstractions;
 using Logistics.Domain.Enums;
+using Logistics.Domain.Entities;
 using Logistics.Infrastructure.Persistence;
 using Logistics.IntegrationTests.Geospatial;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +17,40 @@ namespace Logistics.IntegrationTests.Authentication;
 
 public sealed class AccessPolicyRegressionTests
 {
+    [Fact]
+    public async Task DriverProfile_UsesAuthenticatedAccount_AndReturnsReadOnlyFields()
+    {
+        using var factory = new GeoApiTests.GeoFactory();
+        using var client = factory.CreateClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+            db.Drivers.Add(new Driver
+            {
+                AccountId = factory.Driver.Id,
+                DriverCode = "DRV000002",
+                FullName = "Tài xế kiểm thử",
+                Phone = "0901234567",
+                Email = "driver@example.invalid",
+                LicenseNumber = "TEST-LICENSE",
+                LicenseExpiresAt = new DateOnly(2030, 1, 1),
+                EmploymentStatus = DriverEmploymentStatus.Active,
+                Readiness = DriverReadinessStatus.NotReady
+            });
+            await db.SaveChangesAsync();
+        }
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Token(factory.Driver));
+        using var response = await client.GetAsync("/api/driver/me/profile");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var profile = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("DRV000002", profile.GetProperty("driverCode").GetString());
+        Assert.Equal("Tài xế kiểm thử", profile.GetProperty("fullName").GetString());
+        Assert.Equal("NOT_READY", profile.GetProperty("readiness").GetString());
+        Assert.False(profile.TryGetProperty("accountId", out _));
+        Assert.False(profile.TryGetProperty("passwordHash", out _));
+    }
+
     public static IEnumerable<object[]> RestrictedEndpoints()
     {
         var endpoints = new (string Method, string Path, bool DriverOnly)[]
@@ -32,6 +67,7 @@ public sealed class AccessPolicyRegressionTests
             ("POST", "/api/drivers", false), ("PUT", "/api/drivers/1", false),
             ("POST", "/api/drivers/1/lock", false), ("POST", "/api/drivers/1/unlock", false),
             ("PUT", "/api/drivers/1/readiness", false), ("PUT", "/api/driver/me/readiness", true),
+            ("GET", "/api/driver/me/profile", true),
             ("GET", "/api/customers", false), ("POST", "/api/customers", false),
             ("PUT", "/api/customers/1", false), ("DELETE", "/api/customers/1?rowVersion=0", false),
             ("POST", "/api/customers/1/verification-email", false),

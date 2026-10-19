@@ -1,4 +1,11 @@
-﻿<!DOCTYPE html>
+@{
+    var fullSession = User.Identity?.IsAuthenticated == true && User.HasClaim("driver_session", "full");
+    var controller = ViewContext.RouteData.Values["controller"]?.ToString();
+    var action = ViewContext.RouteData.Values["action"]?.ToString();
+    var overviewActive = controller == "Home" && action is "Index" or "Overview";
+    var profileActive = controller == "Home" && action == "Profile";
+}
+<!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="utf-8" />
@@ -8,43 +15,66 @@
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/driver.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Logistics.Driver.Web.styles.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/driver-auth.css" asp-append-version="true" />
 </head>
-<body class="driver-body">
+<body class="driver-body @(fullSession ? "" : "driver-auth-page")">
     <a class="driver-skip-link" href="#main-content">Đến nội dung chính</a>
     <div class="driver-shell">
-        <aside class="offcanvas-lg offcanvas-start driver-sidebar" tabindex="-1" id="driverNavigation" aria-labelledby="driverNavigationTitle">
-            <div class="offcanvas-header driver-mobile-header">
-                <span class="driver-brand-name" id="driverNavigationTitle">Logistics Driver</span>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#driverNavigation" aria-label="Đóng menu"></button>
-            </div>
-            <div class="offcanvas-body driver-sidebar-body">
-                <a class="driver-brand d-none d-lg-flex" asp-controller="Home" asp-action="Index" aria-label="Logistics Driver - Tổng quan">
-                    <span class="driver-brand-mark" aria-hidden="true">L</span>
-                    <span><strong>Logistics</strong><small>DRIVER</small></span>
-                </a>
-                <nav class="driver-nav" aria-label="Điều hướng Driver">
-                    <span class="driver-nav-label">KHÔNG GIAN LÀM VIỆC</span>
-                    <a class="driver-nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "is-active" : "")" asp-controller="Home" asp-action="Index" aria-current="@(ViewContext.RouteData.Values["action"]?.ToString() == "Index" ? "page" : null)">
-                        <span class="driver-nav-symbol" aria-hidden="true">▦</span><span>Tổng quan</span>
+        @if (fullSession)
+        {
+            <aside class="offcanvas-lg offcanvas-start driver-sidebar" tabindex="-1" id="driverNavigation" aria-labelledby="driverNavigationTitle">
+                <div class="offcanvas-header driver-mobile-header">
+                    <span class="driver-brand-name" id="driverNavigationTitle">Logistics Driver</span>
+                    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#driverNavigation" aria-label="Đóng menu"></button>
+                </div>
+                <div class="offcanvas-body driver-sidebar-body">
+                    <a class="driver-brand d-none d-lg-flex" asp-controller="Home" asp-action="Overview" aria-label="Logistics Driver - Tổng quan">
+                        <span class="driver-brand-mark" aria-hidden="true">L</span>
+                        <span><strong>Logistics</strong><small>DRIVER</small></span>
                     </a>
-                    <span class="driver-nav-link is-disabled" aria-disabled="true"><span class="driver-nav-symbol" aria-hidden="true">◯</span><span>Hồ sơ</span><small>Sắp có</small></span>
-                    <span class="driver-nav-link is-disabled" aria-disabled="true"><span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span><small>Sắp có</small></span>
-                </nav>
-            </div>
-        </aside>
+                    <nav class="driver-nav" aria-label="Điều hướng Driver">
+                        <span class="driver-nav-label">KHÔNG GIAN LÀM VIỆC</span>
+                        <a class="driver-nav-link @(overviewActive ? "is-active" : "")" asp-controller="Home" asp-action="Overview" aria-current="@(overviewActive ? "page" : null)">
+                            <span class="driver-nav-symbol" aria-hidden="true">▦</span><span>Tổng quan</span>
+                        </a>
+                        <a class="driver-nav-link @(profileActive ? "is-active" : "")" asp-controller="Home" asp-action="Profile" aria-current="@(profileActive ? "page" : null)">
+                            <span class="driver-nav-symbol" aria-hidden="true">◯</span><span>Hồ sơ</span>
+                        </a>
+                        <span class="driver-nav-link is-disabled" aria-disabled="true"><span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span><small>Sắp có</small></span>
+                    </nav>
+                </div>
+            </aside>
+        }
         <div class="driver-workspace">
             <header class="driver-topbar">
                 <div class="driver-topbar-inner">
-                    <button class="btn driver-menu-button d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#driverNavigation" aria-controls="driverNavigation" aria-label="Mở menu điều hướng"><span aria-hidden="true">☰</span></button>
-                    <a class="driver-mobile-brand d-lg-none" asp-controller="Home" asp-action="Index">Logistics <strong>Driver</strong></a>
-                    <span class="driver-topbar-title d-none d-lg-block">Không gian tài xế</span>
+                    @if (fullSession)
+                    {
+                        <button class="btn driver-menu-button d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#driverNavigation" aria-controls="driverNavigation" aria-label="Mở menu điều hướng"><span aria-hidden="true">☰</span></button>
+                        <a class="driver-mobile-brand d-lg-none" asp-controller="Home" asp-action="Overview">Logistics <strong>Driver</strong></a>
+                        <span class="driver-topbar-title d-none d-lg-block">Không gian tài xế</span>
+                        <form asp-controller="Account" asp-action="Logout" method="post" class="ms-auto">
+                            @Html.AntiForgeryToken()
+                            <button class="btn btn-outline-secondary" type="submit">Đăng xuất</button>
+                        </form>
+                    }
+                    else
+                    {
+                        <a class="driver-mobile-brand" asp-controller="Account" asp-action="Login">Logistics <strong>Driver</strong></a>
+                    }
                 </div>
             </header>
-            <main id="main-content" class="driver-main" role="main">@RenderBody()</main>
+            <main id="main-content" class="driver-main" role="main">
+                @if (TempData["Notice"] is string notice) { <div class="alert alert-info" role="status">@notice</div> }
+                @RenderBody()
+            </main>
             <footer class="driver-footer">© @DateTime.UtcNow.Year Logistics Driver</footer>
         </div>
     </div>
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/site.js" asp-append-version="true"></script>
+    <script src="~/js/driver-auth.js" asp-append-version="true"></script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

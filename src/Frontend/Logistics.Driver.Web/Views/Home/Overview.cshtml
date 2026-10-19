@@ -1,0 +1,28 @@
+@{
+    ViewData["Title"] = "Tổng quan";
+}
+<section class="driver-panel" data-driver-page="overview">
+    <p class="driver-eyebrow">KHÔNG GIAN TÀI XẾ</p>
+    <h1>Tổng quan</h1>
+    <p class="driver-muted">Theo dõi và cập nhật trạng thái sẵn sàng của bạn.</p>
+    <p><a asp-controller="Home" asp-action="Index" asp-fragment="log17-tools">Công cụ kiểm thử GPS realtime</a></p>
+    <div id="readinessLoading" class="driver-feedback" role="status">Đang tải trạng thái từ Backend...</div>
+    <div id="readinessError" class="alert alert-danger" role="alert" hidden></div>
+    <button id="readinessRetry" class="btn btn-outline-secondary" type="button" hidden>Thử tải lại</button>
+    <div id="readinessContent" hidden>
+        <div class="driver-status-card">
+            <div>
+                <h2>Trạng thái hiện tại</h2>
+                <span id="readinessValue" class="driver-status" aria-live="polite"></span>
+            </div>
+            <div class="driver-status-actions" aria-label="Chọn trạng thái sẵn sàng">
+                <button type="button" class="btn btn-driver-primary" data-readiness="READY">Sẵn sàng</button>
+                <button type="button" class="btn btn-outline-secondary" data-readiness="NOT_READY">Chưa sẵn sàng</button>
+            </div>
+        </div>
+        <p class="driver-muted mt-3">Chuyển sang NOT_READY không tự hủy chuyến đã được phân công.</p>
+        <p id="readinessMessage" class="driver-feedback" role="status" aria-live="polite"></p>
+    </div>
+    <form hidden>@Html.AntiForgeryToken()</form>
+</section>
+@section Scripts { <script src="~/js/driver-profile-readiness.js" asp-append-version="true"></script> }
