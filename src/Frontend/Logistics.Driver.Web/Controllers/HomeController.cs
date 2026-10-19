@@ -6,17 +6,15 @@ using Microsoft.AspNetCore.Authorization;
 namespace Logistics.Driver.Web.Controllers;
 
 [Authorize(Policy = "DriverAccess")]
-public class HomeController(IConfiguration configuration) : Controller
+public class HomeController : Controller
 {
     public IActionResult Overview() => View();
 
     public IActionResult Profile() => View();
 
-    public IActionResult Index()
-    {
-        ViewData["ApiBaseUrl"] = configuration["Api:BaseUrl"];
-        return View();
-    }
+    public IActionResult Schedule() => View();
+
+    public IActionResult Index() => View();
 
     public IActionResult Privacy()
     {

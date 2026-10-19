@@ -60,11 +60,7 @@ public sealed class DriverWebAuthTests
         Assert.Contains($"href=\"{activePath}\"", active.Value);
         Assert.Contains("aria-current=\"page\"", active.Value);
         Assert.Contains("href=\"/Home/Profile\"", html);
-        var disabled = Assert.Single(Regex.Matches(html,
-            "<span\\b[^>]*class=\"driver-nav-link is-disabled\"[^>]*>.*?</small></span>", RegexOptions.Singleline).Cast<Match>());
-        Assert.Contains("aria-disabled=\"true\"", disabled.Value);
-        Assert.Contains("Lịch làm việc", WebUtility.HtmlDecode(disabled.Value));
-        Assert.DoesNotContain("href=\"/Home/Schedule", html);
+        Assert.Contains("href=\"/Home/Schedule\"", html);
         var scripts = Regex.Matches(html, "<script\\b[^>]*src=\"([^\"]+)\"")
             .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).ToArray();
         Assert.Equal(scripts.Length, scripts.Select(s => s.Split('?')[0]).Distinct().Count());
@@ -72,11 +68,13 @@ public sealed class DriverWebAuthTests
         Assert.Single(scripts, s => s.Contains("jquery.min.js"));
         Assert.Single(scripts, s => s.Contains("driver-auth.js"));
         Assert.Equal(hasProfileScript ? 1 : 0, scripts.Count(s => s.Contains("driver-profile-readiness.js")));
-        Assert.Equal(hasProfileScript ? 0 : 1, scripts.Count(s => s.Contains("driver-realtime.js")));
+        Assert.Equal(hasProfileScript ? 0 : 1, scripts.Count(s => s.Contains("driver-gps-sharing.js")));
         if (!hasProfileScript)
         {
-            Assert.Contains("id=\"realtimeApp\"", html);
-            Assert.Single(scripts, s => s.Contains("signalr.min.js"));
+            Assert.Contains("data-driver-gps", html);
+            Assert.Contains("Bật chia sẻ vị trí", html);
+            Assert.DoesNotContain("id=\"realtimeApp\"", html);
+            Assert.DoesNotContain("driver-realtime.js", html);
         }
         else if (path == "/Home/Overview") Assert.Contains("href=\"/#log17-tools\"", html);
         var styles = Regex.Matches(html, "<link\\b[^>]*href=\"([^\"]+)\"")
@@ -259,13 +257,40 @@ public sealed class DriverWebAuthTests
         using var client = CreateClient(factory);
         Assert.StartsWith("/account/login", RedirectPath(await client.GetAsync("/Home/Profile")));
         Assert.StartsWith("/account/login", RedirectPath(await client.GetAsync("/Home/Overview")));
+        Assert.StartsWith("/account/login", RedirectPath(await client.GetAsync("/Home/Schedule")));
         await PostFormAsync(client, "/account/login", new Dictionary<string, string>
         {
             ["Username"] = "driver.test", ["Password"] = "password123"
         });
         Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/Home/Profile")));
         Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/Home/Overview")));
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/Home/Schedule")));
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/driver-data/schedule/week")));
         Assert.Equal(0, backend.ProfileCalls);
+        Assert.Equal(0, backend.ScheduleCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SchedulePageReadsOnlyTheCurrentDriverWeek(bool published)
+    {
+        var backend = new FakeBackend { PublishSchedule = published };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+
+        var html = await client.GetStringAsync("/Home/Schedule");
+        Assert.Contains("driver-schedule.js", html);
+        Assert.Contains("href=\"/Home/Schedule\"", html);
+        using var response = await client.GetAsync("/driver-data/schedule/week?date=2030-01-07");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var week = await response.Content.ReadFromJsonAsync<Logistics.Contracts.Schedules.WorkScheduleWeekResponse>();
+        Assert.Equal(new DateOnly(2030, 1, 7), week?.WeekStart);
+        Assert.Equal(published, week?.Schedule is not null);
+        Assert.Equal(published ? 1 : 0, week?.Entries.Count);
+        Assert.Equal(1, backend.ScheduleCalls);
+        Assert.Equal("?date=2030-01-07", backend.ScheduleQuery);
     }
 
     [Fact]
@@ -353,11 +378,14 @@ public sealed class DriverWebAuthTests
         public bool RejectLogin { get; init; }
         public bool LockedLogin { get; init; }
         public bool ExpireAccessSoon { get; init; }
+        public bool PublishSchedule { get; init; }
         public int LogoutCalls { get; private set; }
         public int ChangeCalls { get; private set; }
         public int RefreshCalls { get; private set; }
         public int ProfileCalls { get; private set; }
         public int ReadinessCalls { get; private set; }
+        public int ScheduleCalls { get; private set; }
+        public string? ScheduleQuery { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -395,6 +423,25 @@ public sealed class DriverWebAuthTests
                     Content = JsonContent.Create(new Logistics.Contracts.Drivers.MyDriverProfileResponse(
                         "DRV000001", "driver.test", "Test Driver", "0123456789", null,
                         "LICENSE-1", new DateOnly(2030, 1, 1), "ACTIVE", "NOT_READY", null, null))
+                });
+            }
+            if (path == "/api/driver/me/work-schedules/week")
+            {
+                ScheduleCalls++;
+                ScheduleQuery = request.RequestUri.Query;
+                var schedule = PublishSchedule
+                    ? new Logistics.Contracts.Schedules.WorkScheduleHeaderResponse(1, "SCH20300107", "PUBLISHED",
+                        DateTimeOffset.Parse("2030-01-06T01:00:00Z"), 1)
+                    : null;
+                var entries = PublishSchedule
+                    ? new[] { new Logistics.Contracts.Schedules.WorkScheduleEntryResponse(2, 3, "DRV000001",
+                        "Test Driver", "SHIFT", "MORNING", DateTimeOffset.Parse("2030-01-06T23:00:00Z"),
+                        DateTimeOffset.Parse("2030-01-07T07:00:00Z"), null, 0) }
+                    : [];
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new Logistics.Contracts.Schedules.WorkScheduleWeekResponse(
+                        new DateOnly(2030, 1, 7), new DateOnly(2030, 1, 13), schedule, entries))
                 });
             }
             if (path == "/api/driver/me/readiness")
