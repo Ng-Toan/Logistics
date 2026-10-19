@@ -17,6 +17,7 @@ public sealed class PostgreSqlFactAttribute : FactAttribute
     }
 }
 
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class EntityMappingPostgreSqlTests
 {
     private static NpgsqlConnection CreateConnection()

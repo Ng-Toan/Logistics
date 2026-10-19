@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\ScheduleOperationState.cs" Link="Schedules/ScheduleOperationState.cs" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Authentication*.cs" Link="Authentication/%(Filename)%(Extension)" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\AuthenticatedHttpHandler.cs" Link="Authentication/AuthenticatedHttpHandler.cs" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\IAuthenticationApiClient.cs" Link="Authentication/IAuthenticationApiClient.cs" />
@@ -49,6 +50,8 @@
   <ItemGroup>
     <None Include="..\..\database\migrations\LOG-21_request_stop_location_confirmation.sql"
           Link="Schema\LOG-21_request_stop_location_confirmation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\database\migrations\20261017_log23_weekly_schedule.sql"
+          Link="Schema\20261017_log23_weekly_schedule.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

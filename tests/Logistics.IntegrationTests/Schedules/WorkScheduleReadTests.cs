@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.IntegrationTests.Schedules;
 
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class WorkScheduleReadTests
 {
     [Fact]
@@ -60,8 +61,9 @@ public sealed class WorkScheduleReadTests
         await using var fixture = await WeekOneDatabase.CreateAsync();
         await using var scope = fixture.Scope();
         var service = scope.ServiceProvider.GetRequiredService<IWorkScheduleReadService>();
-
-        var week = await service.GetWeekAsync(new DateOnly(2099, 1, 1));
+        await using var reserved = await ScheduleWeekReservation.CreateAsync(
+            scope.ServiceProvider.GetRequiredService<LogisticsDbContext>());
+        var week = await service.GetWeekAsync(reserved.Week);
 
         Assert.Equal(DayOfWeek.Monday, week.WeekStart.DayOfWeek);
         Assert.Equal(week.WeekStart.AddDays(6), week.WeekEnd);
@@ -78,8 +80,7 @@ public sealed class WorkScheduleReadTests
         await using var transaction = await db.Database.BeginTransactionAsync();
         try
         {
-            var monday = new DateOnly(2099, 1, 1);
-            monday = monday.AddDays(-(((int)monday.DayOfWeek + 6) % 7));
+            var monday = await ScheduleWeekReservation.InTransactionAsync(db);
             db.WorkSchedules.Add(new WorkSchedule
             {
                 ScheduleCode = "TEST-" + Guid.NewGuid().ToString("N")[..12],
@@ -104,8 +105,7 @@ public sealed class WorkScheduleReadTests
         await using var tx = await db.Database.BeginTransactionAsync();
         try
         {
-            var monday = new DateOnly(2190, 1, 1);
-            monday = monday.AddDays(-(((int)monday.DayOfWeek + 6) % 7));
+            var monday = await ScheduleWeekReservation.InTransactionAsync(db);
             db.WorkSchedules.Add(new WorkSchedule
             {
                 ScheduleCode = "TEST-A-" + Guid.NewGuid().ToString("N")[..10],
@@ -134,8 +134,7 @@ public sealed class WorkScheduleReadTests
         await using var transaction = await db.Database.BeginTransactionAsync();
         try
         {
-            var monday = new DateOnly(2099, 1, 1);
-            monday = monday.AddDays(-(((int)monday.DayOfWeek + 6) % 7));
+            var monday = await ScheduleWeekReservation.InTransactionAsync(db);
             var unique = Guid.NewGuid().ToString("N");
             var account = new Account
             {

@@ -13,16 +13,31 @@ using Npgsql;
 
 namespace Logistics.IntegrationTests.Schedules;
 
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class WorkScheduleManagementTests
 {
+    [PostgreSqlFact]
+    public async Task ReservationRetriesTheSameCandidateInsteadOfSharingAnotherFixturesWeeks()
+    {
+        await using var fixture = await WeekOneDatabase.CreateAsync();
+        await using var scope = fixture.Scope();
+        var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+        await using var first = await ScheduleWeekReservation.CreateAsync(db, 2);
+        await using var second = await ScheduleWeekReservation.CreateAsync(db, 2, first.Week);
+        Assert.DoesNotContain(second.Week, new[] { first.Week, first.Week.AddDays(7) });
+        Assert.DoesNotContain(second.Week.AddDays(7), new[] { first.Week, first.Week.AddDays(7) });
+    }
+
     [PostgreSqlFact]
     public async Task ConcurrentHeadersForTheSameWeekCannotBothCommit()
     {
         var settings = new NpgsqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable("LOGISTICS_TEST_DATABASE"));
         Assert.Equal("test_logistics_week1", settings.Database);
-        var week = new DateOnly(2300, 1, 1);
-        week = week.AddDays(-(((int)week.DayOfWeek + 6) % 7));
+        await using var reservationDb = new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>()
+            .UseNpgsql(settings.ConnectionString).Options);
+        await using var reserved = await ScheduleWeekReservation.CreateAsync(reservationDb);
+        var week = reserved.Week;
         var codeA = "CONC-A-" + Guid.NewGuid().ToString("N")[..12];
         var codeB = "CONC-B-" + Guid.NewGuid().ToString("N")[..12];
         await using var first = new NpgsqlConnection(settings.ConnectionString);
@@ -109,10 +124,12 @@ public sealed class WorkScheduleManagementTests
         await using var fixture = await WeekOneDatabase.CreateAsync();
         var account = await fixture.AccountAsync();
         var outsider = await fixture.AccountAsync();
-        var week = RandomFutureMonday();
-        var lateWeek = week.AddDays(7);
         await using var scope = fixture.Scope();
         var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+        await using var reserved = await ScheduleWeekReservation.CreateAsync(db, 2);
+        var week = reserved.Week;
+        var lateWeek = week.AddDays(7);
+        var ownedScheduleIds = new List<long>();
         var writer = scope.ServiceProvider.GetRequiredService<IWorkScheduleWriteService>();
         var reader = scope.ServiceProvider.GetRequiredService<IWorkScheduleReadService>();
         var adminId = await fixture.AdminIdAsync();
@@ -142,6 +159,7 @@ public sealed class WorkScheduleManagementTests
 
             var first = Shift(driver.Id, week, 6);
             var draft = await writer.CreateAsync(new CreateWorkScheduleRequest(week, [first]), adminId);
+            ownedScheduleIds.Add(draft.Schedule!.Id);
             Assert.Equal("DRAFT", draft.Schedule?.Status);
             Assert.Single(draft.Entries);
             Assert.Null((await reader.GetMyPublishedWeekAsync(account.Id, week)).Schedule);
@@ -183,6 +201,7 @@ public sealed class WorkScheduleManagementTests
 
             var laterDraft = await writer.CreateAsync(new CreateWorkScheduleRequest(
                 lateWeek, [Shift(driver.Id, lateWeek, 6)]), adminId);
+            ownedScheduleIds.Add(laterDraft.Schedule!.Id);
             var deadline = new DateTimeOffset(lateWeek.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7));
             fixture.Clock.Advance(deadline.ToUniversalTime() - fixture.Clock.GetUtcNow());
             await Assert.ThrowsAsync<BusinessRuleException>(() => writer.PublishAsync(
@@ -191,9 +210,8 @@ public sealed class WorkScheduleManagementTests
         }
         finally
         {
-            await db.WorkScheduleEntries.Where(e => e.WorkSchedule.PeriodStart == week
-                || e.WorkSchedule.PeriodStart == lateWeek).ExecuteDeleteAsync();
-            await db.WorkSchedules.Where(s => s.PeriodStart == week || s.PeriodStart == lateWeek).ExecuteDeleteAsync();
+            await db.WorkScheduleEntries.Where(e => ownedScheduleIds.Contains(e.WorkScheduleId)).ExecuteDeleteAsync();
+            await db.WorkSchedules.Where(s => ownedScheduleIds.Contains(s.Id)).ExecuteDeleteAsync();
         }
     }
 
@@ -203,10 +221,12 @@ public sealed class WorkScheduleManagementTests
         await using var fixture = await WeekOneDatabase.CreateAsync();
         var account1 = await fixture.AccountAsync();
         var account2 = await fixture.AccountAsync();
-        var week = RandomFutureMonday();
-        var nextWeek = week.AddDays(7);
         await using var scope = fixture.Scope();
         var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+        await using var reserved = await ScheduleWeekReservation.CreateAsync(db, 2);
+        var week = reserved.Week;
+        var nextWeek = week.AddDays(7);
+        var ownedScheduleIds = new List<long>();
         var writer = scope.ServiceProvider.GetRequiredService<IWorkScheduleWriteService>();
         var adminId = await fixture.AdminIdAsync();
         var suffix = Guid.NewGuid().ToString("N")[..12];
@@ -231,6 +251,7 @@ public sealed class WorkScheduleManagementTests
         {
             var first = await writer.CreateAsync(new CreateWorkScheduleRequest(
                 week, [Shift(driver1.Id, week, 6)]), adminId);
+            ownedScheduleIds.Add(first.Schedule!.Id);
             var request = new CreateScheduleDayOffRequest(
                 week.AddDays(6), nextWeek.AddDays(1), null, true, "Nghỉ lễ kiểm thử", "Nghỉ lễ kiểm thử");
             await Assert.ThrowsAsync<BusinessRuleException>(() => writer.CreateDayOffAsync(request, adminId));
@@ -238,8 +259,9 @@ public sealed class WorkScheduleManagementTests
                 && e.WorkSchedule.PeriodStart == week));
             db.ChangeTracker.Clear();
 
-            await writer.CreateAsync(new CreateWorkScheduleRequest(
+            var second = await writer.CreateAsync(new CreateWorkScheduleRequest(
                 nextWeek, [Shift(driver1.Id, nextWeek.AddDays(3), 6)]), adminId);
+            ownedScheduleIds.Add(second.Schedule!.Id);
             var conflicting = request with { StartDate = week, EndDate = nextWeek };
             await Assert.ThrowsAsync<BusinessRuleException>(() => writer.CreateDayOffAsync(conflicting, adminId));
             Assert.False(await db.WorkScheduleEntries.AnyAsync(e => e.EntryType == ScheduleEntryType.DayOff
@@ -276,16 +298,9 @@ public sealed class WorkScheduleManagementTests
         }
         finally
         {
-            await db.WorkScheduleEntries.Where(e => e.WorkSchedule.PeriodStart == week
-                || e.WorkSchedule.PeriodStart == nextWeek).ExecuteDeleteAsync();
-            await db.WorkSchedules.Where(s => s.PeriodStart == week || s.PeriodStart == nextWeek).ExecuteDeleteAsync();
+            await db.WorkScheduleEntries.Where(e => ownedScheduleIds.Contains(e.WorkScheduleId)).ExecuteDeleteAsync();
+            await db.WorkSchedules.Where(s => ownedScheduleIds.Contains(s.Id)).ExecuteDeleteAsync();
         }
-    }
-
-    private static DateOnly RandomFutureMonday()
-    {
-        var day = new DateOnly(2100, 1, 1).AddDays(Random.Shared.Next(0, 10000));
-        return day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
     }
 
     private static WorkScheduleEntryInput Shift(long driverId, DateOnly date, int startHour)
@@ -294,5 +309,73 @@ public sealed class WorkScheduleManagementTests
         return new WorkScheduleEntryInput(driverId, "SHIFT",
             startHour switch { 6 => "MORNING", 14 => "AFTERNOON", _ => "NIGHT" },
             start, start.AddHours(8), null);
+    }
+
+    [PostgreSqlFact]
+    public async Task WriteServiceMapsTripGuardAndRollsBackUpdateAndDeleteWithoutChangingData()
+    {
+        await using var fixture = await WeekOneDatabase.CreateAsync();
+        await using var scope = fixture.Scope();
+        var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+        var suffix = Guid.NewGuid().ToString("N");
+        // This committed fixture has immutable trip/assignment history. Keep its uniquely
+        // owned rows in the dedicated test DB; do not bypass guards to delete history.
+        var account = new Account
+        {
+            Username = "schedule-guard-" + suffix, PasswordHash = new string('x', 60),
+            Role = AccountRole.Driver, Status = AccountStatus.Active, MustChangePassword = false
+        };
+        db.Accounts.Add(account);
+        await db.SaveChangesAsync();
+        var driver = new Driver
+        {
+            AccountId = account.Id, DriverCode = "G" + suffix[..12], FullName = "Trip guard fixture",
+            Phone = "09" + Random.Shared.NextInt64(10000000, 99999999),
+            LicenseNumber = "GUARD-" + suffix[..12], LicenseExpiresAt = new DateOnly(2600, 1, 1)
+        };
+        db.Drivers.Add(driver);
+        await db.SaveChangesAsync();
+        long tripId;
+        await using (var setup = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted))
+        {
+            tripId = await AssignedTripFixture.CreateAsync(db, "guard-" + suffix, driver.Id);
+            await setup.CommitAsync();
+        }
+        db.ChangeTracker.Clear();
+        var original = await db.WorkScheduleEntries.AsNoTracking().SingleAsync(e => e.DriverId == driver.Id);
+        var header = await db.WorkSchedules.AsNoTracking().SingleAsync(s => s.Id == original.WorkScheduleId);
+        var trip = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == tripId);
+        var audits = await db.AuditLogs.CountAsync(a => a.EntityType == "WORK_SCHEDULE_ENTRY" && a.EntityId == original.Id);
+        var writer = scope.ServiceProvider.GetRequiredService<IWorkScheduleWriteService>();
+        var adminId = await fixture.AdminIdAsync();
+
+        foreach (var delete in new[] { false, true })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(async () =>
+            {
+                if (delete)
+                    await writer.DeleteEntryAsync(header.Id, original.Id,
+                        new DeleteWorkScheduleEntryRequest(original.RowVersion, "Guard regression"), adminId);
+                else
+                    await writer.UpdateEntryAsync(header.Id, original.Id,
+                        new UpdateWorkScheduleEntryRequest(original.RowVersion,
+                            new WorkScheduleEntryInput(driver.Id, "SHIFT", "MORNING",
+                                original.StartAt.AddDays(1), original.EndAt.AddDays(1), "Must roll back"),
+                            "Guard regression"), adminId);
+            });
+            Assert.Contains("chuyến", error.Message);
+            db.ChangeTracker.Clear();
+            var saved = await db.WorkScheduleEntries.AsNoTracking().SingleAsync(e => e.Id == original.Id);
+            Assert.Equal((original.StartAt, original.EndAt, original.DriverId, original.Note, original.RowVersion),
+                (saved.StartAt, saved.EndAt, saved.DriverId, saved.Note, saved.RowVersion));
+            var savedHeader = await db.WorkSchedules.AsNoTracking().SingleAsync(s => s.Id == header.Id);
+            Assert.Equal((header.Status, header.RowVersion, header.PublishedAt),
+                (savedHeader.Status, savedHeader.RowVersion, savedHeader.PublishedAt));
+            var savedTrip = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == tripId);
+            Assert.Equal((trip.Status, trip.CurrentDriverId, trip.RowVersion),
+                (savedTrip.Status, savedTrip.CurrentDriverId, savedTrip.RowVersion));
+            Assert.Equal(audits, await db.AuditLogs.CountAsync(a => a.EntityType == "WORK_SCHEDULE_ENTRY" && a.EntityId == original.Id));
+            Assert.Null(db.Database.CurrentTransaction);
+        }
     }
 }

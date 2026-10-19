@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.IntegrationTests.Authentication;
 
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class AuthenticationWorkflowTests
 {
     private static readonly AuthenticationRequestContext Context = new("audit", "127.0.0.1", "test");

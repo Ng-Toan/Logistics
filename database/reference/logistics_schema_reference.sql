@@ -5573,7 +5573,6 @@ CREATE TABLE public.work_schedules (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_schedule_published CHECK (((((status)::text = 'DRAFT'::text) AND (published_at IS NULL)) OR (((status)::text = 'PUBLISHED'::text) AND (published_at IS NOT NULL)))),
     CONSTRAINT work_schedules_check CHECK ((period_end >= period_start)),
-    CONSTRAINT ck_work_schedules_full_week CHECK ((extract(isodow FROM period_start) = 1) AND (period_end = (period_start + 6))),
     CONSTRAINT work_schedules_status_check CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying])::text[])))
 );
 
@@ -6710,8 +6709,6 @@ CREATE UNIQUE INDEX ux_vehicle_types_name ON public.vehicle_types USING btree (l
 --
 
 CREATE UNIQUE INDEX ux_work_schedules_code ON public.work_schedules USING btree (lower((schedule_code)::text));
-
-CREATE UNIQUE INDEX ux_work_schedules_week ON public.work_schedules USING btree (period_start);
 
 
 --

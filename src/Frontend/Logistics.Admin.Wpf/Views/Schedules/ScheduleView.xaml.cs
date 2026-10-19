@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Views.Drivers;
 using Logistics.Contracts.Schedules;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,8 +26,8 @@ public partial class ScheduleView : UserControl
     private DateOnly _weekStart;
     private WorkScheduleWeekResponse? _week;
     private bool _loaded;
-    private int _loadVersion;
-    private bool _busy;
+    private readonly ScheduleOperationState _operations = new();
+    private bool _busy => _operations.IsBusy;
     private bool _loadSucceeded;
     private bool _updatingDriverFilter;
 
@@ -57,6 +58,7 @@ public partial class ScheduleView : UserControl
         _drivers = App.Services.GetRequiredService<IDriverApiClient>();
         var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(VietnamOffset).DateTime);
         _weekStart = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        Unloaded += (_, _) => { _loaded = false; _operations.Invalidate(); };
         Draw();
     }
 
@@ -69,98 +71,108 @@ public partial class ScheduleView : UserControl
 
     private async void PreviousWeek_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
         _weekStart = _weekStart.AddDays(-7);
         await LoadWeekAsync();
     }
 
     private async void NextWeek_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
         _weekStart = _weekStart.AddDays(7);
         await LoadWeekAsync();
     }
 
-    private async void Reload_Click(object sender, RoutedEventArgs e) => await LoadWeekAsync();
+    private async void Reload_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_busy) await LoadWeekAsync();
+    }
 
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
         if (_week?.Schedule is not null) return;
-        var input = await OpenEntryDialogAsync(requireShift: true);
-        if (input is null) return;
-        await WriteAsync(() => _client.CreateAsync(new CreateWorkScheduleRequest(_weekStart, [input])));
+        var weekStart = _weekStart;
+        await RunOperationAsync(async current =>
+        {
+            var input = await OpenEntryDialogAsync(current, requireShift: true);
+            if (input is null || !current()) return;
+            await WriteAsync(() => _client.CreateAsync(new CreateWorkScheduleRequest(weekStart, [input])), current);
+        });
     }
 
     private async void Add_Click(object sender, RoutedEventArgs e)
     {
         if (_week?.Schedule is not { } schedule) return;
-        var input = await OpenEntryDialogAsync();
-        if (input is null) return;
-        var reason = AskReasonIfPublished(schedule, "Lý do thêm mục vào lịch đã công bố");
-        if (schedule.Status == "PUBLISHED" && reason is null) return;
-        await WriteAsync(() => _client.AddEntryAsync(schedule.Id, new AddWorkScheduleEntryRequest(input, reason)));
+        await RunOperationAsync(async current =>
+        {
+            var input = await OpenEntryDialogAsync(current);
+            if (input is null || !current()) return;
+            var reason = AskReasonIfPublished(schedule, "Lý do thêm mục vào lịch đã công bố");
+            if (!current() || schedule.Status == "PUBLISHED" && reason is null) return;
+            await WriteAsync(() => _client.AddEntryAsync(schedule.Id, new AddWorkScheduleEntryRequest(input, reason)), current);
+        });
     }
 
     private async void Holiday_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || !_loadSucceeded) return;
-        try
+        await RunOperationAsync(async current =>
         {
             var drivers = await _drivers.GetDriversAsync();
+            if (!current()) return;
             var dialog = new HolidayDayOffDialog(drivers, _weekStart) { Owner = Window.GetWindow(this) };
-            if (dialog.ShowDialog() != true || dialog.Result is null) return;
-            _busy = true;
-            UpdateButtons();
+            if (dialog.ShowDialog() != true || dialog.Result is null || !current()) return;
             var result = await _client.CreateDayOffAsync(dialog.Result);
+            if (!current()) return;
             MessageBox.Show(Window.GetWindow(this),
                 $"Đã thêm {result.CreatedEntries} mục nghỉ vào lịch của {result.WeekStarts.Count} tuần.",
                 "Đã lưu ngày nghỉ lễ", MessageBoxButton.OK, MessageBoxImage.Information);
-            await LoadWeekAsync();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(Window.GetWindow(this), ex.Message, "Không thể lưu ngày nghỉ lễ",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        finally
-        {
-            _busy = false;
-            UpdateButtons();
-        }
+            if (current()) await LoadWeekAsync();
+        });
     }
 
     private async void Edit_Click(object sender, RoutedEventArgs e)
     {
         if (_week?.Schedule is not { } schedule || EntryGrid.SelectedItem is not EntryRow row) return;
-        var input = await OpenEntryDialogAsync(row.Entry);
-        if (input is null) return;
-        var reason = AskReasonIfPublished(schedule, "Lý do sửa lịch đã công bố");
-        if (schedule.Status == "PUBLISHED" && reason is null) return;
-        await WriteAsync(() => _client.UpdateEntryAsync(schedule.Id, row.Entry.Id,
-            new UpdateWorkScheduleEntryRequest(row.Entry.RowVersion, input, reason)));
+        await RunOperationAsync(async current =>
+        {
+            var input = await OpenEntryDialogAsync(current, row.Entry);
+            if (input is null || !current()) return;
+            var reason = AskReasonIfPublished(schedule, "Lý do sửa lịch đã công bố");
+            if (!current() || schedule.Status == "PUBLISHED" && reason is null) return;
+            await WriteAsync(() => _client.UpdateEntryAsync(schedule.Id, row.Entry.Id,
+                new UpdateWorkScheduleEntryRequest(row.Entry.RowVersion, input, reason)), current);
+        });
     }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
     {
         if (_week?.Schedule is not { } schedule || EntryGrid.SelectedItem is not EntryRow row) return;
-        if (MessageBox.Show(Window.GetWindow(this),
-                $"Xóa {row.TypeLabel.ToLowerInvariant()} của {row.Entry.DriverName}?\n"
-                + "Nếu mục kéo dài nhiều ngày, toàn bộ khoảng thời gian của mục này sẽ bị xóa.",
-                "Xác nhận xóa", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-            return;
-        var reason = AskReasonIfPublished(schedule, "Lý do xóa mục khỏi lịch đã công bố");
-        if (schedule.Status == "PUBLISHED" && reason is null) return;
-        await WriteAsync(() => _client.DeleteEntryAsync(schedule.Id, row.Entry.Id,
-            new DeleteWorkScheduleEntryRequest(row.Entry.RowVersion, reason)));
+        await RunOperationAsync(async current =>
+        {
+            if (MessageBox.Show(Window.GetWindow(this),
+                    $"Xóa {row.TypeLabel.ToLowerInvariant()} của {row.Entry.DriverName}?\n"
+                    + "Nếu mục kéo dài nhiều ngày, toàn bộ khoảng thời gian của mục này sẽ bị xóa.",
+                    "Xác nhận xóa", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes || !current())
+                return;
+            var reason = AskReasonIfPublished(schedule, "Lý do xóa mục khỏi lịch đã công bố");
+            if (!current() || schedule.Status == "PUBLISHED" && reason is null) return;
+            await WriteAsync(() => _client.DeleteEntryAsync(schedule.Id, row.Entry.Id,
+                new DeleteWorkScheduleEntryRequest(row.Entry.RowVersion, reason)), current);
+        });
     }
 
     private async void Publish_Click(object sender, RoutedEventArgs e)
     {
         if (_week?.Schedule is not { Status: "DRAFT" } schedule) return;
-        if (MessageBox.Show(Window.GetWindow(this),
-                "Công bố lịch tuần này cho tài xế?\n"
-                + "Các thay đổi sau khi công bố cần nhập lý do và không được ảnh hưởng đến chuyến đã phân công.",
-                "Xác nhận công bố", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-            return;
-        await WriteAsync(() => _client.PublishAsync(schedule.Id, schedule.RowVersion));
+        await RunOperationAsync(async current =>
+        {
+            if (MessageBox.Show(Window.GetWindow(this),
+                    "Công bố lịch tuần này cho tài xế?\n"
+                    + "Các thay đổi sau khi công bố cần nhập lý do và không được ảnh hưởng đến chuyến đã phân công.",
+                    "Xác nhận công bố", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes || !current())
+                return;
+            await WriteAsync(() => _client.PublishAsync(schedule.Id, schedule.RowVersion), current);
+        });
     }
 
     private void EntryGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateButtons();
@@ -204,11 +216,12 @@ public partial class ScheduleView : UserControl
     }
 
     private async Task<WorkScheduleEntryInput?> OpenEntryDialogAsync(
-        WorkScheduleEntryResponse? existing = null, bool requireShift = false)
+        Func<bool> current, WorkScheduleEntryResponse? existing = null, bool requireShift = false)
     {
         try
         {
             var drivers = await _drivers.GetDriversAsync();
+            if (!current()) return null;
             var dialog = new ScheduleEntryDialog(drivers, _weekStart, existing, requireShift)
             {
                 Owner = Window.GetWindow(this)
@@ -217,32 +230,42 @@ public partial class ScheduleView : UserControl
         }
         catch (Exception ex)
         {
+            if (!current()) return null;
             MessageBox.Show(Window.GetWindow(this), ex.Message, "Không tải được tài xế",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return null;
         }
     }
 
-    private async Task WriteAsync(Func<Task<WorkScheduleWeekResponse>> action)
+    private async Task WriteAsync(Func<Task<WorkScheduleWeekResponse>> action, Func<bool> current)
     {
-        if (_busy) return;
-        _busy = true;
+        var result = await action();
+        if (!current()) return;
+        _week = result;
+        _loadSucceeded = true;
+        Draw();
+    }
+
+    private async Task RunOperationAsync(Func<Func<bool>, Task> action)
+    {
+        if (!_loaded || !_loadSucceeded || !_operations.TryBegin(out var version)) return;
+        var week = _weekStart;
+        bool Current() => _loaded && _operations.IsCurrent(version) && _weekStart == week;
         UpdateButtons();
         try
         {
-            _week = await action();
-            _loadSucceeded = true;
-            Draw();
+            await action(Current);
         }
         catch (Exception ex)
         {
+            if (!Current()) return;
             MessageBox.Show(Window.GetWindow(this), ex.Message, "Không thể cập nhật lịch",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
-            await LoadWeekAsync();
+            if (Current()) await LoadWeekAsync();
         }
         finally
         {
-            _busy = false;
+            _operations.End();
             UpdateButtons();
         }
     }
@@ -250,6 +273,7 @@ public partial class ScheduleView : UserControl
     private void UpdateButtons()
     {
         if (CreateButton is null) return;
+        PreviousWeekButton.IsEnabled = NextWeekButton.IsEnabled = ReloadButton.IsEnabled = !_busy;
         var weekStartInstant = new DateTimeOffset(_weekStart.ToDateTime(TimeOnly.MinValue), VietnamOffset);
         var beforeWeek = DateTimeOffset.UtcNow < weekStartInstant;
         var hasSchedule = _week?.Schedule is not null;
@@ -325,7 +349,7 @@ public partial class ScheduleView : UserControl
 
     private async Task LoadWeekAsync()
     {
-        var version = ++_loadVersion;
+        var version = _operations.Invalidate();
         var requestedWeek = _weekStart;
         _week = null;
         _loadSucceeded = false;
@@ -334,14 +358,14 @@ public partial class ScheduleView : UserControl
         try
         {
             var result = await _client.GetWeekAsync(requestedWeek);
-            if (version != _loadVersion) return;
+            if (!_loaded || !_operations.IsCurrent(version) || requestedWeek != _weekStart) return;
             _week = result;
             _loadSucceeded = true;
             Draw();
         }
         catch (Exception ex)
         {
-            if (version != _loadVersion) return;
+            if (!_loaded || !_operations.IsCurrent(version) || requestedWeek != _weekStart) return;
             Draw();
             InfoText.Text = ex.Message;
         }

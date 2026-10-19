@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Logistics.IntegrationTests.Realtime;
 
 // Actual service/account queries in PostgreSQL; no SignalR fake decides these permissions.
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class RealtimeServiceAccessTests
 {
     [PostgreSqlFact]

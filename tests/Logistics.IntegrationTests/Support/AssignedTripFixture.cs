@@ -74,9 +74,8 @@ internal static class AssignedTripFixture
         await Insert("""
             UPDATE drivers SET vehicle_type_id = @vehicle, readiness = 'READY' WHERE driver_id = @driver RETURNING driver_id
             """, ("vehicle", vehicleId), ("driver", driverId));
-        // Give each fixture a separate Monday-Sunday period under the weekly unique index.
-        var weekOffset = Convert.ToInt32(prefix.Substring(6, 6), 16) % 3000;
-        var weekStart = new DateOnly(2030, 1, 7).AddDays(weekOffset * 7);
+        // Transaction-scoped reservation lasts until the caller rolls back.
+        var weekStart = await ScheduleWeekReservation.InTransactionAsync(db);
         var start = new DateTimeOffset(weekStart.ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7)).ToUniversalTime();
         var end = start.AddHours(8);
         var scheduleId = await Insert("""
