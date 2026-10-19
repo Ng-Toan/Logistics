@@ -32,10 +32,8 @@ public sealed class RequestStopInput : IValidatableObject
     public string ContactName { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;
 
     [Required(ErrorMessage = "Vui lòng nhập số điện thoại.")]
-    [RegularExpression(
-        @"^\+?[0-9]{9,15}$",
-        ErrorMessage = "Số điện thoại cần 9–15 chữ số, có thể bắt đầu bằng +.")]
-    public string ContactPhone { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;
+    [VietnamContactPhone]
+    public string ContactPhone { get; init => field = VietnamContactPhone.Normalize(value?.Trim()); } = string.Empty;
 
     [Required(ErrorMessage = "Vui lòng nhập địa chỉ.")]
     public string Address { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;

@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.TransportRequests;
 
-public sealed class TransportRequestReadService(LogisticsDbContext dbContext)
+public sealed class TransportRequestReadService(LogisticsDbContext dbContext, TimeProvider? timeProvider = null)
     : ITransportRequestReadService
 {
     public async Task<TransportRequestPageResponse> GetPageAsync(
@@ -16,7 +16,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext)
     {
         if (query.Page < 1 || query.PageSize is < 1 or > 100)
             throw new BadRequestException("Phân trang không hợp lệ.");
-        var source = dbContext.TransportRequests.AsNoTracking();
+        var source = dbContext.TransportRequests.Active().AsNoTracking();
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
             if (!Enum.TryParse<TransportRequestStatus>(query.Status, out var status)
@@ -43,7 +43,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext)
     public async Task<IReadOnlyList<TransportRequestSummaryResponse>> GetListAsync(
         CancellationToken cancellationToken = default)
     {
-        var rows = await dbContext.TransportRequests.AsNoTracking()
+        var rows = await dbContext.TransportRequests.Active().AsNoTracking()
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
             .Select(r => new
             {
@@ -60,7 +60,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext)
         long id, CancellationToken cancellationToken = default)
     {
         // A single SQL statement reads the aggregate from one database snapshot.
-        var request = await dbContext.TransportRequests.AsNoTracking().AsSingleQuery()
+        var request = await dbContext.TransportRequests.Active().AsNoTracking().AsSingleQuery()
             .Include(r => r.Customer).Include(r => r.Stops).Include(r => r.CargoLots)
             .SingleOrDefaultAsync(r => r.Id == id, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
@@ -79,12 +79,14 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext)
             request.CargoLots.OrderBy(c => c.Id)
                 .Select(c => new CargoLotResponse(c.Id, c.CargoCode, c.CargoName,
                     c.PickupStopId, c.DeliveryStopId, c.Quantity, c.Unit, c.WeightKg,
-                    c.VolumeM3, c.DeclaredValue, c.HandlingNote)).ToArray());
+                    c.VolumeM3, c.DeclaredValue, c.HandlingNote)).ToArray())
+        { ReviewWarnings = TransportRequestReviewRules.Warnings(request, (timeProvider ?? TimeProvider.System).GetUtcNow()) };
     }
 
     private static TransportRequestSummaryResponse Summary(TransportRequest r,
         string customerName, int pickups, int deliveries, int lots) => new(
         r.Id, r.RequestCode, r.CustomerId, customerName, r.Status.ToString(),
         r.SourceType.ToString(), r.RequestType.ToString(), r.TotalWeightKg,
-        r.TotalVolumeM3, pickups, deliveries, lots, r.RowVersion, r.CreatedAt, r.UpdatedAt);
+        r.TotalVolumeM3, pickups, deliveries, lots, r.RowVersion, r.CreatedAt, r.UpdatedAt)
+        { ApprovedAt = r.ApprovedAt, RejectedAt = r.RejectedAt, RejectionReason = r.RejectionReason };
 }

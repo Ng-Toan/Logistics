@@ -18,19 +18,25 @@ public partial class TransportRequestEditorWindow : Window
     private bool _initialLoadFinished;
     private bool _pickingLocation;
     private CancellationTokenSource? _mapCancellation;
+    private bool _savedSuccessfully;
+    private readonly Func<bool>? _confirmDiscard;
 
     public TransportRequestEditorWindow(long? requestId = null)
+        : this(App.Services.GetRequiredService<TransportRequestEditorViewModel>(),requestId) { }
+
+    public TransportRequestEditorWindow(TransportRequestEditorViewModel viewModel,long? requestId = null,Func<bool>? confirmDiscard = null)
     {
         InitializeComponent();
 
         _requestId = requestId;
 
-        _viewModel = App.Services
-            .GetRequiredService<TransportRequestEditorViewModel>();
+        _viewModel = viewModel;
+        _confirmDiscard = confirmDiscard;
 
         DataContext = _viewModel;
         _viewModel.Saved += ViewModel_Saved;
         _viewModel.WarningRequested += ViewModel_WarningRequested;
+        _viewModel.PropertyChanged += ViewModel_LayoutChanged;
     }
 
     public TransportRequestDetailResponse? SavedResult =>
@@ -68,7 +74,7 @@ public partial class TransportRequestEditorWindow : Window
 
     private void ViewModel_Saved(object? sender, EventArgs e)
     {
-        // API đã trả kết quả lưu thành công.
+        _savedSuccessfully = true;
         DialogResult = true;
     }
 
@@ -81,7 +87,13 @@ public partial class TransportRequestEditorWindow : Window
         if (_pickingLocation || (_initialLoadFinished && _viewModel.IsBusy))
         {
             e.Cancel = true;
+            return;
         }
+        CommitPendingEdits();
+        if (!_savedSuccessfully && _viewModel.HasUnsavedChanges
+            && !(_confirmDiscard?.Invoke() ?? MessageBox.Show(this,"Thay đổi trong form chưa được lưu. Bạn có muốn bỏ các thay đổi và đóng?",
+                "Dữ liệu chưa lưu",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) == MessageBoxResult.Yes))
+            e.Cancel = true;
     }
 
     private void Window_Closed(object? sender, EventArgs e)
@@ -90,6 +102,7 @@ public partial class TransportRequestEditorWindow : Window
         _mapCancellation?.Cancel();
         _viewModel.Saved -= ViewModel_Saved;
         _viewModel.WarningRequested -= ViewModel_WarningRequested;
+        _viewModel.PropertyChanged -= ViewModel_LayoutChanged;
     }
     private void ViewModel_WarningRequested(string message)
     {
@@ -105,71 +118,102 @@ public partial class TransportRequestEditorWindow : Window
         Close();
     }
 
+    private void ViewModel_LayoutChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(_viewModel.SelectedStop) or nameof(_viewModel.SelectedLot) or nameof(_viewModel.SelectedTabIndex))
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+            {
+                GeneralScroll.ScrollToTop(); StopDetailScroll.ScrollToTop(); CargoDetailScroll.ScrollToTop();
+                StopWindowExpander.IsExpanded = false;
+            }));
+    }
+    private void FocusAddedField(string name) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+    {
+        if (FindName(name) is FrameworkElement input) { input.BringIntoView(); input.Focus(); }
+    }));
+    private void AddStop_Click(object sender, RoutedEventArgs e) => FocusAddedField("StopContact");
+    private void AddCargo_Click(object sender, RoutedEventArgs e) => FocusAddedField("CargoNameInput");
+    private void ClearStopSelection_Click(object sender, RoutedEventArgs e) => _viewModel.SelectedStop = null;
+    private void ClearCargoSelection_Click(object sender, RoutedEventArgs e) => _viewModel.SelectedLot = null;
+
     private async void PickLocation_Click(object sender, RoutedEventArgs e)
     {
         if (_pickingLocation || !_viewModel.CanEdit) return;
-        var stop = _viewModel.SelectedStop;
-        if (stop is null)
-        {
-            MessageBox.Show(this, "Chọn điểm lấy/giao cần xác định vị trí trước.", "Chọn vị trí");
-            return;
-        }
-
-        var picker = App.Services.GetService<IRequestStopLocationPicker>();
-        if (picker is null)
-        {
-            MessageBox.Show(this,
-                "Thành phần chọn vị trí Map chưa được tích hợp. Chưa có vị trí nào được xác nhận.",
-                "Chưa tích hợp Map", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        using var cancellation = new CancellationTokenSource();
-        _mapCancellation = cancellation;
-        _pickingLocation = true;
-        var content = Content as UIElement;
-        var wasEnabled = content?.IsEnabled ?? true;
+        if (!CommitPendingEdits()) return;
+        var picker = App.Services.GetRequiredService<IRequestStopLocationPicker>();
+        var client = App.Services.GetRequiredService<ITransportRequestApiClient>();
+        var flow = new RequestLocationSelectionFlow(() => _viewModel.Stops, () => _viewModel.CargoLots,
+            _viewModel.SelectedStop?.ClientKey, () => new { _viewModel.SelectedCustomerId,
+                _viewModel.RequestedPickupText, _viewModel.RequestedDeliveryText, _viewModel.CanEdit });
+        using var cancellation = new CancellationTokenSource(); _mapCancellation = cancellation; _pickingLocation = true;
+        var content = Content as UIElement; var enabled = content?.IsEnabled ?? true;
         if (content is not null) content.IsEnabled = false;
+        LocationSelectionOutcome? outcome = null;
         try
         {
-            var client = App.Services.GetRequiredService<ITransportRequestApiClient>();
-            var outcome = await RequestLocationSelectionFlow.RunAsync(stop,
-                () => _viewModel.Stops, () => _viewModel.CargoLots,
-                (request, token) => picker.PickAsync(request, this, token),
-                client.ConfirmLocationAsync, cancellation.Token);
-            if (outcome.Status == LocationSelectionStatus.Stale)
-                MessageBox.Show(this, "Dữ liệu đã thay đổi hoặc kết quả Map sai điểm/phiên. Hãy chọn lại.",
-                    "Không cập nhật vị trí", MessageBoxButton.OK, MessageBoxImage.Warning);
-            else if (outcome.Status == LocationSelectionStatus.Applied && outcome.IsInServiceArea == false)
-                MessageBox.Show(this, "Server xác định vị trí nằm ngoài vùng phục vụ. Vui lòng kiểm tra trước khi gửi duyệt.",
-                    "Cảnh báo vùng phục vụ", MessageBoxButton.OK, MessageBoxImage.Warning);
+            await picker.PickAsync(flow.Request, this, async (selection, token) =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation.Token);
+                linked.Token.ThrowIfCancellationRequested();
+                outcome = await flow.ConfirmAndApplyAsync(selection, client.ConfirmLocationAsync, linked.Token); return outcome;
+            }, cancellation.Token);
+            if (outcome?.Status == LocationSelectionStatus.Applied && outcome.IsInServiceArea == false)
+                MessageBox.Show(this, "Đã xác nhận vị trí. Yêu cầu có điểm ngoài vùng phục vụ và được ghi nhận kèm cảnh báo.", "Cảnh báo vùng phục vụ", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (OperationCanceledException) { }
-        catch (AuthenticationApiException exception)
-        {
-            var title = exception.StatusCode switch
-            {
-                System.Net.HttpStatusCode.Unauthorized => "Phiên đăng nhập hết hạn",
-                System.Net.HttpStatusCode.Forbidden => "Không đủ quyền",
-                System.Net.HttpStatusCode.ServiceUnavailable => "Chưa kiểm tra được vùng phục vụ",
-                _ => "Lỗi API vị trí"
-            };
-            MessageBox.Show(this, exception.Message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        catch (GeoApiException exception)
-        {
-            MessageBox.Show(this, exception.Message, "Lỗi dịch vụ Map", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            MessageBox.Show(this, "Không chọn được vị trí. Dữ liệu nhập được giữ nguyên; vui lòng thử lại.",
-                "Lỗi Map", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { MessageBox.Show(this, "Không mở được bản đồ. Dữ liệu form được giữ nguyên; hãy thử lại.", "Bản đồ", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally
         {
-            _mapCancellation = null;
-            _pickingLocation = false;
-            if (content is not null) content.IsEnabled = wasEnabled;
+            cancellation.Cancel();
+            _mapCancellation = null; _pickingLocation = false; if (content is not null) content.IsEnabled = enabled;
+        }
+    }
+    private static IEnumerable<System.Windows.Controls.DataGrid> FindGrids(DependencyObject parent)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is System.Windows.Controls.DataGrid grid) yield return grid;
+            foreach (var descendant in FindGrids(child)) yield return descendant;
+        }
+    }
+    private bool CommitPendingEdits()
+    {
+        foreach(var text in FindElements<System.Windows.Controls.TextBox>(this))
+            text.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+        foreach(var grid in FindGrids(this))
+            if(!grid.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Cell,true) || !grid.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Row,true))
+            { MessageBox.Show(this,"Vui lòng sửa ô dữ liệu đang nhập trước khi tiếp tục.","Dữ liệu đang sửa"); return false; }
+        return true;
+    }
+    private void Save_Click(object sender,RoutedEventArgs e) { if(CommitPendingEdits()) _viewModel.SaveCommand.Execute(null); }
+    private void Submit_Click(object sender,RoutedEventArgs e) { if(CommitPendingEdits()) _viewModel.SubmitCommand.Execute(null); }
+    private void Field_LostFocus(object sender,RoutedEventArgs e)
+    {
+        if(sender is FrameworkElement { DataContext: RequestEditorRow row, Tag: string field }) _viewModel.ValidateField(row,field);
+    }
+    private void ValidationIssue_Click(object sender,RoutedEventArgs e)
+    {
+        if(sender is not FrameworkElement { DataContext: RequestValidationIssue issue }) return;
+        _viewModel.NavigateIssue(issue);
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(() =>
+        {
+            if (issue.Field is "WindowStartText" or "WindowEndText") StopWindowExpander.IsExpanded = true;
+            if(issue.Row is TransportRequestStopEditorItem stop) StopSummaryList.ScrollIntoView(stop);
+            if(issue.Row is TransportRequestCargoEditorItem lot) CargoSummaryList.ScrollIntoView(lot);
+            var target = issue.Field is "LatitudeText" or "LongitudeText" ? OpenRequestMapButton : FindElements<FrameworkElement>(this).FirstOrDefault(v=>Equals(v.Tag,issue.Field)
+                && (issue.Row is null || ReferenceEquals(v.DataContext,issue.Row)));
+            target?.BringIntoView(); target?.Focus();
+        }));
+    }
+    private static IEnumerable<T> FindElements<T>(DependencyObject parent) where T:DependencyObject
+    {
+        for(var i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);i++)
+        {
+            var child=System.Windows.Media.VisualTreeHelper.GetChild(parent,i);
+            if(child is T match) yield return match;
+            foreach(var nested in FindElements<T>(child)) yield return nested;
         }
     }
 }

@@ -7,8 +7,17 @@ namespace Logistics.Application.Geospatial;
 public sealed class GeoApplicationService(
     IGeocodingService geocodingService,
     IRoutingService routingService,
-    IServiceAreaValidator serviceAreaValidator)
+    IServiceAreaValidator serviceAreaValidator, IReverseGeocodingService? reverseGeocoding = null)
 {
+    public async Task<GeocodeResponse> ReverseAsync(CoordinateDto coordinate, CancellationToken cancellationToken)
+    {
+        var point = ToCoordinate(coordinate);
+        if (reverseGeocoding is null) throw new GeoProviderException(GeoFailure.Connection);
+        var results = await reverseGeocoding.ReverseAsync(point, cancellationToken);
+        return new(results.Select(result => new GeocodingCandidateDto(
+            result.DisplayName, ToDto(result.Coordinate), result.City, result.Country)).ToArray());
+    }
+
     public async Task<GeocodeResponse> GeocodeAsync(GeocodeRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Address) || request.Address.Length > 1000)

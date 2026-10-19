@@ -16,9 +16,17 @@ internal sealed class TransportRequestApiClient(
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
 
+    public Task<TransportRequestDetailResponse> ApproveAsync(long id, ApproveTransportRequestRequest input, CancellationToken ct=default)
+        => SendAsync<TransportRequestDetailResponse>(HttpMethod.Post,$"api/transport-requests/{id}/approve",input,ct,true);
+    public Task<TransportRequestDetailResponse> RejectAsync(long id, RejectTransportRequestRequest input, CancellationToken ct=default)
+        => SendAsync<TransportRequestDetailResponse>(HttpMethod.Post,$"api/transport-requests/{id}/reject",input,ct,true);
+    public Task<TransportRequestSoftDeleteResponse> DeleteDraftAsync(long id, long rowVersion, CancellationToken ct=default)
+        => SendAsync<TransportRequestSoftDeleteResponse>(HttpMethod.Delete,$"api/transport-requests/{id}?rowVersion={rowVersion}",null,ct,true);
+
     public Task<TransportRequestPageResponse> GetPageAsync(TransportRequestListQuery query,
         CancellationToken cancellationToken = default) => SendAsync<TransportRequestPageResponse>(HttpMethod.Get,
-        $"api/transport-requests?page={query.Page}&pageSize={query.PageSize}&search={Uri.EscapeDataString(query.Search ?? "")}&status={Uri.EscapeDataString(query.Status ?? "")}" +
+        $"api/transport-requests?page={query.Page}&pageSize={query.PageSize}&search={Uri.EscapeDataString(query.Search ?? "")}" +
+        (string.IsNullOrWhiteSpace(query.Status) ? "" : $"&status={Uri.EscapeDataString(query.Status)}") +
         (query.CustomerId.HasValue ? $"&customerId={query.CustomerId}" : ""), null, cancellationToken);
 
     public Task<TransportRequestDetailResponse> SubmitAsync(long id, SubmitTransportRequestRequest request,
@@ -73,7 +81,7 @@ internal sealed class TransportRequestApiClient(
         HttpMethod method,
         string path,
         object? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool reviewWrite = false)
     {
         var accessToken = session.AccessToken;
 
@@ -84,6 +92,7 @@ internal sealed class TransportRequestApiClient(
         }
 
         using var request = new HttpRequestMessage(method, path);
+        if(reviewWrite) request.Options.Set(AuthenticatedHttpHandler.NoReplay,true);
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
@@ -139,7 +148,7 @@ internal sealed class TransportRequestApiClient(
                         "Dữ liệu yêu cầu không hợp lệ.",
 
                     HttpStatusCode.ServiceUnavailable =>
-                        "Chưa kiểm tra được vùng phục vụ.",
+                        reviewWrite ? "Máy chủ chưa thể xử lý thao tác. Vui lòng thử lại sau." : "Chưa kiểm tra được vùng phục vụ.",
 
                     _ => "Không xử lý được yêu cầu vận chuyển. " +
                          $"Mã HTTP: {(int)response.StatusCode}."
@@ -151,9 +160,14 @@ internal sealed class TransportRequestApiClient(
                     ?? fallback;
 
                 IReadOnlyDictionary<string, string[]>? fieldErrors = null;
+                string? code=null;bool unknown=false;
+                IReadOnlyList<TransportRequestReviewWarning> warnings=[];
                 try
                 {
                     using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                    if(document.RootElement.TryGetProperty("code",out var codeValue)) code=codeValue.GetString();
+                    if(document.RootElement.TryGetProperty("outcomeUnknown",out var unknownValue)) unknown=unknownValue.ValueKind==JsonValueKind.True;
+                    if(document.RootElement.TryGetProperty("warnings",out var warningsValue)) warnings=warningsValue.Deserialize<TransportRequestReviewWarning[]>(JsonOptions) ?? [];
                     if (document.RootElement.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Object)
                         fieldErrors = errors.EnumerateObject().ToDictionary(p => p.Name,
                             p => p.Value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()!).ToArray());
@@ -161,33 +175,33 @@ internal sealed class TransportRequestApiClient(
                 catch (Exception e) when (e is JsonException or InvalidOperationException) { }
                 throw new AuthenticationApiException(
                     message,
-                    response.StatusCode) { ValidationErrors = fieldErrors };
+                    response.StatusCode) { ValidationErrors = fieldErrors, Code=code,OutcomeUnknown=unknown,Warnings=warnings };
             }
 
             return await response.Content.ReadFromJsonAsync<T>(
                 JsonOptions,
                 cancellationToken)
                 ?? throw new AuthenticationApiException(
-                    "API trả về dữ liệu rỗng hoặc không hợp lệ.");
+                    "API trả về dữ liệu rỗng hoặc không hợp lệ.") { OutcomeUnknown=reviewWrite };
         }
         catch (TaskCanceledException)
             when (!cancellationToken.IsCancellationRequested)
         {
             throw new AuthenticationApiException(
                 "Máy chủ phản hồi quá lâu. Nếu vừa lưu, hãy kiểm tra " +
-                "lại danh sách hoặc chi tiết trước khi gửi lại.");
+                "lại danh sách hoặc chi tiết trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
         }
         catch (HttpRequestException)
         {
             throw new AuthenticationApiException(
                 "Không nhận được kết quả từ API Logistics. Nếu vừa lưu, " +
-                "hãy kiểm tra lại dữ liệu trước khi gửi lại.");
+                "hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
         }
         catch (JsonException)
         {
             throw new AuthenticationApiException(
                 "Không đọc được dữ liệu API trả về. " +
-                "Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.");
+                "Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
         }
     }
 }

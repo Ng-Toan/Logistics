@@ -97,6 +97,11 @@ public partial class RequestDateTimePicker : UserControl
     {
         RefreshCalendar();
         DatePart.ApplyTemplate();
+        if (DatePart.Template.FindName("PART_TextBox",DatePart) is System.Windows.Controls.Primitives.DatePickerTextBox text)
+        {
+            text.ApplyTemplate();
+            if(text.Template.FindName("PART_Watermark",text) is ContentControl watermark) watermark.Content="Chọn ngày";
+        }
         // Restyle the native button, retaining DatePicker's own mouse/popup handling.
         // Opening from PreviewMouseDown interferes with popup capture and can close it immediately.
         if (DatePart.Template.FindName("PART_Button", DatePart) is Button button)

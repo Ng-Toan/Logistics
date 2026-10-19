@@ -88,7 +88,7 @@ public sealed class CargoLotInput : IValidatableObject
                 || decimal.Round(value, 3) != value)
             {
                 yield return new ValidationResult(
-                    $"{field.Name} phải lớn hơn 0, tối đa " +
+                    $"{(field.Name == nameof(Quantity) ? "Số lượng" : field.Name == nameof(WeightKg) ? "Tổng khối lượng lô" : "Tổng thể tích lô")} phải lớn hơn 0, tối đa " +
                     "99999999999.999 và tối đa 3 chữ số thập phân.",
                     new[] { field.Name });
             }

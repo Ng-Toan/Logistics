@@ -9,6 +9,15 @@ namespace Logistics.UnitTests.Geospatial;
 
 public class AuthenticationRefreshTests
 {
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task ReviewWriteNeverReplaysAfter401ButMayRefreshBeforeFirstSend(bool expired)
+    {
+        var session=Session(expired);var auth=new Auth();var calls=0;
+        using var http=Http(new AuthenticationRefreshCoordinator(session,auth),(_,_)=>{calls++;return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));});
+        using var request=Request();request.Options.Set(AuthenticatedHttpHandler.NoReplay,true);
+        using var response=await http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);Assert.Equal(1,calls);Assert.Equal(expired?1:0,auth.Calls);
+    }
     private static LoginResponse Login(string access = "fake-new", string refresh = "fake-refresh-new", bool expired = false) =>
         new(1, "test-admin", "Admin", access, DateTimeOffset.UtcNow.AddMinutes(expired ? -1 : 10), refresh, DateTimeOffset.UtcNow.AddDays(1), false);
     private static AuthenticationSession Session(bool expired = false) { var s = new AuthenticationSession(); s.Set(Login("fake-old", "fake-refresh-old", expired)); return s; }

@@ -142,7 +142,8 @@ public sealed partial class TransportRequestEditorViewModel
         if (isReferenced)
         {
             WarningRequested?.Invoke(
-                "Điểm đang được lô hàng sử dụng.\n\n" +
+                "Điểm đang được các lô sau sử dụng:\n" + string.Join("\n", CargoLots.Where(l => l.PickupStopKey==stop.ClientKey || l.DeliveryStopKey==stop.ClientKey)
+                    .Select(l => $"• Lô {CargoLots.IndexOf(l)+1}: {(string.IsNullOrWhiteSpace(l.CargoName) ? l.DisplayCode : l.CargoName)}")) + "\n\n" +
                 "Hãy đổi điểm liên kết hoặc xóa lô liên quan " +
                 "trước khi xóa điểm này.");
 

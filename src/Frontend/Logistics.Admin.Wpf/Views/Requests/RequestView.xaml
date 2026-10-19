@@ -4,7 +4,56 @@
              Loaded="RequestView_Loaded"
              Unloaded="RequestView_Unloaded">
 
-	<UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></UserControl.Resources>
+    <UserControl.Resources><ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+        <!-- Match the existing create/edit/detail buttons' Windows template, scoped to this toolbar. -->
+        <Style x:Key="RequestListToolbarButton" TargetType="Button">
+            <Setter Property="Height" Value="38"/><Setter Property="Padding" Value="16,0"/>
+            <Setter Property="Margin" Value="0,0,10,0"/><Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="RequestListFilterItem" TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="10,7"/><Setter Property="Background" Value="White"/>
+            <Setter Property="Foreground" Value="#172033"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><TextBlock Text="{Binding Label}"/></Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#DBEAFE"/><Setter Property="Foreground" Value="#1D4ED8"/></Trigger>
+                    <Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="#EFF6FF"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="RequestListStatusFilter" TargetType="ComboBox">
+            <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#172033"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/><Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource RequestListFilterItem}"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+                <Grid>
+                    <Border x:Name="FilterSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SelectedStatusLabel" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" Text="{Binding SelectedItem.Label,RelativeSource={RelativeSource TemplatedParent}}"/>
+                            <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#475569" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        </Grid>
+                    </Border>
+                    <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+                        <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+                    </ToggleButton>
+                    <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" Width="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}">
+                        <Border Background="White" BorderBrush="#CBD5E1" BorderThickness="1" Padding="0,4">
+                            <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                        </Border>
+                    </Popup>
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FilterSurface" Property="BorderBrush" Value="#94A3B8"/></Trigger>
+                    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FilterSurface" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                    <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="FilterSurface" Property="BorderBrush" Value="#2563EB"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+    </ResourceDictionary></UserControl.Resources>
 <Grid Background="#F5F7FB">
 		<Grid Margin="28">
 			<Grid.RowDefinitions>
@@ -28,7 +77,8 @@
 
 					<TextBlock Text="Danh sách yêu cầu, điểm lấy/giao và lô hàng."
                                Margin="0,6,0,0"
-                               Foreground="#7A869A"/>
+                               Foreground="#64748B"/>
+                    <TextBlock Text="Chọn yêu cầu để xem chi tiết. Chỉ Nháp được sửa; Chờ duyệt mở ở chế độ xem." Style="{StaticResource Hint}"/>
 				</StackPanel>
 
 				<WrapPanel Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Margin="0,16,0,0"
@@ -43,7 +93,7 @@
 							BorderThickness="0"
 							Click="CreateDraft_Click">
 						<Button.Style>
-							<Style TargetType="Button">
+							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
 								<Setter Property="IsEnabled" Value="True"/>
 								<Style.Triggers>
 									<DataTrigger Binding="{Binding IsBusy}" Value="True">
@@ -60,7 +110,7 @@
 							Margin="0,0,10,0"
 							Click="EditDraft_Click">
 						<Button.Style>
-							<Style TargetType="Button">
+							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
 								<Setter Property="IsEnabled" Value="False"/>
 								<Style.Triggers>
 									<DataTrigger Binding="{Binding SelectedRequest.CanEditDraft}"
@@ -81,7 +131,7 @@
 							Cursor="Hand"
 							Click="ViewDetail_Click">
 						<Button.Style>
-							<Style TargetType="Button">
+							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
 								<Setter Property="IsEnabled" Value="True"/>
 
 								<Style.Triggers>
@@ -99,6 +149,9 @@
 						</Button.Style>
 					</Button>
 
+                    <Button x:Name="ApproveRequest" Style="{StaticResource RequestListToolbarButton}" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" Background="#2563EB" Foreground="White" BorderThickness="0" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một yêu cầu Chờ duyệt và làm mới dữ liệu trước khi xử lý."/>
+                    <Button x:Name="RejectRequest" Style="{StaticResource RequestListToolbarButton}" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chỉ Admin được từ chối yêu cầu Chờ duyệt."/>
+                    <Button x:Name="DeleteDraftRequest" Style="{StaticResource RequestListToolbarButton}" Content="Xóa nháp" IsEnabled="{Binding CanDeleteDraft}" Click="DeleteDraft_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một bản nháp. Dữ liệu vẫn được giữ trong hệ thống."/>
 					<Button Content="{Binding RefreshButtonText}"
 							Command="{Binding RefreshCommand}"
 							Height="38"
@@ -110,7 +163,7 @@
 				</WrapPanel>
 			</Grid>
 
-			<Border Grid.Row="1" IsEnabled="{Binding CanFilter}"
+			<Border Grid.Row="1"
                     Background="White"
                     BorderBrush="#E4E8F0"
                     BorderThickness="1"
@@ -129,7 +182,7 @@
                                    Foreground="#667085"
                                    Margin="0,0,0,6"/>
 
-						<TextBox x:Name="RequestSearchBox" Height="34"
+						<TextBox x:Name="RequestSearchBox" Height="36"
                                  Padding="10,0"
                                  VerticalContentAlignment="Center"
                                  Text="{Binding SearchText,
@@ -142,7 +195,7 @@
                                    Foreground="#667085"
                                    Margin="0,0,0,6"/>
 
-						<ComboBox x:Name="RequestStatusFilter" Height="34"
+						<ComboBox x:Name="RequestStatusFilter" Style="{StaticResource RequestListStatusFilter}"
                                   ItemsSource="{Binding StatusOptions}"
                                   DisplayMemberPath="Label"
                                   SelectedItem="{Binding SelectedStatus,
@@ -193,9 +246,7 @@
                                             Width="*"
                                             MinWidth="160" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
 
-						<DataGridTextColumn Header="Trạng thái"
-                                            Binding="{Binding StatusText}"
-                                            Width="170" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
+                        <DataGridTemplateColumn Header="Trạng thái" Width="170"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusText}" Style="{StaticResource RequestStatusBadge}" HorizontalAlignment="Left"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
 
 						<DataGridTextColumn Header="Khối lượng (kg)"
                                             Binding="{Binding TotalWeightKg, StringFormat=0.###, ConverterCulture=en-US}"

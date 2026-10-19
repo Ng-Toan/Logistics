@@ -11,4 +11,5 @@ public sealed record MapRenderSnapshot(bool PickEnabled, MapRenderPoint[] Points
     LineStringDto? Geometry, long RouteRevision, Guid? FocusId, long FocusRevision,
     long DraftRevision = 0, long DraftEditSequence = 0, string? DraftKind = null, string DraftError = "",
     Guid? PopupPointId = null, long PopupRevision = 0, string PopupMode = "view",
-    Guid? ErrorPointId = null, string PointError = "", Guid? CompletedActionId = null);
+    Guid? ErrorPointId = null, string PointError = "", Guid? CompletedActionId = null,
+    bool RequestMode = false);

@@ -19,7 +19,7 @@ public sealed partial class TransportRequestWriteService
         try
         {
             var rows = await dbContext.TransportRequests.FromSqlInterpolated(
-                $"SELECT * FROM public.transport_requests WHERE request_id = {id} FOR UPDATE").ToListAsync(cancellationToken);
+                $"SELECT * FROM public.transport_requests WHERE request_id = {id} AND deleted_at IS NULL FOR UPDATE").ToListAsync(cancellationToken);
             var entity = rows.SingleOrDefault() ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
             if (entity.Status != TransportRequestStatus.Draft || entity.RowVersion != request.RowVersion)
                 throw new ConflictException("Yêu cầu đã thay đổi hoặc không còn ở trạng thái nháp. Hãy tải lại trước khi gửi.");

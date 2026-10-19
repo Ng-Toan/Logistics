@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$ResultsDirectory, [string]$Configuration = 'Release')
+param([Parameter(Mandatory)][string]$ResultsDirectory, [string]$Configuration = 'Release', [string]$ArtifactsDirectory)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -7,6 +7,12 @@ if ($resolvedResults.StartsWith($repoRoot + [IO.Path]::DirectorySeparatorChar, [
     throw 'Test logs/results must be outside the repository.'
 }
 New-Item -ItemType Directory -Force -Path $resolvedResults | Out-Null
+if ($ArtifactsDirectory) {
+    $ArtifactsDirectory = [IO.Path]::GetFullPath($ArtifactsDirectory)
+    if ($ArtifactsDirectory.StartsWith($repoRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or $ArtifactsDirectory -eq $repoRoot) {
+        throw 'Test build artifacts must be outside the repository.'
+    }
+}
 $containerName = 'logistics-log23-tests-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $previousDatabase = $env:LOGISTICS_TEST_DATABASE
 $previousLog21Database = $env:LOGISTICS_LOG21_TEST_DATABASE
@@ -37,7 +43,8 @@ try {
         'database/migrations/20261006_log17_offer_realtime_outbox.sql',
         'database/migrations/LOG-20_customer_code_sequence.sql',
         'database/migrations/LOG-21_request_stop_location_confirmation.sql',
-        'database/migrations/20261017_log23_weekly_schedule.sql'
+        'database/migrations/20261017_log23_weekly_schedule.sql',
+        'database/migrations/20261018_request_review_soft_delete.sql'
     )
     foreach ($database in @('test_logistics_week1', 'test_log21_log23_review')) {
         $identity = Invoke-TestDocker exec $containerName psql -X -At -U log23_test -d $database -c 'SELECT current_database()'
@@ -47,8 +54,8 @@ try {
             Invoke-TestDocker cp (Join-Path $repoRoot $script) "${containerName}:/tmp/test-schema.sql"
             Invoke-TestDocker exec $containerName psql -X -q -v ON_ERROR_STOP=1 -U log23_test -d $database -f /tmp/test-schema.sql
         }
-        $schema = Invoke-TestDocker exec $containerName psql -X -At -U log23_test -d $database -c "SELECT count(*) FROM pg_constraint WHERE conrelid='public.work_schedules'::regclass AND conname='ck_work_schedules_full_week'; SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='ux_work_schedules_week'; SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='request_stops' AND column_name='location_confirmed_at';"
-        if (($schema -join ',') -ne '1,1,1') { throw 'Baseline + LOG-21/LOG-23 migration verification failed.' }
+        $schema = Invoke-TestDocker exec $containerName psql -X -At -U log23_test -d $database -c "SELECT count(*) FROM pg_constraint WHERE conrelid='public.work_schedules'::regclass AND conname='ck_work_schedules_full_week'; SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='ux_work_schedules_week'; SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='request_stops' AND column_name='location_confirmed_at'; SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='transport_requests' AND column_name IN ('approved_by_account_id','rejected_at','rejected_by_account_id','rejection_reason','deleted_at','deleted_by_account_id');"
+        if (($schema -join ',') -ne '1,1,1,6') { throw 'Baseline + LOG-21/LOG-22/LOG-23 migration verification failed.' }
     }
     Invoke-TestDocker exec $containerName psql -X -q -v ON_ERROR_STOP=1 -U log23_test -d test_logistics_week1 -c "INSERT INTO public.accounts(username,password_hash,role,status,must_change_password) VALUES ('log23-test-admin',repeat('x',60),'ADMIN','ACTIVE',false);"
     $inspection = Invoke-TestDocker inspect $containerName
@@ -57,8 +64,10 @@ try {
     if ($mapping.HostIp -ne '127.0.0.1' -or $mapping.HostPort -notmatch '^\d+$') { throw 'Invalid test-only port mapping.' }
     $env:LOGISTICS_TEST_DATABASE = "Host=127.0.0.1;Port=$($mapping.HostPort);Database=test_logistics_week1;Username=log23_test;Password=log23-test-only"
     $env:LOGISTICS_LOG21_TEST_DATABASE = "Host=127.0.0.1;Port=$($mapping.HostPort);Database=test_log21_log23_review;Username=log23_test;Password=log23-test-only"
-    & dotnet test (Join-Path $repoRoot 'Logistics.sln') --configuration $Configuration --no-build `
-        --logger 'trx;LogFilePrefix=log23' --results-directory $resolvedResults
+    $testArguments = @('test', (Join-Path $repoRoot 'Logistics.sln'), '--configuration', $Configuration, '--no-build', '--no-restore',
+        '--logger', 'trx;LogFilePrefix=log23', '--results-directory', $resolvedResults)
+    if ($ArtifactsDirectory) { $testArguments += @('--artifacts-path', $ArtifactsDirectory) }
+    & dotnet @testArguments
     $testExitCode = $LASTEXITCODE
 }
 finally {
