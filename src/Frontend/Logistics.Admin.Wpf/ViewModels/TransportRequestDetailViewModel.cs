@@ -1,0 +1,172 @@
+using System.Collections.ObjectModel;
+using Logistics.Admin.Wpf.Commands;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Contracts.TransportRequests;
+
+namespace Logistics.Admin.Wpf.ViewModels;
+
+public sealed partial class TransportRequestDetailViewModel : BaseViewModel
+{
+    private readonly ITransportRequestApiClient _apiClient;
+
+    private long _requestId;
+    private bool _isBusy;
+    private string _statusMessage = string.Empty;
+    private TransportRequestDetailResponse? _detail;
+
+    public TransportRequestDetailViewModel(
+        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null)
+    {
+        _apiClient = apiClient;
+        Review=review;
+
+        RefreshCommand = new AsyncRelayCommand(
+            () => LoadAsync(_requestId),
+            () => !IsBusy && _requestId > 0);
+    }
+
+    public AsyncRelayCommand RefreshCommand { get; }
+
+    public ObservableCollection<RequestStopResponse> Stops { get; } = [];
+
+    public ObservableCollection<CargoLotResponse> CargoLots { get; } = [];
+
+    public TransportRequestDetailResponse? Detail
+    {
+        get => _detail;
+        private set
+        {
+            if (SetProperty(ref _detail, value))
+            {
+                OnPropertyChanged(nameof(Summary));
+                OnPropertyChanged(nameof(Heading));
+                OnPropertyChanged(nameof(PickupTimeText));
+                OnPropertyChanged(nameof(DeliveryTimeText));
+                OnPropertyChanged(nameof(DecisionText));NotifyReviewState();
+            }
+        }
+    }
+
+    public TransportRequestListItem? Summary =>
+        Detail is null
+            ? null
+            : new TransportRequestListItem(Detail.Request);
+
+    public string Heading =>
+        Detail is null
+            ? "Chi tiết yêu cầu vận chuyển"
+            : $"Chi tiết {Detail.Request.RequestCode}";
+
+    public string PickupTimeText =>
+        FormatTime(Detail?.RequestedPickupAt);
+
+    public string DeliveryTimeText =>
+        FormatTime(Detail?.RequestedDeliveryAt);
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set
+        {
+            if (SetProperty(ref _isBusy, value))
+            {
+                RefreshCommand.NotifyCanExecuteChanged();
+                OnPropertyChanged(nameof(RefreshButtonText));
+                NotifyReviewState();
+            }
+        }
+    }
+
+    public string RefreshButtonText =>
+        IsBusy ? "Đang tải..." : "Làm mới";
+
+    public string StatusMessage
+    {
+        get => _statusMessage;
+        private set => SetProperty(ref _statusMessage, value);
+    }
+
+    public async Task LoadAsync(
+        long id,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (id <= 0)
+        {
+            StatusMessage = "ID yêu cầu không hợp lệ.";
+            return;
+        }
+
+        _requestId = id;
+        var revision=++_readRevision;
+        var reviewRevision=Review?.Revision;
+        IsBusy = true;
+        StatusMessage = "Đang tải chi tiết yêu cầu...";
+
+        try
+        {
+            var detail = await _apiClient.GetByIdAsync(
+                id,
+                cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if(revision!=_readRevision)return;
+            _dataCurrent=true;Review?.ReadSucceeded(id,reviewRevision);
+
+            Detail = detail;
+
+            Stops.Clear();
+
+            foreach (var stop in detail.Stops)
+            {
+                Stops.Add(stop);
+            }
+
+            CargoLots.Clear();
+
+            foreach (var lot in detail.CargoLots)
+            {
+                CargoLots.Add(lot);
+            }
+
+            StatusMessage =
+                $"Đã tải {Stops.Count} điểm và {CargoLots.Count} lô hàng.";
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            StatusMessage = "Đã hủy tải chi tiết.";
+        }
+        catch (AuthenticationApiException exception)
+        {
+            if(revision!=_readRevision)return;
+            _dataCurrent=false;
+            StatusMessage = "Không tải được chi tiết. "
+                + exception.Message;
+        }
+        catch (Exception)
+        {
+            if(revision!=_readRevision)return;
+            _dataCurrent=false;
+            StatusMessage =
+                "Không tải được chi tiết. Vui lòng thử lại.";
+        }
+        finally
+        {
+            if(revision==_readRevision){IsBusy = false;NotifyReviewState();}
+        }
+    }
+
+    private static string FormatTime(DateTimeOffset? value)
+    {
+        return value.HasValue
+            ? value.Value
+                .ToOffset(TimeSpan.FromHours(7))
+                .ToString("dd/MM/yyyy HH:mm")
+            : "Chưa khai báo";
+    }
+}

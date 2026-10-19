@@ -43,6 +43,7 @@ namespace Logistics.Admin.Wpf
             services.AddSingleton(_ => MapTileOptions.LoadFromDirectory(AppContext.BaseDirectory));
             services.AddTransient<Views.Maps.MapTestWindow>();
             services.AddTransient<MapTestViewModel>();
+            services.AddTransient<IRequestStopLocationPicker, RequestStopLocationPicker>();
             services.AddSingleton<IAuthenticationSession, AuthenticationSession>();
             services.AddHttpClient("AuthenticationRefreshTransport", client =>
             {
@@ -80,11 +81,28 @@ namespace Logistics.Admin.Wpf
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
 
+            services.AddHttpClient<IWorkScheduleApiClient, WorkScheduleApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+
             services.AddHttpClient<ICustomerApiClient, CustomerApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+            services.AddHttpClient<ITransportRequestApiClient,TransportRequestApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpHandler>()
+            .RemoveAllLoggers();
+            services.AddSingleton<RequestReviewCoordinator>();
+            services.AddTransient<TransportRequestListViewModel>();
+            services.AddTransient<TransportRequestDetailViewModel>();
+            services.AddTransient<TransportRequestEditorViewModel>();
             services.AddTransient<LoginViewModel>();
             services.AddTransient<ChangeTemporaryPasswordViewModel>();
             services.AddTransient<ChangePasswordViewModel>();

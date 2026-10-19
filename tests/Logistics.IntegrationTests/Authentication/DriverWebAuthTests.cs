@@ -17,6 +17,111 @@ namespace Logistics.IntegrationTests.Authentication;
 public sealed class DriverWebAuthTests
 {
     [Fact]
+    public async Task LoginAndTemporarySessionKeepNavigationAndDriverDataScriptsHidden()
+    {
+        var backend = new FakeBackend { TemporaryLogin = true };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        var loginHtml = await client.GetStringAsync("/account/login");
+        AssertAuthShell(loginHtml);
+        Assert.Contains("jquery.validate.unobtrusive.min.js", loginHtml);
+        await LoginFullAsync(client); // This backend deliberately issues a restricted ticket.
+        var changeHtml = await client.GetStringAsync("/account/change-temporary-password");
+        AssertAuthShell(changeHtml);
+        Assert.Contains("data-driver-password-input", changeHtml);
+        Assert.Contains("jquery.validate.unobtrusive.min.js", changeHtml);
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/driver-data/profile")));
+        var token = Regex.Match(changeHtml, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/driver-data/readiness")
+        { Content = JsonContent.Create(new { status = "READY" }) };
+        request.Headers.Add("RequestVerificationToken", token);
+        using var blocked = await client.SendAsync(request);
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(blocked));
+        Assert.Equal(0, backend.ProfileCalls);
+        Assert.Equal(0, backend.ReadinessCalls);
+    }
+
+    [Theory]
+    [InlineData("/Home/Overview", "/Home/Overview", true)]
+    [InlineData("/Home/Profile", "/Home/Profile", true)]
+    [InlineData("/", "/Home/Overview", false)]
+    public async Task FullSessionKeepsResponsiveShellRoutesAndPageAssets(string path, string activePath, bool hasProfileScript)
+    {
+        using var factory = CreateFactory(new FakeBackend());
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+        var html = await client.GetStringAsync(path);
+        Assert.Contains("offcanvas-lg offcanvas-start driver-sidebar", html);
+        Assert.Contains("data-bs-target=\"#driverNavigation\"", html);
+        Assert.Contains("class=\"driver-skip-link\"", html);
+        Assert.Contains("id=\"main-content\"", html);
+        Assert.Contains("class=\"driver-footer\"", html);
+        var active = Assert.Single(Regex.Matches(html, "<a\\b[^>]*class=\"driver-nav-link is-active\"[^>]*>").Cast<Match>());
+        Assert.Contains($"href=\"{activePath}\"", active.Value);
+        Assert.Contains("aria-current=\"page\"", active.Value);
+        Assert.Contains("href=\"/Home/Profile\"", html);
+        var disabled = Assert.Single(Regex.Matches(html,
+            "<span\\b[^>]*class=\"driver-nav-link is-disabled\"[^>]*>.*?</small></span>", RegexOptions.Singleline).Cast<Match>());
+        Assert.Contains("aria-disabled=\"true\"", disabled.Value);
+        Assert.Contains("Lịch làm việc", WebUtility.HtmlDecode(disabled.Value));
+        Assert.DoesNotContain("href=\"/Home/Schedule", html);
+        var scripts = Regex.Matches(html, "<script\\b[^>]*src=\"([^\"]+)\"")
+            .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).ToArray();
+        Assert.Equal(scripts.Length, scripts.Select(s => s.Split('?')[0]).Distinct().Count());
+        Assert.Single(scripts, s => s.Contains("bootstrap.bundle.min.js"));
+        Assert.Single(scripts, s => s.Contains("jquery.min.js"));
+        Assert.Single(scripts, s => s.Contains("driver-auth.js"));
+        Assert.Equal(hasProfileScript ? 1 : 0, scripts.Count(s => s.Contains("driver-profile-readiness.js")));
+        Assert.Equal(hasProfileScript ? 0 : 1, scripts.Count(s => s.Contains("driver-realtime.js")));
+        if (!hasProfileScript)
+        {
+            Assert.Contains("id=\"realtimeApp\"", html);
+            Assert.Single(scripts, s => s.Contains("signalr.min.js"));
+        }
+        else if (path == "/Home/Overview") Assert.Contains("href=\"/#log17-tools\"", html);
+        var styles = Regex.Matches(html, "<link\\b[^>]*href=\"([^\"]+)\"")
+            .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value));
+        foreach (var asset in scripts.Concat(styles))
+        {
+            using var response = await client.GetAsync(asset);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task LogoutRequiresPostAndAntiforgeryAndDisplaysNoticeOnlyOnce()
+    {
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+        using var get = await client.GetAsync("/account/logout");
+        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+        using var missingToken = await client.PostAsync("/account/logout", new FormUrlEncodedContent(new Dictionary<string, string>()));
+        Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
+        Assert.Equal(0, backend.LogoutCalls);
+        using var logout = await PostFormAsync(client, "/account/logout", new Dictionary<string, string>());
+        Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
+        Assert.Equal(1, backend.LogoutCalls);
+        var html = WebUtility.HtmlDecode(await client.GetStringAsync("/account/login"));
+        Assert.Single(Regex.Matches(html, "Đã đăng xuất\\.").Cast<Match>());
+        AssertAuthShell(html);
+    }
+
+    private static void AssertAuthShell(string html)
+    {
+        Assert.Contains("driver-auth-page", html);
+        Assert.Contains("id=\"main-content\"", html);
+        Assert.Contains("class=\"driver-footer\"", html);
+        Assert.DoesNotContain("id=\"driverNavigation\"", html);
+        Assert.DoesNotContain("class=\"driver-nav\"", html);
+        Assert.DoesNotContain("driver-profile-readiness.js", html);
+        Assert.DoesNotContain("driver-realtime.js", html);
+        Assert.DoesNotContain("data-driver-page=", html);
+        Assert.Single(Regex.Matches(html, "src=\"[^\"]*/js/driver-auth\\.js").Cast<Match>());
+    }
+
+    [Fact]
     public async Task AnonymousDriverPageRedirectsToLogin()
     {
         using var factory = CreateFactory(new FakeBackend());

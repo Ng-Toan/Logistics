@@ -19,6 +19,7 @@ namespace Logistics.IntegrationTests.Customers;
 
 // Uses the same dedicated-database opt-in as the existing PostgreSQL tests.
 // Each case uses unique customers; the runner must provide schema + LOG-20 sequence.
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class CustomerWorkflowTests
 {
     private readonly TestClock _clock = new();

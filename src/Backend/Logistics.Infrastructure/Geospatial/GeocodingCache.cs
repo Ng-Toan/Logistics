@@ -2,7 +2,7 @@ using Logistics.Application.Geospatial;
 
 namespace Logistics.Infrastructure.Geospatial;
 
-public sealed record GeocodingCacheKey(string Query, string BaseUrl, int Limit)
+public sealed record GeocodingCacheKey(string Query, string BaseUrl, int Limit, string Operation = "forward")
 {
     public override string ToString() => "GeocodingCacheKey (query omitted)";
 }

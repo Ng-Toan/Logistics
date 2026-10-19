@@ -6,7 +6,6 @@
     <div class="auth-brand">Logistics <span>Driver</span></div>
     <h1 id="login-title">Đăng nhập tài xế</h1>
     <p class="auth-subtitle">Đăng nhập bằng tài khoản được quản trị viên cấp.</p>
-    @if (TempData["Notice"] is string notice) { <div class="alert alert-info" role="status">@notice</div> }
     <form asp-controller="Account" asp-action="Login" method="post" class="auth-form" data-loading-form>
         @Html.AntiForgeryToken()
         <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>

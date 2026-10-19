@@ -22,6 +22,10 @@ public sealed class GeoController(GeoApplicationService service, GeocodingDiagno
     [HttpPost("service-area/validate")]
     public ServiceAreaResponse Validate(CoordinateDto request) => service.Validate(request);
 
+    [HttpPost("reverse")]
+    public Task<GeocodeResponse> Reverse(CoordinateDto request, CancellationToken cancellationToken) =>
+        service.ReverseAsync(request, cancellationToken);
+
     [HttpPost("routes")]
     public Task<RouteResponse> Calculate(RouteRequest request, CancellationToken cancellationToken) =>
         service.CalculateAsync(request, cancellationToken);

@@ -73,6 +73,49 @@ internal sealed class SqlSchemaReference
             result.Tables[match.Groups[1].Value].IdentityColumns.Add(match.Groups[2].Value);
         foreach (Match match in Regex.Matches(sql, @"CREATE TRIGGER \w+ BEFORE UPDATE ON public\.(\w+) FOR EACH ROW EXECUTE FUNCTION public\.set_updated_at_and_version\(\);"))
             result.Tables[match.Groups[1].Value].UpdatesTimestamp = true;
+        // The authoritative base SQL stays unchanged; verify the explicit LOG-21 extension too.
+        var migration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "LOG-21_request_stop_location_confirmation.sql"));
+        foreach (Match addition in Regex.Matches(migration,
+                     @"ALTER TABLE public\.(\w+)\s+ADD COLUMN (\w+) (timestamp with time zone);"))
+            result.Tables[addition.Groups[1].Value].Columns.Add(addition.Groups[2].Value,
+                new Column(addition.Groups[3].Value, true, null));
+        var review = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261018_request_review_soft_delete.sql"));
+        var upgrade = Regex.Match(review, @"ALTER TABLE public\.transport_requests\s+(ADD COLUMN .*?);", RegexOptions.Singleline);
+        foreach (var rawClause in SplitExpressions(upgrade.Groups[1].Value))
+        {
+            var clause = NormalizeWhitespace(rawClause);
+            var addedColumn = Regex.Match(clause, @"^ADD COLUMN (\w+) (bigint|timestamptz|text) NULL$");
+            if (addedColumn.Success)
+            {
+                result.Tables["transport_requests"].Columns.Add(addedColumn.Groups[1].Value,
+                    new Column(addedColumn.Groups[2].Value, true, null));
+                continue;
+            }
+            var fk = Regex.Match(clause, @"^ADD CONSTRAINT (\w+) FOREIGN KEY \((\w+)\) REFERENCES public\.accounts\(account_id\) ON DELETE RESTRICT$", RegexOptions.Singleline);
+            if (fk.Success)
+            {
+                result.Tables["transport_requests"].ForeignKeys.Add(new ForeignKey(fk.Groups[1].Value,
+                    [fk.Groups[2].Value], "accounts", ["account_id"], "RESTRICT"));
+                continue;
+            }
+            var checkUpgrade = Regex.Match(clause, @"^ADD CONSTRAINT (\w+) CHECK \((.*)\)$", RegexOptions.Singleline);
+            if (checkUpgrade.Success)
+                result.Tables["transport_requests"].Checks.Add(checkUpgrade.Groups[1].Value,
+                    NormalizeWhitespace(checkUpgrade.Groups[2].Value));
+            else throw new InvalidOperationException("Unrecognized review migration clause.");
+        }
+        var weeklyMigration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261017_log23_weekly_schedule.sql"));
+        foreach (Match addition in Regex.Matches(weeklyMigration,
+                     @"ALTER TABLE public\.(\w+)\s+ADD CONSTRAINT (\w+)\s+CHECK \((.*?)\);", RegexOptions.Singleline))
+            result.Tables[addition.Groups[1].Value].Checks.Add(addition.Groups[2].Value,
+                NormalizeWhitespace(addition.Groups[3].Value));
+        foreach (Match addition in Regex.Matches(weeklyMigration,
+                     @"CREATE UNIQUE INDEX (\w+)\s+ON public\.(\w+) \((.*?)\);", RegexOptions.Singleline))
+        {
+            var columns = SplitExpressions(addition.Groups[3].Value);
+            result.Tables[addition.Groups[2].Value].Indexes.Add(new Index(addition.Groups[1].Value,
+                columns, true, null, new bool[columns.Length]));
+        }
         return result;
     }
 

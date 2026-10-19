@@ -8,6 +8,34 @@ namespace Logistics.UnitTests.Authentication;
 
 public sealed class DriverAccountOptionsTests
 {
+    [Fact]
+    public void MergedInfrastructureKeepsScheduleReviewDriverAndRealtimeRegistrationsWithoutDuplicates()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused"
+        }).Build();
+        var services = new ServiceCollection().AddLogging().AddInfrastructure(configuration);
+        var expected = new (Type Service, string Implementation)[]
+        {
+            (typeof(Logistics.Application.Abstractions.Schedules.IWorkScheduleReadService), "WorkScheduleReadService"),
+            (typeof(Logistics.Application.Abstractions.Schedules.IWorkScheduleWriteService), "WorkScheduleWriteService"),
+            (typeof(Logistics.Application.TransportRequests.ITransportRequestReadService), "TransportRequestReadService"),
+            (typeof(Logistics.Application.TransportRequests.ITransportRequestReviewService), "TransportRequestReviewService"),
+            (typeof(Logistics.Application.TransportRequests.ITransportRequestWriteService), "TransportRequestWriteService"),
+            (typeof(Logistics.Application.TransportRequests.IRequestLocationConfirmationService), "RequestLocationConfirmationService"),
+            (typeof(Logistics.Application.Abstractions.Drivers.IDriverManagementService), "DriverManagementService"),
+            (typeof(Logistics.Application.Realtime.IRealtimeTripService), "RealtimeTripService"),
+            (typeof(Logistics.Application.Realtime.IAssignmentOfferLifecycle), "AssignmentOfferLifecycle")
+        };
+        foreach (var (service, implementation) in expected)
+        {
+            var registration = Assert.Single(services, d => d.ServiceType == service);
+            Assert.Equal(implementation, registration.ImplementationType?.Name);
+            Assert.Equal(ServiceLifetime.Scoped, registration.Lifetime);
+        }
+    }
+
     [Theory]
     [InlineData(null, 24)]
     [InlineData("6", 6)]

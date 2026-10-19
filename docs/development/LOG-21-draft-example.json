@@ -1,0 +1,16 @@
+{
+  "customerId": 1,
+  "requestedPickupAt": "2026-10-20T01:00:00Z",
+  "requestedDeliveryAt": "2026-10-20T04:00:00Z",
+  "stops": [
+    { "clientKey": "11111111-1111-1111-1111-111111111111", "stopType": "PICKUP", "sequenceNumber": 1, "contactName": "Người gửi A", "contactPhone": "0901234567", "address": "Địa chỉ ví dụ A", "latitude": 10.772530, "longitude": 106.698036 },
+    { "clientKey": "22222222-2222-2222-2222-222222222222", "stopType": "PICKUP", "sequenceNumber": 2, "contactName": "Người gửi B", "contactPhone": "0901234568", "address": "Địa chỉ ví dụ B", "latitude": 10.776000, "longitude": 106.700000 },
+    { "clientKey": "33333333-3333-3333-3333-333333333333", "stopType": "DELIVERY", "sequenceNumber": 3, "contactName": "Người nhận C", "contactPhone": "0901234569", "address": "Địa chỉ ví dụ C", "latitude": 10.780000, "longitude": 106.705000 },
+    { "clientKey": "44444444-4444-4444-4444-444444444444", "stopType": "DELIVERY", "sequenceNumber": 4, "contactName": "Người nhận D", "contactPhone": "0901234570", "address": "Địa chỉ ví dụ D", "latitude": 10.785000, "longitude": 106.710000 }
+  ],
+  "cargoLots": [
+    { "cargoName": "Lô A", "unit": "kiện", "quantity": 10, "weightKg": 100, "volumeM3": 1, "pickupStopKey": "11111111-1111-1111-1111-111111111111", "deliveryStopKey": "33333333-3333-3333-3333-333333333333" },
+    { "cargoName": "Lô B", "unit": "thùng", "quantity": 5, "weightKg": 50, "volumeM3": 0.5, "pickupStopKey": "22222222-2222-2222-2222-222222222222", "deliveryStopKey": "44444444-4444-4444-4444-444444444444" },
+    { "cargoName": "Lô C", "unit": "kiện", "quantity": 2, "weightKg": 20, "volumeM3": 0.2, "declaredValue": 0, "pickupStopKey": "11111111-1111-1111-1111-111111111111", "deliveryStopKey": "44444444-4444-4444-4444-444444444444" }
+  ]
+}

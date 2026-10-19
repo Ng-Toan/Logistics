@@ -7,6 +7,7 @@ namespace Logistics.Admin.Wpf.Services;
 public sealed class AuthenticatedHttpHandler(AuthenticationRefreshCoordinator refresh) : DelegatingHandler
 {
     internal static readonly HttpRequestOptionsKey<Func<HttpContent>> RefreshContent = new("Logistics.Auth.ContentFactory");
+    internal static readonly HttpRequestOptionsKey<bool> NoReplay = new("Logistics.Auth.NoReplay");
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         // Login and refresh are anonymous. Never recurse through refresh for these calls.
@@ -26,6 +27,7 @@ public sealed class AuthenticatedHttpHandler(AuthenticationRefreshCoordinator re
             foreach (var header in request.Content.Headers) retry.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (request.Options.TryGetValue(NoReplay, out var noReplay) && noReplay) return response;
         if (response.StatusCode != HttpStatusCode.Unauthorized || access != attempted) return response;
         try
         {

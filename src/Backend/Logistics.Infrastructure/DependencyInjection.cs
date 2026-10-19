@@ -1,3 +1,5 @@
+using Logistics.Application.TransportRequests;
+using Logistics.Infrastructure.TransportRequests;
 using Logistics.Application.Customers;
 using Logistics.Infrastructure.Customers;
 using Logistics.Application.Abstractions.Email;
@@ -15,6 +17,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using Logistics.Application.Realtime;
 using Logistics.Infrastructure.Realtime;
+using Logistics.Application.Abstractions.Schedules;
+using Logistics.Infrastructure.Schedules;
 
 namespace Logistics.Infrastructure;
 
@@ -45,6 +49,8 @@ public static class DependencyInjection
             .Validate(options => options.TemporaryPasswordHours > 0,
                 "DriverAccounts:TemporaryPasswordHours must be positive.")
             .ValidateOnStart();
+        services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
+        services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<TemporaryPasswordExpiryService>();
         services.AddHostedService<TemporaryPasswordExpiryWorker>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
@@ -56,6 +62,10 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
+        services.AddScoped<ITransportRequestReviewService, TransportRequestReviewService>();
+        services.AddScoped<ITransportRequestWriteService, TransportRequestWriteService>();
+        services.AddScoped<IRequestLocationConfirmationService, RequestLocationConfirmationService>();
 
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))

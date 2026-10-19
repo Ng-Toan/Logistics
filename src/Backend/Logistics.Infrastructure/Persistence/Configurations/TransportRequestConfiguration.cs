@@ -12,6 +12,9 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
     {
         builder.ToTable("transport_requests", table =>
         {
+            table.HasCheckConstraint("ck_request_approval_metadata", "approved_by_account_id IS NULL OR approved_at IS NOT NULL");
+            table.HasCheckConstraint("ck_request_deletion_metadata", "(deleted_at IS NULL AND deleted_by_account_id IS NULL) OR (deleted_at IS NOT NULL AND deleted_by_account_id IS NOT NULL AND status = 'DRAFT')");
+            table.HasCheckConstraint("ck_request_rejection_metadata", "(rejected_at IS NULL AND rejected_by_account_id IS NULL AND rejection_reason IS NULL) OR (rejected_at IS NOT NULL AND rejected_by_account_id IS NOT NULL AND rejection_reason IS NOT NULL AND length(btrim(rejection_reason, U&'\\0009\\000A\\000B\\000C\\000D\\0020\\0085\\00A0\\1680\\2000\\2001\\2002\\2003\\2004\\2005\\2006\\2007\\2008\\2009\\200A\\2028\\2029\\202F\\205F\\3000')) > 0)");
             table.HasCheckConstraint("ck_request_cancel", "((((status)::text = 'CANCELLED'::text) AND (cancelled_at IS NOT NULL) AND (length(TRIM(BOTH FROM cancellation_reason)) > 0)) OR ((status)::text <> 'CANCELLED'::text))");
             table.HasCheckConstraint("ck_request_geo_override", "(((geographic_status)::text <> 'OVERRIDDEN'::text) OR (COALESCE(length(btrim(geographic_override_reason)), 0) > 0))");
             table.HasCheckConstraint("ck_request_parent", "((((request_type)::text = 'NORMAL'::text) AND (parent_request_id IS NULL)) OR (((request_type)::text = 'REDELIVERY'::text) AND (parent_request_id IS NOT NULL)))");
@@ -22,6 +25,19 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
             table.HasCheckConstraint("transport_requests_total_volume_m3_check", "(total_volume_m3 >= (0)::numeric)");
             table.HasCheckConstraint("transport_requests_total_weight_kg_check", "(total_weight_kg >= (0)::numeric)");
         });
+
+        builder.Property(e => e.ApprovedByAccountId).HasColumnName("approved_by_account_id");
+        builder.Property(e => e.RejectedAt).HasColumnName("rejected_at").HasColumnType("timestamptz");
+        builder.Property(e => e.RejectedByAccountId).HasColumnName("rejected_by_account_id");
+        builder.Property(e => e.RejectionReason).HasColumnName("rejection_reason").HasColumnType("text");
+        builder.Property(e => e.DeletedAt).HasColumnName("deleted_at").HasColumnType("timestamptz");
+        builder.Property(e => e.DeletedByAccountId).HasColumnName("deleted_by_account_id");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.ApprovedByAccountId)
+            .HasConstraintName("transport_requests_approved_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.RejectedByAccountId)
+            .HasConstraintName("transport_requests_rejected_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.DeletedByAccountId)
+            .HasConstraintName("transport_requests_deleted_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
 
         builder.HasKey(e => e.Id)
             .HasName("transport_requests_pkey");

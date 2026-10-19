@@ -1,0 +1,219 @@
+using System.ComponentModel;
+using System.Windows;
+using Logistics.Admin.Wpf.ViewModels;
+using Logistics.Contracts.TransportRequests;
+using Microsoft.Extensions.DependencyInjection;
+using Logistics.Admin.Wpf.Services.Maps;
+using Logistics.Admin.Wpf.Services;
+
+namespace Logistics.Admin.Wpf.Views.Requests;
+
+public partial class TransportRequestEditorWindow : Window
+{
+    private readonly long? _requestId;
+    private readonly TransportRequestEditorViewModel _viewModel;
+
+    private CancellationTokenSource? _loadCancellation;
+    private bool _started;
+    private bool _initialLoadFinished;
+    private bool _pickingLocation;
+    private CancellationTokenSource? _mapCancellation;
+    private bool _savedSuccessfully;
+    private readonly Func<bool>? _confirmDiscard;
+
+    public TransportRequestEditorWindow(long? requestId = null)
+        : this(App.Services.GetRequiredService<TransportRequestEditorViewModel>(),requestId) { }
+
+    public TransportRequestEditorWindow(TransportRequestEditorViewModel viewModel,long? requestId = null,Func<bool>? confirmDiscard = null)
+    {
+        InitializeComponent();
+
+        _requestId = requestId;
+
+        _viewModel = viewModel;
+        _confirmDiscard = confirmDiscard;
+
+        DataContext = _viewModel;
+        _viewModel.Saved += ViewModel_Saved;
+        _viewModel.WarningRequested += ViewModel_WarningRequested;
+        _viewModel.PropertyChanged += ViewModel_LayoutChanged;
+    }
+
+    public TransportRequestDetailResponse? SavedResult =>
+        _viewModel.SavedResult;
+    public TransportRequestDetailResponse? LastPersistedResult =>
+        _viewModel.LastPersistedResult;
+
+    private async void Window_Loaded(
+        object sender,
+        RoutedEventArgs e)
+    {
+        if (_started)
+        {
+            return;
+        }
+
+        _started = true;
+
+        var cancellation = new CancellationTokenSource();
+        _loadCancellation = cancellation;
+
+        try
+        {
+            await _viewModel.InitializeAsync(
+                _requestId,
+                cancellation.Token);
+        }
+        finally
+        {
+            _initialLoadFinished = true;
+            _loadCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private void ViewModel_Saved(object? sender, EventArgs e)
+    {
+        _savedSuccessfully = true;
+        DialogResult = true;
+    }
+
+    private void Window_Closing(
+        object? sender,
+        CancelEventArgs e)
+    {
+        // Không đóng form trong lúc đang gửi thao tác lưu.
+        if (_pickingLocation) _mapCancellation?.Cancel();
+        if (_pickingLocation || (_initialLoadFinished && _viewModel.IsBusy))
+        {
+            e.Cancel = true;
+            return;
+        }
+        CommitPendingEdits();
+        if (!_savedSuccessfully && _viewModel.HasUnsavedChanges
+            && !(_confirmDiscard?.Invoke() ?? MessageBox.Show(this,"Thay đổi trong form chưa được lưu. Bạn có muốn bỏ các thay đổi và đóng?",
+                "Dữ liệu chưa lưu",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) == MessageBoxResult.Yes))
+            e.Cancel = true;
+    }
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        _loadCancellation?.Cancel();
+        _mapCancellation?.Cancel();
+        _viewModel.Saved -= ViewModel_Saved;
+        _viewModel.WarningRequested -= ViewModel_WarningRequested;
+        _viewModel.PropertyChanged -= ViewModel_LayoutChanged;
+    }
+    private void ViewModel_WarningRequested(string message)
+    {
+        MessageBox.Show(
+            this,
+            message,
+            "Không thể xóa điểm",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+    }
+    private void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+    private void ViewModel_LayoutChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(_viewModel.SelectedStop) or nameof(_viewModel.SelectedLot) or nameof(_viewModel.SelectedTabIndex))
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+            {
+                GeneralScroll.ScrollToTop(); StopDetailScroll.ScrollToTop(); CargoDetailScroll.ScrollToTop();
+                StopWindowExpander.IsExpanded = false;
+            }));
+    }
+    private void FocusAddedField(string name) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+    {
+        if (FindName(name) is FrameworkElement input) { input.BringIntoView(); input.Focus(); }
+    }));
+    private void AddStop_Click(object sender, RoutedEventArgs e) => FocusAddedField("StopContact");
+    private void AddCargo_Click(object sender, RoutedEventArgs e) => FocusAddedField("CargoNameInput");
+    private void ClearStopSelection_Click(object sender, RoutedEventArgs e) => _viewModel.SelectedStop = null;
+    private void ClearCargoSelection_Click(object sender, RoutedEventArgs e) => _viewModel.SelectedLot = null;
+
+    private async void PickLocation_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pickingLocation || !_viewModel.CanEdit) return;
+        if (!CommitPendingEdits()) return;
+        var picker = App.Services.GetRequiredService<IRequestStopLocationPicker>();
+        var client = App.Services.GetRequiredService<ITransportRequestApiClient>();
+        var flow = new RequestLocationSelectionFlow(() => _viewModel.Stops, () => _viewModel.CargoLots,
+            _viewModel.SelectedStop?.ClientKey, () => new { _viewModel.SelectedCustomerId,
+                _viewModel.RequestedPickupText, _viewModel.RequestedDeliveryText, _viewModel.CanEdit });
+        using var cancellation = new CancellationTokenSource(); _mapCancellation = cancellation; _pickingLocation = true;
+        var content = Content as UIElement; var enabled = content?.IsEnabled ?? true;
+        if (content is not null) content.IsEnabled = false;
+        LocationSelectionOutcome? outcome = null;
+        try
+        {
+            await picker.PickAsync(flow.Request, this, async (selection, token) =>
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation.Token);
+                linked.Token.ThrowIfCancellationRequested();
+                outcome = await flow.ConfirmAndApplyAsync(selection, client.ConfirmLocationAsync, linked.Token); return outcome;
+            }, cancellation.Token);
+            if (outcome?.Status == LocationSelectionStatus.Applied && outcome.IsInServiceArea == false)
+                MessageBox.Show(this, "Đã xác nhận vị trí. Yêu cầu có điểm ngoài vùng phục vụ và được ghi nhận kèm cảnh báo.", "Cảnh báo vùng phục vụ", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { MessageBox.Show(this, "Không mở được bản đồ. Dữ liệu form được giữ nguyên; hãy thử lại.", "Bản đồ", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally
+        {
+            cancellation.Cancel();
+            _mapCancellation = null; _pickingLocation = false; if (content is not null) content.IsEnabled = enabled;
+        }
+    }
+    private static IEnumerable<System.Windows.Controls.DataGrid> FindGrids(DependencyObject parent)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is System.Windows.Controls.DataGrid grid) yield return grid;
+            foreach (var descendant in FindGrids(child)) yield return descendant;
+        }
+    }
+    private bool CommitPendingEdits()
+    {
+        foreach(var text in FindElements<System.Windows.Controls.TextBox>(this))
+            text.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+        foreach(var grid in FindGrids(this))
+            if(!grid.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Cell,true) || !grid.CommitEdit(System.Windows.Controls.DataGridEditingUnit.Row,true))
+            { MessageBox.Show(this,"Vui lòng sửa ô dữ liệu đang nhập trước khi tiếp tục.","Dữ liệu đang sửa"); return false; }
+        return true;
+    }
+    private void Save_Click(object sender,RoutedEventArgs e) { if(CommitPendingEdits()) _viewModel.SaveCommand.Execute(null); }
+    private void Submit_Click(object sender,RoutedEventArgs e) { if(CommitPendingEdits()) _viewModel.SubmitCommand.Execute(null); }
+    private void Field_LostFocus(object sender,RoutedEventArgs e)
+    {
+        if(sender is FrameworkElement { DataContext: RequestEditorRow row, Tag: string field }) _viewModel.ValidateField(row,field);
+    }
+    private void ValidationIssue_Click(object sender,RoutedEventArgs e)
+    {
+        if(sender is not FrameworkElement { DataContext: RequestValidationIssue issue }) return;
+        _viewModel.NavigateIssue(issue);
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(() =>
+        {
+            if (issue.Field is "WindowStartText" or "WindowEndText") StopWindowExpander.IsExpanded = true;
+            if(issue.Row is TransportRequestStopEditorItem stop) StopSummaryList.ScrollIntoView(stop);
+            if(issue.Row is TransportRequestCargoEditorItem lot) CargoSummaryList.ScrollIntoView(lot);
+            var target = issue.Field is "LatitudeText" or "LongitudeText" ? OpenRequestMapButton : FindElements<FrameworkElement>(this).FirstOrDefault(v=>Equals(v.Tag,issue.Field)
+                && (issue.Row is null || ReferenceEquals(v.DataContext,issue.Row)));
+            target?.BringIntoView(); target?.Focus();
+        }));
+    }
+    private static IEnumerable<T> FindElements<T>(DependencyObject parent) where T:DependencyObject
+    {
+        for(var i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);i++)
+        {
+            var child=System.Windows.Media.VisualTreeHelper.GetChild(parent,i);
+            if(child is T match) yield return match;
+            foreach(var nested in FindElements<T>(child)) yield return nested;
+        }
+    }
+}

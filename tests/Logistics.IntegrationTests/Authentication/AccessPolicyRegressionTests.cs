@@ -56,6 +56,14 @@ public sealed class AccessPolicyRegressionTests
         var endpoints = new (string Method, string Path, bool DriverOnly)[]
         {
             ("GET", "/api/drivers", false), ("GET", "/api/drivers/vehicle-types", false),
+            ("GET", "/api/work-schedules/week?date=2099-01-01", false),
+            ("POST", "/api/work-schedules", false),
+            ("POST", "/api/work-schedules/1/entries", false),
+            ("PUT", "/api/work-schedules/1/entries/1", false),
+            ("DELETE", "/api/work-schedules/1/entries/1", false),
+            ("POST", "/api/work-schedules/1/publish", false),
+            ("POST", "/api/work-schedules/day-offs", false),
+            ("GET", "/api/driver/me/work-schedules/week?date=2099-01-01", true),
             ("POST", "/api/drivers", false), ("PUT", "/api/drivers/1", false),
             ("POST", "/api/drivers/1/lock", false), ("POST", "/api/drivers/1/unlock", false),
             ("PUT", "/api/drivers/1/readiness", false), ("PUT", "/api/driver/me/readiness", true),
@@ -63,6 +71,9 @@ public sealed class AccessPolicyRegressionTests
             ("GET", "/api/customers", false), ("POST", "/api/customers", false),
             ("PUT", "/api/customers/1", false), ("DELETE", "/api/customers/1?rowVersion=0", false),
             ("POST", "/api/customers/1/verification-email", false),
+            ("GET", "/api/transport-requests", false), ("GET", "/api/transport-requests/1", false),
+            ("POST", "/api/transport-requests", false), ("PUT", "/api/transport-requests/1", false),
+            ("POST", "/api/transport-requests/1/submit", false), ("POST", "/api/transport-requests/location-confirmations", false),
             ("POST", "/api/assignment-offers", false), ("POST", "/api/assignment-offers/1/accept", true)
         };
         foreach (var endpoint in endpoints)
@@ -114,13 +125,16 @@ public sealed class AccessPolicyRegressionTests
     [Theory]
     [InlineData("/api/drivers")]
     [InlineData("/api/customers")]
+    [InlineData("/api/transport-requests")]
     public async Task ValidAdminCanReadListThroughActualPolicyAndService(string path)
     {
         using var factory = new GeoApiTests.GeoFactory(); using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Token(factory.Admin));
         using var response = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Empty((await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).EnumerateArray());
+        var json = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        if (path == "/api/transport-requests") Assert.Empty(json.GetProperty("items").EnumerateArray());
+        else Assert.Empty(json.EnumerateArray());
     }
 
     [Fact]
