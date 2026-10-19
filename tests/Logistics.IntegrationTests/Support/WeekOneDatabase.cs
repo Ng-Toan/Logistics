@@ -47,6 +47,14 @@ internal sealed class WeekOneDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand("SELECT current_database()", connection);
         if ((string?)await command.ExecuteScalarAsync() != settings.Database)
             throw new InvalidOperationException("Test database identity mismatch.");
+        command.CommandText = """
+            SELECT EXISTS (SELECT 1 FROM pg_constraint
+                WHERE conrelid='public.work_schedules'::regclass AND conname='ck_work_schedules_full_week')
+                AND EXISTS (SELECT 1 FROM pg_indexes
+                WHERE schemaname='public' AND tablename='work_schedules' AND indexname='ux_work_schedules_week')
+            """;
+        if (await command.ExecuteScalarAsync() is not true)
+            throw new InvalidOperationException("Dedicated test database requires baseline + LOG-23 migration; no migration is applied automatically.");
         return new WeekOneDatabase(settings.ConnectionString);
     }
 

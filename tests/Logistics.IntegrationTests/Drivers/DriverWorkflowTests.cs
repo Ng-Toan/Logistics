@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.IntegrationTests.Drivers;
 
+[Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class DriverWorkflowTests
 {
     private static CreateDriverRequest Request(WeekOneDatabase fixture, string? email = null, string? phone = null, string? license = null) => new()

@@ -104,6 +104,18 @@ internal sealed class SqlSchemaReference
                     NormalizeWhitespace(checkUpgrade.Groups[2].Value));
             else throw new InvalidOperationException("Unrecognized review migration clause.");
         }
+        var weeklyMigration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261017_log23_weekly_schedule.sql"));
+        foreach (Match addition in Regex.Matches(weeklyMigration,
+                     @"ALTER TABLE public\.(\w+)\s+ADD CONSTRAINT (\w+)\s+CHECK \((.*?)\);", RegexOptions.Singleline))
+            result.Tables[addition.Groups[1].Value].Checks.Add(addition.Groups[2].Value,
+                NormalizeWhitespace(addition.Groups[3].Value));
+        foreach (Match addition in Regex.Matches(weeklyMigration,
+                     @"CREATE UNIQUE INDEX (\w+)\s+ON public\.(\w+) \((.*?)\);", RegexOptions.Singleline))
+        {
+            var columns = SplitExpressions(addition.Groups[3].Value);
+            result.Tables[addition.Groups[2].Value].Indexes.Add(new Index(addition.Groups[1].Value,
+                columns, true, null, new bool[columns.Length]));
+        }
         return result;
     }
 
