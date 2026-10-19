@@ -1,50 +1,45 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - Logistics.Driver.Web</title>
+    <title>@ViewData["Title"] - Logistics Driver</title>
     <script type="importmap"></script>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Logistics.Driver.Web.styles.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/driver-auth.css" asp-append-version="true" />
 </head>
 <body>
-    <header>
-        <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
-            <div class="container-fluid">
-                <a class="navbar-brand" asp-area="" asp-controller="Home" asp-action="Index">Logistics.Driver.Web</a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
-                        aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
-                <div class="navbar-collapse collapse d-sm-inline-flex justify-content-between">
-                    <ul class="navbar-nav flex-grow-1">
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Index">Home</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
-                        </li>
-                    </ul>
+    <header class="driver-header">
+        <div class="container d-flex align-items-center justify-content-between gap-3">
+            <a class="driver-wordmark" asp-controller="Home" asp-action="Overview">Logistics <span>Driver</span></a>
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <div class="driver-header-actions">
+                    @if (User.HasClaim("driver_session", "full"))
+                    {
+                        <a asp-controller="Home" asp-action="Overview">Tổng quan</a>
+                        <a asp-controller="Home" asp-action="Profile">Hồ sơ</a>
+                    }
+                    <form asp-controller="Account" asp-action="Logout" method="post">
+                        @Html.AntiForgeryToken()
+                        <button class="btn btn-outline-light" type="submit">Đăng xuất</button>
+                    </form>
                 </div>
-            </div>
-        </nav>
+            }
+        </div>
     </header>
-    <div class="container">
+    <div class="container driver-main">
         <main role="main" class="pb-3">
+            @if (TempData["Notice"] is string notice) { <div class="alert alert-info" role="status">@notice</div> }
             @RenderBody()
         </main>
     </div>
-
-    <footer class="border-top footer text-muted">
-        <div class="container">
-            &copy; 2026 - Logistics.Driver.Web - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
-        </div>
-    </footer>
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
+    <script src="~/js/driver-auth.js" asp-append-version="true"></script>
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

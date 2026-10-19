@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Backend\Logistics.Api\Logistics.Api.csproj" />
     <ProjectReference Include="..\..\src\Backend\Logistics.Infrastructure\Logistics.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Frontend\Logistics.Driver.Web\Logistics.Driver.Web.csproj" Aliases="DriverWeb" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,324 @@
+extern alias DriverWeb;
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using Logistics.Contracts.Authentication;
+using DriverWebMarker = DriverWeb::Logistics.Driver.Web.DriverWebMarker;
+using DriverAuthApiClient = DriverWeb::Logistics.Driver.Web.Services.DriverAuthApiClient;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Logistics.IntegrationTests.Authentication;
+
+public sealed class DriverWebAuthTests
+{
+    [Fact]
+    public async Task AnonymousDriverPageRedirectsToLogin()
+    {
+        using var factory = CreateFactory(new FakeBackend());
+        using var client = CreateClient(factory);
+        var response = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("/account/login", RedirectPath(response));
+    }
+
+    [Fact]
+    public async Task FullLoginOpensDriverPageAndLogoutRevokesRefreshToken()
+    {
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        var login = await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.Equal("/Home/Overview", RedirectPath(login));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);
+        var logout = await PostFormAsync(client, "/account/logout", new Dictionary<string, string>());
+        Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
+        Assert.Equal(1, backend.LogoutCalls);
+        Assert.Equal(HttpStatusCode.Redirect, (await client.GetAsync("/")).StatusCode);
+    }
+
+    [Fact]
+    public async Task TemporaryPasswordOnlyAllowsChangeScreenUntilChanged()
+    {
+        var backend = new FakeBackend { TemporaryLogin = true };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        var login = await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+        Assert.Equal("/account/change-temporary-password", RedirectPath(login));
+        var blocked = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.Redirect, blocked.StatusCode);
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(blocked));
+        var changed = await PostFormAsync(client, "/account/change-temporary-password", new Dictionary<string, string>
+        {
+            ["CurrentPassword"] = "password123", ["NewPassword"] = "Newpassword123!",
+            ["ConfirmNewPassword"] = "Newpassword123!"
+        });
+        Assert.Equal("/Home/Overview", RedirectPath(changed));
+        Assert.Equal(1, backend.ChangeCalls);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);
+    }
+
+    [Fact]
+    public async Task WeakTemporaryPasswordIsRejectedBeforeCallingBackend()
+    {
+        var backend = new FakeBackend { TemporaryLogin = true };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+
+        var response = await PostFormAsync(client, "/account/change-temporary-password", new Dictionary<string, string>
+        {
+            ["CurrentPassword"] = "password123", ["NewPassword"] = "simple123",
+            ["ConfirmNewPassword"] = "simple123"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("chữ hoa", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+        Assert.Equal(0, backend.ChangeCalls);
+    }
+
+    [Fact]
+    public async Task InvalidCredentialsShowErrorAndDoNotCreateSession()
+    {
+        var backend = new FakeBackend { RejectLogin = true };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        var response = await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Tên đăng nhập hoặc mật khẩu không đúng", WebUtility.HtmlDecode(body));
+        Assert.Equal(HttpStatusCode.Redirect, (await client.GetAsync("/")).StatusCode);
+    }
+
+    [Fact]
+    public async Task LockedAccountShowsBackendMessage()
+    {
+        using var factory = CreateFactory(new FakeBackend { LockedLogin = true });
+        using var client = CreateClient(factory);
+        var response = await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Tài khoản đã bị quản trị viên khóa", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+    }
+
+    [Fact]
+    public async Task ExpiringAccessTokenIsRefreshedBeforeOpeningDriverPage()
+    {
+        var backend = new FakeBackend { ExpireAccessSoon = true };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);
+        Assert.Equal(1, backend.RefreshCalls);
+    }
+
+    [Fact]
+    public async Task LoginPostWithoutAntiforgeryTokenIsRejected()
+    {
+        using var factory = CreateFactory(new FakeBackend());
+        using var client = CreateClient(factory);
+        var response = await client.PostAsync("/account/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        }));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ProfileAndOverviewRequireFullDriverSession()
+    {
+        var backend = new FakeBackend { TemporaryLogin = true };
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        Assert.StartsWith("/account/login", RedirectPath(await client.GetAsync("/Home/Profile")));
+        Assert.StartsWith("/account/login", RedirectPath(await client.GetAsync("/Home/Overview")));
+        await PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/Home/Profile")));
+        Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/Home/Overview")));
+        Assert.Equal(0, backend.ProfileCalls);
+    }
+
+    [Fact]
+    public async Task ProfileProxyReadsOwnProfileAndOverviewHasBackendReadiness()
+    {
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+        var profilePage = await client.GetStringAsync("/Home/Profile");
+        Assert.Contains("Đang tải hồ sơ", profilePage);
+        var overviewPage = await client.GetStringAsync("/Home/Overview");
+        Assert.Contains("Đang tải trạng thái", overviewPage);
+        var response = await client.GetAsync("/driver-data/profile");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var profile = await response.Content.ReadFromJsonAsync<Logistics.Contracts.Drivers.MyDriverProfileResponse>();
+        Assert.Equal("DRV000001", profile?.DriverCode);
+        Assert.Equal("NOT_READY", profile?.Readiness);
+        Assert.Equal(1, backend.ProfileCalls);
+    }
+
+    [Fact]
+    public async Task ReadinessShowsBackendRuleFailureAndUsesReturnedStatus()
+    {
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+        var html = await client.GetStringAsync("/Home/Overview");
+        var token = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
+        Assert.NotEmpty(token);
+        async Task<HttpResponseMessage> Send(string status)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/driver-data/readiness")
+            { Content = JsonContent.Create(new { status }) };
+            request.Headers.Add("RequestVerificationToken", token);
+            return await client.SendAsync(request);
+        }
+        var refused = await Send("READY");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        Assert.Contains("chưa được cấp loại xe", await refused.Content.ReadAsStringAsync());
+        var accepted = await Send("NOT_READY");
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Contains("NOT_READY", await accepted.Content.ReadAsStringAsync());
+        Assert.Equal(2, backend.ReadinessCalls);
+    }
+
+    private static Task<HttpResponseMessage> LoginFullAsync(HttpClient client) =>
+        PostFormAsync(client, "/account/login", new Dictionary<string, string>
+        {
+            ["Username"] = "driver.test", ["Password"] = "password123"
+        });
+
+    private static WebApplicationFactory<DriverWebMarker> CreateFactory(FakeBackend backend) =>
+        new WebApplicationFactory<DriverWebMarker>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<DriverAuthApiClient>();
+            services.AddTransient(_ => new DriverAuthApiClient(new HttpClient(backend)
+            {
+                BaseAddress = new Uri("http://backend.test/")
+            }));
+        }));
+
+    private static HttpClient CreateClient(WebApplicationFactory<DriverWebMarker> factory) => factory.CreateClient(
+        new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+    private static string? RedirectPath(HttpResponseMessage response)
+    {
+        var location = response.Headers.Location;
+        return location?.IsAbsoluteUri == true ? location.PathAndQuery : location?.OriginalString;
+    }
+
+    private static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string path, Dictionary<string, string> fields)
+    {
+        var html = await client.GetStringAsync(path == "/account/logout" ? "/" : path);
+        var token = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
+        Assert.NotEmpty(token);
+        fields["__RequestVerificationToken"] = token;
+        return await client.PostAsync(path, new FormUrlEncodedContent(fields));
+    }
+
+    private sealed class FakeBackend : HttpMessageHandler
+    {
+        public bool TemporaryLogin { get; init; }
+        public bool RejectLogin { get; init; }
+        public bool LockedLogin { get; init; }
+        public bool ExpireAccessSoon { get; init; }
+        public int LogoutCalls { get; private set; }
+        public int ChangeCalls { get; private set; }
+        public int RefreshCalls { get; private set; }
+        public int ProfileCalls { get; private set; }
+        public int ReadinessCalls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/auth/driver/login" && RejectLogin)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                {
+                    Content = JsonContent.Create(new { detail = "Tên đăng nhập hoặc mật khẩu không đúng." })
+                });
+            if (path == "/api/auth/driver/login" && LockedLogin)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
+                    Content = JsonContent.Create(new { detail = "Tài khoản đã bị quản trị viên khóa." })
+                });
+            if (path == "/api/auth/driver/login") return Task.FromResult(Session(TemporaryLogin, ExpireAccessSoon));
+            if (path == "/api/auth/refresh")
+            {
+                RefreshCalls++;
+                return Task.FromResult(Session(false));
+            }
+            if (path == "/api/auth/change-temporary-password")
+            {
+                ChangeCalls++;
+                return Task.FromResult(Session(false));
+            }
+            if (path == "/api/auth/me") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new CurrentUserResponse(1, "driver.test", "Driver", false))
+            });
+            if (path == "/api/driver/me/profile")
+            {
+                ProfileCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new Logistics.Contracts.Drivers.MyDriverProfileResponse(
+                        "DRV000001", "driver.test", "Test Driver", "0123456789", null,
+                        "LICENSE-1", new DateOnly(2030, 1, 1), "ACTIVE", "NOT_READY", null, null))
+                });
+            }
+            if (path == "/api/driver/me/readiness")
+            {
+                ReadinessCalls++;
+                var json = request.Content!.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
+                if (json.Contains("\"isReady\":true"))
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+                    {
+                        Content = JsonContent.Create(new { detail = "Driver chưa được cấp loại xe." })
+                    });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { readiness = "NOT_READY" })
+                });
+            }
+            if (path == "/api/auth/logout")
+            {
+                LogoutCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            }
+            throw new InvalidOperationException($"Unexpected backend call: {path}");
+        }
+
+        private static HttpResponseMessage Session(bool temporary, bool expiresSoon = false) => new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new LoginResponse(1, "driver.test", "Driver", "access-token",
+                DateTimeOffset.UtcNow.AddMinutes(expiresSoon ? 0.5 : 10), temporary ? null : "refresh-token",
+                temporary ? null : DateTimeOffset.UtcNow.AddDays(1), temporary))
+        };
+    }
+}

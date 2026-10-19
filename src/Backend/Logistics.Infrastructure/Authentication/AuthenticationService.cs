@@ -232,6 +232,10 @@ internal sealed class AuthenticationService : IAuthenticationService
         {
             throw new BadRequestException("Mật khẩu mới và xác nhận mật khẩu không khớp.");
         }
+        if (account.Role == AccountRole.Driver && !DriverPasswordPolicy.IsValid(request.NewPassword))
+        {
+            throw new BadRequestException(DriverPasswordPolicy.ErrorMessage);
+        }
         if (_passwordHasher.VerifyPassword(account, account.PasswordHash, request.CurrentPassword) == PasswordVerificationOutcome.Failed)
         {
             throw new UnauthorizedAccessException("Mật khẩu hiện tại không đúng.");

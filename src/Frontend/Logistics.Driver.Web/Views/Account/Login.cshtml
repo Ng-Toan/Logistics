@@ -1,0 +1,29 @@
+@model Logistics.Driver.Web.Models.DriverLoginForm
+@{
+    ViewData["Title"] = "Đăng nhập tài xế";
+}
+<section class="auth-card" aria-labelledby="login-title">
+    <div class="auth-brand">Logistics <span>Driver</span></div>
+    <h1 id="login-title">Đăng nhập tài xế</h1>
+    <p class="auth-subtitle">Đăng nhập bằng tài khoản được quản trị viên cấp.</p>
+    @if (TempData["Notice"] is string notice) { <div class="alert alert-info" role="status">@notice</div> }
+    <form asp-controller="Account" asp-action="Login" method="post" class="auth-form" data-loading-form>
+        @Html.AntiForgeryToken()
+        <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+        <div>
+            <label asp-for="Username" class="form-label">Tên đăng nhập</label>
+            <input asp-for="Username" class="form-control" autocomplete="username" autofocus />
+            <span asp-validation-for="Username" class="text-danger"></span>
+        </div>
+        <div>
+            <label asp-for="Password" class="form-label">Mật khẩu</label>
+            <div class="password-field">
+                <input asp-for="Password" type="password" class="form-control" autocomplete="current-password" />
+                <button type="button" class="password-toggle" data-password-toggle="Password" aria-label="Hiện mật khẩu">Hiện</button>
+            </div>
+            <span asp-validation-for="Password" class="text-danger"></span>
+        </div>
+        <button class="btn btn-driver-primary" type="submit" data-submit-label="Đăng nhập" data-loading-label="Đang đăng nhập...">Đăng nhập</button>
+    </form>
+</section>
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

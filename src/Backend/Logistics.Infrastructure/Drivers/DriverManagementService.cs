@@ -10,6 +10,7 @@ using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Drivers;
 
@@ -19,12 +20,15 @@ internal sealed class DriverManagementService : IDriverManagementService
     private readonly LogisticsDbContext _db;
     private readonly IPasswordHasher _passwordHasher;
     private readonly TimeProvider _timeProvider;
+    private readonly DriverAccountOptions _accountOptions;
 
-    public DriverManagementService(LogisticsDbContext db, IPasswordHasher passwordHasher, TimeProvider timeProvider)
+    public DriverManagementService(LogisticsDbContext db, IPasswordHasher passwordHasher, TimeProvider timeProvider,
+        IOptions<DriverAccountOptions> accountOptions)
     {
         _db = db;
         _passwordHasher = passwordHasher;
         _timeProvider = timeProvider;
+        _accountOptions = accountOptions.Value;
     }
 
     public async Task<IReadOnlyList<DriverListItemResponse>> GetDriversAsync(
@@ -92,6 +96,28 @@ internal sealed class DriverManagementService : IDriverManagementService
         return MapDetail(driver, hasUnfinishedTrip);
     }
 
+    public async Task<MyDriverProfileResponse> GetMyProfileAsync(long driverAccountId, CancellationToken cancellationToken = default)
+    {
+        var driver = await _db.Drivers.AsNoTracking()
+            .Include(row => row.Account)
+            .Include(row => row.VehicleType)
+            .SingleOrDefaultAsync(row => row.AccountId == driverAccountId, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy hồ sơ Driver của tài khoản đang đăng nhập.");
+
+        return new MyDriverProfileResponse(
+            driver.DriverCode,
+            driver.Account.Username,
+            driver.FullName,
+            driver.Phone,
+            driver.Email,
+            driver.LicenseNumber,
+            driver.LicenseExpiresAt,
+            ToCode(driver.EmploymentStatus),
+            ToCode(driver.Readiness),
+            driver.VehicleType?.Code,
+            driver.VehicleType?.Name);
+    }
+
     public async Task<DriverCreatedResponse> CreateDriverAsync(
         CreateDriverRequest request,
         long adminAccountId,
@@ -111,7 +137,7 @@ internal sealed class DriverManagementService : IDriverManagementService
                 Role = AccountRole.Driver,
                 Status = AccountStatus.Active,
                 MustChangePassword = true,
-                TemporaryPasswordExpiresAt = now.AddHours(24),
+                TemporaryPasswordExpiresAt = now.AddHours(_accountOptions.TemporaryPasswordHours),
                 CreatedAt = now,
                 UpdatedAt = now
             };
@@ -263,7 +289,7 @@ internal sealed class DriverManagementService : IDriverManagementService
         var issuedPassword = GenerateTemporaryPassword();
         account.PasswordHash = _passwordHasher.HashPassword(account, issuedPassword);
         account.MustChangePassword = true;
-        account.TemporaryPasswordExpiresAt = now.AddHours(24);
+        account.TemporaryPasswordExpiresAt = now.AddHours(_accountOptions.TemporaryPasswordHours);
         account.PasswordChangedAt = now;
         account.FailedLoginCount = 0;
         account.LockoutEndAt = null;

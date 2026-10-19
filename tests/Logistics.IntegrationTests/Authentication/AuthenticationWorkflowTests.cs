@@ -73,6 +73,26 @@ public sealed class AuthenticationWorkflowTests
     }
 
     [PostgreSqlFact]
+    public async Task DriverTemporaryPasswordChangeRejectsWeakPassword()
+    {
+        await using var fixture = await WeekOneDatabase.CreateAsync();
+        var account = await fixture.AccountAsync(temporary: true);
+        await using var scope = fixture.Scope();
+        var auth = scope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => auth.ChangeTemporaryPasswordAsync(
+            account.Id, new ChangePasswordRequest
+            {
+                CurrentPassword = WeekOneDatabase.Password,
+                NewPassword = "simple123",
+                ConfirmNewPassword = "simple123"
+            }, Context));
+
+        Assert.Contains("chữ hoa", error.Message);
+        Assert.True(account.MustChangePassword);
+    }
+
+    [PostgreSqlFact]
     public async Task TemporaryPasswordAndRefreshRejectAtExactExpiry()
     {
         await using var fixture = await WeekOneDatabase.CreateAsync();

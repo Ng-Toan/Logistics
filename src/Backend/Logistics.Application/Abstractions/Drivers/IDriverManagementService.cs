@@ -14,6 +14,8 @@ public interface IDriverManagementService
 
     Task<DriverDetailResponse> GetDriverAsync(long driverId, CancellationToken cancellationToken = default);
 
+    Task<MyDriverProfileResponse> GetMyProfileAsync(long driverAccountId, CancellationToken cancellationToken = default);
+
     Task<DriverCreatedResponse> CreateDriverAsync(
         CreateDriverRequest request,
         long adminAccountId,

@@ -1,0 +1,101 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Logistics.Contracts.Authentication;
+using Logistics.Contracts.Drivers;
+
+namespace Logistics.Driver.Web.Services;
+
+public sealed class DriverAuthApiClient(HttpClient http)
+{
+    public async Task<LoginResponse> LoginAsync(string username, string password, CancellationToken cancellationToken) =>
+        await SendAsync<LoginResponse>("api/auth/driver/login", new LoginRequest
+        {
+            Username = username, Password = password, DeviceName = "Logistics Driver Web"
+        }, null, cancellationToken);
+
+    public async Task<LoginResponse> ChangeTemporaryPasswordAsync(string token, ChangePasswordRequest request,
+        CancellationToken cancellationToken) =>
+        await SendAsync<LoginResponse>("api/auth/change-temporary-password", request, token, cancellationToken);
+
+    public async Task<LoginResponse> RefreshAsync(string refreshToken, CancellationToken cancellationToken) =>
+        await SendAsync<LoginResponse>("api/auth/refresh", new RefreshTokenRequest
+        {
+            RefreshToken = refreshToken, DeviceName = "Logistics Driver Web"
+        }, null, cancellationToken);
+
+    public async Task<bool> IsActiveDriverAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/auth/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return false;
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException("Không thể xác minh phiên với Backend.");
+        var user = await response.Content.ReadFromJsonAsync<CurrentUserResponse>(cancellationToken);
+        return user is { Role: "Driver", MustChangePassword: false };
+    }
+
+    public async Task LogoutAsync(string accessToken, string refreshToken, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/auth/logout")
+        {
+            Content = JsonContent.Create(new RefreshTokenRequest { RefreshToken = refreshToken })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await http.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException("Backend chưa xác nhận đăng xuất.");
+    }
+
+    public Task<MyDriverProfileResponse> GetMyProfileAsync(string accessToken, CancellationToken cancellationToken) =>
+        SendAsync<MyDriverProfileResponse>(HttpMethod.Get, "api/driver/me/profile", null, accessToken, cancellationToken);
+
+    public Task<DriverDetailResponse> SetMyReadinessAsync(string accessToken, bool isReady,
+        CancellationToken cancellationToken) =>
+        SendAsync<DriverDetailResponse>(HttpMethod.Put, "api/driver/me/readiness",
+            new SetDriverReadinessRequest { IsReady = isReady }, accessToken, cancellationToken);
+
+    private async Task<T> SendAsync<T>(string path, object body, string? token, CancellationToken cancellationToken)
+        => await SendAsync<T>(HttpMethod.Post, path, body, token, cancellationToken);
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, string? token,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await http.SendAsync(request, cancellationToken);
+        if (response.IsSuccessStatusCode)
+            return (await response.Content.ReadFromJsonAsync<T>(cancellationToken))
+                ?? throw new HttpRequestException("Backend trả về dữ liệu không hợp lệ.");
+
+        string? detail = null;
+        try
+        {
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
+                cancellationToken: cancellationToken);
+            detail = json.RootElement.TryGetProperty("detail", out var value) ? value.GetString() : null;
+        }
+        catch (JsonException) { }
+        throw new DriverApiException(response.StatusCode, detail);
+    }
+}
+
+public sealed class DriverApiException : Exception
+{
+    public DriverApiException(HttpStatusCode statusCode, string? detail) : base(detail)
+    {
+        StatusCode = statusCode;
+    }
+
+    public HttpStatusCode StatusCode { get; }
+    public string SafeMessage => StatusCode switch
+    {
+        HttpStatusCode.Unauthorized => Message ?? "Tên đăng nhập hoặc mật khẩu không đúng.",
+        HttpStatusCode.Forbidden => Message ?? "Tài khoản đang bị khóa hoặc mật khẩu tạm đã hết hạn.",
+        HttpStatusCode.BadRequest => Message ?? "Thông tin gửi đi không hợp lệ.",
+        HttpStatusCode.UnprocessableEntity => Message ?? "Không đủ điều kiện để cập nhật trạng thái.",
+        HttpStatusCode.Conflict => Message ?? "Trạng thái đã thay đổi. Hãy tải lại.",
+        _ => "Dịch vụ hiện không xử lý được yêu cầu. Vui lòng thử lại."
+    };
+}

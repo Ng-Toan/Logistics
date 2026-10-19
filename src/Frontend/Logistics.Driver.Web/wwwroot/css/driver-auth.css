@@ -1,0 +1,52 @@
+:root { --driver-purple: #6940b6; --driver-purple-dark: #4d2b8d; }
+body { background: #f7f5fb; color: #211a2c; margin-bottom: 0; }
+.driver-header { background: var(--driver-purple-dark); padding: .8rem 0; }
+.driver-wordmark { color: white; font-size: 1.15rem; font-weight: 700; text-decoration: none; }
+.driver-wordmark span { color: #ddd0ff; }
+.driver-wordmark:hover { color: white; }
+.driver-main { padding-top: clamp(1.5rem, 5vw, 3.5rem); }
+.auth-card { width: min(100%, 440px); margin: 0 auto 2rem; padding: clamp(1.25rem, 5vw, 2.25rem); background: white; border: 1px solid #e7e0f1; border-radius: 20px; box-shadow: 0 12px 36px #2c174b12; }
+.auth-brand { color: var(--driver-purple-dark); font-weight: 800; margin-bottom: 1.7rem; }
+.auth-brand span { color: var(--driver-purple); }
+.auth-card h1 { font-size: clamp(1.5rem, 5vw, 1.9rem); font-weight: 750; }
+.auth-subtitle { color: #655d70; margin-bottom: 1.5rem; }
+.auth-form { display: grid; gap: 1rem; }
+.auth-form .form-control { min-height: 46px; }
+.password-field { position: relative; }
+.password-field .form-control { padding-right: 4.5rem; }
+.password-toggle { position: absolute; right: .45rem; top: .25rem; min-width: 3.7rem; min-height: 38px; border: 0; background: transparent; color: var(--driver-purple-dark); }
+.driver-password-live [data-valmsg-for="NewPassword"] { display: none; }
+.driver-password-guidance { margin-top: .45rem; }
+.driver-password-guidance[hidden], .driver-password-rules[hidden] { display: none; }
+.driver-password-rules { list-style: none; padding: 0; margin: 0; display: grid; gap: .25rem; }
+.driver-password-rules li { display: flex; align-items: start; gap: .5rem; color: #b42332; }
+.driver-password-rules li.is-met { color: #176b43; }
+.driver-password-rules li span { width: 1.1rem; flex: 0 0 1.1rem; font-weight: 700; }
+.btn-driver-primary { min-height: 46px; color: white; background: var(--driver-purple); font-weight: 650; }
+.btn-driver-primary:hover, .btn-driver-primary:focus { color: white; background: var(--driver-purple-dark); }
+:is(a, button, input):focus-visible { outline: 3px solid #b596f5; outline-offset: 2px; }
+@media (max-width: 390px) { .driver-header .container { padding-inline: 1rem; } .driver-main { padding-inline: .85rem; } }
+.driver-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.driver-header-actions a { color: white; text-decoration: none; font-weight: 600; }
+.driver-header-actions a:hover { text-decoration: underline; }
+.driver-header-actions form { margin: 0; }
+.driver-panel { max-width: 880px; margin: 0 auto; padding: clamp(1.2rem, 4vw, 2.3rem); background: white; border: 1px solid #e7e0f1; border-radius: 20px; box-shadow: 0 12px 36px #2c174b12; }
+.driver-panel h1 { font-size: clamp(1.7rem, 5vw, 2.25rem); font-weight: 750; }
+.driver-eyebrow { color: var(--driver-purple); font-size: .76rem; font-weight: 800; letter-spacing: .08em; margin-bottom: .45rem; }
+.driver-muted { color: #655d70; }
+.driver-feedback { min-height: 1.5rem; color: var(--driver-purple-dark); }
+.driver-status-card { display: flex; justify-content: space-between; align-items: center; gap: 1.2rem; flex-wrap: wrap; padding: 1.4rem; border-radius: 16px; background: #f6f1ff; }
+.driver-status-card h2 { font-size: 1rem; margin-bottom: .6rem; }
+.driver-status { color: var(--driver-purple-dark); font-size: 1.25rem; font-weight: 800; }
+.driver-status-actions { display: flex; gap: .65rem; flex-wrap: wrap; }
+.driver-status-actions .btn { min-height: 44px; }
+.driver-profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.driver-profile-grid > div { min-width: 0; padding: 1rem; background: #f9f7fc; border-radius: 12px; overflow-wrap: anywhere; }
+.driver-profile-grid dt { color: #655d70; font-size: .9rem; font-weight: 550; }
+.driver-profile-grid dd { margin: .35rem 0 0; font-weight: 650; }
+@media (max-width: 600px) {
+  .driver-header .container { flex-wrap: wrap; }
+  .driver-header-actions { width: 100%; justify-content: space-between; }
+  .driver-profile-grid { grid-template-columns: 1fr; }
+  .driver-status-actions, .driver-status-actions .btn { width: 100%; }
+}
