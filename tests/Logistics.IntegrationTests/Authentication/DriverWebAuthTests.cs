@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Logistics.IntegrationTests.Authentication;
 
-public sealed class DriverWebAuthTests
+public sealed partial class DriverWebAuthTests
 {
     [Fact]
     public async Task LoginAndTemporarySessionKeepNavigationAndDriverDataScriptsHidden()
@@ -374,6 +374,11 @@ public sealed class DriverWebAuthTests
 
     private sealed class FakeBackend : HttpMessageHandler
     {
+        public string? TimeoutPath { get; set; }
+        public string? RejectedPath { get; set; }
+        public HttpStatusCode RejectionStatus { get; set; } = HttpStatusCode.Unauthorized;
+        public string ErrorBody { get; set; } = "{}";
+        public Dictionary<string, int> Calls { get; } = [];
         public bool TemporaryLogin { get; init; }
         public bool RejectLogin { get; init; }
         public bool LockedLogin { get; init; }
@@ -390,6 +395,15 @@ public sealed class DriverWebAuthTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
+            Calls[path] = Calls.GetValueOrDefault(path) + 1;
+            if (path == TimeoutPath)
+                return Task.FromException<HttpResponseMessage>(new TaskCanceledException(
+                    "Synthetic upstream timeout", new TimeoutException()));
+            if (path == RejectedPath)
+                return Task.FromResult(new HttpResponseMessage(RejectionStatus)
+                {
+                    Content = new StringContent(ErrorBody)
+                });
             if (path == "/api/auth/driver/login" && RejectLogin)
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
                 {

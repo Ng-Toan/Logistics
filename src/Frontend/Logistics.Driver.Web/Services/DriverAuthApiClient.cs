@@ -31,11 +31,13 @@ public sealed class DriverAuthApiClient(HttpClient http)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "api/auth/me");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        using var response = await http.SendAsync(request, cancellationToken);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return false;
-        if (!response.IsSuccessStatusCode) throw new HttpRequestException("Không thể xác minh phiên với Backend.");
-        var user = await response.Content.ReadFromJsonAsync<CurrentUserResponse>(cancellationToken);
-        return user is { Role: "Driver", MustChangePassword: false };
+        return await WithResponseAsync(request, async response =>
+        {
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return false;
+            if (!response.IsSuccessStatusCode) throw new HttpRequestException("Không thể xác minh phiên với Backend.");
+            var user = await response.Content.ReadFromJsonAsync<CurrentUserResponse>(cancellationToken);
+            return user is { Role: "Driver", MustChangePassword: false };
+        }, cancellationToken);
     }
 
     public async Task LogoutAsync(string accessToken, string refreshToken, CancellationToken cancellationToken)
@@ -45,8 +47,11 @@ public sealed class DriverAuthApiClient(HttpClient http)
             Content = JsonContent.Create(new RefreshTokenRequest { RefreshToken = refreshToken })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        using var response = await http.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new HttpRequestException("Backend chưa xác nhận đăng xuất.");
+        await WithResponseAsync(request, response =>
+        {
+            if (!response.IsSuccessStatusCode) throw new HttpRequestException("Backend chưa xác nhận đăng xuất.");
+            return Task.FromResult(true);
+        }, cancellationToken);
     }
 
     public Task<MyDriverProfileResponse> GetMyProfileAsync(string accessToken, CancellationToken cancellationToken) =>
@@ -78,20 +83,39 @@ public sealed class DriverAuthApiClient(HttpClient http)
         using var request = new HttpRequestMessage(method, path);
         if (body is not null) request.Content = JsonContent.Create(body);
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await http.SendAsync(request, cancellationToken);
-        if (response.IsSuccessStatusCode)
-            return (await response.Content.ReadFromJsonAsync<T>(cancellationToken))
-                ?? throw new HttpRequestException("Backend trả về dữ liệu không hợp lệ.");
+        return await WithResponseAsync(request, async response =>
+        {
+            if (response.IsSuccessStatusCode)
+                return (await response.Content.ReadFromJsonAsync<T>(cancellationToken))
+                    ?? throw new HttpRequestException("Backend trả về dữ liệu không hợp lệ.");
 
-        string? detail = null;
+            string? detail = null;
+            try
+            {
+                using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
+                    cancellationToken: cancellationToken);
+                if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                    json.RootElement.TryGetProperty("detail", out var value) && value.ValueKind == JsonValueKind.String)
+                    detail = value.GetString();
+            }
+            catch (JsonException) { }
+            throw new DriverApiException(response.StatusCode, detail);
+        }, cancellationToken);
+    }
+
+    private async Task<T> WithResponseAsync<T>(HttpRequestMessage request,
+        Func<HttpResponseMessage, Task<T>> readResponse, CancellationToken cancellationToken)
+    {
         try
         {
-            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
-                cancellationToken: cancellationToken);
-            detail = json.RootElement.TryGetProperty("detail", out var value) ? value.GetString() : null;
+            using var response = await http.SendAsync(request, cancellationToken);
+            return await readResponse(response);
         }
-        catch (JsonException) { }
-        throw new DriverApiException(response.StatusCode, detail);
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // HttpClient timeout is a transport failure; caller cancellation must propagate unchanged.
+            throw new HttpRequestException("Backend không phản hồi trong thời gian cho phép. Vui lòng thử lại.");
+        }
     }
 }
 
@@ -102,16 +126,18 @@ public sealed class DriverApiException : Exception
     public DriverApiException(HttpStatusCode statusCode, string? detail) : base(detail)
     {
         StatusCode = statusCode;
+        Detail = string.IsNullOrWhiteSpace(detail) ? null : detail;
     }
 
     public HttpStatusCode StatusCode { get; }
+    private string? Detail { get; }
     public string SafeMessage => StatusCode switch
     {
-        HttpStatusCode.Unauthorized => Message ?? "Tên đăng nhập hoặc mật khẩu không đúng.",
-        HttpStatusCode.Forbidden => Message ?? "Tài khoản đang bị khóa hoặc mật khẩu tạm đã hết hạn.",
-        HttpStatusCode.BadRequest => Message ?? "Thông tin gửi đi không hợp lệ.",
-        HttpStatusCode.UnprocessableEntity => Message ?? "Không đủ điều kiện để cập nhật trạng thái.",
-        HttpStatusCode.Conflict => Message ?? "Trạng thái đã thay đổi. Hãy tải lại.",
+        HttpStatusCode.Unauthorized => Detail ?? "Tên đăng nhập hoặc mật khẩu không đúng.",
+        HttpStatusCode.Forbidden => Detail ?? "Tài khoản đang bị khóa hoặc mật khẩu tạm đã hết hạn.",
+        HttpStatusCode.BadRequest => Detail ?? "Thông tin gửi đi không hợp lệ.",
+        HttpStatusCode.UnprocessableEntity => Detail ?? "Không đủ điều kiện để cập nhật trạng thái.",
+        HttpStatusCode.Conflict => Detail ?? "Trạng thái đã thay đổi. Hãy tải lại.",
         _ => "Dịch vụ hiện không xử lý được yêu cầu. Vui lòng thử lại."
     };
 }
