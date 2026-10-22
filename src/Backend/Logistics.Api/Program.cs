@@ -14,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Logistics.Application.Authentication;
 using Logistics.Api.Realtime;
 using Logistics.Application.Realtime;
+using Logistics.Infrastructure.Persistence.Migrations;
 
 // Build and publish both package configuration and datasets beside the API assembly.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -21,6 +22,14 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args,
     ContentRootPath = AppContext.BaseDirectory
 });
+
+// The standalone entry point uses this API's exact configuration stack (including User Secrets),
+// but never builds/starts the HTTP host, seeder or hosted services.
+if (builder.Configuration["database-command"] is not null)
+{
+    Environment.ExitCode = MigrationCommands.Execute(builder.Configuration, Console.Out, Console.Error);
+    return;
+}
 
 // Dataset defaults have lower priority than appsettings, local secrets, environment and command-line settings.
 builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource
@@ -159,6 +168,10 @@ builder.Services.AddProblemDetails(options =>
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 var app = builder.Build();
+
+// Build does not start hosted services. Finish migration before the seeder and Run/StartAsync.
+if (DatabaseMigrationRunner.ShouldMigrateOnStartup(app.Configuration, app.Environment))
+    new DatabaseMigrationRunner(new MigrationCatalog()).Run(app.Configuration, MigrationOperation.Migrate, Console.WriteLine);
 
 if (app.Environment.IsDevelopment())
 {

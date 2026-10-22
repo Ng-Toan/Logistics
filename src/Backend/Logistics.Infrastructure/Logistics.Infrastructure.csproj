@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="dbup-postgresql" Version="7.0.1" />
     <ProjectReference Include="..\Logistics.Application\Logistics.Application.csproj" />
     <ProjectReference Include="..\Logistics.Domain\Logistics.Domain.csproj" />
   </ItemGroup>
@@ -22,5 +23,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\database\reference\logistics_schema_reference.sql" LogicalName="MigrationSql.logistics_schema_reference.sql" />
+    <EmbeddedResource Include="..\..\..\database\migrations\**\*.sql" LogicalName="MigrationSql.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Persistence\Migrations\legacy-schema.sha256" LogicalName="LegacySchemaHash" />
+  </ItemGroup>
 
 </Project>
