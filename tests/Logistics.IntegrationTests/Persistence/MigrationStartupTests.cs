@@ -1,8 +1,10 @@
 using Logistics.Infrastructure.Persistence.Migrations;
+using Logistics.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace Logistics.IntegrationTests.Persistence;
@@ -25,8 +27,23 @@ public sealed class MigrationStartupTests
     {
         var probe = new WorkerProbe();
         using var factory = new FailureFactory(probe);
-        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
-        Assert.Contains("Configured and expected database differ", error.ToString());
+        var error = Assert.Throws<MigrationValidationException>(() => factory.CreateClient());
+        Assert.Equal("Configured and expected database differ.", error.Message);
+        Assert.Contains(nameof(DatabaseMigrationRunner), error.StackTrace);
+        Assert.True(probe.ServicesConfigured);
+        Assert.False(probe.Started);
+        Assert.False(probe.SeederResolved);
+    }
+
+    [Fact]
+    public void SeederProbeObservesSeederResolutionWhenStartupMigrationIsDisabled()
+    {
+        var probe = new WorkerProbe();
+        using var factory = new FailureFactory(probe, autoMigrate: false);
+        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Equal(FailureFactory.SeederReached, error.Message);
+        Assert.True(probe.ServicesConfigured);
+        Assert.True(probe.SeederResolved);
         Assert.False(probe.Started);
     }
 
@@ -62,26 +79,70 @@ public sealed class MigrationStartupTests
 
     private sealed class WorkerProbe : IHostedService
     {
+        public bool ServicesConfigured { get; set; }
+        public bool SeederResolved { get; set; }
         public bool Started { get; private set; }
         public Task StartAsync(CancellationToken cancellationToken) { Started = true; return Task.CompletedTask; }
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private sealed class FailureFactory(WorkerProbe probe) : WebApplicationFactory<Program>
+    private sealed class FailureFactory(WorkerProbe probe, bool autoMigrate = true) : WebApplicationFactory<Program>
     {
+        public const string SeederReached = "Synthetic seeder resolution probe reached.";
+
+        private readonly Dictionary<string, string?> configuration = new()
+        {
+            ["Migrations:AutoMigrate"] = autoMigrate ? "true" : "false",
+            ["Migrations:ExpectedDatabase"] = "test_dbup_expected",
+            ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unexpected;Username=unused",
+            ["DriverAccounts:TemporaryPasswordHours"] = "24",
+            ["Jwt:Issuer"] = "migration-startup-tests",
+            ["Jwt:Audience"] = "migration-startup-tests",
+            ["Jwt:SigningKey"] = "synthetic-test-signing-key-at-least-32-characters",
+            ["Jwt:AccessTokenMinutes"] = "15",
+            ["Jwt:PasswordChangeTokenMinutes"] = "10",
+            ["Jwt:RefreshTokenDays"] = "7",
+            ["Smtp:Host"] = "smtp.example.invalid",
+            ["Smtp:Port"] = "587",
+            ["Smtp:Username"] = "synthetic-startup-only",
+            ["Smtp:Password"] = "synthetic-startup-only-placeholder",
+            ["Smtp:FromEmail"] = "startup@example.invalid",
+            ["CustomerEmailVerification:TokenLifetimeHours"] = "24",
+            ["CustomerEmailVerification:VerificationUrl"] = "https://example.invalid/verify",
+            ["DevelopmentAdmin:Username"] = "synthetic-seed-must-not-run",
+            // Secondary fail-fast guard if the resolution probe is accidentally removed: no database query.
+            ["DevelopmentAdmin:TemporaryPassword"] = "x"
+        };
+
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            // Minimal hosting reads DefaultConnection/JWT before Build invokes the web callbacks.
+            // DeferredHostBuilder passes these per-factory values to the application entry point early.
+            builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(configuration));
+            return base.CreateHost(builder);
+        }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            builder.ConfigureAppConfiguration((_, config) =>
             {
-                ["Migrations:AutoMigrate"] = "true",
-                ["Migrations:ExpectedDatabase"] = "test_dbup_expected",
-                ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unexpected;Username=unused",
-                ["Jwt:SigningKey"] = "synthetic-test-signing-key-at-least-32-characters",
-                ["DevelopmentAdmin:Username"] = "synthetic-seed-must-not-run",
-                ["DevelopmentAdmin:TemporaryPassword"] = "x"
-            }));
-            builder.ConfigureServices(services => services.AddSingleton<IHostedService>(probe));
+                // Also isolate the built host from appsettings, User Secrets and environment providers.
+                config.Sources.Clear();
+                config.AddInMemoryCollection(configuration);
+            });
+            builder.ConfigureServices(services =>
+            {
+                probe.ServicesConfigured = true;
+                services.AddSingleton<IHostedService>(probe);
+                services.RemoveAll<DevelopmentAdminSeeder>();
+                services.AddScoped<DevelopmentAdminSeeder>(_ =>
+                {
+                    // Program resolves this service immediately before calling SeedAsync.
+                    probe.SeederResolved = true;
+                    throw new InvalidOperationException(SeederReached);
+                });
+            });
         }
     }
 }
