@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="..\Shared\ExcelWorkbooks.cs" Link="TransportRequests\ExcelWorkbooks.cs" />
     <None Update="TransportRequests\Sql\request_review_schema_fixture.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

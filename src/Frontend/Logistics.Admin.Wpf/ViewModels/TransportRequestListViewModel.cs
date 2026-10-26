@@ -29,6 +29,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
         ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null)
     {
         _apiClient = apiClient;
+        ExcelImport = new RequestExcelImportSession(apiClient);
         Review = review;
 
         RequestsView = CollectionViewSource.GetDefaultView(RequestItems);
@@ -50,6 +51,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
     public ICollectionView RequestsView { get; }
 
     public AsyncRelayCommand RefreshCommand { get; }
+    public RequestExcelImportSession ExcelImport { get; }
 
     public IReadOnlyList<RequestStatusOption> StatusOptions { get; } =
     [
@@ -258,7 +260,7 @@ public sealed class TransportRequestListItem(
 
     public bool CanEditDraft =>
     response.Status == "Draft"
-    && response.SourceType == "Manual"
+    && response.SourceType is "Manual" or "Excel"
     && response.RequestType == "Normal";
 
     public decimal TotalWeightKg => response.TotalWeightKg;

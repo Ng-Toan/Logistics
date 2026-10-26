@@ -36,6 +36,7 @@ public sealed partial class TransportRequestEditorViewModel
         ClearValidation();
 
         var input = BuildDraftInput();
+        RefreshExcelIssues();
         if (submit) ValidateForSubmission();
 
         if (input is null || ValidationMessages.Count > 0)
@@ -169,12 +170,12 @@ public sealed partial class TransportRequestEditorViewModel
         var pickupAt = ReadOptionalTime(
             RequestedPickupText,
             "Giờ lấy dự kiến",
-            _loadedDetail?.RequestedPickupAt,"RequestedPickupAt");
+            _loadedDetail?.RequestedPickupAt ?? _excelImport?.RequestedPickupAt,"RequestedPickupAt");
 
         var deliveryAt = ReadOptionalTime(
             RequestedDeliveryText,
             "Giờ giao dự kiến",
-            _loadedDetail?.RequestedDeliveryAt,"RequestedDeliveryAt");
+            _loadedDetail?.RequestedDeliveryAt ?? _excelImport?.RequestedDeliveryAt,"RequestedDeliveryAt");
 
         var stopInputs = new List<RequestStopInput>();
 
@@ -228,12 +229,12 @@ public sealed partial class TransportRequestEditorViewModel
                 WindowStartAt = ReadOptionalTime(
                     stop.WindowStartText,
                     $"{label}: giờ bắt đầu",
-                    original?.WindowStartAt,prefix+".WindowStartAt"),
+                    original?.WindowStartAt ?? _excelImport?.Stops.FirstOrDefault(s=>s.ClientKey==stop.ClientKey)?.WindowStartAt,prefix+".WindowStartAt"),
 
                 WindowEndAt = ReadOptionalTime(
                     stop.WindowEndText,
                     $"{label}: giờ kết thúc",
-                    original?.WindowEndAt,prefix+".WindowEndAt"),
+                    original?.WindowEndAt ?? _excelImport?.Stops.FirstOrDefault(s=>s.ClientKey==stop.ClientKey)?.WindowEndAt,prefix+".WindowEndAt"),
 
                 Note = OptionalText(stop.Note)
             };
@@ -305,6 +306,7 @@ public sealed partial class TransportRequestEditorViewModel
         {
             request = new CreateTransportRequestDraftRequest
             {
+                SourceType = _sourceType,
                 CustomerId = SelectedCustomerId,
                 RequestedPickupAt = pickupAt,
                 RequestedDeliveryAt = deliveryAt,

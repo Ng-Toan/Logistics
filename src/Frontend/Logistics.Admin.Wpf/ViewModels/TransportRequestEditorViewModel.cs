@@ -18,6 +18,8 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
     private long? _rowVersion;
     private int _originalLotCount;
     private string _requestCode = string.Empty;
+    private string _sourceType = "Manual";
+    public string SourceType => _sourceType;
 
     private bool _isBusy;
     private bool _initialized;
@@ -110,13 +112,23 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
     public string RequestedPickupText
     {
         get => _requestedPickupText;
-        set { if (SetProperty(ref _requestedPickupText, value)) { RequestedPickupError = string.Empty; RequestedDeliveryError = string.Empty; } }
+        set
+        {
+            if (_requestedPickupText == value) return;
+            RequestedPickupError = RequestedDeliveryError = string.Empty;
+            SetProperty(ref _requestedPickupText, value);
+        }
     }
 
     public string RequestedDeliveryText
     {
         get => _requestedDeliveryText;
-        set { if (SetProperty(ref _requestedDeliveryText, value)) RequestedDeliveryError = string.Empty; }
+        set
+        {
+            if (_requestedDeliveryText == value) return;
+            RequestedDeliveryError = string.Empty;
+            SetProperty(ref _requestedDeliveryText, value);
+        }
     }
 
     private string _requestedDeliveryError = string.Empty;
@@ -185,11 +197,11 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
                     cancellationToken);
 
                 if (detail.Request.Status != "Draft"
-                    || detail.Request.SourceType != "Manual"
+                    || detail.Request.SourceType is not ("Manual" or "Excel")
                     || detail.Request.RequestType != "Normal")
                 {
                     throw new AuthenticationApiException(
-                        "Chỉ mở sửa yêu cầu thường nhập thủ công đang là nháp.");
+                        "Chỉ mở sửa yêu cầu thường từ thủ công hoặc Excel đang là nháp.");
                 }
             }
 
@@ -243,6 +255,7 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
                 CargoLots.Add(cargo);
             }
             _loadedDetail = detail;
+            _sourceType = detail?.Request.SourceType ?? "Manual";
             _rowVersion = detail?.Request.RowVersion;
             _requestCode = detail?.Request.RequestCode ?? string.Empty;
             _originalLotCount = cargoItems.Length;

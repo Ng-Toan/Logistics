@@ -87,7 +87,7 @@ public sealed partial class TransportRequestWriteService(
                 CustomerId = customerId,
                 ParentRequestId = null,
                 RequestType = TransportRequestType.Normal,
-                SourceType = TransportRequestSourceType.Manual,
+                SourceType = request.SourceType == "Excel" ? TransportRequestSourceType.Excel : TransportRequestSourceType.Manual,
                 Status = TransportRequestStatus.Draft,
                 TotalWeightKg = totals.WeightKg,
                 TotalVolumeM3 = totals.VolumeM3,

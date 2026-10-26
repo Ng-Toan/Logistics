@@ -7,6 +7,9 @@ namespace Logistics.Admin.Wpf.Views.Requests;
 /// <summary>Edits Vietnam wall time; never supplies missing date/hour/minute automatically.</summary>
 public partial class RequestDateTimePicker : UserControl
 {
+    public static readonly DependencyProperty AllowRawTextProperty = DependencyProperty.Register(nameof(AllowRawText), typeof(bool), typeof(RequestDateTimePicker),
+        new PropertyMetadata(false, (d, _) => ((RequestDateTimePicker)d).ReadText()));
+    public bool AllowRawText { get => (bool)GetValue(AllowRawTextProperty); set => SetValue(AllowRawTextProperty, value); }
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(
         nameof(Text), typeof(string), typeof(RequestDateTimePicker),
         new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
@@ -42,14 +45,15 @@ public partial class RequestDateTimePicker : UserControl
         try
         {
             DatePart.BlackoutDates.Clear();
-            if (DateTime.TryParseExact(Text, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var time))
+            var valid = DateTime.TryParseExact(Text, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time);
+            RawTextPanel.Visibility = AllowRawText && !string.IsNullOrWhiteSpace(Text) && !valid ? Visibility.Visible : Visibility.Collapsed;
+            if (valid)
             {
                 DatePart.SelectedDate = time.Date;
                 HourPart.SelectedItem = time.ToString("HH", CultureInfo.InvariantCulture);
                 MinutePart.SelectedItem = time.ToString("mm", CultureInfo.InvariantCulture);
             }
-            else if (string.IsNullOrWhiteSpace(Text))
+            else if (string.IsNullOrWhiteSpace(Text) || AllowRawText)
             {
                 DatePart.SelectedDate = null;
                 HourPart.SelectedIndex = MinutePart.SelectedIndex = -1;

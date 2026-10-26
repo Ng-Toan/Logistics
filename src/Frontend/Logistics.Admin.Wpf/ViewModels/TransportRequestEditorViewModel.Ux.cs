@@ -6,7 +6,8 @@ using Logistics.Contracts.TransportRequests;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
-public sealed record RequestValidationIssue(string Message,int TabIndex,RequestEditorRow? Row,string Field);
+public sealed record RequestValidationIssue(string Message,int TabIndex,RequestEditorRow? Row,string Field,
+    string Severity = "Error", bool FromImport = false);
 
 public sealed partial class TransportRequestEditorViewModel
 {
@@ -55,6 +56,7 @@ public sealed partial class TransportRequestEditorViewModel
                 RemoveIssues(null,field); NotifyUx();
             }
             if (e.PropertyName == nameof(SelectedCustomerId)) { CustomerError = ""; OnPropertyChanged(nameof(CustomerError)); }
+            if (e.PropertyName is nameof(SelectedCustomerId) or nameof(RequestedPickupText) or nameof(RequestedDeliveryText)) RefreshExcelIssues();
             if (e.PropertyName == nameof(SelectedStop)) OnPropertyChanged(nameof(SelectedStopHeading));
             if (e.PropertyName == nameof(SelectedLot)) OnPropertyChanged(nameof(SelectedLotHeading));
             if (e.PropertyName is nameof(SelectedCustomerId) or nameof(SelectedStop) or nameof(SelectedLot) or nameof(CanChooseCustomer)) NotifyLayout();
@@ -62,14 +64,20 @@ public sealed partial class TransportRequestEditorViewModel
     }
     private void ObserveRows()
     {
+        if (_applyingExcelImport) return;
         var current = Stops.Cast<RequestEditorRow>().Concat(CargoLots).ToHashSet();
         foreach(var row in _observedRows.Except(current).ToArray()) { row.PropertyChanged -= RowEdited; _observedRows.Remove(row); }
         foreach(var row in current.Except(_observedRows)) { row.PropertyChanged += RowEdited; _observedRows.Add(row); }
         NotifyUx();
+        RefreshExcelIssues();
     }
     private void RowEdited(object? sender,PropertyChangedEventArgs e)
     {
+        if (_refreshingExcelIssues || _applyingExcelImport) return;
         if(sender is RequestEditorRow row && e.PropertyName is { } field) RemoveIssues(row,field);
+        if (e.PropertyName is nameof(TransportRequestStopEditorItem.StopType) or nameof(TransportRequestStopEditorItem.StopTypeText))
+        { PickupStops.Refresh(); DeliveryStops.Refresh(); }
+        if (e.PropertyName != nameof(RequestEditorRow.HasErrors)) RefreshExcelIssues();
         NotifyUx();
     }
     private void RemoveIssues(RequestEditorRow? row,string field)
@@ -87,10 +95,10 @@ public sealed partial class TransportRequestEditorViewModel
     }
     private string Snapshot() => JsonSerializer.Serialize(new
     {
-        SelectedCustomerId,RequestedPickupText,RequestedDeliveryText,
-        Stops = Stops.Select(s => new { s.ClientKey,s.Id,s.SequenceNumber,s.StopType,s.ContactName,s.ContactPhone,s.Address,
+        SourceType,SelectedCustomerId,RequestedPickupText,RequestedDeliveryText,ImportTemplateVersionText,
+        Stops = Stops.Select(s => new { s.ClientKey,s.Id,s.SequenceNumber,s.SequenceText,s.ImportCode,s.StopType,s.ContactName,s.ContactPhone,s.Address,
             s.LatitudeText,s.LongitudeText,s.WindowStartText,s.WindowEndText,s.Note,s.LocationConfirmationToken,s.LocationConfirmedAt }).ToArray(),
-        Lots = CargoLots.Select(l => new { l.ClientKey,l.Id,l.CargoName,l.CargoCode,l.QuantityText,l.Unit,l.WeightKgText,l.VolumeM3Text,
+        Lots = CargoLots.Select(l => new { l.ClientKey,l.Id,l.ImportCode,l.CargoName,l.CargoCode,l.QuantityText,l.Unit,l.WeightKgText,l.VolumeM3Text,
             l.DeclaredValueText,l.PickupStopKey,l.DeliveryStopKey,l.HandlingNote }).ToArray()
     });
     private void MarkClean() { _cleanSnapshot = Snapshot(); NotifyUx(); }

@@ -20,11 +20,12 @@ public partial class TransportRequestEditorWindow : Window
     private CancellationTokenSource? _mapCancellation;
     private bool _savedSuccessfully;
     private readonly Func<bool>? _confirmDiscard;
+    private readonly TransportRequestImportResult? _import;
 
-    public TransportRequestEditorWindow(long? requestId = null)
-        : this(App.Services.GetRequiredService<TransportRequestEditorViewModel>(),requestId) { }
+    public TransportRequestEditorWindow(long? requestId = null, TransportRequestImportResult? import = null)
+        : this(App.Services.GetRequiredService<TransportRequestEditorViewModel>(),requestId, import: import) { }
 
-    public TransportRequestEditorWindow(TransportRequestEditorViewModel viewModel,long? requestId = null,Func<bool>? confirmDiscard = null)
+    public TransportRequestEditorWindow(TransportRequestEditorViewModel viewModel,long? requestId = null,Func<bool>? confirmDiscard = null, TransportRequestImportResult? import = null)
     {
         InitializeComponent();
 
@@ -32,6 +33,7 @@ public partial class TransportRequestEditorWindow : Window
 
         _viewModel = viewModel;
         _confirmDiscard = confirmDiscard;
+        _import = import;
 
         DataContext = _viewModel;
         _viewModel.Saved += ViewModel_Saved;
@@ -60,9 +62,12 @@ public partial class TransportRequestEditorWindow : Window
 
         try
         {
-            await _viewModel.InitializeAsync(
-                _requestId,
-                cancellation.Token);
+            if (_import is null) await _viewModel.InitializeAsync(_requestId, cancellation.Token);
+            else if (!await _viewModel.InitializeFromExcelAsync(_import, cancellation.Token) && !cancellation.IsCancellationRequested)
+            {
+                MessageBox.Show(this, _viewModel.StatusMessage, "Không mở được dữ liệu Excel", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Close();
+            }
         }
         finally
         {
@@ -109,7 +114,7 @@ public partial class TransportRequestEditorWindow : Window
         MessageBox.Show(
             this,
             message,
-            "Không thể xóa điểm",
+            "Kiểm tra dữ liệu yêu cầu",
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
     }

@@ -23,8 +23,8 @@ public sealed partial class TransportRequestWriteService
             var entity = rows.SingleOrDefault() ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
             if (entity.Status != TransportRequestStatus.Draft || entity.RowVersion != request.RowVersion)
                 throw new ConflictException("Yêu cầu đã thay đổi hoặc không còn ở trạng thái nháp. Hãy tải lại trước khi gửi.");
-            if (entity.SourceType != TransportRequestSourceType.Manual || entity.RequestType != TransportRequestType.Normal)
-                throw new BadRequestException("Chỉ gửi duyệt yêu cầu thường nhập thủ công qua chức năng này.");
+            if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel) || entity.RequestType != TransportRequestType.Normal)
+                throw new BadRequestException("Chỉ gửi duyệt yêu cầu thường từ Manual hoặc Excel qua chức năng này.");
             await dbContext.Customers.FromSqlInterpolated(
                 $"SELECT * FROM public.customers WHERE customer_id = {entity.CustomerId} FOR SHARE")
                 .AsNoTracking().ToListAsync(cancellationToken);

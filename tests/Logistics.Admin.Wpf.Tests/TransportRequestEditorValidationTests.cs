@@ -32,6 +32,9 @@ public sealed partial class TransportRequestEditorValidationTests
         public Func<long, SubmitTransportRequestRequest, Task<TransportRequestDetailResponse>>? SubmitResponse;
         public Func<TransportRequestListQuery, Task<TransportRequestPageResponse>>? PageResponse;
         public Func<long, Task<TransportRequestDetailResponse>>? DetailResponse;
+        public Func<CancellationToken, Task<TransportRequestImportResult>>? ImportResponse;
+        public Task<TransportRequestImportResult> ImportExcelAsync(string path, CancellationToken token = default)
+            => ImportResponse?.Invoke(token) ?? throw new NotSupportedException();
         public int Calls;
         public TaskCompletionSource<TransportRequestDetailResponse>? PendingCreate;
         public Task<IReadOnlyList<TransportRequestSummaryResponse>> GetListAsync(CancellationToken token = default) => throw new NotSupportedException();

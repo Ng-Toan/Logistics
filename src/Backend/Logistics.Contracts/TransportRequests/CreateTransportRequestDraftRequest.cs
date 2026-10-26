@@ -5,6 +5,10 @@ namespace Logistics.Contracts.TransportRequests;
 public sealed class CreateTransportRequestDraftRequest
     : TransportRequestDraftInput
 {
+    [Required]
+    [RegularExpression("^(Manual|Excel)$", ErrorMessage = "Nguồn tạo yêu cầu chỉ nhận Manual hoặc Excel.")]
+    public string SourceType { get; init; } = "Manual";
+
     public override IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {

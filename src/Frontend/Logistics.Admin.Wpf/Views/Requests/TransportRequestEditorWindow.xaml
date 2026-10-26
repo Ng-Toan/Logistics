@@ -37,8 +37,17 @@
               <Border Style="{StaticResource RequestCard}" Margin="0">
                 <StackPanel>
                   <TextBlock Text="Khách hàng yêu cầu" Style="{StaticResource SectionTitle}" />
+                  <StackPanel Visibility="{Binding HasExcelImport, Converter={StaticResource EditorBoolVisibility}}" Margin="0,0,0,12">
+                    <TextBlock Text="Nguồn: Excel · chưa tự lưu hoặc xác nhận vị trí" Style="{StaticResource Hint}"/>
+                    <TextBlock Text="{Binding ImportCustomerCode, StringFormat=Mã khách hàng trong file: {0}}" TextWrapping="Wrap"/>
+                    <StackPanel Visibility="{Binding ShowImportTemplateVersion, Converter={StaticResource EditorBoolVisibility}}">
+                      <TextBlock Text="Phiên bản mẫu" Style="{StaticResource FieldLabel}"/>
+                      <TextBox Tag="ImportTemplateVersionText" Text="{Binding ImportTemplateVersionText, UpdateSourceTrigger=PropertyChanged}" MaxWidth="90" HorizontalAlignment="Left"/>
+                      <TextBlock Text="{Binding ImportTemplateVersionError}" Style="{StaticResource FieldError}"/>
+                    </StackPanel>
+                  </StackPanel>
                   <TextBlock Text="Khách hàng *" Style="{StaticResource FieldLabel}" />
-                  <ComboBox x:Name="CustomerInput" Tag="CustomerId" ItemsSource="{Binding Customers}" SelectedValuePath="Id" SelectedValue="{Binding SelectedCustomerId, Mode=TwoWay}" IsEnabled="{Binding CanChooseCustomer}" MinWidth="0" AutomationProperties.Name="Khách hàng">
+                  <ComboBox x:Name="CustomerInput" Tag="CustomerId" IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding Customers}" SelectedValuePath="Id" SelectedValue="{Binding SelectedCustomerId, Mode=TwoWay}" IsEnabled="{Binding CanChooseCustomer}" MinWidth="0" AutomationProperties.Name="Khách hàng">
                     <ComboBox.ItemTemplate>
                       <DataTemplate>
                         <TextBlock>
@@ -81,10 +90,10 @@
                   <TextBlock Text="Thời gian khách mong muốn" Style="{StaticResource SectionTitle}" />
                   <TextBlock Text="Tùy chọn · Giờ Việt Nam (UTC+7)." Style="{StaticResource Hint}" ToolTip="Không phải giờ đến do hệ thống tính. Có thể bỏ trống; nếu nhập cả hai thì giao sau lấy. Giờ Việt Nam (UTC+7)." />
                   <TextBlock Text="Mong muốn lấy hàng" Style="{StaticResource FieldLabel}" />
-                  <local:RequestDateTimePicker Tag="RequestedPickupAt" Text="{Binding RequestedPickupText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxWidth="338" HorizontalAlignment="Left" Margin="0,0,0,4" Width="338" />
+                  <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" Tag="RequestedPickupAt" Text="{Binding RequestedPickupText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxWidth="338" HorizontalAlignment="Left" Margin="0,0,0,4" Width="338" />
                   <TextBlock Text="{Binding RequestedPickupError}" Style="{StaticResource FieldError}" Margin="0,0,0,16" />
                   <TextBlock Text="Mong muốn giao hàng" Style="{StaticResource FieldLabel}" />
-                  <local:RequestDateTimePicker Tag="RequestedDeliveryAt" Text="{Binding RequestedDeliveryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxWidth="338" HorizontalAlignment="Left" Width="338" />
+                  <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" Tag="RequestedDeliveryAt" Text="{Binding RequestedDeliveryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxWidth="338" HorizontalAlignment="Left" Width="338" />
                   <TextBlock Text="{Binding RequestedDeliveryError}" Style="{StaticResource FieldError}" />
                 </StackPanel>
               </Border>
@@ -154,6 +163,18 @@
                   <StackPanel>
                     <TextBlock Text="{Binding SelectedStopHeading}" Style="{StaticResource SectionTitle}" />
                     <StackPanel Style="{StaticResource SelectedDetails}" DataContext="{Binding SelectedStop}" HorizontalAlignment="Stretch">
+                      <StackPanel Visibility="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource EditorBoolVisibility}}" Margin="0,0,0,12">
+                        <TextBlock Text="{Binding ImportOrigin}" Style="{StaticResource Hint}"/>
+                        <TextBlock Text="Mã điểm trong file (dùng đối chiếu)" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="StopImportCode" Tag="ImportCode" Text="{Binding ImportCode, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"/>
+                        <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopImportCode, Path=(Validation.Errors)[0].ErrorContent}"/>
+                        <TextBlock Text="Loại điểm" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="StopImportType" Tag="StopTypeText" IsEditable="True" IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding StopTypeChoices}" Text="{Binding StopTypeText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"/>
+                        <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopImportType, Path=(Validation.Errors)[0].ErrorContent}"/>
+                        <TextBlock Text="Thứ tự" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="StopImportSequence" Tag="SequenceText" Text="{Binding SequenceText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"/>
+                        <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopImportSequence, Path=(Validation.Errors)[0].ErrorContent}"/>
+                      </StackPanel>
                       <TextBlock Text="Liên hệ tại điểm" Style="{StaticResource SectionTitle}" />
                       <Grid>
                         <Grid.ColumnDefinitions>
@@ -190,12 +211,12 @@
                         <StackPanel Margin="0,14,0,0">
                           <StackPanel Margin="0,0,0,14">
                             <TextBlock Text="Bắt đầu khung giờ" Style="{StaticResource FieldLabel}" />
-                            <local:RequestDateTimePicker x:Name="StopStart" Tag="WindowStartText" AutomationProperties.Name="Bắt đầu khung giờ" Text="{Binding WindowStartText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" Width="338" HorizontalAlignment="Left" />
+                            <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" x:Name="StopStart" Tag="WindowStartText" AutomationProperties.Name="Bắt đầu khung giờ" Text="{Binding WindowStartText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" Width="338" HorizontalAlignment="Left" />
                             <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopStart, Path=(Validation.Errors)[0].ErrorContent}" />
                           </StackPanel>
                           <StackPanel Margin="0,0,0,14">
                             <TextBlock Text="Kết thúc khung giờ" Style="{StaticResource FieldLabel}" />
-                            <local:RequestDateTimePicker x:Name="StopEnd" Tag="WindowEndText" AutomationProperties.Name="Kết thúc khung giờ" Text="{Binding WindowEndText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" Width="338" HorizontalAlignment="Left" />
+                            <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" x:Name="StopEnd" Tag="WindowEndText" AutomationProperties.Name="Kết thúc khung giờ" Text="{Binding WindowEndText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" Width="338" HorizontalAlignment="Left" />
                             <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopEnd, Path=(Validation.Errors)[0].ErrorContent}" />
                           </StackPanel>
                         </StackPanel>
@@ -272,6 +293,13 @@
                     <TextBlock Text="{Binding SelectedLotHeading}" Style="{StaticResource SectionTitle}" />
                     <TextBlock Text="Mỗi lô nối một điểm lấy với một điểm giao. Mã lô do hệ thống sinh khi lưu." Style="{StaticResource Hint}" />
                     <StackPanel Style="{StaticResource SelectedDetails}" DataContext="{Binding SelectedLot}" HorizontalAlignment="Stretch">
+                      <StackPanel Visibility="{Binding ImportOrigin, Converter={StaticResource EditorStringVisibility}}" Margin="0,0,0,12">
+                        <TextBlock Text="{Binding ImportOrigin}" Style="{StaticResource Hint}"/>
+                        <TextBlock Text="Mã lô trong file (mã lưu do hệ thống sinh)" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="CargoImportCode" Tag="ImportCode" Text="{Binding ImportCode, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"/>
+                        <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=CargoImportCode, Path=(Validation.Errors)[0].ErrorContent}"/>
+                        <TextBlock Text="{Binding ImportReferenceText}" TextWrapping="Wrap" Style="{StaticResource Hint}"/>
+                      </StackPanel>
                       <StackPanel Margin="0,0,0,14">
                         <TextBlock Text="Tên hàng *" Style="{StaticResource FieldLabel}" />
                         <TextBox x:Name="CargoNameInput" Tag="CargoName" AutomationProperties.Name="Tên hàng *" LostFocus="Field_LostFocus" Text="{Binding CargoName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
@@ -373,7 +401,10 @@
       <ItemsControl ItemsSource="{Binding ValidationIssues}">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button Content="{Binding Message}" Click="ValidationIssue_Click" HorizontalContentAlignment="Left" Foreground="#B42318" Padding="8,4" BorderThickness="0" Margin="0,1">
+            <Button Content="{Binding Message}" Click="ValidationIssue_Click" HorizontalContentAlignment="Left" Padding="8,4" BorderThickness="0" Margin="0,1">
+              <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Foreground" Value="#B42318"/><Style.Triggers>
+                <DataTrigger Binding="{Binding Severity}" Value="Warning"><Setter Property="Foreground" Value="#92400E"/></DataTrigger>
+              </Style.Triggers></Style></Button.Style>
               <Button.ContentTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding}" TextWrapping="Wrap" />
