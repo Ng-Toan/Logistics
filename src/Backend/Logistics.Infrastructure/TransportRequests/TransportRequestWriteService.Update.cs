@@ -53,11 +53,11 @@ public sealed partial class TransportRequestWriteService
                     "Chỉ được sửa yêu cầu đang ở trạng thái nháp.");
             }
 
-            if (entity.SourceType != TransportRequestSourceType.Manual
+            if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel)
                 || entity.RequestType != TransportRequestType.Normal)
             {
                 throw new BadRequestException(
-                    "Chức năng này chỉ sửa yêu cầu thường nhập thủ công.");
+                    "Chức năng này chỉ sửa yêu cầu thường từ Manual hoặc Excel.");
             }
 
             if (entity.RowVersion != request.RowVersion!.Value)

@@ -65,6 +65,8 @@ public static class DependencyInjection
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
         services.AddScoped<ITransportRequestReviewService, TransportRequestReviewService>();
         services.AddScoped<ITransportRequestWriteService, TransportRequestWriteService>();
+        services.AddScoped<TransportRequestExcelParser>();
+        services.AddScoped<ITransportRequestExcelImportService, TransportRequestExcelImportService>();
         services.AddScoped<IRequestLocationConfirmationService, RequestLocationConfirmationService>();
 
         services.AddOptions<JwtOptions>()

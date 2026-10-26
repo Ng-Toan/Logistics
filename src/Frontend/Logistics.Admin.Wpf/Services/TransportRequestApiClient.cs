@@ -16,6 +16,42 @@ internal sealed class TransportRequestApiClient(
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
 
+    public async Task<TransportRequestImportResult> ImportExcelAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        const int maximum = 5 * 1024 * 1024;
+        byte[] bytes;
+        try
+        {
+            await using var file = new System.IO.FileStream(filePath, System.IO.FileMode.Open,
+                System.IO.FileAccess.Read, System.IO.FileShare.Read, 81920, useAsync: true);
+            if (file.Length is 0 or > maximum)
+                throw new AuthenticationApiException("Chọn file Excel có dữ liệu, tối đa 5 MiB.");
+            using var buffer = new System.IO.MemoryStream();
+            var block = new byte[81920];
+            int read;
+            while ((read = await file.ReadAsync(block, cancellationToken)) != 0)
+            {
+                if (buffer.Length + read > maximum) throw new AuthenticationApiException("File Excel tối đa 5 MiB.");
+                buffer.Write(block, 0, read);
+            }
+            bytes = buffer.ToArray();
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+        { throw new AuthenticationApiException("Không mở được file Excel. Kiểm tra quyền truy cập và chọn lại file."); }
+
+        // Snapshot at most 5 MiB once. Every auth retry gets a fresh body/stream with the same bytes.
+        HttpContent CreateMultipart()
+        {
+            var content = new MultipartFormDataContent();
+            var part = new ByteArrayContent(bytes);
+            part.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            content.Add(part, "file", System.IO.Path.GetFileName(filePath));
+            return content;
+        }
+        return await SendAsync<TransportRequestImportResult>(HttpMethod.Post, "api/transport-requests/import/excel",
+            null, cancellationToken, contentFactory: CreateMultipart, importRead: true);
+    }
+
     public Task<TransportRequestDetailResponse> ApproveAsync(long id, ApproveTransportRequestRequest input, CancellationToken ct=default)
         => SendAsync<TransportRequestDetailResponse>(HttpMethod.Post,$"api/transport-requests/{id}/approve",input,ct,true);
     public Task<TransportRequestDetailResponse> RejectAsync(long id, RejectTransportRequestRequest input, CancellationToken ct=default)
@@ -81,7 +117,7 @@ internal sealed class TransportRequestApiClient(
         HttpMethod method,
         string path,
         object? body,
-        CancellationToken cancellationToken, bool reviewWrite = false)
+        CancellationToken cancellationToken, bool reviewWrite = false, Func<HttpContent>? contentFactory = null, bool importRead = false)
     {
         var accessToken = session.AccessToken;
 
@@ -96,6 +132,12 @@ internal sealed class TransportRequestApiClient(
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
+
+        if (contentFactory is not null)
+        {
+            request.Content = contentFactory();
+            request.Options.Set(AuthenticatedHttpHandler.RefreshContent, contentFactory);
+        }
 
         if (body is not null)
         {
@@ -178,30 +220,47 @@ internal sealed class TransportRequestApiClient(
                     response.StatusCode) { ValidationErrors = fieldErrors, Code=code,OutcomeUnknown=unknown,Warnings=warnings };
             }
 
+            if (importRead)
+            {
+                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("source", out var source)
+                    || source.ValueKind != JsonValueKind.String || source.GetString() != "Excel"
+                    || !root.TryGetProperty("canPopulateForm", out var populate) || populate.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                    || !root.TryGetProperty("rawValues", out var raw) || raw.ValueKind != JsonValueKind.Object
+                    || new[] { "stops", "cargoLots", "issues" }.Any(name => !root.TryGetProperty(name, out var rows)
+                        || rows.ValueKind != JsonValueKind.Array || rows.EnumerateArray().Any(row => row.ValueKind != JsonValueKind.Object)))
+                    throw new AuthenticationApiException("Kết quả Excel thiếu dữ liệu bắt buộc. Vui lòng thử lại.");
+                return root.Deserialize<T>(JsonOptions) ?? throw new AuthenticationApiException("Kết quả Excel rỗng.");
+            }
             return await response.Content.ReadFromJsonAsync<T>(
                 JsonOptions,
                 cancellationToken)
                 ?? throw new AuthenticationApiException(
                     "API trả về dữ liệu rỗng hoặc không hợp lệ.") { OutcomeUnknown=reviewWrite };
         }
+        catch (AuthenticationRefreshException) when (importRead)
+        {
+            throw new AuthenticationApiException("Chưa thể gia hạn phiên đăng nhập để đọc Excel. Kiểm tra kết nối hoặc đăng nhập lại.");
+        }
         catch (TaskCanceledException)
             when (!cancellationToken.IsCancellationRequested)
         {
             throw new AuthenticationApiException(
-                "Máy chủ phản hồi quá lâu. Nếu vừa lưu, hãy kiểm tra " +
-                "lại danh sách hoặc chi tiết trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
+                importRead ? "Đọc Excel quá thời gian chờ. Bạn có thể chọn file và thử lại."
+                    : "Máy chủ phản hồi quá lâu. Nếu vừa lưu, hãy kiểm tra lại danh sách hoặc chi tiết trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
         }
         catch (HttpRequestException)
         {
             throw new AuthenticationApiException(
-                "Không nhận được kết quả từ API Logistics. Nếu vừa lưu, " +
-                "hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
+                importRead ? "Không kết nối được API để đọc Excel. Kiểm tra kết nối và thử lại."
+                    : "Không nhận được kết quả từ API Logistics. Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
         }
         catch (JsonException)
         {
             throw new AuthenticationApiException(
-                "Không đọc được dữ liệu API trả về. " +
-                "Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
+                importRead ? "Kết quả đọc Excel từ API không hợp lệ. Vui lòng thử lại."
+                    : "Không đọc được dữ liệu API trả về. Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
         }
     }
 }

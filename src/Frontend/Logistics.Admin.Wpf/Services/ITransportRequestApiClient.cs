@@ -4,6 +4,8 @@ namespace Logistics.Admin.Wpf.Services;
 
 public interface ITransportRequestApiClient
 {
+    Task<TransportRequestImportResult> ImportExcelAsync(string filePath, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
     Task<TransportRequestDetailResponse> ApproveAsync(long id, ApproveTransportRequestRequest input, CancellationToken ct=default) => throw new NotSupportedException();
     Task<TransportRequestDetailResponse> RejectAsync(long id, RejectTransportRequestRequest input, CancellationToken ct=default) => throw new NotSupportedException();
     Task<TransportRequestSoftDeleteResponse> DeleteDraftAsync(long id, long rowVersion, CancellationToken ct=default) => throw new NotSupportedException();

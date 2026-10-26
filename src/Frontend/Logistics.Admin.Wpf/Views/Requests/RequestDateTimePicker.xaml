@@ -51,6 +51,7 @@
     </Style>
   </UserControl.Resources>
   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="150" />
       <ColumnDefinition Width="64" />
@@ -63,5 +64,9 @@
     <TextBlock Grid.Column="2" Text=":" HorizontalAlignment="Center" VerticalAlignment="Center" />
     <ComboBox x:Name="MinutePart" Grid.Column="3" MinHeight="38" VerticalContentAlignment="Center" SelectionChanged="Part_Changed" ToolTip="Phút (00–59)" Height="40" FontSize="14" />
     <Button Grid.Column="4" Content="×" Padding="0" MinWidth="24" MinHeight="34" Margin="4,0,0,0" Click="Clear_Click" ToolTip="Bỏ trống thời gian" />
+    <StackPanel x:Name="RawTextPanel" Grid.Row="1" Grid.ColumnSpan="5" Visibility="Collapsed" Margin="0,6,0,0">
+      <TextBlock Text="Nội dung ngày giờ cần sửa (yyyy-MM-dd HH:mm):" TextWrapping="Wrap" Foreground="#92400E" FontSize="12"/>
+      <TextBox x:Name="RawDateInput" Text="{Binding Text, RelativeSource={RelativeSource AncestorType=local:RequestDateTimePicker}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Nội dung ngày giờ từ Excel" MinHeight="38"/>
+    </StackPanel>
   </Grid>
 </UserControl>

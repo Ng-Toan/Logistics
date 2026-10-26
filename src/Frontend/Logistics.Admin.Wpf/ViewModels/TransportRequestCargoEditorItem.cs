@@ -5,7 +5,8 @@ namespace Logistics.Admin.Wpf.ViewModels;
 
 public sealed class TransportRequestCargoEditorItem : RequestEditorRow
 {
-    public Guid ClientKey { get; } = Guid.NewGuid();
+    public Guid ClientKey { get; init; } = Guid.NewGuid();
+    public string ImportReferenceText { get; init; } = "";
     private string _cargoName = string.Empty;
     private string _quantityText = string.Empty;
     private string _unit = string.Empty;

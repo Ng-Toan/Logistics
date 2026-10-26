@@ -10,6 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\..\resources\templates\TransportRequest_Excel_V1.xlsx" Link="Templates\TransportRequest_Excel_V1.xlsx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="mapsettings.json;MapAssets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="MapAssets\poi\**\*" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
     <None Update="mapsettings.local.example.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

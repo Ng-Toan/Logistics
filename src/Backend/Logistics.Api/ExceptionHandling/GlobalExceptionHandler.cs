@@ -16,8 +16,16 @@ public sealed class GlobalExceptionHandler(
         Exception exception,
         CancellationToken cancellationToken)
     {
+        if (exception is OperationCanceledException && httpContext.RequestAborted.IsCancellationRequested)
+        {
+            httpContext.Response.StatusCode = 499;
+            return true;
+        }
         var (statusCode, title) = exception switch
         {
+            ExcelImportFileException { TooLarge: true } => (StatusCodes.Status413PayloadTooLarge, "File Excel quá lớn"),
+            ExcelImportFileException => (StatusCodes.Status400BadRequest, "File Excel không sử dụng được"),
+            BadHttpRequestException badHttp => (badHttp.StatusCode, "Yêu cầu HTTP không hợp lệ"),
             GeoProviderException { Failure: GeoFailure.NoRoute } =>
                 (StatusCodes.Status422UnprocessableEntity, "Không có tuyến đường"),
             GeoProviderException { Failure: GeoFailure.Timeout } =>
@@ -93,6 +101,11 @@ public sealed class GlobalExceptionHandler(
         {
             problemDetails.Extensions["errors"] =
                 validationException.Errors;
+        }
+        if (exception is ExcelImportFileException excel)
+        {
+            problemDetails.Extensions["code"] = excel.Code;
+            problemDetails.Extensions["canPopulateForm"] = false;
         }
 
         if (exception is RequestReviewAcknowledgmentException acknowledgment)

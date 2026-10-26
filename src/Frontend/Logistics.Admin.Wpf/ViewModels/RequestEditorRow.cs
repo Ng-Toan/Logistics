@@ -6,6 +6,8 @@ namespace Logistics.Admin.Wpf.ViewModels;
 // Field errors belong to the form session and never enter a DTO or dirty-state snapshot.
 public abstract class RequestEditorRow : BaseViewModel, INotifyDataErrorInfo
 {
+    public string ImportOrigin { get; init; } = "";
+    public string ImportCode { get => field; set => SetProperty(ref field, value); } = "";
     private readonly Dictionary<string,List<string>> _errors = [];
     public event EventHandler<DataErrorsChangedEventArgs>? ErrorsChanged;
     public bool HasErrors => _errors.Count > 0;

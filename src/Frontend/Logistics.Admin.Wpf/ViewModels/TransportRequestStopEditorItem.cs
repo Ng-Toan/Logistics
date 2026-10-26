@@ -21,7 +21,26 @@ public sealed class TransportRequestStopEditorItem : RequestEditorRow
     public long? Id { get; set; }
 
     // Khóa của điểm trong phiên chỉnh sửa form.
-    public Guid ClientKey { get; } = Guid.NewGuid();
+    public Guid ClientKey { get; init; } = Guid.NewGuid();
+    private string? _sequenceText;
+    public string SequenceText
+    {
+        get => _sequenceText ?? SequenceNumber.ToString(CultureInfo.InvariantCulture);
+        set
+        {
+            if (SetProperty(ref _sequenceText, value))
+            {
+                _sequenceNumber = int.TryParse(value, System.Globalization.NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
+                OnPropertyChanged(nameof(SequenceNumber)); OnPropertyChanged(nameof(DisplayLabel));
+            }
+        }
+    }
+    public IReadOnlyList<string> StopTypeChoices { get; } = ["Lấy", "Giao"];
+    public string StopTypeText
+    {
+        get => StopType switch { "PICKUP" => "Lấy", "DELIVERY" => "Giao", _ => StopType };
+        set => StopType = value.Trim().Normalize().ToUpperInvariant() switch { "LẤY" => "PICKUP", "GIAO" => "DELIVERY", _ => value };
+    }
     public string? LocationConfirmationToken { get; set; }
     public DateTimeOffset? LocationConfirmedAt { get; private set; }
     public string LocationConfirmationText => LocationConfirmationToken is not null || LocationConfirmedAt.HasValue
@@ -91,6 +110,8 @@ public sealed class TransportRequestStopEditorItem : RequestEditorRow
         {
             if (SetProperty(ref _sequenceNumber, value))
             {
+                _sequenceText = null;
+                OnPropertyChanged(nameof(SequenceText));
                 OnPropertyChanged(nameof(DisplayLabel));
             }
         }
@@ -103,6 +124,7 @@ public sealed class TransportRequestStopEditorItem : RequestEditorRow
         {
             if (SetProperty(ref _stopType, value))
             {
+                OnPropertyChanged(nameof(StopTypeText));
                 OnPropertyChanged(nameof(DisplayLabel));
             }
         }

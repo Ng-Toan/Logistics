@@ -84,18 +84,26 @@
 				<WrapPanel Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Margin="0,16,0,0"
 							Orientation="Horizontal"
 							VerticalAlignment="Center">
-					<Button Content="+ Tạo yêu cầu"
+					<Button x:Name="CreateRequestButton" Content="+ Tạo yêu cầu"
 							Height="38"
 							Padding="16,0"
 							Margin="0,0,10,0"
 							Background="#2563EB"
 							Foreground="White"
 							BorderThickness="0"
-							Click="CreateDraft_Click">
+							Click="OpenCreateMenu_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu Background="White" Foreground="#172033">
+                                <MenuItem Header="Nhập thủ công" Click="CreateDraft_Click"/>
+                                <MenuItem Header="Nhập từ Excel" Click="ImportExcel_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Tải mẫu Excel" Click="DownloadExcelTemplate_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
 						<Button.Style>
 							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
 								<Setter Property="IsEnabled" Value="True"/>
-								<Style.Triggers>
+								<Style.Triggers><DataTrigger Binding="{Binding ExcelImport.IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
 									<DataTrigger Binding="{Binding IsBusy}" Value="True">
 										<Setter Property="IsEnabled" Value="False"/>
 									</DataTrigger>
@@ -112,7 +120,7 @@
 						<Button.Style>
 							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
 								<Setter Property="IsEnabled" Value="False"/>
-								<Style.Triggers>
+								<Style.Triggers><DataTrigger Binding="{Binding ExcelImport.IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
 									<DataTrigger Binding="{Binding SelectedRequest.CanEditDraft}"
 												 Value="True">
 										<Setter Property="IsEnabled" Value="True"/>
@@ -134,7 +142,7 @@
 							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
 								<Setter Property="IsEnabled" Value="True"/>
 
-								<Style.Triggers>
+								<Style.Triggers><DataTrigger Binding="{Binding ExcelImport.IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
 									<DataTrigger Binding="{Binding SelectedRequest}"
 												 Value="{x:Null}">
 										<Setter Property="IsEnabled" Value="False"/>
@@ -209,11 +217,22 @@
                 <Button Content="Trang sau" Command="{Binding NextPageCommand}" Margin="0,0,8,8"/>
                 <TextBlock Text="{Binding PageText}" Margin="8,0,0,8"/>
             </StackPanel>
-			<TextBlock Grid.Row="3" HorizontalAlignment="Left"
+			<StackPanel Grid.Row="3">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers>
+                        <DataTrigger Binding="{Binding ExcelImport.IsBusy}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                    </Style.Triggers></Style></StackPanel.Style>
+                    <ProgressBar Width="100" Height="5" IsIndeterminate="True" Margin="0,0,12,0"/>
+                    <TextBlock Text="Đang đọc Excel…" VerticalAlignment="Center"/>
+                    <Button x:Name="CancelExcelImportButton" Content="Hủy nhập" Click="CancelExcel_Click" Margin="12,0,0,0" Padding="10,4"/>
+                </StackPanel>
+                <TextBlock Text="{Binding ExcelImport.StatusMessage}" Foreground="#1E3A5F" TextWrapping="Wrap"/>
+                <TextBlock HorizontalAlignment="Left"
                        MaxWidth="320" Text="{Binding StatusMessage}"
                        Foreground="#667085"
                        TextWrapping="Wrap"
                        Margin="0,0,0,12"/>
+            </StackPanel>
 
 			<Border Grid.Row="4"
                     Background="White"
