@@ -1,0 +1,40 @@
+using Logistics.Application.Contracts;
+using Logistics.Contracts.Contracts;
+namespace Logistics.UnitTests.Contracts;
+public sealed class ContractSnapshotValidationTests
+{
+ private static ContractSnapshotData Valid() => new(1,2,1,1,
+  new(3,"Customer","Address",null,"customer@example.invalid","0901234567"),
+  new(null,"Issuer","Address",null,null,null),
+  [new(10,"PICKUP",1,"A",10,106),new(20,"DELIVERY",2,"B",11,107)],
+  [new(1,"Cargo",10,20,1,"box")], [new("Fee",.125m,800m,100m)],
+  new(100m,30,30m,70),"SYNTHETIC TEST TERMS; not production legal content","test-only",new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true));
+ [Fact] public void Verified_structured_fixture_is_ready_without_generating_content()
+  => Assert.Empty(ContractSnapshotValidator.Validate(Valid()));
+ [Fact] public void Reorder_does_not_change_cargo_links_but_wrong_stop_type_is_rejected()
+ {
+  var v=Valid(); Assert.Empty(ContractSnapshotValidator.Validate(v with { Stops=v.Stops.Reverse().ToArray() }));
+  Assert.Contains("CargoLots",ContractSnapshotValidator.Validate(v with { CargoLots=[v.CargoLots[0] with { PickupStopId=20 }] }).Keys);
+ }
+ [Theory] [InlineData("090123456")] [InlineData("09012345678")] [InlineData("090 234567")] [InlineData("0９01234567")]
+ public void Editable_party_phone_uses_ascii_ten_digits_without_coercion(string phone)
+ {
+  var v=Valid(); Assert.Contains("Customer.Phone",ContractSnapshotValidator.Validate(v with { Customer=v.Customer with { Phone=phone } }).Keys);
+ }
+ [Fact] public void Phone_validation_trims_edges_without_mutating_source_data()
+ {
+  var v=Valid(); var input=v with { Customer=v.Customer with { Phone=" 0901234567 " } };
+  Assert.Empty(ContractSnapshotValidator.Validate(input));
+  Assert.Equal(" 0901234567 ",input.Customer.Phone);
+ }
+ [Fact] public void Missing_legal_content_and_incorrect_line_amount_block_readiness()
+ {
+  var v=Valid(); var errors=ContractSnapshotValidator.Validate(v with { ApprovedLegalTerms=null, Charges=[v.Charges[0] with { Amount=101m }] });
+  Assert.Contains("LegalTerms",errors.Keys); Assert.Contains("Charges[0].Amount",errors.Keys);
+ }
+ [Fact] public void Overflow_and_null_nested_values_return_errors()
+ {
+  var v=Valid(); Assert.NotEmpty(ContractSnapshotValidator.Validate(v with { Charges=[new("Fee",decimal.MaxValue,decimal.MaxValue,0)] }));
+  Assert.NotEmpty(ContractSnapshotValidator.Validate(v with { Customer=null!, Stops=[null!],CargoLots=[null!],Amounts=null! }));
+ }
+}

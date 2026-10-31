@@ -31,14 +31,25 @@ namespace Logistics.Admin.Wpf
                 .AddJsonFile("appsettings.json", optional: false)
                 .Build();
 
-            var apiBaseUrl = configuration["Api:BaseUrl"];
+            // Explicit per-process override for local LOG-25 runs; source JSON stays unchanged.
+            var localApi = Environment.GetEnvironmentVariable("LOGISTICS_LOG25_API_BASE_URL");
+            var apiBaseUrl = localApi ?? configuration["Api:BaseUrl"];
             if (!Uri.TryCreate(apiBaseUrl, UriKind.Absolute, out var baseAddress))
             {
                 MessageBox.Show("Cấu hình Api:BaseUrl không hợp lệ.", "Không thể khởi động", MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(1);
                 return;
             }
+            if (localApi is not null && (!baseAddress.IsLoopback || baseAddress.Scheme != "https"
+                || baseAddress.Port != 57252 || baseAddress.AbsolutePath != "/"
+                || baseAddress.UserInfo.Length != 0 || baseAddress.Query.Length != 0 || baseAddress.Fragment.Length != 0))
+            {
+                MessageBox.Show("LOGISTICS_LOG25_API_BASE_URL chỉ nhận HTTPS loopback port 57252, không có path/query/token.", "Không thể khởi động");
+                Shutdown(1);
+                return;
+            }
 
+            if (localApi is not null) configuration["Api:BaseUrl"] = localApi;
             var services = new ServiceCollection();
             services.AddSingleton(_ => MapTileOptions.LoadFromDirectory(AppContext.BaseDirectory));
             services.AddTransient<Views.Maps.MapTestWindow>();
@@ -100,6 +111,18 @@ namespace Logistics.Admin.Wpf
             .AddHttpMessageHandler<AuthenticatedHttpHandler>()
             .RemoveAllLoggers();
             services.AddSingleton<RequestReviewCoordinator>();
+            services.AddHttpClient<IQuotationApiClient, QuotationApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<QuotationListViewModel>();
+            services.AddHttpClient<IContractApiClient, ContractApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<ContractListViewModel>();
             services.AddTransient<TransportRequestListViewModel>();
             services.AddTransient<TransportRequestDetailViewModel>();
             services.AddTransient<TransportRequestEditorViewModel>();

@@ -18,6 +18,12 @@ public sealed class GlobalExceptionHandler(
     {
         var (statusCode, title) = exception switch
         {
+            Logistics.Application.Contracts.ContractUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Hợp đồng chưa sẵn sàng"),
+            Logistics.Application.Contracts.ContractFileTooLargeException => (StatusCodes.Status413PayloadTooLarge, "Bằng chứng vượt giới hạn"),
+            Logistics.Application.Quotations.QuotationDeliveryUnavailableException =>
+                (StatusCodes.Status503ServiceUnavailable, "Gửi báo giá chưa sẵn sàng"),
+            Logistics.Application.Quotations.QuotationReplayExpiredException =>
+                (StatusCodes.Status410Gone, "Kết quả command đã hết hạn replay"),
             GeoProviderException { Failure: GeoFailure.NoRoute } =>
                 (StatusCodes.Status422UnprocessableEntity, "Không có tuyến đường"),
             GeoProviderException { Failure: GeoFailure.Timeout } =>

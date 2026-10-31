@@ -390,6 +390,7 @@ public sealed class GeoApiTests
             ["Smtp:Password"] = "geo-tests-only-placeholder",
             ["Smtp:FromName"] = "Geo API tests",
             ["Smtp:FromEmail"] = "geo-tests@example.invalid",
+            ["QuotationDelivery:Enabled"] = "false",
             ["CustomerEmailVerification:TokenLifetimeHours"] = "24",
             ["CustomerEmailVerification:VerificationUrl"] = "https://verification.example.invalid/customer/verify-email"
         };
@@ -447,7 +448,9 @@ public sealed class GeoApiTests
                 foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
                     && (service.ImplementationType?.Name == "TemporaryPasswordExpiryWorker"
                         || service.ImplementationType == typeof(Logistics.Api.Realtime.GpsRealtimeOutboxWorker)
-                        || service.ImplementationType == typeof(Logistics.Api.Realtime.OfferRealtimeOutboxWorker))).ToArray())
+                        || service.ImplementationType == typeof(Logistics.Api.Realtime.OfferRealtimeOutboxWorker)
+                          || service.ImplementationType == typeof(Logistics.Api.Quotations.QuotationOutboxWorker)
+                          || service.ImplementationType == typeof(Logistics.Api.Quotations.ContractEmailWorker))).ToArray())
                     services.Remove(worker);
                 services.RemoveAll<IReverseGeocodingService>();
                 if (usePhoton) services.AddHttpClient<IReverseGeocodingService, PhotonGeocodingService>()

@@ -21,6 +21,10 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args,
     ContentRootPath = AppContext.BaseDirectory
 });
+// Hosting's Information-level request-start log includes raw query strings. Public
+// quotation links carry bearer secrets; keep request diagnostics at Warning rather
+// than logging those tokens. Does not change LOG-20 token/email behavior.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 // Dataset defaults have lower priority than appsettings, local secrets, environment and command-line settings.
 builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.Json.JsonConfigurationSource
@@ -46,7 +50,12 @@ builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => pol
     .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton<Logistics.Application.Quotations.IQuotationPayloadProtector, Logistics.Api.Quotations.QuotationPayloadProtector>();
+builder.Services.AddHostedService<Logistics.Api.Quotations.QuotationOutboxWorker>();
+builder.Services.AddSingleton<Logistics.Application.Contracts.IContractEmailProtector, Logistics.Api.Quotations.ContractEmailProtector>();
+builder.Services.AddHostedService<Logistics.Api.Quotations.ContractEmailWorker>();
 builder.Services.AddGeospatial(builder.Configuration);
+Logistics.Api.Quotations.Log25Acceptance.Configure(builder);
 
 var jwtOptions = builder.Configuration
     .GetRequiredSection(JwtOptions.SectionName)
@@ -159,6 +168,7 @@ builder.Services.AddProblemDetails(options =>
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 var app = builder.Build();
+await Logistics.Api.Quotations.Log25Acceptance.InitializeAsync(app);
 
 if (app.Environment.IsDevelopment())
 {
