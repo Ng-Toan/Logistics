@@ -21,6 +21,8 @@ using Logistics.Application.Realtime;
 using Logistics.Infrastructure.Realtime;
 using Logistics.Application.Abstractions.Schedules;
 using Logistics.Infrastructure.Schedules;
+using Logistics.Application.Trips;
+using Logistics.Infrastructure.Trips;
 
 namespace Logistics.Infrastructure;
 
@@ -54,6 +56,7 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
         services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
+        services.AddScoped<ITripManagementService, TripManagementService>();
         services.AddScoped<TemporaryPasswordExpiryService>();
         services.AddHostedService<TemporaryPasswordExpiryWorker>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();

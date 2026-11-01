@@ -1,206 +1,132 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Contracts.Trips;
+using Microsoft.Extensions.DependencyInjection;
 
-namespace Logistics.Admin.Wpf.Views.Trips
+namespace Logistics.Admin.Wpf.Views.Trips;
+
+public partial class TripView : UserControl
 {
-    public partial class TripView : UserControl
+    private readonly ITripApiClient _api;
+    private readonly ICollectionView _view;
+    public ObservableCollection<TripRow> Trips { get; } = [];
+
+    public TripView() : this(App.Services.GetRequiredService<ITripApiClient>()) { }
+
+    internal TripView(ITripApiClient api)
     {
-        public ObservableCollection<TripItem> TripItems { get; } = new();
-        private ICollectionView? _view;
+        InitializeComponent();
+        _api = api;
+        DataContext = this;
+        _view = CollectionViewSource.GetDefaultView(Trips);
+        _view.Filter = Matches;
+        Loaded += async (_, _) => await ReloadAsync();
+    }
 
-        public TripView()
+    private bool Matches(object value)
+    {
+        if (value is not TripRow row) return false;
+        var term = SearchBox?.Text?.Trim() ?? "";
+        var status = (StatusFilter?.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        return (string.IsNullOrEmpty(status) || row.Source.Status == status)
+            && (term.Length == 0 || row.Source.TripCode.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.Source.RequestCode.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.Source.CustomerName.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void Filter_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_view is null) return;
+        _view.Refresh();
+        ResultCount.Text = $"{_view.Cast<object>().Count()} kết quả";
+    }
+
+    private async Task ReloadAsync()
+    {
+        try
         {
-            InitializeComponent();
-            DataContext = this;
-
-            TripItems.Add(
-                new TripItem(
-                    "TRIP-021",
-                    "REQ004",
-                    "DRV01 - Nguyễn Văn Nam",
-                    2,
-                    3,
-                    "Chờ Driver xác nhận"));
-
-            TripItems.Add(
-                new TripItem(
-                    "TRIP-022",
-                    "REQ005",
-                    "DRV02 - Trần Minh Khoa",
-                    1,
-                    2,
-                    "Đang lấy hàng"));
-
-            TripItems.Add(
-                new TripItem(
-                    "TRIP-023",
-                    "REQ006",
-                    "DRV05 - Võ Hoàng Phúc",
-                    3,
-                    1,
-                    "Đã lấy hết hàng"));
+            var rows = await _api.ListAsync();
+            Trips.Clear();
+            foreach (var row in rows) Trips.Add(new TripRow(row));
+            TotalCount.Text = Trips.Count.ToString();
+            WaitingCount.Text = Trips.Count(row => row.Source.Status == "WaitingAssignment").ToString();
+            ProgressCount.Text = Trips.Count(row => row.Source.Status == "InProgress").ToString();
+            ResultCount.Text = $"{_view.Cast<object>().Count()} kết quả";
         }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
 
-        private bool FilterItem(object obj)
+    private async void Refresh_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
+
+    private async void Create_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new TripEditorWindow(_api, null) { Owner = Window.GetWindow(this) };
+        if (dialog.ShowDialog() == true) await ReloadAsync();
+    }
+
+    private async void Edit_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not TripRow row) return;
+        var dialog = new TripEditorWindow(_api, row.Source) { Owner = Window.GetWindow(this) };
+        if (dialog.ShowDialog() == true) await ReloadAsync();
+    }
+
+    private async void Detail_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not TripRow row) return;
+        try
         {
-            if (obj is not TripItem item) return false;
-
-            var keyword = (SearchBox?.Text ?? "").Trim().ToLowerInvariant();
-            var status = (StatusFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString()
-                         ?? "Tất cả trạng thái";
-
-            var matchKeyword =
-                string.IsNullOrWhiteSpace(keyword)
-                || item.TripCode.ToLowerInvariant().Contains(keyword)
-                || item.RequestCode.ToLowerInvariant().Contains(keyword)
-                || item.Driver.ToLowerInvariant().Contains(keyword);
-
-            var matchStatus =
-                status == "Tất cả trạng thái" || item.Status == status;
-
-            return matchKeyword && matchStatus;
+            var detail = await _api.GetAsync(row.Source.Id);
+            var window = new TripDetailWindow(detail) { Owner = Window.GetWindow(this) };
+            window.ShowDialog();
         }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
 
-        protected override void OnInitialized(System.EventArgs e)
+    private void ShowError(string message) => MessageBox.Show(Window.GetWindow(this), message,
+        "Quản lý chuyến", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+    public sealed class TripRow(TripSummaryResponse source)
+    {
+        public TripSummaryResponse Source { get; } = source;
+        public string TripCode => Source.TripCode;
+        public string RequestCode => Source.RequestCode;
+        public string CustomerName => Source.CustomerName;
+        public DateTimeOffset PlannedStartAt => Source.PlannedStartAt.ToLocalTime();
+        public DateTimeOffset PlannedEndAt => Source.PlannedEndAt.ToLocalTime();
+        public string PlannedStartDisplay => $"Bắt đầu  {PlannedStartAt:dd/MM/yyyy HH:mm}";
+        public string PlannedEndDisplay => $"Kết thúc  {PlannedEndAt:dd/MM/yyyy HH:mm}";
+        public bool CanEdit => Source.Status == "WaitingAssignment";
+        public string StatusBackground => Source.Status switch
         {
-            base.OnInitialized(e);
-
-            _view = CollectionViewSource.GetDefaultView(TripItems);
-            _view.Filter = FilterItem;
-        }
-
-        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
-            => _view?.Refresh();
-
-        private void StatusFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
-            => _view?.Refresh();
-
-        private void NextStep_Click(object sender, RoutedEventArgs e)
+            "WaitingAssignment" => "#FFF7ED",
+            "AwaitingDriverResponse" => "#F5F3FF",
+            "Assigned" => "#EFF6FF",
+            "InProgress" => "#ECFDF5",
+            "Completed" => "#F1F5F9",
+            _ => "#F1F5F9"
+        };
+        public string StatusForeground => Source.Status switch
         {
-            var item =
-                (sender as FrameworkElement)?.Tag as TripItem;
-
-            if (item == null) return;
-
-            switch (item.Status)
-            {
-                case "Chờ Driver xác nhận":
-                    item.Status = "Đang lấy hàng";
-                    break;
-
-                case "Đang lấy hàng":
-                    if (item.PickupDone < item.PickupTotal)
-                    {
-                        item.PickupDone++;
-                    }
-
-                    if (item.PickupDone >= item.PickupTotal)
-                    {
-                        item.Status = "Đã lấy hết hàng";
-                    }
-                    break;
-
-                case "Đã lấy hết hàng":
-                    item.Status = "Đang giao hàng";
-                    break;
-
-                case "Đang giao hàng":
-                    if (item.DeliveryDone < item.DeliveryTotal)
-                    {
-                        item.DeliveryDone++;
-                    }
-
-                    if (item.DeliveryDone >= item.DeliveryTotal)
-                    {
-                        item.Status = "Hoàn thành";
-                    }
-                    break;
-
-                case "Hoàn thành":
-                    MessageBox.Show(
-                        "Chuyến đã hoàn thành.",
-                        "Quản lý chuyến");
-                    break;
-            }
-
-            TripGrid.Items.Refresh();
-            _view?.Refresh();
-        }
-
-        private void FailDelivery_Click(object sender, RoutedEventArgs e)
+            "WaitingAssignment" => "#B45309",
+            "AwaitingDriverResponse" => "#6D28D9",
+            "Assigned" => "#1D4ED8",
+            "InProgress" => "#047857",
+            "Completed" => "#475569",
+            _ => "#475569"
+        };
+        public string DisplayStatus => Source.Status switch
         {
-            var item =
-                (sender as FrameworkElement)?.Tag as TripItem;
-
-            if (item == null) return;
-
-            if (item.Status != "Đang giao hàng")
-            {
-                MessageBox.Show(
-                    "Chỉ ghi nhận giao thất bại khi chuyến đang ở giai đoạn giao hàng.",
-                    "Quản lý chuyến");
-                return;
-            }
-
-            item.FailedDeliveries++;
-            MessageBox.Show(
-                "Đã ghi nhận một điểm giao thất bại ở trạng thái Chờ xử lý. " +
-                "Sau chuyến có thể gom các lô thất bại thành yêu cầu mới.",
-                "Quản lý chuyến");
-        }
-
-        public class TripItem
-        {
-            public TripItem(
-                string tripCode,
-                string requestCode,
-                string driver,
-                int pickupTotal,
-                int deliveryTotal,
-                string status)
-            {
-                TripCode = tripCode;
-                RequestCode = requestCode;
-                Driver = driver;
-                PickupTotal = pickupTotal;
-                DeliveryTotal = deliveryTotal;
-                Status = status;
-
-                if (status == "Đã lấy hết hàng"
-                    || status == "Đang giao hàng"
-                    || status == "Hoàn thành")
-                {
-                    PickupDone = pickupTotal;
-                }
-
-                if (status == "Hoàn thành")
-                {
-                    DeliveryDone = deliveryTotal;
-                }
-            }
-
-            public string TripCode { get; set; }
-            public string RequestCode { get; set; }
-            public string Driver { get; set; }
-
-            public int PickupTotal { get; set; }
-            public int PickupDone { get; set; }
-
-            public int DeliveryTotal { get; set; }
-            public int DeliveryDone { get; set; }
-
-            public int FailedDeliveries { get; set; }
-
-            public string Status { get; set; }
-
-            public string PickupDoneText
-                => $"{PickupDone}/{PickupTotal}";
-
-            public string DeliveryDoneText
-                => $"{DeliveryDone}/{DeliveryTotal}";
-        }
+            "WaitingAssignment" => "Chờ phân công",
+            "AwaitingDriverResponse" => "Chờ tài xế phản hồi",
+            "Assigned" => "Đã phân công",
+            "InProgress" => "Đang thực hiện",
+            "Completed" => "Đã hoàn thành",
+            _ => Source.Status
+        };
     }
 }

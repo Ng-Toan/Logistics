@@ -85,6 +85,12 @@ namespace Logistics.Admin.Wpf
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
 
+            services.AddHttpClient<ITripApiClient, TripApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+
             services.AddHttpClient<ICustomerApiClient, CustomerApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;
