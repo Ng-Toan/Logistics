@@ -16,6 +16,80 @@ public sealed class DbUpFactAttribute : FactAttribute
 
 public sealed class DatabaseMigrationTests
 {
+    // Legacy adoption tests exercise precisely the released baseline, independently
+    // of forward migrations shipped later. Full-catalog tests below cover LOG-25.
+    private static MigrationCatalog LegacyCatalog()
+    {
+        var packaged = new MigrationCatalog();
+        return new([packaged.Scripts[0]], packaged.ExpectedLegacySchemaHash);
+    }
+
+    [DbUpFact]
+    public void FullCatalogCanVerifyAndAdoptOnlyLegacyThenUpgradeButNeverAdoptsManualLog25()
+    {
+        using var db = new OwnedDatabase();
+        var catalog = new MigrationCatalog();
+        db.Run(LegacyCatalog(), MigrationOperation.Bootstrap);
+        db.Execute("DROP SCHEMA logistics_migrations CASCADE");
+        var verified = db.Run(catalog, MigrationOperation.VerifyLegacy);
+        Assert.Equal(MigrationCatalog.Log25Name, Assert.Single(verified.Pending));
+        db.Run(catalog, MigrationOperation.AdoptLegacy, verified.VerificationToken);
+        var log25 = Assert.Single(catalog.Scripts, s => s.Name == MigrationCatalog.Log25Name);
+        db.Execute("BEGIN;\n" + log25.Sql + "\nCOMMIT;"); // Emulate manual application in this owned DB only.
+        foreach (var operation in new[] { MigrationOperation.Status, MigrationOperation.Migrate })
+            Assert.Contains("Unjournaled LOG-25", Assert.Throws<MigrationValidationException>(() => db.Run(catalog, operation)).Message);
+        Assert.Throws<MigrationValidationException>(() => db.Run(catalog, MigrationOperation.AdoptLegacy, verified.VerificationToken));
+        Assert.Equal(1L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal(59L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+    }
+
+    [DbUpFact]
+    public void FullCatalogBootstrapsLog25ExactlyOnceAndPreservesJournalIdentity()
+    {
+        using var db = new OwnedDatabase();
+        var catalog = new MigrationCatalog();
+        db.Run(catalog, MigrationOperation.Bootstrap);
+        Assert.Equal(59L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+        Assert.Equal(2L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal(MigrationCatalog.Log25Name, db.Scalar("SELECT script_name FROM logistics_migrations.history WHERE ordinal=1"));
+        Assert.Equal(MigrationCatalog.Log25Sha256, db.Scalar("SELECT sha256 FROM logistics_migrations.history WHERE ordinal=1"));
+        var before = db.Scalar("SELECT applied_at::text FROM logistics_migrations.history WHERE ordinal=1");
+        Assert.Empty(db.Run(catalog, MigrationOperation.Status).Pending);
+        Assert.Empty(db.Run(catalog, MigrationOperation.Migrate).Pending);
+        Assert.Equal(before, db.Scalar("SELECT applied_at::text FROM logistics_migrations.history WHERE ordinal=1"));
+    }
+
+    [DbUpFact]
+    public void JournaledLegacyUpgradesToLog25ButManualOrPartialApplicationIsNeverReplayedOrAdopted()
+    {
+        using var db = new OwnedDatabase();
+        var catalog = new MigrationCatalog();
+        db.Run(LegacyCatalog(), MigrationOperation.Bootstrap);
+        Assert.Equal(MigrationCatalog.Log25Name, Assert.Single(db.Run(catalog, MigrationOperation.Status).Pending));
+        db.Execute("CREATE TABLE public.contract_snapshots(synthetic_partial_application integer)");
+        foreach (var operation in new[] { MigrationOperation.Status, MigrationOperation.Migrate })
+            Assert.Contains("Unjournaled LOG-25", Assert.Throws<MigrationValidationException>(() => db.Run(catalog, operation)).Message);
+        Assert.Equal(1L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal(true, db.Scalar("SELECT to_regclass('public.quotation_email_outbox') IS NULL"));
+        db.Execute("DROP TABLE public.contract_snapshots"); // This test's own synthetic marker only.
+        db.Run(catalog, MigrationOperation.Migrate);
+        Assert.Equal(2L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+    }
+
+    [DbUpFact]
+    public void ManuallyAppliedLog25WithoutAnyJournalNeedsReviewAndCannotUseLegacyAdoption()
+    {
+        using var db = new OwnedDatabase();
+        var catalog = new MigrationCatalog();
+        db.Run(catalog, MigrationOperation.Bootstrap);
+        db.Execute("DROP SCHEMA logistics_migrations CASCADE"); // Owned disposable fixture, emulate manual SQL history.
+        Assert.Equal("NeedsLegacyVerification", db.Run(catalog, MigrationOperation.Status).State);
+        foreach (var operation in new[] { MigrationOperation.Migrate, MigrationOperation.VerifyLegacy, MigrationOperation.AdoptLegacy })
+            Assert.Throws<MigrationValidationException>(() => db.Run(catalog, operation));
+        Assert.Equal(true, db.Scalar("SELECT to_regclass('logistics_migrations.history') IS NULL"));
+        Assert.Equal(59L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+    }
+
     [DbUpFact]
     public void BootstrapFailureRollsBackSchemaAndJournalTogether()
     {
@@ -24,14 +98,14 @@ public sealed class DatabaseMigrationTests
         var broken = new MigrationCatalog([new MigrationScript(MigrationCatalog.LegacyName, sql, MigrationCatalog.Hash(sql))], "unused");
         Assert.Throws<MigrationValidationException>(() => db.Run(broken, MigrationOperation.Bootstrap));
         Assert.Equal(true, db.Scalar("SELECT to_regclass('public.dbup_bootstrap_failure') IS NULL AND to_regclass('logistics_migrations.history') IS NULL"));
-        Assert.Equal("EmptyNeedsBootstrap", db.Run(new MigrationCatalog(), MigrationOperation.Status).State);
+        Assert.Equal("EmptyNeedsBootstrap", db.Run(LegacyCatalog(), MigrationOperation.Status).State);
     }
 
     [DbUpFact]
     public void BootstrapReplayAndAppendUseOneHistoryWithoutSeed()
     {
         using var db = new OwnedDatabase();
-        var catalog = new MigrationCatalog();
+        var catalog = LegacyCatalog();
         Assert.Equal("EmptyNeedsBootstrap", db.Run(catalog, MigrationOperation.Status).State);
         Assert.Equal(0L, db.Scalar("SELECT count(*) FROM pg_namespace WHERE nspname='logistics_migrations'"));
         Assert.Throws<MigrationValidationException>(() => db.Run(catalog, MigrationOperation.Migrate));
@@ -53,7 +127,7 @@ public sealed class DatabaseMigrationTests
     public void FailedSqlAndFailedJournalRollBackDdlAndDoNotLeakSensitiveErrors()
     {
         using var db = new OwnedDatabase();
-        var catalog = new MigrationCatalog();
+        var catalog = LegacyCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
         var broken = Append(catalog, "20261022_100001_LOG_55_failure.sql",
             "CREATE TABLE public.dbup_failed(id integer); DO $$ BEGIN RAISE EXCEPTION 'SYNTHETIC_SECRET_DO_NOT_LOG'; END $$;");
@@ -76,7 +150,7 @@ public sealed class DatabaseMigrationTests
     public void ChecksumsUnknownHistoryAndBackInsertionFailBeforeApplyingSql()
     {
         using var db = new OwnedDatabase();
-        var catalog = new MigrationCatalog();
+        var catalog = LegacyCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
         var one = Append(catalog, "20261022_100002_LOG_55_one.sql", "CREATE TABLE public.dbup_one(id integer);");
         db.Run(one, MigrationOperation.Migrate);
@@ -94,7 +168,7 @@ public sealed class DatabaseMigrationTests
     public void UnjournaledLegacyRequiresFullVerificationAndExplicitTokenBeforeUpgrade()
     {
         using var db = new OwnedDatabase();
-        var catalog = new MigrationCatalog();
+        var catalog = LegacyCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
         db.Execute("DROP SCHEMA logistics_migrations CASCADE"); // Owned fixture only: emulate manual SQL history.
         Assert.Equal("NeedsLegacyVerification", db.Run(catalog, MigrationOperation.Status).State);
@@ -122,7 +196,7 @@ public sealed class DatabaseMigrationTests
     public async Task ConcurrentConnectionsSerializeTheWholeRunAndTimeoutWithoutWrites()
     {
         using var db = new OwnedDatabase();
-        var catalog = new MigrationCatalog();
+        var catalog = LegacyCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
         var next = Append(catalog, "20261022_100001_LOG_55_concurrent.sql",
             "CREATE TABLE public.dbup_concurrent(id integer); SELECT pg_sleep(2);");
@@ -149,7 +223,7 @@ public sealed class DatabaseMigrationTests
     public async Task TerminatingTheMigrationSessionRollsBackAndReleasesTheLock()
     {
         using var db = new OwnedDatabase();
-        var catalog = new MigrationCatalog();
+        var catalog = LegacyCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
         var next = Append(catalog, "20261022_100001_LOG_55_crash.sql",
             "CREATE TABLE public.dbup_crash(id integer); SELECT pg_sleep(20);");
@@ -171,14 +245,17 @@ public sealed class DatabaseMigrationTests
     internal static MigrationCatalog Append(MigrationCatalog catalog, string name, string sql) =>
         new(catalog.Scripts.Append(new MigrationScript(name, sql, MigrationCatalog.Hash(sql))), catalog.ExpectedLegacySchemaHash);
 
-    private sealed class OwnedDatabase : IDisposable
+    internal sealed class OwnedDatabase : IDisposable
     {
         private readonly string admin;
-        private readonly string name = "test_dbup_" + Guid.NewGuid().ToString("N");
+        private readonly string name;
         public string ConnectionString { get; }
 
-        public OwnedDatabase()
+        public OwnedDatabase(string prefix = "test_dbup_")
         {
+            if (prefix is not ("test_dbup_" or "test_log25_"))
+                throw new InvalidOperationException("Only automated disposable test DB prefixes are allowed.");
+            name = prefix + Guid.NewGuid().ToString("N");
             var source = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("LOGISTICS_DBUP_TEST_DATABASE")) { Pooling = false };
             if (source.Database?.StartsWith("test_dbup_", StringComparison.Ordinal) != true)
                 throw new InvalidOperationException("DbUp integration tests require a dedicated test_dbup_* server/database.");

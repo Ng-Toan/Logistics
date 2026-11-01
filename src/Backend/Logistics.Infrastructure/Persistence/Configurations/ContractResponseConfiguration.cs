@@ -49,6 +49,9 @@ internal sealed class ContractResponseConfiguration : IEntityTypeConfiguration<C
             .HasColumnName("ip_address")
             .HasColumnType("inet");
 
+        builder.Property(e => e.RecordedBy).HasColumnName("recorded_by");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.RecordedBy)
+            .OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_contract_response_recorded_by");
         builder.HasIndex(e => e.ContractId, "contract_responses_contract_id_key")
             .HasDatabaseName("contract_responses_contract_id_key")
             .IsUnique();

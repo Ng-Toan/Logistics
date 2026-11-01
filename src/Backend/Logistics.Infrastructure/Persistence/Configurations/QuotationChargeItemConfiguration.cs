@@ -12,7 +12,8 @@ internal sealed class QuotationChargeItemConfiguration : IEntityTypeConfiguratio
     {
         builder.ToTable("quotation_charge_items", table =>
         {
-            table.HasCheckConstraint("ck_quote_charge_amount", "(amount = (quantity * unit_price))");
+            table.HasCheckConstraint("ck_quote_whole_vnd", "unit_price = trunc(unit_price) AND amount = trunc(amount)");
+            table.HasCheckConstraint("ck_quote_charge_amount", "amount = round(quantity * unit_price, 0)");
             table.HasCheckConstraint("quotation_charge_items_charge_type_check", "((charge_type)::text = ANY ((ARRAY['WEIGHT'::character varying, 'MINIMUM'::character varying, 'OUTSIDE_AREA'::character varying, 'EXTRA_STOP'::character varying, 'SPECIAL_HANDLING'::character varying, 'DISCOUNT'::character varying, 'ADJUSTMENT'::character varying])::text[]))");
             table.HasCheckConstraint("quotation_charge_items_quantity_check", "(quantity > (0)::numeric)");
             table.HasCheckConstraint("quotation_charge_items_sequence_number_check", "(sequence_number > 0)");

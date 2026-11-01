@@ -1,0 +1,71 @@
+using System.Net;
+using System.Net.Http;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.ViewModels;
+using Logistics.Contracts.Quotations;
+
+namespace Logistics.Admin.Wpf.Tests;
+
+public sealed class QuotationDispatchViewModelTests
+{
+    private static QuotationDetailResponse Detail(string status = "Draft", long version = 5) => new(
+        new(1, "QUO-000001", 2, "REQ-test", "Test", 1, status, 10, 0, 10,
+            DateTimeOffset.MaxValue, null, version), null, null, "test@example.invalid", "0901234567", true, true,
+        DateTimeOffset.MinValue, DateTimeOffset.MinValue, [new(1, "Adjustment", "Phí", 1, 10, 10, 1)], null);
+    private sealed class Client : IQuotationApiClient
+    {
+        public QuotationDetailResponse Current = Detail();
+        public int Calls; public List<string> Keys = []; public QuotationDispatchRequest? LastInput;
+        public Func<Task<QuotationDispatchResponse>> Send = () => Task.FromResult(new QuotationDispatchResponse(Detail("Sent"), new(1, "PENDING", null, null, null, false)));
+        public Task<QuotationDetailResponse> GetByIdAsync(long id) => Task.FromResult(Current);
+        public Task<QuotationPageResponse> GetPageAsync(QuotationListQuery query) => Task.FromResult(new QuotationPageResponse([Current.Quotation], 1, 1, 25));
+        public Task<QuotationDeliveryResponse> GetDeliveryAsync(long id) => Task.FromResult(new QuotationDeliveryResponse(id, "UNKNOWN", "SMTP_OUTCOME_UNKNOWN", null, null, true));
+        public Task<QuotationDispatchResponse> DispatchAsync(long id, QuotationDispatchRequest input, string key, bool resend)
+        { Calls++; Keys.Add(key); LastInput = input; return Send(); }
+        public Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input) => throw new NotSupportedException();
+        public Task<QuotationDetailResponse> UpdateAsync(long id, UpdateQuotationDraftRequest input) => throw new NotSupportedException();
+        public Task<QuotationEligibleRequestPage> GetEligibleRequestsAsync(string? search, int page) => throw new NotSupportedException();
+    }
+    private static async Task<QuotationListViewModel> Loaded(Client api)
+    {
+        var vm = new QuotationListViewModel(api); await vm.LoadAsync(); vm.Selected = vm.Items[0]; vm.DetailCommand.Execute(null);
+        Assert.NotNull(vm.Detail); return vm;
+    }
+    [Fact]
+    public async Task Ambiguous_network_result_retains_detail_and_reuses_command_key()
+    {
+        var api = new Client { Send = () => throw new HttpRequestException("test network") }; var vm = await Loaded(api); var detail = vm.Detail;
+        await vm.DispatchAsync(false); Assert.Same(detail, vm.Detail); Assert.False(vm.IsBusy);
+        api.Send = () => Task.FromResult(new QuotationDispatchResponse(Detail("Sent"), new(1, "PENDING", null, null, null, false)));
+        await vm.DispatchAsync(false);
+        Assert.Equal(2, api.Calls); Assert.Equal(api.Keys[0], api.Keys[1]);
+        Assert.Equal("Sent", vm.Detail!.Quotation.Status); Assert.Contains("Chờ gửi", vm.DeliveryLabel);
+        Assert.Equal("Sent", vm.Items[0].Status);
+        Assert.DoesNotContain("đã gửi thành công", vm.Message, StringComparison.OrdinalIgnoreCase);
+    }
+    [Fact]
+    public async Task Busy_dispatch_ignores_double_click_and_freezes_row_selection()
+    {
+        var pending = new TaskCompletionSource<QuotationDispatchResponse>(); var api = new Client { Send = () => pending.Task }; var vm = await Loaded(api);
+        var first = vm.DispatchAsync(false); await vm.DispatchAsync(false);
+        Assert.Equal(1, api.Calls); Assert.False(vm.CanSelect); Assert.False(vm.SendCommand.CanExecute(null));
+        pending.SetResult(new(Detail("Sent"), new(1, "PENDING", null, null, null, false))); await first;
+        Assert.True(vm.CanSelect); Assert.False(vm.SendCommand.CanExecute(null));
+    }
+    [Fact]
+    public async Task Missing_setup_is_explicit_and_does_not_clear_detail()
+    {
+        var api = new Client { Send = () => throw new AuthenticationApiException("Cần keyring và HTTPS URL.", HttpStatusCode.ServiceUnavailable) };
+        var vm = await Loaded(api); var detail = vm.Detail; await vm.DispatchAsync(false);
+        Assert.Same(detail, vm.Detail); Assert.Contains("keyring", vm.Message); Assert.True(vm.CanEditDetail);
+    }
+    [Fact]
+    public async Task Delivery_refreshes_rowversion_before_resend_and_does_not_auto_retry_unknown()
+    {
+        var api = new Client { Current = Detail("Sent", 5) }; var vm = await Loaded(api);
+        api.Current = Detail("Sent", 6); vm.DeliveryCommand.Execute(null);
+        Assert.Equal(6, vm.Detail!.Quotation.RowVersion); Assert.Equal(0, api.Calls); Assert.True(vm.CanResend);
+        await vm.DispatchAsync(true, true);
+        Assert.Equal(6, api.LastInput!.RowVersion); Assert.True(api.LastInput.ConfirmPossibleDuplicate); Assert.Equal(1, api.Calls);
+    }
+}

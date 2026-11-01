@@ -12,6 +12,7 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
     {
         builder.ToTable("quotations", table =>
         {
+            table.HasCheckConstraint("ck_quotation_whole_vnd", "subtotal_amount = trunc(subtotal_amount) AND total_amount = trunc(total_amount) AND discount_amount = 0");
             table.HasCheckConstraint("ck_quotation_total", "(total_amount = (subtotal_amount - discount_amount))");
             table.HasCheckConstraint("ck_quotation_valid", "(valid_until > created_at)");
             table.HasCheckConstraint("quotations_discount_amount_check", "(discount_amount >= (0)::numeric)");
@@ -37,7 +38,8 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
             .HasColumnName("request_id");
 
         builder.Property(e => e.PricingRuleId)
-            .HasColumnName("pricing_rule_id");
+            .HasColumnName("pricing_rule_id")
+            .IsRequired(false);
 
         builder.Property(e => e.VersionNumber)
             .HasColumnName("version_number");

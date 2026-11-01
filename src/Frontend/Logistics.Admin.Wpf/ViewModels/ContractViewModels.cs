@@ -1,0 +1,173 @@
+using System.Collections.ObjectModel;
+using System.Net.Http;
+using System.Text.Json;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Contracts.Contracts;
+using Logistics.Contracts.Quotations;
+
+namespace Logistics.Admin.Wpf.ViewModels;
+
+public sealed class ContractListViewModel(IContractApiClient api) : BaseViewModel
+{
+ public ObservableCollection<ContractSummary> Items {get;}=[];
+ private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);OnPropertyChanged(nameof(IsIdle));}}public bool IsIdle=>!IsBusy;
+ private string _message="";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
+ public string Search{get;set;}="";public int Page{get;private set;}=1;public int Total{get;private set;}
+ public async Task LoadAsync(int page=1)
+ {
+  if(IsBusy)return;IsBusy=true;Message="Đang tải hợp đồng…";
+  try{var result=await api.ListAsync(Search,page);Items.Clear();foreach(var row in result.Items)Items.Add(row);Page=result.Page;Total=result.TotalCount;Message=Total==0?"Chưa có hợp đồng phù hợp. Tạo từ báo giá đã được khách hàng chấp nhận.":$"Trang {Page} · {Total} hợp đồng";}
+  catch(Exception e){Message="Tải thất bại: "+e.Message;}
+  finally{IsBusy=false;}
+ }
+}
+public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider? clock=null) : BaseViewModel
+{
+ private readonly TimeProvider _clock=clock??TimeProvider.System;
+ public ContractDetail? Detail{get;private set;}public long? NewQuotationId{get;set;}
+ public ContractTermsInput Terms{get;private set;}=new();
+ public string CustomerAddress{get;set;}="";public string CustomerRepresentative{get;set;}="";public string CustomerTitle{get;set;}="";
+ public string IssuerName{get;set;}="";public string IssuerAddress{get;set;}="";public string IssuerTaxCode{get;set;}="";
+ public string IssuerRepresentative{get;set;}="";public string IssuerTitle{get;set;}="";public string IssuerPhone{get;set;}="";
+ public string LegalTerms{get;set;}="";public string LegalTermsVersion{get;set;}="";public string Notes{get;set;}="";
+ public string RejectionReason{get;set;}="";
+ public string CustomerKindLabel=>Detail?.Snapshot?.Customer.CustomerType switch {"INDIVIDUAL"=>"Khách cá nhân", "BUSINESS"=>"Khách doanh nghiệp", _=>Detail is null?"Loại khách được lấy từ hồ sơ khi lưu nháp":"Snapshot lịch sử thiếu loại khách — cần đối soát"};
+ public string CustomerBusinessVisibility=>Detail?.Snapshot?.Customer.CustomerType=="BUSINESS"?"Visible":"Collapsed";
+ public string CustomerIdentity=>Detail?.Snapshot is {} s?$"{s.Customer.Name} · SĐT: {s.Customer.Phone} · Email: {s.Customer.Email}" : "Thông tin khách sẽ được chụp từ hồ sơ khi lưu nháp.";
+ public string CustomerSigner=>Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?$"Người ký (tự ký): {Detail.Snapshot.Customer.Name}":Detail?.Snapshot?.Customer.CustomerType=="BUSINESS"?$"Mã số thuế: {Detail.Snapshot.Customer.TaxCode}":"Không tự suy ra loại khách từ hồ sơ hiện tại.";
+ private string _signingFeedback="";public string SigningFeedback{get=>_signingFeedback;private set=>SetProperty(ref _signingFeedback,value);}
+ private bool _signingHasError;public bool SigningHasError{get=>_signingHasError;private set=>SetProperty(ref _signingHasError,value);}
+ public ObservableCollection<ContractFileInfo> Files{get;}=[];
+ public IEnumerable<ContractFileInfo> ExportedFiles=>Files.Where(f=>f.Purpose=="EXPORTED_FOR_SIGNATURE");
+ public IEnumerable<ContractFileInfo> EvidenceFiles=>Files.Where(f=>f.Purpose=="SIGNED_EVIDENCE").OrderBy(f=>f.Position);
+ public string EvidenceWarning=>EvidenceFiles.Any(e=>!string.IsNullOrWhiteSpace(e.Sha256)&&ExportedFiles.Any(p=>string.Equals(p.Sha256,e.Sha256,StringComparison.OrdinalIgnoreCase)))
+  ?"Có bằng chứng trùng nguyên nội dung với PDF xuất để ký. Kiểm tra lại bản đã ký; việc upload lại PDF ban đầu không chứng minh đã ký. Không có tài liệu nào bị tự xóa."
+  :"";
+ private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}
+ private bool _unknown;public bool OutcomeUnknown{get=>_unknown;private set{SetProperty(ref _unknown,value);Notify();}}
+ private string _message="Nhập thông tin từ nguồn đã kiểm tra. Không tự điền dữ liệu pháp lý.";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
+ public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
+ public string EditAvailability=>IsBusy?"Đang xử lý…":OutcomeUnknown?"Đang khóa sửa vì kết quả thao tác trước chưa rõ. Tải lại trạng thái để kiểm tra."
+  :Detail is null?"Chưa lưu hợp đồng.":$"{Detail.Contract.Number} · {Detail.Contract.Status} · {(Detail.Contract.IsCurrent?"Bản hiện hành":"Không phải bản hiện hành")} · "
+   +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản DRAFT hiện hành mới được sửa.");
+ public bool CanExport=>CanEdit&&Detail is not null;
+ public bool CanPending=>!IsBusy&&!OutcomeUnknown&&Detail?.Contract is {Status:"PENDING_CONFIRMATION",IsCurrent:true};
+ public ContractEvidenceLimits? Limits{get;private set;}
+ public bool CanUpload=>CanPending&&Limits is not null;
+ public string EvidenceHint=>Limits is {} l?$"PDF/JPG/PNG · tối đa {l.MaxFiles} file · {l.MaxFileBytes:N0} byte/file · tổng {l.MaxTotalBytes:N0} byte. Upload không tự ACTIVE; bản ký giữ nguyên bytes.":"Chưa tải được giới hạn bằng chứng từ server. Chưa cho upload để tránh dùng sai cấu hình.";
+ public async Task LoadLimitsAsync()
+ {
+  try{Limits=await api.LimitsAsync();OnPropertyChanged(nameof(Limits));OnPropertyChanged(nameof(EvidenceHint));OnPropertyChanged(nameof(CanUpload));}
+  catch(Exception e){Message="Không tải được giới hạn bằng chứng: "+e.Message;}
+ }
+ public bool CanResend=>!IsBusy&&!OutcomeUnknown&&Detail?.Contract.Status=="ACTIVE"&&Detail.Delivery?.State is "FAILED" or "UNKNOWN" or "SENT";
+ public string Title=>Detail is null?"Tạo hợp đồng từ báo giá đã chấp nhận":$"{Detail.Contract.Number} · Phiên bản {Detail.Contract.Version} · {Detail.Contract.Status}";
+ public string AmountSummary=>Detail is null?"Số tiền được lấy từ báo giá đã được khách hàng chấp nhận.":$"Tổng {Detail.Contract.Total:N0} VND · Cọc {Detail.Contract.Deposit:N0} VND · Còn lại {Detail.Contract.Remaining:N0} VND";
+ public string DeliverySummary=>Detail?.Delivery is not {} d?"Chưa có email hợp đồng; chỉ tạo công việc sau khi ACTIVE.":$"Email: {DeliveryState(d.State)} · {d.AttemptCount} lần · {DeliveryError(d.ErrorCode)} · Hạn cọc: {(Detail.Contract.DepositDueAt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm")??"chưa bắt đầu")}";
+ private static string DeliveryState(string s)=>s switch{"PENDING"=>"Đang chờ","PROCESSING"=>"Đang xử lý","SENT"=>"Đã gửi","FAILED"=>"Gửi thất bại","UNKNOWN"=>"Chưa xác định kết quả",_=>s};
+ private static string DeliveryError(string? s)=>s switch{
+  null=>"", "RECIPIENT_CHANGED_OR_UNVERIFIED"=>"Email khách đã thay đổi/chưa xác minh; cần báo người phụ trách, không đổi người nhận tự động",
+  "CONFIGURATION_OR_PAYMENT_ADAPTER"=>"Thiếu cấu hình hoặc adapter link cọc Khiêm", "PAYMENT_LINK_UNAVAILABLE"=>"Chưa lấy được link cọc",
+  "SMTP_OUTCOME_UNKNOWN" or "EXTERNAL_OUTCOME_UNKNOWN" or "LEASE_EXPIRED"=>"Có thể đã gửi email; cần kiểm tra trước khi gửi lại",
+  "SMTP_CONFIGURATION"=>"Cấu hình gửi email chưa hợp lệ", "FILE_OR_RECIPIENT_INVALID"=>"Tài liệu hoặc người nhận cần kiểm tra", _=>s};
+ private string _deposit="Chưa đọc trạng thái từ module Khiêm; không tự suy ra đã nhận cọc.";
+ public string DepositSummary{get=>_deposit;private set=>SetProperty(ref _deposit,value);}
+ private ContractTermsInput Input()=>new(){CustomerAddress=CustomerAddress,CustomerRepresentative=Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?Detail.Snapshot.Customer.Name:CustomerRepresentative,CustomerTitle=Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?"":CustomerTitle,IssuerName=IssuerName,IssuerAddress=IssuerAddress,IssuerTaxCode=IssuerTaxCode,IssuerRepresentative=IssuerRepresentative,IssuerTitle=IssuerTitle,IssuerPhone=IssuerPhone.Trim(),LegalTerms=LegalTerms,LegalTermsVersion=LegalTermsVersion,Notes=Notes};
+ private void Apply(ContractDetail d)
+ {
+  Detail=d;Terms=d.Terms??new();CustomerAddress=Terms.CustomerAddress;CustomerRepresentative=Terms.CustomerRepresentative;CustomerTitle=Terms.CustomerTitle;
+  IssuerName=Terms.IssuerName;IssuerAddress=Terms.IssuerAddress;IssuerTaxCode=Terms.IssuerTaxCode;IssuerRepresentative=Terms.IssuerRepresentative;IssuerTitle=Terms.IssuerTitle;IssuerPhone=Terms.IssuerPhone;
+  LegalTerms=Terms.LegalTerms;LegalTermsVersion=Terms.LegalTermsVersion;Notes=Terms.Notes;
+  Files.Clear();foreach(var f in d.Files)Files.Add(f);OnPropertyChanged("");Notify();
+ }
+ private void Notify(){foreach(var n in new[]{nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary)})OnPropertyChanged(n);}
+ public async Task LoadAsync(long id)
+ {
+  if(IsBusy)return;IsBusy=true;
+  try{Apply(await api.ReadAsync(id));OutcomeUnknown=false;Message=Detail!.Resolution=="NEEDS_REVIEW"?"Dữ liệu lịch sử cần đối soát; không tự suy ra current hoặc snapshot.":"Đã tải dữ liệu từ máy chủ. Chỉ lưu khi bạn bấm thao tác.";}
+  catch(Exception e){Message=e.Message;}finally{IsBusy=false;}
+ }
+ private async Task Execute(Func<string,Task<ContractDetail>> action,string success)
+ {
+  if(IsBusy||OutcomeUnknown)return;IsBusy=true;
+  try{Apply(await action(Guid.NewGuid().ToString("N")));Message=success;}
+  catch(Exception e)when(e is TaskCanceledException or HttpRequestException){OutcomeUnknown=true;Message="Chưa xác định kết quả server. Dữ liệu đang nhập được giữ; tải lại để kiểm tra trước khi thao tác mới.";}
+  catch(AuthenticationApiException e)when((int?)e.StatusCode>=500){OutcomeUnknown=true;Message="Máy chủ chưa xác nhận kết quả: "+e.Message+". Kiểm tra lại dữ liệu đã lưu trước khi thực hiện command mới.";}
+  catch(AuthenticationApiException e)when(e.ValidationErrors is not null){Message=string.Join("\n",e.ValidationErrors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));}
+  catch(Exception e){Message=e.Message;}finally{IsBusy=false;}
+ }
+ public async Task SaveAsync()
+ {
+  if(!CanEdit)return;
+  var terms=Input();var errors=ContractTermsValidation.Validate(terms);
+  if(errors.Count>0){Message=string.Join("\n",errors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));return;}
+  if(Detail is null&&NewQuotationId is not >0){Message="Chọn báo giá đã được khách chấp nhận trước.";return;}
+  await Execute(key=>Detail is null?api.WriteAsync(null,"",new CreateContractInput(NewQuotationId!.Value,terms),key):api.WriteAsync(Detail.Contract.Id,"draft",new UpdateContractInput(Detail.Contract.RowVersion,terms),key),"Đã lưu nháp; chưa xuất PDF hoặc gửi email.");
+ }
+ public Task ActionAsync(string action,bool confirmPossibleDuplicate=false)
+ {
+  if(Detail is null)return Task.CompletedTask;
+  if(action=="export"&&JsonSerializer.Serialize(Input())!=JsonSerializer.Serialize(Terms)){Message="Có nội dung chưa lưu. Lưu nháp thành công trước khi xuất PDF.";return Task.CompletedTask;}
+  if(action=="export")
+  {
+   var type=Detail.Snapshot?.Customer.CustomerType;
+   if(type=="BUSINESS"&&!Logistics.Contracts.Customers.CustomerValidation.IsBusinessTaxCode(Detail.Snapshot?.Customer.TaxCode)){Message="Customer.TaxCode: Khách hàng doanh nghiệp cần mã số thuế gồm 10 hoặc 13 chữ số.";return Task.CompletedTask;}
+   var errors=ContractTermsValidation.Validate(Input(),true,type);
+   if(errors.Count>0){Message=string.Join("\n",errors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));return Task.CompletedTask;}
+  }
+  if(action=="export"&&!CanExport||action=="revisions"&&!CanPending||action=="resend"&&!CanResend)return Task.CompletedTask;
+  if(action=="resend"&&!confirmPossibleDuplicate){Message="Cần xác nhận nguy cơ email trùng trước khi gửi lại.";return Task.CompletedTask;}
+  var d=Detail;object input=action=="resend"?new ContractResendInput(d.Contract.RowVersion,confirmPossibleDuplicate):new ContractVersionInput(d.Contract.RowVersion);
+  return Execute(key=>api.WriteAsync(d.Contract.Id,action,input,key),action=="export"?"Đã lưu PDF cố định để ký bên ngoài.":"Đã ghi nhận thao tác; kết quả email được theo dõi riêng.");
+ }
+ public Task RejectAsync()
+ {
+  if(!CanPending||Detail is null)return Task.CompletedTask;
+  if(string.IsNullOrWhiteSpace(RejectionReason)){Message="Bắt buộc lý do khách từ chối ký.";return Task.CompletedTask;}
+  if(RejectionReason.Length>4000){Message="Reason: Lý do từ chối tối đa 4000 ký tự.";return Task.CompletedTask;}
+  return Execute(key=>api.WriteAsync(Detail.Contract.Id,"reject",new ContractRejectionInput(Detail.Contract.RowVersion,RejectionReason.Trim()),key),"Đã ghi nhận khách từ chối ký.");
+ }
+ public async Task SignAsync(DateTimeOffset completed,bool confirmed)
+ {
+  if(IsBusy)return;
+  void Invalid(string text){SigningHasError=true;SigningFeedback=Message=text;}
+  if(OutcomeUnknown){Invalid("Kết quả thao tác trước chưa rõ. Bấm Tải lại trạng thái để kiểm tra trước khi ghi nhận ký.");return;}
+  if(!CanPending||Detail is null){Invalid("Chỉ ghi nhận ký cho hợp đồng chờ ký còn hiện hành. Bấm Tải lại trạng thái để kiểm tra.");return;}
+  if(!confirmed){Invalid("Cần tick xác nhận đã kiểm tra đầy đủ trang và chữ ký trước khi ghi nhận.");return;}
+  if(!Files.Any(f=>f.Purpose=="SIGNED_EVIDENCE")){Invalid("Chưa có bằng chứng đã ký. Bấm Thêm bằng chứng để tải PDF/JPG/PNG; PDF xuất để ký không được tính là bản đã ký.");return;}
+  if(completed>_clock.GetUtcNow()){Invalid("CompletedSigningAt: Thời điểm hoàn tất ký không được ở tương lai.");return;}
+  var detail=Detail;SigningHasError=false;SigningFeedback="Đang kiểm tra bằng chứng và ghi nhận kết quả ký…";
+  await Execute(async key=>
+  {
+   var result=await api.WriteAsync(detail.Contract.Id,"sign",new ContractSigningInput(detail.Contract.RowVersion,completed,confirmed),key);
+   if(result.Contract.Status!="ACTIVE")throw new AuthenticationApiException("Máy chủ chưa xác nhận hợp đồng ACTIVE; cần tải lại trạng thái trước khi thử lại.",System.Net.HttpStatusCode.BadGateway);
+   return result;
+  },"Đã ghi nhận ký. ACTIVE và công việc email đã lưu; xem kết quả email riêng.");
+  SigningHasError=OutcomeUnknown||Detail?.Contract.Status!="ACTIVE";SigningFeedback=Message;
+ }
+ public Task UploadAsync(string name,string mime,byte[] bytes)
+ {
+  if(!CanPending||Detail is null)return Task.CompletedTask;
+  if(Limits is not {} limits){Message="Chưa tải được giới hạn bằng chứng từ server; chưa thể upload.";return Task.CompletedTask;}
+  if(!ContractTermsValidation.IsEvidenceName(name)){Message="Files: Tên file không hợp lệ; không chứa đường dẫn hoặc tên thiết bị.";return Task.CompletedTask;}
+  var extension=System.IO.Path.GetExtension(name).ToLowerInvariant();
+  var expected=extension switch{".pdf"=>"application/pdf",".png"=>"image/png",".jpg" or ".jpeg"=>"image/jpeg",_=>""};
+  if(expected==""||!string.Equals(expected,mime,StringComparison.OrdinalIgnoreCase)){Message="Files: Chỉ nhận PDF/JPG/PNG có loại nội dung phù hợp.";return Task.CompletedTask;}
+  var evidence=Files.Where(f=>f.Purpose=="SIGNED_EVIDENCE").ToArray();
+  if(bytes.Length==0||bytes.LongLength>limits.MaxFileBytes){Message=$"Files: File phải có nội dung và không vượt {limits.MaxFileBytes:N0} byte.";return Task.CompletedTask;}
+  if(evidence.Length>=limits.MaxFiles||evidence.Sum(f=>f.ByteLength)+bytes.LongLength>limits.MaxTotalBytes){Message="Files: Vượt số file hoặc tổng dung lượng bằng chứng cho hợp đồng.";return Task.CompletedTask;}
+  return Execute(key=>api.UploadAsync(Detail.Contract.Id,Detail.Contract.RowVersion,name,mime,bytes,key),"Đã lưu bằng chứng; chưa tự ACTIVE.");
+ }
+ public Task DeleteAsync(long fileId)
+ {
+  if(!CanPending||Detail is null)return Task.CompletedTask;
+  return Execute(key=>api.WriteAsync(Detail.Contract.Id,$"evidence/{fileId}/delete",new ContractVersionInput(Detail.Contract.RowVersion),key),"Đã bỏ file khỏi bộ bằng chứng.");
+ }
+ public Task ReorderAsync(IReadOnlyList<long> ids)
+ {
+  if(!CanPending||Detail is null)return Task.CompletedTask;
+  return Execute(key=>api.WriteAsync(Detail.Contract.Id,"evidence/order",new ContractFileOrderInput(Detail.Contract.RowVersion,ids),key),"Đã lưu thứ tự bằng chứng.");
+ }
+ public Task<byte[]> DownloadAsync(ContractFileInfo file)=>Detail is not null?api.DownloadAsync(Detail.Contract.Id,file.Id):throw new InvalidOperationException();
+ public async Task ReadDepositAsync(){if(Detail is null||IsBusy)return;try{DepositSummary="Trạng thái cọc từ module thanh toán: "+await api.DepositAsync(Detail.Contract.Id);}catch(Exception e){DepositSummary="Chưa xác minh: "+e.Message;}}
+}

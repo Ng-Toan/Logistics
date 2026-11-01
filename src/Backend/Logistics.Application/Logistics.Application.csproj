@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <EmbeddedResource Include="Quotations\Assets\utc2-logo.png" LogicalName="Logistics.Quotations.Utc2Logo" />
     <ProjectReference Include="..\Logistics.Domain\Logistics.Domain.csproj" />
     <ProjectReference Include="..\Logistics.Contracts\Logistics.Contracts.csproj" />
   </ItemGroup>

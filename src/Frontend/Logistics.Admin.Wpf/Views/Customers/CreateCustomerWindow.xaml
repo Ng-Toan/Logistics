@@ -48,7 +48,8 @@
             <TextBox x:Name="PhoneBox"
                      Height="30"
                      Margin="0,5,0,12"
-                     MaxLength="16"/>
+                     />
+            <TextBlock x:Name="PhoneErrorText" Foreground="#B91C1C" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
             <TextBlock Text="Email"/>
             <TextBox x:Name="EmailBox"

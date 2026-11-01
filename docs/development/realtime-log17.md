@@ -13,7 +13,7 @@
 
    Hai lệnh chỉ nạp migration vào database test được nêu bằng `-d`; `ON_ERROR_STOP` dừng nếu SQL lỗi. Xác nhận tên database trước khi chạy.
 2. Cần một tài khoản Admin đã đổi mật khẩu tạm, một tài khoản Driver đã đổi mật khẩu tạm, và một Trip có `trip_assignments.is_current = true` cho Driver đó. LOG-17 không tạo Driver, Trip hoặc offer; dùng dữ liệu hợp lệ từ workflow nghiệp vụ của nhóm. Không sửa `trips.current_driver_id` trực tiếp để giả lập phân công.
-3. Khởi chạy API bằng profile `http` (`http://localhost:5265`), Driver Web bằng profile `http` (`http://localhost:5094`), rồi chạy Admin WPF. Driver Web dùng SignalR JavaScript 10.0.11 được lưu trong `wwwroot/lib/signalr`; không cần CDN khi chạy.
+3. Khởi chạy API bằng profile `https` (`https://localhost:7202`, thêm HTTP5265), rồi Driver Web và Admin WPF theo [cấu hình local thống nhất](local-development.md). WPF và Driver Web gọi API HTTPS trực tiếp để giữ Bearer token. Driver Web dùng SignalR JavaScript 10.0.11 được lưu trong `wwwroot/lib/signalr`; không cần CDN khi chạy.
 
 ## Kiểm tra hai client
 

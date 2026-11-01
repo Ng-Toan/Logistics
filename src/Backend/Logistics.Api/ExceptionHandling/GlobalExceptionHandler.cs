@@ -26,6 +26,12 @@ public sealed class GlobalExceptionHandler(
             ExcelImportFileException { TooLarge: true } => (StatusCodes.Status413PayloadTooLarge, "File Excel quá lớn"),
             ExcelImportFileException => (StatusCodes.Status400BadRequest, "File Excel không sử dụng được"),
             BadHttpRequestException badHttp => (badHttp.StatusCode, "Yêu cầu HTTP không hợp lệ"),
+            Logistics.Application.Contracts.ContractUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Hợp đồng chưa sẵn sàng"),
+            Logistics.Application.Contracts.ContractFileTooLargeException => (StatusCodes.Status413PayloadTooLarge, "Bằng chứng vượt giới hạn"),
+            Logistics.Application.Quotations.QuotationDeliveryUnavailableException =>
+                (StatusCodes.Status503ServiceUnavailable, "Gửi báo giá chưa sẵn sàng"),
+            Logistics.Application.Quotations.QuotationReplayExpiredException =>
+                (StatusCodes.Status410Gone, "Kết quả command đã hết hạn replay"),
             GeoProviderException { Failure: GeoFailure.NoRoute } =>
                 (StatusCodes.Status422UnprocessableEntity, "Không có tuyến đường"),
             GeoProviderException { Failure: GeoFailure.Timeout } =>

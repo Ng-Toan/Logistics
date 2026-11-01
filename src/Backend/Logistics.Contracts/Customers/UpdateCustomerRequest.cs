@@ -17,11 +17,7 @@ public sealed class UpdateCustomerRequest : IValidatableObject
     [StringLength(13)]
     public string? TaxCode { get; init; }
 
-    [Required]
-    [RegularExpression(
-        @"^\+?[0-9]{9,15}$",
-        ErrorMessage = "Số điện thoại phải có 9–15 chữ số, có thể bắt đầu bằng +.")]
-    public string Phone { get; init; } = string.Empty;
+    public string? Phone { get; init; } = string.Empty;
 
     [Required]
     [EmailAddress]
@@ -46,6 +42,7 @@ public sealed class UpdateCustomerRequest : IValidatableObject
             Email = Email
         };
 
-        return customerData.Validate(validationContext);
+        // Format is checked against the locked stored value by CustomerService.
+        return customerData.ValidateProfile();
     }
 }

@@ -17,11 +17,7 @@ public sealed class CreateCustomerRequest : IValidatableObject
     [StringLength(13)]
     public string? TaxCode { get; init; }
 
-    [Required]
-    [RegularExpression(
-        @"^\+?[0-9]{9,15}$",
-        ErrorMessage = "Số điện thoại phải có 9–15 chữ số, có thể bắt đầu bằng +.")]
-    public string Phone { get; init; } = string.Empty;
+    public string? Phone { get; init; } = string.Empty;
 
     [Required]
     [EmailAddress]
@@ -30,6 +26,12 @@ public sealed class CreateCustomerRequest : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
+    {
+        if (CustomerValidation.PhoneError(Phone) is {} error)
+            yield return new ValidationResult(error, [nameof(Phone)]);
+        foreach (var result in ValidateProfile()) yield return result;
+    }
+    internal IEnumerable<ValidationResult> ValidateProfile()
     {
         if (string.IsNullOrWhiteSpace(CustomerName)
             || CustomerName.Trim().Length < 2)
@@ -40,9 +42,7 @@ public sealed class CreateCustomerRequest : IValidatableObject
         }
 
         if (CustomerType == "BUSINESS"
-            && (TaxCode is null
-                || !System.Text.RegularExpressions.Regex.IsMatch(
-                    TaxCode, @"^[0-9]{10}([0-9]{3})?$")))
+            && !CustomerValidation.IsBusinessTaxCode(TaxCode))
         {
             yield return new ValidationResult(
                 "Khách hàng doanh nghiệp cần mã số thuế gồm 10 hoặc 13 chữ số.",

@@ -6,6 +6,7 @@ namespace Logistics.Domain.Entities;
 public class ContractResponse
 {
     public long Id { get; set; }
+    public long? RecordedBy { get; set; }
     public long ContractId { get; set; }
     public CustomerResponseType ResponseType { get; set; }
     public string? CustomerComment { get; set; }

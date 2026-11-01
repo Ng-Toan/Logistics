@@ -1,0 +1,73 @@
+using System.ComponentModel.DataAnnotations;
+using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Quotations;
+using Logistics.Contracts.Quotations;
+using Logistics.Domain.Entities;
+using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Logistics.Infrastructure.Quotations;
+
+public sealed class QuotationReadService(LogisticsDbContext db) : IQuotationReadService
+{
+    public async Task<QuotationEligibleRequestPage> GetEligibleRequestsAsync(string? search, int page, CancellationToken ct = default)
+    {
+        if (page < 1) throw new BadRequestException("Trang không hợp lệ.");
+        var source = db.TransportRequests.AsNoTracking().Where(r => r.Status == TransportRequestStatus.Approved
+            && r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null && r.DeletedAt == null
+            && r.Customer.IsActive && r.Customer.EmailVerifiedAt != null);
+        var text = search?.Trim();
+        if (!string.IsNullOrEmpty(text)) source = source.Where(r => r.RequestCode.Contains(text) || r.Customer.CustomerName.Contains(text));
+        var total = await source.LongCountAsync(ct);
+        var skip = (long)(page - 1) * 25;
+        if (skip > int.MaxValue) return new([], total, page);
+        var items = await source.OrderByDescending(r => r.Id).Skip((int)skip).Take(25)
+            .Select(r => new QuotationEligibleRequest(r.Id, r.RequestCode, r.Customer.CustomerName, r.Customer.Email, r.Customer.Phone)).ToArrayAsync(ct);
+        return new(items, total, page);
+    }
+
+    public async Task<QuotationPageResponse> GetPageAsync(QuotationListQuery query, CancellationToken cancellationToken = default)
+    {
+        if (!Validator.TryValidateObject(query, new(query), [], true))
+            throw new BadRequestException("Phân trang hoặc mã yêu cầu không hợp lệ.");
+        var source = db.Quotations.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(query.Status))
+        {
+            if (!Enum.TryParse<QuotationStatus>(query.Status, out var status) || !Enum.IsDefined(status))
+                throw new BadRequestException("Trạng thái báo giá không hợp lệ.");
+            source = source.Where(q => q.Status == status);
+        }
+        if (query.RequestId.HasValue) source = source.Where(q => q.RequestId == query.RequestId.Value);
+        var search = query.Search?.Trim();
+        if (!string.IsNullOrEmpty(search)) source = source.Where(q => q.QuotationNumber.Contains(search)
+            || q.Request.RequestCode.Contains(search) || q.Request.Customer.CustomerName.Contains(search));
+        var count = await source.LongCountAsync(cancellationToken);
+        var skip = (long)(query.Page - 1) * query.PageSize;
+        if (skip > int.MaxValue) return new([], count, query.Page, query.PageSize);
+        var rows = await source.OrderByDescending(q => q.CreatedAt).ThenByDescending(q => q.Id)
+            .Skip((int)skip).Take(query.PageSize).Select(q => new { Quote = q,
+                q.Request.RequestCode, q.Request.Customer.CustomerName }).ToArrayAsync(cancellationToken);
+        return new(rows.Select(q => Summary(q.Quote, q.RequestCode, q.CustomerName)).ToArray(), count, query.Page, query.PageSize);
+    }
+
+    public async Task<QuotationDetailResponse> GetByIdAsync(long id, CancellationToken cancellationToken = default)
+    {
+        var quote = await db.Quotations.AsNoTracking().Include(q => q.Request).ThenInclude(r => r.Customer)
+            .Include(q => q.PricingRule).SingleOrDefaultAsync(q => q.Id == id, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy báo giá.");
+        var items = await db.QuotationChargeItems.AsNoTracking().Where(i => i.QuotationId == id)
+            .OrderBy(i => i.SequenceNumber).ThenBy(i => i.Id).Select(i => new QuotationChargeResponse(i.Id,
+                i.ChargeType.ToString(), i.Description, i.Quantity, i.UnitPrice, i.Amount, i.SequenceNumber))
+            .ToArrayAsync(cancellationToken);
+        var decision = await db.QuotationResponses.AsNoTracking().SingleOrDefaultAsync(r => r.QuotationId == id, cancellationToken);
+        return new(Summary(quote, quote.Request.RequestCode, quote.Request.Customer.CustomerName), quote.PricingRuleId,
+            quote.PricingRule?.RuleCode, quote.Request.Customer.Email, quote.Request.Customer.Phone,
+            quote.Request.Customer.IsActive, quote.Request.Customer.EmailVerifiedAt.HasValue,
+            quote.CreatedAt, quote.UpdatedAt, items, decision is null ? null : new(decision.ResponseType.ToString(),
+                decision.CustomerComment, decision.RespondedEmail, decision.RespondedAt));
+    }
+    private static QuotationSummaryResponse Summary(Quotation q, string code, string customer) => new(q.Id,
+        q.QuotationNumber, q.RequestId, code, customer, q.VersionNumber, q.Status.ToString(),
+        q.SubtotalAmount, q.DiscountAmount, q.TotalAmount, q.ValidUntil, q.SentAt, q.RowVersion);
+}

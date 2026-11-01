@@ -170,5 +170,8 @@ public sealed class SchemaMappingTests
 
     // LOG-17's additive outbox is defined by its versioned SQL migration, not the original dump.
     private static IEnumerable<IEntityType> ReferenceEntities(IEnumerable<IEntityType> entities) =>
-        entities.Where(entity => entity.GetTableName() is not ("gps_realtime_outbox" or "offer_realtime_outbox"));
+        entities.Where(entity => entity.GetTableName() is not ("gps_realtime_outbox" or "offer_realtime_outbox"
+            or "quotation_email_outbox" or "quotation_email_attempts" or "contract_email_jobs" or "contract_email_attempts"
+            or "current_contracts" or "contract_snapshots" or "contract_document_sets"
+            or "contract_document_files" or "contract_signing_records" or "contract_pdf_exports"));
 }

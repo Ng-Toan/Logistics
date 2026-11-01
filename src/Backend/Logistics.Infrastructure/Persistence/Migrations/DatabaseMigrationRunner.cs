@@ -122,6 +122,22 @@ public sealed class DatabaseMigrationRunner(MigrationCatalog catalog)
             }
             if (executed.Count == 0) throw new MigrationValidationException("Empty journal is not a verified baseline. Review before proceeding.");
         }
+        // A journaled legacy baseline can coexist with manually applied LOG-25.
+        // Detect even a partial application before executing ANY pending SQL. This
+        // is a refusal to replay, never evidence sufficient to adopt the migration.
+        if (hasJournal && catalog.Scripts.Skip(executed.Count).Any(s => s.Name == MigrationCatalog.Log25Name)
+            && (bool)LegacySchemaVerifier.Scalar(connection, """
+                SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relname IN (
+                        'quotation_email_outbox','quotation_email_attempts','current_contracts',
+                        'contract_snapshots','contract_document_sets','contract_document_files',
+                        'contract_signing_records','contract_pdf_exports','contract_email_jobs','contract_email_attempts'))
+                OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+                    AND ((table_name='contracts' AND column_name='deposit_due_at')
+                        OR (table_name='contract_responses' AND column_name='recorded_by')
+                        OR (table_name='quotations' AND column_name='pricing_rule_id' AND is_nullable='YES')))
+                """)!)
+            throw new MigrationValidationException("Unjournaled LOG-25 schema detected. Stop for database history/schema review; no SQL was replayed and no history was adopted.");
         if (operation == MigrationOperation.Status)
             return new(hasJournal ? "Managed" : hasObjects ? "NeedsLegacyVerification" : "EmptyNeedsBootstrap",
                 catalog.Scripts.Skip(executed.Count).Select(s => s.Name).ToArray());
