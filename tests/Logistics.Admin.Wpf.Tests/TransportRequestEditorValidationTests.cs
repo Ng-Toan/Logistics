@@ -1,4 +1,5 @@
 using System.Net;
+using System.Windows.Threading;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Customers;
@@ -15,6 +16,50 @@ public sealed partial class TransportRequestEditorValidationTests
         var thread = new Thread(() => { try { action(); } catch (Exception e) { failure = e; } });
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static Task OnStaAsync(Func<Task> action)
+    {
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Exception? failure = null;
+                var dispatcher = Dispatcher.CurrentDispatcher;
+                dispatcher.InvokeAsync(async () =>
+                {
+                    try { await action(); }
+                    catch (Exception error) { failure = error; }
+                    finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+                });
+                Dispatcher.Run();
+                if (failure is null) completed.SetResult();
+                else completed.SetException(failure);
+            }
+            catch (Exception error) { completed.TrySetException(error); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completed.Task;
+    }
+
+    private static async Task WaitForIdleAsync(BaseViewModel vm, Func<bool> isBusy)
+    {
+        if (!isBusy()) return;
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == "IsBusy" && !isBusy()) idle.TrySetResult();
+        }
+        vm.PropertyChanged += Changed;
+        // Keep the original three-second guard on the STA Dispatcher too: neither
+        // progress nor the timeout should require an available ThreadPool worker.
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        timeout.Tick += (_, _) => idle.TrySetException(new TimeoutException("ViewModel did not leave its busy state."));
+        timeout.Start();
+        try { await idle.Task; }
+        finally { timeout.Stop(); vm.PropertyChanged -= Changed; }
     }
     private sealed class Customers : ICustomerApiClient
     {
@@ -95,7 +140,7 @@ public sealed partial class TransportRequestEditorValidationTests
         Assert.Equal("2026-10-20 08:30", vm.RequestedPickupText);
         Assert.True(vm.SaveCommand.CanExecute(null));
     });
-    [Fact] public void SaveAndSubmitWhileBusy_DoNotSendDuplicateOperations() => OnSta(() =>
+    [Fact] public Task SaveAndSubmitWhileBusy_DoNotSendDuplicateOperations() => OnStaAsync(async () =>
     {
         var requests = new Requests { PendingCreate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         var vm = Editor(requests);
@@ -103,7 +148,9 @@ public sealed partial class TransportRequestEditorValidationTests
         Assert.True(vm.IsBusy);
         vm.SaveCommand.Execute(null); vm.SubmitCommand.Execute(null);
         Assert.Equal(1, requests.Calls);
+        var idle = WaitForIdleAsync(vm, () => vm.IsBusy);
         requests.PendingCreate.SetException(new AuthenticationApiException("Known failure", HttpStatusCode.BadRequest));
-        Assert.True(SpinWait.SpinUntil(() => !vm.IsBusy, TimeSpan.FromSeconds(3)));
+        await idle;
+        Assert.False(vm.IsBusy);
     });
 }

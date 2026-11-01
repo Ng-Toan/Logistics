@@ -105,16 +105,20 @@ public sealed partial class TransportRequestEditorValidationTests
         vm.RefreshCommand.Execute(null); Assert.Empty(vm.RequestItems); Assert.Contains("Tổng 0", vm.PageText);
     });
 
-    [Fact] public void ChangedFilterWhilePageIsPending_DoesNotApplyStaleResult() => OnSta(() =>
+    [Fact] public Task ChangedFilterWhilePageIsPending_DoesNotApplyStaleResult() => OnStaAsync(async () =>
     {
         var requests = new Requests { PageResponse = q => Task.FromResult(new TransportRequestPageResponse([Summary()], 60, q.Page, 25)) };
         var vm = new TransportRequestListViewModel(requests);
-        vm.LoadAsync().GetAwaiter().GetResult(); var row = vm.RequestItems.Single(); var label = vm.PageText;
+        await vm.LoadAsync(); var row = vm.RequestItems.Single(); var label = vm.PageText;
         var pending = new TaskCompletionSource<TransportRequestPageResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         requests.PageResponse = _ => pending.Task;
-        vm.NextPageCommand.Execute(null); vm.SearchText = "new criteria";
-        pending.SetResult(new([Summary(2)], 60, 2, 25));
-        Assert.True(SpinWait.SpinUntil(() => !vm.IsBusy, TimeSpan.FromSeconds(3)));
+        vm.NextPageCommand.Execute(null);
+        Assert.True(vm.IsBusy);
+        vm.SearchText = "new criteria";
+        var idle = WaitForIdleAsync(vm, () => vm.IsBusy);
+        pending.SetResult(new([Summary(2)], 999, 2, 25));
+        await idle;
+        Assert.False(vm.IsBusy);
         Assert.Same(row, vm.RequestItems.Single()); Assert.Equal(label, vm.PageText);
         Assert.Contains("Tiêu chí đã thay đổi", vm.StatusMessage);
     });
