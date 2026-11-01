@@ -68,6 +68,8 @@ public sealed class CustomerService : ICustomerService
         CreateCustomerRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (CustomerValidation.PhoneError(request.Phone) is {} phoneError)
+            throw new ValidationException(new Dictionary<string,string[]> { ["Phone"] = [phoneError] });
         var email = request.Email.Trim().ToLowerInvariant();
 
         var emailExists = await _dbContext.Customers.AnyAsync(
@@ -114,7 +116,7 @@ public sealed class CustomerService : ICustomerService
             CustomerName = request.CustomerName.Trim(),
             Type = type,
             TaxCode = taxCode,
-            Phone = request.Phone.Trim(),
+            Phone = request.Phone!.Trim(),
             Email = email,
             EmailVerifiedAt = null,
             IsActive = true
@@ -189,6 +191,10 @@ public sealed class CustomerService : ICustomerService
                 "Hồ sơ đã thay đổi. Hãy tải lại trước khi cập nhật.");
         }
 
+        var phoneChanged = CustomerValidation.PhoneChanged(customer.Phone, request.Phone);
+        if (phoneChanged && CustomerValidation.PhoneError(request.Phone) is {} phoneError)
+            throw new ValidationException(new Dictionary<string,string[]> { ["Phone"] = [phoneError] });
+
         var email = request.Email.Trim().ToLowerInvariant();
 
         var emailExists = await _dbContext.Customers.AnyAsync(
@@ -232,7 +238,7 @@ public sealed class CustomerService : ICustomerService
         customer.CustomerName = request.CustomerName.Trim();
         customer.Type = type;
         customer.TaxCode = taxCode;
-        customer.Phone = request.Phone.Trim();
+        if (phoneChanged) customer.Phone = request.Phone!.Trim();
         customer.Email = email;
 
         if (request.IsActive.HasValue)

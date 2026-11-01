@@ -12,6 +12,10 @@ public sealed record MigrationScript(string Name, string Sql, string Sha256);
 public sealed class MigrationCatalog
 {
     public const string LegacyName = "legacy-through-20261018";
+    // Released and manually applied before integration with this runner. Keep its
+    // identity and SQL immutable; this is not a second naming convention.
+    public const string Log25Name = "20261029_120001_LOG-25_manual_quotation_and_contracts.sql";
+    public const string Log25Sha256 = "27539112CAFAE6E0811C2B19C127AC7CC7E45AED79AFC959FBDB1879C870E940";
     public static readonly string[] LegacyFiles =
     [
         "logistics_schema_reference.sql",
@@ -42,7 +46,10 @@ public sealed class MigrationCatalog
         var timestamps = new HashSet<string>(StringComparer.Ordinal);
         foreach (var script in Scripts.Skip(1))
         {
-            if (!Regex.IsMatch(script.Name, @"\A[0-9]{8}_[0-9]{6}_LOG_[1-9][0-9]*_[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.sql\z", RegexOptions.CultureInvariant) ||
+            var releasedLog25 = script.Name == Log25Name;
+            if (releasedLog25 && (Hash(script.Sql) != Log25Sha256 || script.Sha256 != Log25Sha256))
+                throw new MigrationValidationException("Released LOG-25 SQL changed. Keep the original immutable and add a forward migration.");
+            if ((!releasedLog25 && !Regex.IsMatch(script.Name, @"\A[0-9]{8}_[0-9]{6}_LOG_[1-9][0-9]*_[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.sql\z", RegexOptions.CultureInvariant)) ||
                 !DateTime.TryParseExact(script.Name[..15], "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
                 string.CompareOrdinal(script.Name[..15], "20261022_000000") < 0)
                 throw new MigrationValidationException($"Invalid migration filename: {script.Name}. Use yyyyMMdd_HHmmss_LOG_<Jira number>_<lowercase_description>.sql with a valid Vietnam local timestamp.");

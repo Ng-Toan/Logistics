@@ -145,6 +145,13 @@ Các bài kiểm thử cần database hoặc cấu hình riêng phải được 
 
 ## Chạy ứng dụng
 
+API, Admin WPF và Driver Web dùng chung API local **https://localhost:7202/**.
+Đọc [thiết lập local một lần](docs/development/local-development.md) để chuẩn bị
+chứng chỉ HTTPS, User Secrets và keyring gửi báo giá. Sau đó dùng các lệnh thông
+thường bên dưới; không cần script trong workspace chat. API mặc định chọn profile
+`https`; không chọn profile `http` khi chạy cùng WPF/Driver Web mặc định vì chuyển
+hướng HTTP sang HTTPS làm mất Authorization của HttpClient.
+
 **LOG-18 Map Test:** bắt đầu tại [hướng dẫn geospatial](docs/development/geospatial.md) để cấu hình OSRM, Photon, CARTO, boundary và chạy Admin → Tuyến đường → Map Test. Màn hình thử nghiệm hỗ trợ nhiều điểm lấy/giao, tuyến, từng chặng và đề xuất thứ tự; chưa lưu yêu cầu/chuyến hay triển khai GPS. [Báo cáo trước PR](docs/reviews/LOG-18_PRE_PR_REVIEW.md) ghi kết quả rà soát và phạm vi refresh phiên WPF dùng chung.
 
 Khởi động database trước, sau đó chạy Backend:

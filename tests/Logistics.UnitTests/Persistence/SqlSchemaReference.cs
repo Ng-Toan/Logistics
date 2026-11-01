@@ -116,10 +116,36 @@ internal sealed class SqlSchemaReference
             result.Tables[addition.Groups[2].Value].Indexes.Add(new Index(addition.Groups[1].Value,
                 columns, true, null, new bool[columns.Length]));
         }
+        var quotationMigration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261029_120001_LOG-25_manual_quotation_and_contracts.sql"));
+        foreach (Match alteration in Regex.Matches(quotationMigration,
+                     @"ALTER TABLE public\.(\w+) ALTER COLUMN (\w+) DROP NOT NULL;"))
+        {
+            var table = result.Tables[alteration.Groups[1].Value];
+            var column = alteration.Groups[2].Value;
+            table.Columns[column] = table.Columns[column] with { Nullable = true };
+        }
+        var roundingMigration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261029_120001_LOG-25_manual_quotation_and_contracts.sql"));
+        var roundingCheck = Regex.Match(roundingMigration, @"ADD CONSTRAINT ck_quote_charge_amount CHECK \((.*?)\);", RegexOptions.Singleline);
+        if (!roundingCheck.Success) throw new InvalidOperationException("Missing approved KAN-51 rounding CHECK.");
+        result.Tables["quotation_charge_items"].Checks["ck_quote_charge_amount"] = NormalizeWhitespace(roundingCheck.Groups[1].Value);
+        // Approved KAN-50 additive foundation (no base SQL edits).
+        var versionSql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261029_120001_LOG-25_manual_quotation_and_contracts.sql"));
+        if (!versionSql.Contains("DROP CONSTRAINT contracts_quotation_id_key")) throw new InvalidOperationException("Missing KAN-50 version delta.");
+        result.Tables["contracts"].Indexes.RemoveAll(x => x.Name == "contracts_quotation_id_key");
+        result.Tables["contracts"].UniqueKeys.RemoveAll(x => x.SequenceEqual(new[] { "quotation_id" }));
+        result.Tables["contract_responses"].Columns.Add("recorded_by", new Column("bigint", true, null));
+        result.Tables["contract_responses"].ForeignKeys.Add(new ForeignKey("fk_contract_response_recorded_by", ["recorded_by"], "accounts", ["account_id"], "RESTRICT"));
+        foreach (var file in new[] { "20261029_120001_LOG-25_manual_quotation_and_contracts.sql" })
+        {
+            var delta = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema",file));
+            foreach(Match check in Regex.Matches(delta,@"ALTER TABLE public\.(\w+) ADD CONSTRAINT (\w+) CHECK \((.*?)\);",RegexOptions.Singleline))
+                if(result.Tables.TryGetValue(check.Groups[1].Value,out var table)) table.Checks[check.Groups[2].Value]=NormalizeWhitespace(check.Groups[3].Value);
+        }
+        result.Tables["contracts"].Columns.Add("deposit_due_at",new Column("timestamptz",true,null));
         return result;
     }
 
-    private static string[] SplitExpressions(string input)
+    internal static string[] SplitExpressions(string input)
     {
         List<string> parts = [];
         var start = 0;

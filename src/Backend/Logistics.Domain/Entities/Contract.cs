@@ -16,6 +16,7 @@ public class Contract
     public decimal DepositPercentage { get; set; }
     public decimal DepositAmount { get; set; }
     public decimal RemainingAmount { get; set; }
+    public DateTimeOffset? DepositDueAt { get; set; }
     public DateTimeOffset? SentAt { get; set; }
     public DateTimeOffset? AcceptedAt { get; set; }
     public long RowVersion { get; set; }

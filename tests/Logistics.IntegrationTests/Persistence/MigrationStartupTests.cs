@@ -12,6 +12,38 @@ namespace Logistics.IntegrationTests.Persistence;
 public sealed class MigrationStartupTests
 {
     [Fact]
+    public void InvalidDevelopmentEmailDoesNotBypassTheMigrationOrderingGuard()
+    {
+        var probe = new WorkerProbe();
+        using var factory = new FailureFactory(probe, invalidDelivery: true);
+        var error = Assert.Throws<MigrationValidationException>(() => factory.CreateClient());
+        Assert.Equal("Configured and expected database differ.", error.Message);
+        Assert.False(probe.Started);
+        Assert.False(probe.SeederResolved);
+    }
+
+    [Fact]
+    public void InvalidDevelopmentEmailStillReachesSeederWhenMigrationIsDisabled()
+    {
+        var probe = new WorkerProbe();
+        using var factory = new FailureFactory(probe, autoMigrate: false, invalidDelivery: true);
+        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Equal(FailureFactory.SeederReached, error.Message);
+        Assert.True(probe.SeederResolved);
+        Assert.False(probe.Started);
+    }
+
+    [Fact]
+    public void ProductionStillRejectsInvalidSmtpAtStartup()
+    {
+        var probe = new WorkerProbe();
+        using var factory = new FailureFactory(probe, autoMigrate: false, invalidSmtp: true, environment: "Production");
+        Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => factory.CreateClient());
+        Assert.False(probe.Started);
+        Assert.False(probe.SeederResolved);
+    }
+
+    [Fact]
     public void ProductionDefaultsToNoStartupMigrationAndExplicitEnableFailsClosed()
     {
         using var host = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" }).Build();
@@ -86,12 +118,16 @@ public sealed class MigrationStartupTests
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private sealed class FailureFactory(WorkerProbe probe, bool autoMigrate = true) : WebApplicationFactory<Program>
+    private sealed class FailureFactory(WorkerProbe probe, bool autoMigrate = true, bool invalidDelivery = false,
+        bool invalidSmtp = false, string environment = "Development") : WebApplicationFactory<Program>
     {
         public const string SeederReached = "Synthetic seeder resolution probe reached.";
 
         private readonly Dictionary<string, string?> configuration = new()
         {
+            ["QuotationDelivery:Enabled"] = invalidDelivery ? "true" : "false",
+            ["QuotationDelivery:PublicBaseUrl"] = "https://localhost:7202",
+            ["QuotationDelivery:KeyRingPath"] = "relative-test-keyring",
             ["Migrations:AutoMigrate"] = autoMigrate ? "true" : "false",
             ["Migrations:ExpectedDatabase"] = "test_dbup_expected",
             ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unexpected;Username=unused",
@@ -102,7 +138,7 @@ public sealed class MigrationStartupTests
             ["Jwt:AccessTokenMinutes"] = "15",
             ["Jwt:PasswordChangeTokenMinutes"] = "10",
             ["Jwt:RefreshTokenDays"] = "7",
-            ["Smtp:Host"] = "smtp.example.invalid",
+            ["Smtp:Host"] = invalidSmtp ? "" : "smtp.example.invalid",
             ["Smtp:Port"] = "587",
             ["Smtp:Username"] = "synthetic-startup-only",
             ["Smtp:Password"] = "synthetic-startup-only-placeholder",
@@ -124,7 +160,7 @@ public sealed class MigrationStartupTests
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development");
+            builder.UseEnvironment(environment);
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 // Also isolate the built host from appsettings, User Secrets and environment providers.

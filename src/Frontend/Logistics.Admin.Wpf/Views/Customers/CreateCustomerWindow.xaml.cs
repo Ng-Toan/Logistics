@@ -54,6 +54,9 @@ public partial class CreateCustomerWindow : Window
             return;
         }
 
+        PhoneErrorText.Text = CustomerValidation.PhoneError(PhoneBox.Text) ?? "";
+        if (PhoneErrorText.Text.Length > 0) return;
+
         var selected = CustomerTypeBox.SelectedItem as ComboBoxItem;
         var customerType = selected?.Tag?.ToString() ?? "INDIVIDUAL";
 
@@ -147,6 +150,7 @@ public partial class CreateCustomerWindow : Window
 
     private void ShowError(string message)
     {
+        if(message.Contains("Số điện thoại") || message.Contains("số điện thoại khách hàng")) PhoneErrorText.Text=message;
         MessageBox.Show(
             message,
             "Không hoàn tất thao tác",

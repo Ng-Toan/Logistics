@@ -1,3 +1,5 @@
+using Logistics.Application.Quotations;
+using Logistics.Infrastructure.Quotations;
 using Logistics.Application.TransportRequests;
 using Logistics.Infrastructure.TransportRequests;
 using Logistics.Application.Customers;
@@ -26,7 +28,8 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        bool validateSmtpOnStart = true)
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("Connection string 'DefaultConnection' was not found.");
@@ -63,6 +66,29 @@ public static class DependencyInjection
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
+        services.AddScoped<Logistics.Application.Contracts.ICurrentContractReader, Logistics.Infrastructure.Contracts.CurrentContractReader>();
+        services.AddScoped<Logistics.Application.Contracts.IContractService, Logistics.Infrastructure.Contracts.ContractService>();
+        services.AddSingleton<Logistics.Application.Contracts.IContractEvidenceContentInspector, Logistics.Infrastructure.Contracts.ContractEvidenceInspector>();
+        services.AddSingleton<Logistics.Application.Contracts.IContractPdfRenderer, Logistics.Infrastructure.Contracts.ContractPdfRenderer>();
+        services.AddSingleton<Logistics.Application.Contracts.IContractFileStore, Logistics.Infrastructure.Contracts.ContractFileStore>();
+        services.AddScoped<Logistics.Application.Contracts.IContractDepositGateway, Logistics.Infrastructure.Contracts.UnavailableContractDepositGateway>();
+        services.AddScoped<Logistics.Application.Contracts.IContractEmailTransport, Logistics.Infrastructure.Contracts.ContractEmailTransport>();
+        services.AddScoped<Logistics.Infrastructure.Contracts.ContractEmailProcessor>();
+        services.AddScoped<Logistics.Infrastructure.Contracts.ContractOrphanInventory>();
+        services.AddOptions<Logistics.Infrastructure.Contracts.ContractStorageOptions>().Bind(configuration.GetSection(Logistics.Infrastructure.Contracts.ContractStorageOptions.Section));
+        services.AddOptions<Logistics.Application.Contracts.ContractEmailOptions>().Bind(configuration.GetSection(Logistics.Application.Contracts.ContractEmailOptions.Section));
+        services.AddScoped<Logistics.Application.Contracts.IContractPriceRevisionGuard, Logistics.Infrastructure.Contracts.ContractPriceRevisionGuard>();
+        services.AddOptions<Logistics.Application.Contracts.ContractBusinessOptions>()
+            .Bind(configuration.GetSection(Logistics.Application.Contracts.ContractBusinessOptions.Section))
+            .Validate(options => options.IsValid, "ContractBusiness limits or deposit configuration are invalid.");
+        services.AddScoped<IQuotationReadService, QuotationReadService>();
+        services.AddScoped<IQuotationDraftService, QuotationDraftService>();
+        services.AddScoped<IQuotationRevisionService, QuotationRevisionService>();
+        services.AddScoped<IQuotationPublicReplyService, QuotationPublicReplyService>();
+        services.AddScoped<IQuotationCommandRunner, QuotationCommandRunner>();
+        services.AddScoped<IQuotationDispatchService, QuotationDispatchService>();
+        services.AddScoped<QuotationOutboxProcessor>();
+        services.AddOptions<QuotationDeliveryOptions>().Bind(configuration.GetSection(QuotationDeliveryOptions.Section));
         services.AddScoped<ITransportRequestReviewService, TransportRequestReviewService>();
         services.AddScoped<ITransportRequestWriteService, TransportRequestWriteService>();
         services.AddScoped<TransportRequestExcelParser>();
@@ -76,7 +102,7 @@ public static class DependencyInjection
             .Validate(options => options.SigningKey.Length >= 32, "Jwt:SigningKey must contain at least 32 characters.")
             .Validate(options => options.AccessTokenMinutes > 0 && options.PasswordChangeTokenMinutes > 0 && options.RefreshTokenDays > 0, "JWT lifetimes must be positive.")
             .ValidateOnStart();
-        services.AddOptions<SmtpOptions>()
+        var smtpOptions = services.AddOptions<SmtpOptions>()
     .Bind(configuration.GetSection(SmtpOptions.SectionName))
     .Validate(options => !string.IsNullOrWhiteSpace(options.Host),
         "Smtp:Host is required.")
@@ -87,8 +113,10 @@ public static class DependencyInjection
     .Validate(options => !string.IsNullOrWhiteSpace(options.Password),
         "Smtp:Password is required.")
     .Validate(options => !string.IsNullOrWhiteSpace(options.FromEmail),
-        "Smtp:FromEmail is required.")
-    .ValidateOnStart();
+        "Smtp:FromEmail is required.");
+        // Development can run non-email modules while SMTP is not configured.
+        // Validation remains attached and Production retains fail-fast startup.
+        if (validateSmtpOnStart) smtpOptions.ValidateOnStart();
         services.AddSingleton<CustomerVerificationTokenGenerator>();
         services.AddOptions<CustomerEmailVerificationOptions>()
             .Bind(configuration.GetSection(

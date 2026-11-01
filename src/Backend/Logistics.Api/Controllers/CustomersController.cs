@@ -5,6 +5,7 @@ using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Logistics.Api.Controllers;
 
@@ -53,6 +54,12 @@ public sealed class CustomersController(
                 customer.Id, cancellationToken);
 
             emailSent = true;
+        }
+        catch (OptionsValidationException)
+        {
+            logger.LogWarning("Cấu hình email xác minh chưa sẵn sàng cho Customer {CustomerId}.",customer.Id);
+            message = "Đã tạo Customer nhưng chưa gửi được email xác minh. "
+                + "Admin cần kiểm tra cấu hình và gửi lại.";
         }
         catch (Exception exception)
             when (exception is AuthenticationException
@@ -112,8 +119,21 @@ public sealed class CustomersController(
         long id,
         CancellationToken cancellationToken)
     {
-        await customerService.SendVerificationEmailAsync(
-            id, cancellationToken);
+        try
+        {
+            await customerService.SendVerificationEmailAsync(id, cancellationToken);
+        }
+        catch (OptionsValidationException)
+        {
+            return Problem(statusCode:StatusCodes.Status503ServiceUnavailable,
+                title:"Email xác minh chưa sẵn sàng",detail:"Cấu hình gửi email chưa hợp lệ; kiểm tra SMTP trước khi gửi lại.");
+        }
+        catch (Exception error) when(error is AuthenticationException or SmtpCommandException or SmtpProtocolException
+            or System.IO.IOException or System.Net.Sockets.SocketException)
+        {
+            return Problem(statusCode:StatusCodes.Status503ServiceUnavailable,
+                title:"Chưa xác nhận được kết quả gửi email",detail:"Kiểm tra hộp thư và kết nối SMTP trước khi gửi lại; không tự coi email đã được gửi.");
+        }
 
         return Ok(new
         {

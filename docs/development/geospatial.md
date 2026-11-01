@@ -47,7 +47,7 @@ Existing geocoding/cache/timeouts are frozen for this handoff. Cache is process-
 dotnet run --project src/Backend/Logistics.Api --launch-profile http
 ```
 
-Default URL is `http://localhost:5265/`; confirm `Now listening on:` and `/health`. WPF reads `Api:BaseUrl` from its `appsettings.json` beside the executable, currently the same URL. It does not load Compose `.env`, API secrets or an environment override for this setting. To change a source-run URL, update the non-secret WPF source `appsettings.json` locally before build; review any machine-specific change before selecting PR files. Alternatively edit the output copy for a direct executable run (a rebuild may overwrite it).
+Default API URL is `https://localhost:7202/`; confirm `Now listening on:` and `/health`. Follow the [shared local setup](local-development.md), including trusting the development certificate. WPF reads `Api:BaseUrl` from the JSON beside its executable and accepts the `LOGISTICS_Api__BaseUrl` environment override. It does not load Compose `.env` or API User Secrets. Use a direct HTTPS API URL rather than an HTTP redirect for authenticated requests; keep machine-specific configuration outside the repository.
 
 6. Configure CARTO locally, without overwriting an existing file:
 

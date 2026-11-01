@@ -17,6 +17,19 @@ namespace Logistics.IntegrationTests.Authentication;
 public sealed partial class DriverWebAuthTests
 {
     [Fact]
+    public async Task DriverLoginAndAuthenticatedApiCallsUseDirectHttpsWithBearer()
+    {
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/driver-data/profile")).StatusCode);
+        Assert.Contains(backend.RequestUris, uri => uri.AbsolutePath == "/api/auth/driver/login");
+        Assert.Contains(backend.RequestUris, uri => uri.AbsolutePath == "/api/auth/me");
+        Assert.All(backend.RequestUris, uri => { Assert.Equal("https", uri.Scheme); Assert.Equal(7202, uri.Port); });
+    }
+
+    [Fact]
     public async Task LoginAndTemporarySessionKeepNavigationAndDriverDataScriptsHidden()
     {
         var backend = new FakeBackend { TemporaryLogin = true };
@@ -350,7 +363,7 @@ public sealed partial class DriverWebAuthTests
             services.RemoveAll<DriverAuthApiClient>();
             services.AddTransient(_ => new DriverAuthApiClient(new HttpClient(backend)
             {
-                BaseAddress = new Uri("http://backend.test/")
+                BaseAddress = new Uri("https://localhost:7202/")
             }));
         }));
 
@@ -374,6 +387,7 @@ public sealed partial class DriverWebAuthTests
 
     private sealed class FakeBackend : HttpMessageHandler
     {
+        public List<Uri> RequestUris { get; } = [];
         public string? TimeoutPath { get; set; }
         public string? RejectedPath { get; set; }
         public HttpStatusCode RejectionStatus { get; set; } = HttpStatusCode.Unauthorized;
@@ -394,6 +408,7 @@ public sealed partial class DriverWebAuthTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            RequestUris.Add(request.RequestUri!);
             var path = request.RequestUri!.AbsolutePath;
             Calls[path] = Calls.GetValueOrDefault(path) + 1;
             if (path == TimeoutPath)
@@ -425,10 +440,13 @@ public sealed partial class DriverWebAuthTests
                 ChangeCalls++;
                 return Task.FromResult(Session(false));
             }
-            if (path == "/api/auth/me") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            if (path == "/api/auth/me")
             {
-                Content = JsonContent.Create(new CurrentUserResponse(1, "driver.test", "Driver", false))
-            });
+                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+                Assert.Equal("access-token", request.Headers.Authorization?.Parameter);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(new CurrentUserResponse(1, "driver.test", "Driver", false)) });
+            }
             if (path == "/api/driver/me/profile")
             {
                 ProfileCalls++;

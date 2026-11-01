@@ -22,6 +22,10 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args,
     ContentRootPath = AppContext.BaseDirectory
 });
+// Hosting's Information-level request-start log includes raw query strings. Public
+// quotation links carry bearer secrets; keep request diagnostics at Warning rather
+// than logging those tokens. Does not change LOG-20 token/email behavior.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
 // The standalone entry point uses this API's exact configuration stack (including User Secrets),
 // but never builds/starts the HTTP host, seeder or hosted services.
@@ -54,8 +58,13 @@ builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => pol
     .WithOrigins("http://localhost:5094", "https://localhost:7049")
     .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration, validateSmtpOnStart: !builder.Environment.IsDevelopment());
+builder.Services.AddSingleton<Logistics.Application.Quotations.IQuotationPayloadProtector, Logistics.Api.Quotations.QuotationPayloadProtector>();
+builder.Services.AddHostedService<Logistics.Api.Quotations.QuotationOutboxWorker>();
+builder.Services.AddSingleton<Logistics.Application.Contracts.IContractEmailProtector, Logistics.Api.Quotations.ContractEmailProtector>();
+builder.Services.AddHostedService<Logistics.Api.Quotations.ContractEmailWorker>();
 builder.Services.AddGeospatial(builder.Configuration);
+Logistics.Api.Quotations.Log25Acceptance.Configure(builder);
 
 var jwtOptions = builder.Configuration
     .GetRequiredSection(JwtOptions.SectionName)
@@ -169,9 +178,22 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 var app = builder.Build();
 
+// Explicit local configuration check may create a Development directory, but
+// exits before migrations, initialization, seeders, workers and the HTTP host.
+if (app.Configuration.GetValue<bool>("check-local-configuration"))
+{
+    Environment.ExitCode = Logistics.Api.Quotations.QuotationLocalConfiguration.Check(app) ? 0 : 1;
+    await app.DisposeAsync();
+    return;
+}
+if (app.Environment.IsDevelopment())
+    Logistics.Api.Quotations.QuotationLocalConfiguration.Check(app);
+
 // Build does not start hosted services. Finish migration before the seeder and Run/StartAsync.
 if (DatabaseMigrationRunner.ShouldMigrateOnStartup(app.Configuration, app.Environment))
     new DatabaseMigrationRunner(new MigrationCatalog()).Run(app.Configuration, MigrationOperation.Migrate, Console.WriteLine);
+
+await Logistics.Api.Quotations.Log25Acceptance.InitializeAsync(app);
 
 if (app.Environment.IsDevelopment())
 {

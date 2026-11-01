@@ -26,19 +26,17 @@ namespace Logistics.Admin.Wpf
         {
             base.OnStartup(e);
 
-            var configuration = new ConfigurationBuilder()
-                .SetBasePath(AppContext.BaseDirectory)
-                .AddJsonFile("appsettings.json", optional: false)
-                .Build();
+            var configuration = ApiClientConfiguration.Load(AppContext.BaseDirectory);
 
-            var apiBaseUrl = configuration["Api:BaseUrl"];
-            if (!Uri.TryCreate(apiBaseUrl, UriKind.Absolute, out var baseAddress))
+            // LOGISTICS_Api__BaseUrl overrides JSON for local, staging or deployed WPF.
+            Uri baseAddress;
+            try { baseAddress = ApiClientConfiguration.BaseAddress(configuration); }
+            catch (InvalidOperationException)
             {
                 MessageBox.Show("Cấu hình Api:BaseUrl không hợp lệ.", "Không thể khởi động", MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(1);
                 return;
             }
-
             var services = new ServiceCollection();
             services.AddSingleton(_ => MapTileOptions.LoadFromDirectory(AppContext.BaseDirectory));
             services.AddTransient<Views.Maps.MapTestWindow>();
@@ -100,6 +98,18 @@ namespace Logistics.Admin.Wpf
             .AddHttpMessageHandler<AuthenticatedHttpHandler>()
             .RemoveAllLoggers();
             services.AddSingleton<RequestReviewCoordinator>();
+            services.AddHttpClient<IQuotationApiClient, QuotationApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<QuotationListViewModel>();
+            services.AddHttpClient<IContractApiClient, ContractApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<ContractListViewModel>();
             services.AddTransient<TransportRequestListViewModel>();
             services.AddTransient<TransportRequestDetailViewModel>();
             services.AddTransient<TransportRequestEditorViewModel>();

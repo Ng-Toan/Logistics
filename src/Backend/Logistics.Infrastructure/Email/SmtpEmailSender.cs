@@ -8,11 +8,11 @@ namespace Logistics.Infrastructure.Email;
 
 public sealed class SmtpEmailSender : IEmailSender
 {
-    private readonly SmtpOptions _options;
+    private readonly IOptions<SmtpOptions> _options;
 
     public SmtpEmailSender(IOptions<SmtpOptions> options)
     {
-        _options = options.Value;
+        _options = options;
     }
 
     public async Task SendAsync(
@@ -21,10 +21,11 @@ public sealed class SmtpEmailSender : IEmailSender
         string htmlBody,
         CancellationToken cancellationToken = default)
     {
+        var options = _options.Value; // Validate when sending, not when resolving a read-only service.
         var message = new MimeMessage();
 
         message.From.Add(
-            new MailboxAddress(_options.FromName, _options.FromEmail));
+            new MailboxAddress(options.FromName, options.FromEmail));
 
         message.To.Add(MailboxAddress.Parse(recipientEmail));
         message.Subject = subject;
@@ -37,14 +38,14 @@ public sealed class SmtpEmailSender : IEmailSender
         using var client = new SmtpClient();
 
         await client.ConnectAsync(
-            _options.Host,
-            _options.Port,
+            options.Host,
+            options.Port,
             SecureSocketOptions.StartTls,
             cancellationToken);
 
         await client.AuthenticateAsync(
-            _options.Username,
-            _options.Password,
+            options.Username,
+            options.Password,
             cancellationToken);
 
         await client.SendAsync(message, cancellationToken);

@@ -12,9 +12,11 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
     {
         builder.ToTable("contracts", table =>
         {
+            table.HasCheckConstraint("ck_contract_whole_vnd", "total_amount = trunc(total_amount) AND deposit_amount = trunc(deposit_amount) AND remaining_amount = trunc(remaining_amount)");
+            table.HasCheckConstraint("ck_contract_deposit_deadline", "deposit_due_at IS NULL OR (sent_at IS NOT NULL AND deposit_due_at = sent_at + interval '48 hours')");
             table.HasCheckConstraint("ck_contract_accepted_time", "(((status)::text <> 'ACTIVE'::text) OR (accepted_at IS NOT NULL))");
             table.HasCheckConstraint("ck_contract_amounts", "((deposit_amount + remaining_amount) = total_amount)");
-            table.HasCheckConstraint("ck_contract_deposit_formula", "(deposit_amount = round(((total_amount * deposit_percentage) / 100.0), 2))");
+            table.HasCheckConstraint("ck_contract_deposit_formula", "deposit_amount = round(total_amount * deposit_percentage / 100, 0)");
             table.HasCheckConstraint("contracts_customer_snapshot_check", "(jsonb_typeof(customer_snapshot) = 'object'::text)");
             table.HasCheckConstraint("contracts_deposit_amount_check", "(deposit_amount >= (0)::numeric)");
             table.HasCheckConstraint("contracts_deposit_percentage_check", "((deposit_percentage > (0)::numeric) AND (deposit_percentage < (100)::numeric))");
@@ -73,6 +75,7 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
             .HasColumnName("remaining_amount")
             .HasPrecision(18, 2);
 
+        builder.Property(e => e.DepositDueAt).HasColumnName("deposit_due_at").HasColumnType("timestamptz");
         builder.Property(e => e.SentAt)
             .HasColumnName("sent_at")
             .HasColumnType("timestamptz");
@@ -102,9 +105,7 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
             .HasDatabaseName("contracts_contract_number_key")
             .IsUnique();
 
-        builder.HasIndex(e => e.QuotationId, "contracts_quotation_id_key")
-            .HasDatabaseName("contracts_quotation_id_key")
-            .IsUnique();
+        builder.HasAlternateKey(e => new { e.RequestId, e.Id }).HasName("uq_contract_request_id");
 
         builder.HasIndex(e => new { e.RequestId, e.VersionNumber }, "uq_contract_version")
             .HasDatabaseName("uq_contract_version")
@@ -117,8 +118,8 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.Quotation)
-            .WithOne()
-            .HasForeignKey<Contract>(e => e.QuotationId)
+            .WithMany()
+            .HasForeignKey(e => e.QuotationId)
             .HasConstraintName("contracts_quotation_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
     }

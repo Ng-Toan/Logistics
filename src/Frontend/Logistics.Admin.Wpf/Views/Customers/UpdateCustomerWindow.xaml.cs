@@ -69,6 +69,10 @@ public partial class UpdateCustomerWindow : Window
             return;
         }
 
+        PhoneErrorText.Text = CustomerValidation.PhoneChanged(_originalCustomer.Phone, PhoneBox.Text)
+            ? CustomerValidation.PhoneError(PhoneBox.Text) ?? "" : "";
+        if (PhoneErrorText.Text.Length > 0) return;
+
         var selected = CustomerTypeBox.SelectedItem as ComboBoxItem;
         var customerType = selected?.Tag?.ToString() ?? "INDIVIDUAL";
 
@@ -79,7 +83,7 @@ public partial class UpdateCustomerWindow : Window
             TaxCode = customerType == "BUSINESS"
                 ? TaxCodeBox.Text.Trim()
                 : null,
-            Phone = PhoneBox.Text.Trim(),
+            Phone = PhoneBox.Text,
             Email = EmailBox.Text.Trim(),
             IsActive = ActivityStatusBox.SelectedIndex == 0,
             RowVersion = _originalCustomer.RowVersion
@@ -172,6 +176,7 @@ public partial class UpdateCustomerWindow : Window
 
     private void ShowError(string message)
     {
+        if(message.Contains("Số điện thoại") || message.Contains("số điện thoại khách hàng")) PhoneErrorText.Text=message;
         MessageBox.Show(
             message,
             "Không hoàn tất cập nhật",

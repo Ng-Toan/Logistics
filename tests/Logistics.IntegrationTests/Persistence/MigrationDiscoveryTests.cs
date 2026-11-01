@@ -29,7 +29,7 @@ public sealed class MigrationDiscoveryTests
         resources.Add("TestFixture.request_review_schema_fixture.sql", "not a migration;");
         var catalog = Discover(resources);
         Assert.Equal(new MigrationCatalog().Scripts[0], catalog.Scripts[0]);
-        Assert.Equal(2, catalog.Scripts.Count);
+        Assert.Equal(new MigrationCatalog().Scripts.Count + 1, catalog.Scripts.Count);
         Assert.Equal("20261023_090015_LOG_55_add_contract_documents.sql", catalog.Scripts[1].Name);
         Assert.DoesNotContain("MigrationCatalog", typeof(MigrationCatalog).Assembly.GetManifestResourceNames());
         Assert.All(MigrationCatalog.LegacyFiles, name => Assert.Contains("MigrationSql." + name, Resources().Keys));
@@ -100,5 +100,20 @@ public sealed class MigrationDiscoveryTests
         Assert.Contains(MigrationCatalog.LegacyFiles[1], Assert.Throws<MigrationValidationException>(() => Discover(resources)).Message);
         resources.Add(key, original + "\n-- changed\n");
         Assert.Contains("legacy SQL changed", Assert.Throws<MigrationValidationException>(() => Discover(resources)).Message);
+    }
+
+    [Fact]
+    public void ReleasedLog25KeepsItsNameHashAndOrderAndRejectsChangedSqlOrClaimedHash()
+    {
+        var catalog = new MigrationCatalog();
+        var script = Assert.Single(catalog.Scripts, s => s.Name == MigrationCatalog.Log25Name);
+        Assert.Equal(MigrationCatalog.Log25Sha256, MigrationCatalog.Hash(script.Sql));
+        Assert.Equal(MigrationCatalog.Log25Sha256, script.Sha256);
+        Assert.Equal(MigrationCatalog.LegacyName, catalog.Scripts[0].Name);
+        var resources = Resources();
+        resources["MigrationSql." + script.Name] += "\n-- changed\n";
+        Assert.Contains("LOG-25 SQL changed", Assert.Throws<MigrationValidationException>(() => Discover(resources)).Message);
+        Assert.Throws<MigrationValidationException>(() => new MigrationCatalog(
+            [catalog.Scripts[0], script with { Sha256 = new string('0', 64) }], catalog.ExpectedLegacySchemaHash));
     }
 }
