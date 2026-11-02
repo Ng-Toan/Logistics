@@ -1,0 +1,259 @@
+using System.Data;
+using System.Text.Json;
+using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Trips;
+using Logistics.Contracts.Trips;
+using Logistics.Domain.Entities;
+using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Logistics.Infrastructure.Trips;
+
+public sealed class TripManagementService(LogisticsDbContext db, TimeProvider clock) : ITripManagementService
+{
+    public async Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token)
+    {
+        return await db.TransportRequests.AsNoTracking()
+            .Where(r => r.RequestType == TransportRequestType.Normal
+                && r.ParentRequestId == null
+                && r.Status == TransportRequestStatus.ReadyForDispatch
+                && r.ApprovedAt != null && r.DeletedAt == null
+                && !db.Trips.Any(t => t.RequestId == r.Id))
+            .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
+            .Select(r => new EligibleTripRequestResponse(r.Id, r.RequestCode,
+                r.Customer.CustomerName, r.RequestedPickupAt, r.RequestedDeliveryAt,
+                r.TotalWeightKg, r.TotalVolumeM3))
+            .ToListAsync(token);
+    }
+
+    public async Task<TripCreatePreviewResponse> PreviewAsync(long requestId, CancellationToken token)
+    {
+        var request = await db.TransportRequests.AsNoTracking().Include(r => r.Customer)
+            .SingleOrDefaultAsync(r => r.Id == requestId && r.DeletedAt == null
+                && r.RequestType == TransportRequestType.Normal
+                && r.ParentRequestId == null
+                && r.Status == TransportRequestStatus.ReadyForDispatch
+                && r.ApprovedAt != null, token)
+            ?? throw new NotFoundException("Yêu cầu không còn đủ điều kiện tạo chuyến.");
+        if (await db.Trips.AnyAsync(t => t.RequestId == requestId, token))
+            throw new ConflictException("Yêu cầu này đã có chuyến.");
+        var stops = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == requestId)
+            .OrderBy(s => s.SequenceNumber).ThenBy(s => s.Id).ToListAsync(token);
+        var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == requestId)
+            .OrderBy(c => c.Id).ToListAsync(token);
+        return new TripCreatePreviewResponse(request.Id, request.RequestCode,
+            request.Customer.CustomerName, request.RequestedPickupAt, request.RequestedDeliveryAt,
+            request.TotalWeightKg, request.TotalVolumeM3,
+            stops.Select(s => new TripStopResponse(0, s.Id, s.StopType.ToString(),
+                s.SequenceNumber, s.Address, s.ContactName, s.ContactPhone,
+                s.WindowStartAt, s.WindowEndAt, s.Note)).ToArray(),
+            lots.Select(c => new TripCargoResponse(c.Id, c.CargoCode, c.CargoName,
+                c.Quantity, c.Unit, c.WeightKg, c.VolumeM3, c.PickupStopId,
+                c.DeliveryStopId)).ToArray());
+    }
+
+    public async Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token)
+    {
+        var rows = await db.Trips.AsNoTracking().OrderByDescending(t => t.CreatedAt)
+            .ThenByDescending(t => t.Id)
+            .Select(t => new { Trip = t, t.Request.RequestCode,
+                CustomerName = t.Request.Customer.CustomerName,
+                PickupCount = db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Pickup),
+                DeliveryCount = db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Delivery) })
+            .ToListAsync(token);
+        return rows.Select(x => Summary(x.Trip, x.RequestCode, x.CustomerName,
+            x.PickupCount, x.DeliveryCount)).ToArray();
+    }
+
+    public async Task<TripDetailResponse> GetAsync(long id, CancellationToken token)
+    {
+        var trip = await db.Trips.AsNoTracking().Include(t => t.Request)
+            .ThenInclude(r => r.Customer).SingleOrDefaultAsync(t => t.Id == id, token)
+            ?? throw new NotFoundException("Không tìm thấy chuyến.");
+        var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == id)
+            .Include(s => s.RequestStop).OrderBy(s => s.PlannedSequence).ToListAsync(token);
+        var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == trip.RequestId)
+            .OrderBy(c => c.Id).ToListAsync(token);
+        var canEdit = trip.Status == TripStatus.WaitingAssignment && trip.CurrentDriverId is null
+            && !await db.AssignmentOffers.AnyAsync(o => o.TripId == id, token)
+            && !await db.TripAssignments.AnyAsync(a => a.TripId == id, token);
+        return new TripDetailResponse(
+            Summary(trip, trip.Request.RequestCode, trip.Request.Customer.CustomerName,
+                stops.Count(s => s.StopType == StopType.Pickup), stops.Count(s => s.StopType == StopType.Delivery)),
+            trip.Request.RequestedPickupAt, trip.Request.RequestedDeliveryAt,
+            stops.Select(s => new TripStopResponse(s.Id, s.RequestStopId, s.StopType.ToString(),
+                s.PlannedSequence, s.Address, s.RequestStop.ContactName,
+                s.RequestStop.ContactPhone, s.RequestStop.WindowStartAt,
+                s.RequestStop.WindowEndAt, s.RequestStop.Note)).ToArray(),
+            lots.Select(c => new TripCargoResponse(c.Id, c.CargoCode, c.CargoName,
+                c.Quantity, c.Unit, c.WeightKg, c.VolumeM3, c.PickupStopId,
+                c.DeliveryStopId)).ToArray(), canEdit);
+    }
+
+    public async Task<TripDetailResponse> CreateAsync(CreateTripRequest input, long actorId, CancellationToken token)
+    {
+        ValidateTimes(input.PlannedStartAt, input.PlannedEndAt);
+        if (input.RequestId <= 0) throw new BadRequestException("Yêu cầu vận chuyển không hợp lệ.");
+        long createdId;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", token);
+        try
+        {
+            await EnsureAdminAsync(actorId, token);
+            var request = (await db.TransportRequests.FromSqlInterpolated(
+                $"SELECT * FROM public.transport_requests WHERE request_id={input.RequestId} FOR UPDATE")
+                .ToListAsync(token)).SingleOrDefault()
+                ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
+            if (request.RequestType != TransportRequestType.Normal
+                || request.ParentRequestId is not null
+                || request.Status != TransportRequestStatus.ReadyForDispatch
+                || request.ApprovedAt is null || request.DeletedAt is not null)
+                throw new ConflictException("Yêu cầu không còn đủ điều kiện tạo chuyến. Hãy tải lại.");
+            if (await db.Trips.AnyAsync(t => t.RequestId == request.Id, token))
+                throw new ConflictException("Yêu cầu này đã có chuyến.");
+            var stops = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == request.Id)
+                .OrderBy(s => s.SequenceNumber).ThenBy(s => s.Id).ToListAsync(token);
+            var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == request.Id).ToListAsync(token);
+            ValidateManifest(stops, lots);
+            var oldTimePassed =
+                request.RequestedPickupAt is { } pickup && pickup <= clock.GetUtcNow()
+                || request.RequestedDeliveryAt is { } delivery && delivery <= clock.GetUtcNow();
+            if (oldTimePassed && (!input.ConfirmedCustomerContact
+                || string.IsNullOrWhiteSpace(input.CustomerContactNote)))
+                throw new BadRequestException("Giờ khách mong muốn đã qua. Cần xác nhận đã trao đổi lại và ghi chú nội dung.");
+
+            var trip = new Trip
+            {
+                TripCode = "TRP-" + Guid.NewGuid().ToString("N")[..24].ToUpperInvariant(),
+                RequestId = request.Id, Status = TripStatus.WaitingAssignment,
+                PlannedStartAt = input.PlannedStartAt.ToUniversalTime(),
+                PlannedEndAt = input.PlannedEndAt.ToUniversalTime()
+            };
+            db.Trips.Add(trip);
+            await db.SaveChangesAsync(token);
+            foreach (var stop in stops)
+                db.TripStops.Add(new TripStop
+                {
+                    TripId = trip.Id, RequestStopId = stop.Id, StopType = stop.StopType,
+                    PlannedSequence = stop.SequenceNumber, Address = stop.Address,
+                    Latitude = stop.Latitude, Longitude = stop.Longitude,
+                    Status = TripStopStatus.Pending
+                });
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorAccountId = actorId, ActorType = AuditActorType.Admin,
+                Action = "TRIP_CREATED", EntityType = "TRIP", EntityId = trip.Id,
+                Description = "Tạo chuyến từ yêu cầu đã sẵn sàng điều phối.",
+                Reason = oldTimePassed ? input.CustomerContactNote!.Trim() : null,
+                Metadata = JsonSerializer.SerializeToDocument(new
+                {
+                    requestId = request.Id, plannedStartAt = trip.PlannedStartAt,
+                    plannedEndAt = trip.PlannedEndAt, confirmedCustomerContact = oldTimePassed
+                })
+            });
+            await db.SaveChangesAsync(token);
+            createdId = trip.Id;
+            await transaction.CommitAsync(token);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg
+            && pg.SqlState == PostgresErrorCodes.UniqueViolation)
+        { throw new ConflictException("Yêu cầu đã có chuyến hoặc mã chuyến bị trùng. Hãy tải lại.", ex); }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg
+            && pg.SqlState == "P1051")
+        { throw new ConflictException("Hợp đồng hoặc cọc không còn hợp lệ. Hãy tải lại và liên hệ nhóm phụ trách.", ex); }
+        catch (Exception ex) when (IsDatabaseConcurrency(ex))
+        { throw new ConflictException("Dữ liệu đang được xử lý đồng thời. Hãy tải lại và thử lại.", ex); }
+        // A read failure here cannot undo the committed write. Do not classify it as a rolled-back conflict.
+        return await GetAsync(createdId, token);
+    }
+
+    public async Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input,
+        long actorId, CancellationToken token)
+    {
+        ValidateTimes(input.PlannedStartAt, input.PlannedEndAt);
+        if (id <= 0 || input.RowVersion < 0) throw new BadRequestException("Dữ liệu chuyến không hợp lệ.");
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", token);
+        try
+        {
+            await EnsureAdminAsync(actorId, token);
+            var trip = (await db.Trips.FromSqlInterpolated(
+                $"SELECT * FROM public.trips WHERE trip_id={id} FOR UPDATE")
+                .ToListAsync(token)).SingleOrDefault()
+                ?? throw new NotFoundException("Không tìm thấy chuyến.");
+            if (trip.RowVersion != input.RowVersion || trip.Status != TripStatus.WaitingAssignment
+                || trip.CurrentDriverId is not null
+                || await db.AssignmentOffers.AnyAsync(o => o.TripId == id, token)
+                || await db.TripAssignments.AnyAsync(a => a.TripId == id, token))
+                throw new ConflictException("Chuyến đã thay đổi hoặc có đề nghị/phân công. Hãy tải lại.");
+            var beforeStart = trip.PlannedStartAt;
+            var beforeEnd = trip.PlannedEndAt;
+            trip.PlannedStartAt = input.PlannedStartAt.ToUniversalTime();
+            trip.PlannedEndAt = input.PlannedEndAt.ToUniversalTime();
+            await db.SaveChangesAsync(token);
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorAccountId = actorId, ActorType = AuditActorType.Admin,
+                Action = "TRIP_PLANNED_TIME_UPDATED", EntityType = "TRIP", EntityId = id,
+                Description = "Điều chỉnh giờ dự kiến trước phân công.",
+                Metadata = JsonSerializer.SerializeToDocument(new
+                {
+                    beforeStart, beforeEnd, trip.PlannedStartAt, trip.PlannedEndAt
+                })
+            });
+            await db.SaveChangesAsync(token);
+            await transaction.CommitAsync(token);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        { throw new ConflictException("Chuyến đã thay đổi. Hãy tải lại.", ex); }
+        catch (Exception ex) when (IsDatabaseConcurrency(ex))
+        { throw new ConflictException("Dữ liệu đang được xử lý đồng thời. Hãy tải lại và thử lại.", ex); }
+        return await GetAsync(id, token);
+    }
+
+    private static bool IsDatabaseConcurrency(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (current is PostgresException { SqlState: "55P03" or "40P01" or "40001" })
+                return true;
+        return false;
+    }
+
+    private async Task EnsureAdminAsync(long id, CancellationToken token)
+    {
+        var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, token);
+        if (account is null || account.Role != AccountRole.Admin || account.Status != AccountStatus.Active)
+            throw new ForbiddenException("Tài khoản không có quyền quản lý chuyến.");
+    }
+
+    private void ValidateTimes(DateTimeOffset start, DateTimeOffset end)
+    {
+        if (start == default || end == default || start <= clock.GetUtcNow() || end <= start)
+            throw new BadRequestException("Giờ bắt đầu phải ở tương lai và giờ kết thúc phải sau giờ bắt đầu.");
+    }
+
+    private static void ValidateManifest(IReadOnlyList<RequestStop> stops, IReadOnlyList<CargoLot> lots)
+    {
+        if (stops.Count < 2 || !stops.Any(s => s.StopType == StopType.Pickup)
+            || !stops.Any(s => s.StopType == StopType.Delivery) || lots.Count == 0
+            || stops.Any(s => s.SequenceNumber <= 0 || string.IsNullOrWhiteSpace(s.Address)))
+            throw new BadRequestException("Yêu cầu thiếu điểm lấy/giao hoặc lô hàng hợp lệ.");
+        var ids = stops.Select(s => s.Id).ToHashSet();
+        if (stops.Select(s => s.SequenceNumber).Distinct().Count() != stops.Count
+            || stops.Where(s => s.StopType == StopType.Pickup).Max(s => s.SequenceNumber)
+                >= stops.Where(s => s.StopType == StopType.Delivery).Min(s => s.SequenceNumber)
+            || lots.Any(l => l.OriginCargoLotId is not null || l.SupplementSource is not null
+                || l.Quantity <= 0 || l.WeightKg <= 0
+                || !ids.Contains(l.PickupStopId) || !ids.Contains(l.DeliveryStopId)
+                || stops.Single(s => s.Id == l.PickupStopId).StopType != StopType.Pickup
+                || stops.Single(s => s.Id == l.DeliveryStopId).StopType != StopType.Delivery))
+            throw new BadRequestException("Thứ tự điểm hoặc liên kết lô hàng không hợp lệ.");
+    }
+
+    private static TripSummaryResponse Summary(Trip t, string code, string customer,
+        int pickups, int deliveries) => new(t.Id, t.TripCode, t.RequestId, code,
+        customer, t.Status.ToString(), t.PlannedStartAt,
+        t.PlannedEndAt ?? t.PlannedStartAt, t.RowVersion, pickups, deliveries);
+}
