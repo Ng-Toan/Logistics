@@ -2,6 +2,9 @@
 
 Hệ thống điều phối giao hàng hỗ trợ quản lý yêu cầu vận chuyển, báo giá, hợp đồng, thanh toán, phân công tài xế và theo dõi chuyến theo thời gian thực.
 
+Thành viên mới trên Windows: bắt đầu tại [Windows quickstart](docs/development/windows-quickstart.md),
+sau đó xem [cấu hình local chi tiết](docs/development/local-development.md).
+
 ## Thành phần hệ thống
 
 - **Admin Desktop:** ứng dụng WPF dành cho quản trị viên và điều phối.
