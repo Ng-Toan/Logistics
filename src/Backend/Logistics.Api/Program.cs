@@ -15,6 +15,8 @@ using Logistics.Application.Authentication;
 using Logistics.Api.Realtime;
 using Logistics.Application.Realtime;
 using Logistics.Infrastructure.Persistence.Migrations;
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
 
 // Build and publish both package configuration and datasets beside the API assembly.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -49,6 +51,15 @@ builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.J
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddAntiforgery();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    // The local ngrok tunnel terminates at loopback. Trust only that proxy's
+    // client IP, which VNPay requires in vnp_IpAddr (not the ::1 socket peer).
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    options.ForwardLimit = 1;
+    options.KnownProxies.Add(IPAddress.Loopback);
+    options.KnownProxies.Add(IPAddress.IPv6Loopback);
+});
 builder.Services.AddOpenApi();
 builder.Services.AddSignalR();
 builder.Services.AddScoped<IRealtimeEventPublisher, SignalRRealtimeEventPublisher>();
@@ -63,6 +74,7 @@ builder.Services.AddSingleton<Logistics.Application.Quotations.IQuotationPayload
 builder.Services.AddHostedService<Logistics.Api.Quotations.QuotationOutboxWorker>();
 builder.Services.AddSingleton<Logistics.Application.Contracts.IContractEmailProtector, Logistics.Api.Quotations.ContractEmailProtector>();
 builder.Services.AddHostedService<Logistics.Api.Quotations.ContractEmailWorker>();
+builder.Services.AddHostedService<Logistics.Api.Quotations.DepositExpiryWorker>();
 builder.Services.AddGeospatial(builder.Configuration);
 Logistics.Api.Quotations.Log25Acceptance.Configure(builder);
 
@@ -202,6 +214,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseExceptionHandler();
+app.UseForwardedHeaders();
 app.UseStatusCodePages();
 
 // Configure the HTTP request pipeline.

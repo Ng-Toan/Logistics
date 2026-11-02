@@ -16,6 +16,11 @@ public sealed class MigrationCatalog
     // identity and SQL immutable; this is not a second naming convention.
     public const string Log25Name = "20261029_120001_LOG-25_manual_quotation_and_contracts.sql";
     public const string Log25Sha256 = "27539112CAFAE6E0811C2B19C127AC7CC7E45AED79AFC959FBDB1879C870E940";
+    // The same SQL was first journaled locally under KAN-58. Accept that exact
+    // historical identity on read; new databases only journal the LOG_26 name.
+    public const string Log26Name = "20261101_010000_LOG_26_deposit_payment.sql";
+    public const string Log26HistoricalName = "20261101_010000_KAN-58_deposit_payment.sql";
+    public const string Log26Sha256 = "68072424B3E9F2630F07978BCC6E0C29444E1B4AC0303727778AFB3BA136AEC6";
     public static readonly string[] LegacyFiles =
     [
         "logistics_schema_reference.sql",
@@ -49,10 +54,12 @@ public sealed class MigrationCatalog
             var releasedLog25 = script.Name == Log25Name;
             if (releasedLog25 && (Hash(script.Sql) != Log25Sha256 || script.Sha256 != Log25Sha256))
                 throw new MigrationValidationException("Released LOG-25 SQL changed. Keep the original immutable and add a forward migration.");
-            if ((!releasedLog25 && !Regex.IsMatch(script.Name, @"\A[0-9]{8}_[0-9]{6}_LOG_[1-9][0-9]*_[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.sql\z", RegexOptions.CultureInvariant)) ||
+            if (script.Name == Log26Name && (Hash(script.Sql) != Log26Sha256 || script.Sha256 != Log26Sha256))
+                throw new MigrationValidationException("Applied LOG-26 SQL changed. Keep the original immutable and add a forward migration.");
+            if ((!releasedLog25 && !Regex.IsMatch(script.Name, @"\A[0-9]{8}_[0-9]{6}_(?:LOG_[1-9][0-9]*|KAN-[1-9][0-9]*)_[a-z][a-z0-9]*(?:_[a-z0-9]+)*\.sql\z", RegexOptions.CultureInvariant)) ||
                 !DateTime.TryParseExact(script.Name[..15], "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
                 string.CompareOrdinal(script.Name[..15], "20261022_000000") < 0)
-                throw new MigrationValidationException($"Invalid migration filename: {script.Name}. Use yyyyMMdd_HHmmss_LOG_<Jira number>_<lowercase_description>.sql with a valid Vietnam local timestamp.");
+                throw new MigrationValidationException($"Invalid migration filename: {script.Name}. Use yyyyMMdd_HHmmss_<Jira code>_<lowercase_description>.sql with a valid Vietnam local timestamp.");
             if (!timestamps.Add(script.Name[..15]))
                 throw new MigrationValidationException($"Duplicate migration timestamp: {script.Name}.");
             try { ValidateTransactional(script.Sql); }
@@ -62,6 +69,8 @@ public sealed class MigrationCatalog
     }
 
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Canonical(text))));
+    public static bool IsHistoricalLog26Name(string journalName, MigrationScript script) =>
+        journalName == Log26HistoricalName && script.Name == Log26Name && script.Sha256 == Log26Sha256;
     public static string Canonical(string text) => text.Replace("\r\n", "\n").Replace("\r", "\n");
 
     // Also usable with an isolated fixture assembly. Production only reads this binary's resources.

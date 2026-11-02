@@ -93,6 +93,7 @@ public partial class ContractEditorWindow : Window
  private async void Resend_Click(object sender,RoutedEventArgs e){if(MessageBox.Show(this,"Email có thể đã được gửi. Gửi lại có thể tạo email trùng, không thay bản ký hoặc gia hạn cọc. Tiếp tục?","Gửi lại",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes)await _model.ActionAsync("resend",true);}
  private async void Reload_Click(object sender,RoutedEventArgs e){if(_model.Detail is {} d)await _model.LoadAsync(d.Contract.Id);await _model.LoadLimitsAsync();}
  private async void Deposit_Click(object sender,RoutedEventArgs e)=>await _model.ReadDepositAsync();
+ private async void CheckDeposit_Click(object sender,RoutedEventArgs e)=>await _model.CheckDepositAsync();
  private async void Sign_Click(object sender,RoutedEventArgs e)
  {
   if(SignedDate.SelectedDate is not {} date||SignedHour.SelectedItem is not string hour||SignedMinute.SelectedItem is not string minute){MessageBox.Show(this,"Chọn đủ ngày và giờ hoàn tất ký thực tế.","Ghi nhận ký");return;}

@@ -71,7 +71,17 @@ public static class DependencyInjection
         services.AddSingleton<Logistics.Application.Contracts.IContractEvidenceContentInspector, Logistics.Infrastructure.Contracts.ContractEvidenceInspector>();
         services.AddSingleton<Logistics.Application.Contracts.IContractPdfRenderer, Logistics.Infrastructure.Contracts.ContractPdfRenderer>();
         services.AddSingleton<Logistics.Application.Contracts.IContractFileStore, Logistics.Infrastructure.Contracts.ContractFileStore>();
-        services.AddScoped<Logistics.Application.Contracts.IContractDepositGateway, Logistics.Infrastructure.Contracts.UnavailableContractDepositGateway>();
+        services.AddScoped<Logistics.Infrastructure.Contracts.ContractDepositGateway>();
+        services.AddScoped<Logistics.Application.Contracts.IContractDepositGateway>(p => p.GetRequiredService<Logistics.Infrastructure.Contracts.ContractDepositGateway>());
+        services.AddScoped<Logistics.Application.Contracts.IDepositPaymentService, Logistics.Infrastructure.Contracts.DepositPaymentService>();
+        services.AddScoped<Logistics.Application.Contracts.ITripDepositGuard, Logistics.Infrastructure.Contracts.TripDepositGuard>();
+        services.AddHttpClient<Logistics.Infrastructure.Contracts.VnPayQueryClient>(client =>
+            client.Timeout = TimeSpan.FromSeconds(15));
+        services.AddOptions<Logistics.Infrastructure.Contracts.VnPayOptions>()
+            .Bind(configuration.GetSection(Logistics.Infrastructure.Contracts.VnPayOptions.Section));
+        services.AddOptions<Logistics.Infrastructure.Contracts.DepositExpiryOptions>()
+            .Bind(configuration.GetSection(Logistics.Infrastructure.Contracts.DepositExpiryOptions.Section))
+            .Validate(options => options.IsValid, "DepositExpiry:PollSeconds must be between 30 and 3600.");
         services.AddScoped<Logistics.Application.Contracts.IContractEmailTransport, Logistics.Infrastructure.Contracts.ContractEmailTransport>();
         services.AddScoped<Logistics.Infrastructure.Contracts.ContractEmailProcessor>();
         services.AddScoped<Logistics.Infrastructure.Contracts.ContractOrphanInventory>();

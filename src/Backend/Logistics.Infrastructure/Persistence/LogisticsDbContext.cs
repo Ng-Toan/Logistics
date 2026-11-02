@@ -46,6 +46,7 @@ public sealed class LogisticsDbContext
     public DbSet<ContractSigningRecord> ContractSigningRecordRecords => Set<ContractSigningRecord>();
     public DbSet<ContractPdfExport> ContractPdfExportRecords => Set<ContractPdfExport>();
     public DbSet<Contract> Contracts => Set<Contract>();
+    public DbSet<ContractDepositLink> ContractDepositLinks => Set<ContractDepositLink>();
     public DbSet<ContractResponse> ContractResponses => Set<ContractResponse>();
     public DbSet<EmailDeliveryLog> EmailDeliveryLogs => Set<EmailDeliveryLog>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();

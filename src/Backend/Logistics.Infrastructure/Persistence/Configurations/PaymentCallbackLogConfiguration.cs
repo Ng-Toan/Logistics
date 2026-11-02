@@ -12,7 +12,7 @@ internal sealed class PaymentCallbackLogConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("payment_callback_logs", table =>
         {
-            table.HasCheckConstraint("payment_callback_logs_callback_type_check", "((callback_type)::text = ANY ((ARRAY['RETURN_URL'::character varying, 'IPN'::character varying])::text[]))");
+            table.HasCheckConstraint("payment_callback_logs_callback_type_check", "callback_type IN ('RETURN_URL','IPN','QUERY_DR')");
             table.HasCheckConstraint("payment_callback_logs_processing_status_check", "((processing_status)::text = ANY ((ARRAY['RECEIVED'::character varying, 'PROCESSED'::character varying, 'REJECTED'::character varying, 'FAILED'::character varying])::text[]))");
         });
 

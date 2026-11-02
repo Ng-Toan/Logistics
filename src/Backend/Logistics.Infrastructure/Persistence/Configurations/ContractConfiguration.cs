@@ -14,14 +14,14 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
         {
             table.HasCheckConstraint("ck_contract_whole_vnd", "total_amount = trunc(total_amount) AND deposit_amount = trunc(deposit_amount) AND remaining_amount = trunc(remaining_amount)");
             table.HasCheckConstraint("ck_contract_deposit_deadline", "deposit_due_at IS NULL OR (sent_at IS NOT NULL AND deposit_due_at = sent_at + interval '48 hours')");
-            table.HasCheckConstraint("ck_contract_accepted_time", "(((status)::text <> 'ACTIVE'::text) OR (accepted_at IS NOT NULL))");
+            table.HasCheckConstraint("ck_contract_accepted_time", "(((status)::text NOT IN ('ACTIVE','EXPIRED_UNPAID_DEPOSIT')) OR (accepted_at IS NOT NULL))");
             table.HasCheckConstraint("ck_contract_amounts", "((deposit_amount + remaining_amount) = total_amount)");
             table.HasCheckConstraint("ck_contract_deposit_formula", "deposit_amount = round(total_amount * deposit_percentage / 100, 0)");
             table.HasCheckConstraint("contracts_customer_snapshot_check", "(jsonb_typeof(customer_snapshot) = 'object'::text)");
             table.HasCheckConstraint("contracts_deposit_amount_check", "(deposit_amount >= (0)::numeric)");
             table.HasCheckConstraint("contracts_deposit_percentage_check", "((deposit_percentage > (0)::numeric) AND (deposit_percentage < (100)::numeric))");
             table.HasCheckConstraint("contracts_remaining_amount_check", "(remaining_amount >= (0)::numeric)");
-            table.HasCheckConstraint("contracts_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PENDING_CONFIRMATION'::character varying, 'ACTIVE'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying, 'SUPERSEDED'::character varying])::text[]))");
+            table.HasCheckConstraint("contracts_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PENDING_CONFIRMATION'::character varying, 'ACTIVE'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying, 'SUPERSEDED'::character varying, 'EXPIRED_UNPAID_DEPOSIT'::character varying])::text[]))");
             table.HasCheckConstraint("contracts_total_amount_check", "(total_amount >= (0)::numeric)");
             table.HasCheckConstraint("contracts_version_number_check", "(version_number > 0)");
         });

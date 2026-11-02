@@ -138,6 +138,7 @@ public sealed class ContractEditorTests
   public Task<ContractDetail> UploadAsync(long id,long rv,string name,string mime,byte[] b,string key)=>WriteAsync(id,"upload",b,key);
   public Task<byte[]> DownloadAsync(long id,long file)=>Task.FromResult(Array.Empty<byte>());
   public Task<string> DepositAsync(long id)=>throw new AuthenticationApiException("Chưa tích hợp Khiêm",HttpStatusCode.ServiceUnavailable);
+  public Task<string> CheckDepositAsync(long id)=>DepositAsync(id);
  }
  [Fact]public async Task Phone_edges_are_trimmed_in_contract_input_only()
  {
