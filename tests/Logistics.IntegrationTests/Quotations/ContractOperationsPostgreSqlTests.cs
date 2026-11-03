@@ -386,4 +386,394 @@ public sealed class ContractOperationsPostgreSqlTests
         Assert.Equal((await restart.ContractEmailAttempts.SingleAsync()).TransportSuccessAt, contract.SentAt);
         Assert.Equal(contract.SentAt!.Value.AddHours(48), contract.DepositDueAt);
     }
+
+    private static readonly VnPayOptions DepositOptions = new()
+    {
+        TmnCode = "TESTCODE", HashSecret = "fixture-only-key-not-a-real-merchant-secret",
+        PaymentUrl = "https://example.invalid/pay", QueryUrl = "https://example.invalid/query",
+        ReturnUrl = "https://example.invalid/deposit/return", QueryIpAddress = "127.0.0.1"
+    };
+    private static DepositPaymentService DepositService(LogisticsDbContext db, TimeProvider time,
+        VnPayOptions? options = null, HttpClient? http = null)
+    {
+        var current = Options.Create(options ?? DepositOptions);
+        var links = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), time);
+        return new(db, links, new VnPayQueryClient(http ?? new HttpClient(), current, time), current, time);
+    }
+
+    [DbUpFact]
+    public async Task Deposit_link_reuses_pending_and_signed_ipn_advances_request_once()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using (var db = await f.Data.Db())
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        string link;
+        await using (var db = await f.Data.Db())
+            link = (await new ContractDepositGateway(db, new Protector(),
+                Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time)
+                .GetOrCreateAsync(id, default)).Url;
+        var token = new Uri(link).Query[7..];
+        await using var caller = await f.Data.Db();
+        var service = DepositService(caller, f.Data.Time);
+        var trips = new Logistics.Infrastructure.Trips.TripManagementService(caller, f.Data.Time);
+        Assert.DoesNotContain(await trips.EligibleRequestsAsync(default), r => r.Id == f.Data.RequestId);
+        await Assert.ThrowsAsync<Logistics.Application.Common.Exceptions.NotFoundException>(
+            () => trips.PreviewAsync(f.Data.RequestId, default));
+        Assert.Equal(link, (await new ContractDepositGateway(caller, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time)
+            .GetOrCreateAsync(id, default)).Url);
+        Assert.Equal("AWAITING_PAYMENT", (await service.ReadPublicAsync(token, default))!.State);
+        var first = await service.BeginAsync(token, "127.0.0.1", default);
+        Assert.False(first.Reused);
+        Assert.Equal("PROCESSING", (await service.ReadPublicAsync(token, default))!.State);
+        var second = await service.BeginAsync(token, "127.0.0.1", default);
+        Assert.True(second.Reused); Assert.Equal(first.Url, second.Url);
+        var payment = await caller.PaymentTransactions.SingleAsync(p => p.ContractId == id);
+        var fields = new Dictionary<string, string>
+        {
+            ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = payment.MerchantReference!,
+            ["vnp_Amount"] = ((long)(payment.ExpectedAmount * 100)).ToString(),
+            ["vnp_ResponseCode"] = "00", ["vnp_TransactionStatus"] = "00",
+            ["vnp_TransactionNo"] = "123456", ["vnp_PayDate"] = "20300101070100"
+        };
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(VnPayProtocol.Canonical(fields), DepositOptions.HashSecret);
+        Assert.Equal("97", (await service.ProcessIpnAsync(new Dictionary<string, string>(fields)
+            { ["vnp_Amount"] = "1" }, default)).RspCode);
+        fields["vnp_Amount"] = "1";
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(VnPayProtocol.Canonical(fields), DepositOptions.HashSecret);
+        Assert.Equal("04", (await service.ProcessIpnAsync(fields, default)).RspCode);
+        fields["vnp_Amount"] = ((long)(payment.ExpectedAmount * 100)).ToString();
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(VnPayProtocol.Canonical(fields), DepositOptions.HashSecret);
+        Assert.Equal("00", (await service.ProcessIpnAsync(fields, default)).RspCode);
+        Assert.Equal("02", (await service.ProcessIpnAsync(fields, default)).RspCode);
+        caller.ChangeTracker.Clear();
+        Assert.Equal(TransportRequestStatus.ReadyForDispatch,
+            (await caller.TransportRequests.SingleAsync(r => r.Id == f.Data.RequestId)).Status);
+        Assert.Equal(PaymentStatus.Success, (await caller.PaymentTransactions.SingleAsync(p => p.Id == payment.Id)).Status);
+        Assert.Single(await caller.PaymentCallbackLogs.Where(p => p.PaymentTransactionId == payment.Id).ToListAsync());
+        Assert.Contains(await trips.EligibleRequestsAsync(default), r => r.Id == f.Data.RequestId);
+        Assert.Equal(f.Data.RequestId, (await trips.PreviewAsync(f.Data.RequestId, default)).RequestId);
+        await using var tripTransaction = await caller.Database.BeginTransactionAsync();
+        await caller.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={f.Data.RequestId} FOR UPDATE");
+        await new TripDepositGuard(caller).EnsureEligibleAsync(f.Data.RequestId, default);
+        caller.Trips.Add(new Logistics.Domain.Entities.Trip
+        {
+            RequestId = f.Data.RequestId, TripCode = "KAN58-TEST-" + Guid.NewGuid().ToString("N")[..12],
+            PlannedStartAt = f.Data.Time.GetUtcNow().AddDays(1)
+        });
+        await caller.SaveChangesAsync();
+        await tripTransaction.CommitAsync();
+        Assert.Equal(1, await caller.Trips.CountAsync(t => t.RequestId == f.Data.RequestId));
+    }
+
+    [DbUpFact]
+    public async Task Missing_gateway_settings_cannot_create_a_payment()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        var gateway = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time);
+        var token = new Uri((await gateway.GetOrCreateAsync(id, default)).Url).Query[7..];
+        Assert.Equal("UNAVAILABLE", (await DepositService(db, f.Data.Time, new VnPayOptions())
+            .ReadPublicAsync(token, default))!.State);
+        await Assert.ThrowsAsync<ContractUnavailableException>(() =>
+            DepositService(db, f.Data.Time, new VnPayOptions()).BeginAsync(token, "127.0.0.1", default));
+        Assert.False(await db.PaymentTransactions.AnyAsync(p => p.ContractId == id));
+    }
+
+    [DbUpFact]
+    public async Task Expiry_preserves_signed_contract_and_current_pointer_without_canceling_request()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        var firstSent = DateTimeOffset.UtcNow.AddHours(-49);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={firstSent},deposit_due_at={firstSent.AddHours(48)} WHERE contract_id={id}");
+        Assert.Equal(1, await DepositService(db, f.Data.Time, new VnPayOptions()).ExpireDueAsync(default));
+        db.ChangeTracker.Clear();
+        var contract = await db.Contracts.SingleAsync(c => c.Id == id);
+        Assert.Equal(ContractStatus.ExpiredUnpaidDeposit, contract.Status);
+        Assert.NotNull(contract.AcceptedAt);
+        Assert.Equal(id, (await db.CurrentContractRecords.SingleAsync(c => c.RequestId == f.Data.RequestId)).ContractId);
+        Assert.Equal(TransportRequestStatus.Approved, (await db.TransportRequests.SingleAsync(r => r.Id == f.Data.RequestId)).Status);
+    }
+
+    [DbUpFact]
+    public async Task Concurrent_payment_starts_return_one_stored_merchant_reference()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using (var db = await f.Data.Db())
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        string token;
+        await using (var db = await f.Data.Db())
+            token = new Uri((await new ContractDepositGateway(db, new Protector(),
+                Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time)
+                .GetOrCreateAsync(id, default)).Url).Query[7..];
+        async Task<DepositPaymentRedirect> Start()
+        {
+            await using var context = await f.Data.Db();
+            return await DepositService(context, f.Data.Time).BeginAsync(token, "127.0.0.1", default);
+        }
+        var both = await Task.WhenAll(Start(), Start());
+        Assert.Equal(both[0].Url, both[1].Url);
+        Assert.Single(both, x => !x.Reused);
+        await using var check = await f.Data.Db();
+        Assert.Single(await check.PaymentTransactions.Where(p => p.ContractId == id).ToListAsync());
+    }
+
+    private sealed class QueryHandler(Dictionary<string, string> fields) : HttpMessageHandler
+    {
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            { Content = System.Net.Http.Json.JsonContent.Create(fields) });
+        }
+    }
+
+    [DbUpFact]
+    public async Task Signed_querydr_can_recover_missing_ipn_without_return_writing_success()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        var gateway = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time);
+        var token = new Uri((await gateway.GetOrCreateAsync(id, default)).Url).Query[7..];
+        await DepositService(db, f.Data.Time).BeginAsync(token, "127.0.0.1", default);
+        var payment = await db.PaymentTransactions.AsNoTracking().SingleAsync(p => p.ContractId == id);
+        var browserReturn = new Dictionary<string, string>
+        {
+            ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = payment.MerchantReference!,
+            ["vnp_Amount"] = ((long)(payment.ExpectedAmount * 100)).ToString(),
+            ["vnp_ResponseCode"] = "00", ["vnp_TransactionStatus"] = "00"
+        };
+        browserReturn["vnp_SecureHash"] = VnPayProtocol.Sign(VnPayProtocol.Canonical(browserReturn), DepositOptions.HashSecret);
+        Assert.Equal("VERIFYING", (await DepositService(db, f.Data.Time).ReadReturnAsync(browserReturn, default))!.State);
+        Assert.Equal(PaymentStatus.Pending, (await db.PaymentTransactions.AsNoTracking().SingleAsync(p => p.Id == payment.Id)).Status);
+        var fields = new Dictionary<string, string>
+        {
+            ["vnp_ResponseId"] = Guid.NewGuid().ToString("N"), ["vnp_Command"] = "querydr",
+            ["vnp_ResponseCode"] = "00", ["vnp_Message"] = "Success",
+            ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = payment.MerchantReference!,
+            ["vnp_Amount"] = ((long)(payment.ExpectedAmount * 100)).ToString(),
+            ["vnp_BankCode"] = "NCB", ["vnp_PayDate"] = "20300101070100",
+            ["vnp_TransactionNo"] = "987654", ["vnp_TransactionType"] = "01",
+            ["vnp_TransactionStatus"] = "00", ["vnp_OrderInfo"] = "Deposit"
+        };
+        var ordered = new[] { "vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message",
+            "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode", "vnp_PayDate",
+            "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus", "vnp_OrderInfo",
+            "vnp_PromotionCode", "vnp_PromotionAmount" };
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(string.Join("|", ordered.Select(k => fields.GetValueOrDefault(k, ""))), DepositOptions.HashSecret);
+        Assert.NotEqual("PAID", (await gateway.ReadAsync(id, default)).State);
+        var handler = new QueryHandler(fields);
+        var state = await DepositService(db, f.Data.Time, http: new HttpClient(handler)).CheckResultAsync(id, default);
+        Assert.Equal("PAID", state.State);
+        Assert.Equal(1, handler.Calls);
+        db.ChangeTracker.Clear();
+        Assert.Equal(TransportRequestStatus.ReadyForDispatch,
+            (await db.TransportRequests.SingleAsync(r => r.Id == f.Data.RequestId)).Status);
+    }
+
+    [DbUpFact]
+    public async Task Recovery_worker_queries_an_expired_payment_session_before_contract_deadline()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        var gateway = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time);
+        var token = new Uri((await gateway.GetOrCreateAsync(id, default)).Url).Query[7..];
+        await DepositService(db, f.Data.Time).BeginAsync(token, "127.0.0.1", default);
+        var payment = await db.PaymentTransactions.AsNoTracking().SingleAsync(p => p.ContractId == id);
+        var fields = new Dictionary<string, string>
+        {
+            ["vnp_ResponseId"] = Guid.NewGuid().ToString("N"), ["vnp_Command"] = "querydr",
+            ["vnp_ResponseCode"] = "00", ["vnp_Message"] = "Success",
+            ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = payment.MerchantReference!,
+            ["vnp_Amount"] = ((long)(payment.ExpectedAmount * 100)).ToString(),
+            ["vnp_BankCode"] = "NCB", ["vnp_PayDate"] = "20300101070100",
+            ["vnp_TransactionNo"] = "987655", ["vnp_TransactionType"] = "01",
+            ["vnp_TransactionStatus"] = "00", ["vnp_OrderInfo"] = "Deposit"
+        };
+        var signed = new[] { "vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message",
+            "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode", "vnp_PayDate",
+            "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus", "vnp_OrderInfo",
+            "vnp_PromotionCode", "vnp_PromotionAmount" };
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(string.Join("|", signed.Select(k => fields.GetValueOrDefault(k, ""))), DepositOptions.HashSecret);
+        f.Data.Time.Advance(TimeSpan.FromMinutes(16));
+        var handler = new QueryHandler(fields);
+        Assert.Equal(0, await DepositService(db, f.Data.Time, http: new HttpClient(handler)).ExpireDueAsync(default));
+        db.ChangeTracker.Clear();
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(PaymentStatus.Success,
+            (await db.PaymentTransactions.SingleAsync(p => p.Id == payment.Id)).Status);
+        Assert.Equal(TransportRequestStatus.ReadyForDispatch,
+            (await db.TransportRequests.SingleAsync(r => r.Id == f.Data.RequestId)).Status);
+    }
+
+    [DbUpFact]
+    public async Task Email_retry_keeps_the_same_public_link_and_never_creates_payment()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        var links = new List<string>();
+        var sends = 0;
+        await using var db = await f.Data.Db();
+        var gateway = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time);
+        var transport = new Transport(() =>
+        {
+            sends++;
+            return Task.FromResult(sends == 1
+                ? new ContractTransportResult("FAILED", "SYNTHETIC", true)
+                : new ContractTransportResult("SENT", null));
+        });
+        var worker = new ContractEmailProcessor(db, new Protector(), gateway, transport,
+            Options.Create(new ContractEmailOptions { Enabled = true, PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time);
+        Assert.True(await worker.RunOneAsync(default));
+        var restartedGateway = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://changed.invalid" }), f.Data.Time);
+        links.Add((await restartedGateway.GetOrCreateAsync(id, default)).Url);
+        f.Data.Time.Advance(TimeSpan.FromMinutes(2));
+        Assert.True(await worker.RunOneAsync(default));
+        links.Add((await gateway.GetOrCreateAsync(id, default)).Url);
+        Assert.Equal(links[0], links[1]);
+        Assert.StartsWith("https://example.invalid/deposit?token=", links[1], StringComparison.Ordinal);
+        Assert.Equal(2, sends);
+        Assert.False(await db.PaymentTransactions.AnyAsync(p => p.ContractId == id));
+        Assert.Equal((await db.Contracts.SingleAsync(c => c.Id == id)).SentAt!.Value.AddHours(48),
+            (await db.Contracts.SingleAsync(c => c.Id == id)).DepositDueAt);
+    }
+
+    [DbUpFact]
+    public async Task Expiry_worker_does_not_close_a_pending_in_time_payment()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        var gateway = new ContractDepositGateway(db, new Protector(),
+            Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time);
+        var token = new Uri((await gateway.GetOrCreateAsync(id, default)).Url).Query[7..];
+        await DepositService(db, f.Data.Time).BeginAsync(token, "127.0.0.1", default);
+        f.Data.Time.Advance(TimeSpan.FromHours(49));
+        Assert.Equal(0, await DepositService(db, f.Data.Time, new VnPayOptions()).ExpireDueAsync(default));
+        db.ChangeTracker.Clear();
+        Assert.Equal(ContractStatus.Active, (await db.Contracts.SingleAsync(c => c.Id == id)).Status);
+        Assert.Equal(PaymentStatus.Pending, (await db.PaymentTransactions.SingleAsync(p => p.ContractId == id)).Status);
+    }
+
+    [DbUpFact]
+    public async Task Deposit_callback_cannot_confirm_a_different_payment_purpose()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        var now = f.Data.Time.GetUtcNow();
+        var contract = await db.Contracts.AsNoTracking().SingleAsync(c => c.Id == id);
+        var remaining = contract.TotalAmount - contract.DepositAmount;
+        var merchantReference = Guid.NewGuid().ToString("N");
+        db.PaymentTransactions.Add(new Logistics.Domain.Entities.PaymentTransaction
+        {
+            ContractId = id, Purpose = PaymentPurpose.FinalPayment, Provider = "VNPAY_SANDBOX",
+            Status = PaymentStatus.Pending, ExpectedAmount = remaining,
+            MerchantReference = merchantReference, GatewayCreatedAt = now,
+            GatewayExpiresAt = now.AddMinutes(15), GatewayIp = "127.0.0.1",
+            PaymentUrl = "https://example.invalid/pay", CreatedAt = now, UpdatedAt = now
+        });
+        await db.SaveChangesAsync();
+        var fields = new Dictionary<string, string>
+        {
+            ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = merchantReference,
+            ["vnp_Amount"] = ((long)(remaining * 100)).ToString(), ["vnp_ResponseCode"] = "00",
+            ["vnp_TransactionStatus"] = "00", ["vnp_TransactionNo"] = "246810",
+            ["vnp_PayDate"] = "20300101070100"
+        };
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(VnPayProtocol.Canonical(fields), DepositOptions.HashSecret);
+        Assert.Equal("01", (await DepositService(db, f.Data.Time).ProcessIpnAsync(fields, default)).RspCode);
+        db.ChangeTracker.Clear();
+        Assert.Equal(PaymentStatus.Pending,
+            (await db.PaymentTransactions.SingleAsync(p => p.MerchantReference == merchantReference)).Status);
+        Assert.Equal(TransportRequestStatus.Approved,
+            (await db.TransportRequests.SingleAsync(r => r.Id == f.Data.RequestId)).Status);
+    }
+
+    [DbUpFact]
+    public async Task Unknown_deposit_token_cannot_read_or_start_a_payment()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using var db = await f.Data.Db();
+        var service = DepositService(db, f.Data.Time);
+        var unknownToken = new string('A', 43);
+
+        Assert.Null(await service.ReadPublicAsync(unknownToken, default));
+        await Assert.ThrowsAsync<ContractUnavailableException>(() =>
+            service.BeginAsync(unknownToken, "127.0.0.1", default));
+        Assert.False(await db.PaymentTransactions.AnyAsync(p => p.ContractId == id));
+    }
+
+    [DbUpFact]
+    public async Task In_time_ipn_and_expiry_worker_preserve_one_successful_deposit()
+    {
+        using var f = await Fixture.Create(); await f.Sign();
+        var id = f.Pending.Contract.Id;
+        await using (var setup = await f.Data.Db())
+            await setup.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET sent_at={f.Data.Time.GetUtcNow()},deposit_due_at={f.Data.Time.GetUtcNow().AddHours(48)} WHERE contract_id={id}");
+        string token;
+        await using (var setup = await f.Data.Db())
+            token = new Uri((await new ContractDepositGateway(setup, new Protector(),
+                Options.Create(new ContractEmailOptions { PaymentPublicOrigin = "https://example.invalid" }), f.Data.Time)
+                .GetOrCreateAsync(id, default)).Url).Query[7..];
+        await using (var setup = await f.Data.Db())
+            await DepositService(setup, f.Data.Time).BeginAsync(token, "127.0.0.1", default);
+        string reference;
+        decimal amount;
+        await using (var setup = await f.Data.Db())
+        {
+            var payment = await setup.PaymentTransactions.AsNoTracking().SingleAsync(p => p.ContractId == id);
+            reference = payment.MerchantReference!;
+            amount = payment.ExpectedAmount;
+        }
+        var fields = new Dictionary<string, string>
+        {
+            ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = reference,
+            ["vnp_Amount"] = ((long)(amount * 100)).ToString(),
+            ["vnp_ResponseCode"] = "00", ["vnp_TransactionStatus"] = "00",
+            ["vnp_TransactionNo"] = "123456", ["vnp_PayDate"] = "20300101070100"
+        };
+        fields["vnp_SecureHash"] = VnPayProtocol.Sign(VnPayProtocol.Canonical(fields), DepositOptions.HashSecret);
+        f.Data.Time.Advance(TimeSpan.FromHours(49));
+
+        async Task<DepositCallbackResult> Ipn()
+        {
+            await using var context = await f.Data.Db();
+            return await DepositService(context, f.Data.Time).ProcessIpnAsync(fields, default);
+        }
+        async Task<int> Expire()
+        {
+            await using var context = await f.Data.Db();
+            return await DepositService(context, f.Data.Time, new VnPayOptions()).ExpireDueAsync(default);
+        }
+        var ipn = Ipn();
+        var expiry = Expire();
+        Assert.Equal("00", (await ipn).RspCode);
+        Assert.Equal(0, await expiry);
+        await using var check = await f.Data.Db();
+        Assert.Equal(ContractStatus.Active, (await check.Contracts.SingleAsync(c => c.Id == id)).Status);
+        Assert.Equal(TransportRequestStatus.ReadyForDispatch,
+            (await check.TransportRequests.SingleAsync(r => r.Id == f.Data.RequestId)).Status);
+        Assert.Single(await check.PaymentTransactions.Where(p => p.ContractId == id && p.Status == PaymentStatus.Success).ToListAsync());
+    }
 }

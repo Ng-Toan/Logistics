@@ -57,6 +57,7 @@ public sealed class MigrationDiscoveryTests
 
     [Theory]
     [InlineData("unexpected.sql")]
+    [InlineData("20261102_090015_KAN-59_new_script.sql")]
     [InlineData("20270230_090015_LOG_55_bad_date.sql")]
     [InlineData("20261323_090015_LOG_55_bad_month.sql")]
     [InlineData("20261023_240015_LOG_55_bad_hour.sql")]

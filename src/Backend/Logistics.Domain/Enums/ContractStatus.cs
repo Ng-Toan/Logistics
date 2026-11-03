@@ -7,5 +7,6 @@ public enum ContractStatus
     Active = 7,
     Rejected = 4,
     RevisionRequested = 5,
-    Superseded = 9
+    Superseded = 9,
+    ExpiredUnpaidDeposit = 10
 }

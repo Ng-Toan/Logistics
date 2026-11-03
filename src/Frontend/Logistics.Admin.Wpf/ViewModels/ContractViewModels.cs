@@ -43,7 +43,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  public string EvidenceWarning=>EvidenceFiles.Any(e=>!string.IsNullOrWhiteSpace(e.Sha256)&&ExportedFiles.Any(p=>string.Equals(p.Sha256,e.Sha256,StringComparison.OrdinalIgnoreCase)))
   ?"Có bằng chứng trùng nguyên nội dung với PDF xuất để ký. Kiểm tra lại bản đã ký; việc upload lại PDF ban đầu không chứng minh đã ký. Không có tài liệu nào bị tự xóa."
   :"";
- private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}
+ private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}public bool IsIdle=>!IsBusy;
  private bool _unknown;public bool OutcomeUnknown{get=>_unknown;private set{SetProperty(ref _unknown,value);Notify();}}
  private string _message="Nhập thông tin từ nguồn đã kiểm tra. Không tự điền dữ liệu pháp lý.";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
  public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
@@ -67,10 +67,10 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  private static string DeliveryState(string s)=>s switch{"PENDING"=>"Đang chờ","PROCESSING"=>"Đang xử lý","SENT"=>"Đã gửi","FAILED"=>"Gửi thất bại","UNKNOWN"=>"Chưa xác định kết quả",_=>s};
  private static string DeliveryError(string? s)=>s switch{
   null=>"", "RECIPIENT_CHANGED_OR_UNVERIFIED"=>"Email khách đã thay đổi/chưa xác minh; cần báo người phụ trách, không đổi người nhận tự động",
-  "CONFIGURATION_OR_PAYMENT_ADAPTER"=>"Thiếu cấu hình hoặc adapter link cọc Khiêm", "PAYMENT_LINK_UNAVAILABLE"=>"Chưa lấy được link cọc",
+  "CONFIGURATION_OR_PAYMENT_ADAPTER"=>"Thiếu cấu hình hoặc link cọc chưa khả dụng", "PAYMENT_LINK_UNAVAILABLE"=>"Chưa lấy được link cọc",
   "SMTP_OUTCOME_UNKNOWN" or "EXTERNAL_OUTCOME_UNKNOWN" or "LEASE_EXPIRED"=>"Có thể đã gửi email; cần kiểm tra trước khi gửi lại",
   "SMTP_CONFIGURATION"=>"Cấu hình gửi email chưa hợp lệ", "FILE_OR_RECIPIENT_INVALID"=>"Tài liệu hoặc người nhận cần kiểm tra", _=>s};
- private string _deposit="Chưa đọc trạng thái từ module Khiêm; không tự suy ra đã nhận cọc.";
+ private string _deposit="Chưa đọc trạng thái cọc; không tự suy ra đã nhận cọc.";
  public string DepositSummary{get=>_deposit;private set=>SetProperty(ref _deposit,value);}
  private ContractTermsInput Input()=>new(){CustomerAddress=CustomerAddress,CustomerRepresentative=Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?Detail.Snapshot.Customer.Name:CustomerRepresentative,CustomerTitle=Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?"":CustomerTitle,IssuerName=IssuerName,IssuerAddress=IssuerAddress,IssuerTaxCode=IssuerTaxCode,IssuerRepresentative=IssuerRepresentative,IssuerTitle=IssuerTitle,IssuerPhone=IssuerPhone.Trim(),LegalTerms=LegalTerms,LegalTermsVersion=LegalTermsVersion,Notes=Notes};
  private void Apply(ContractDetail d)
@@ -80,7 +80,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   LegalTerms=Terms.LegalTerms;LegalTermsVersion=Terms.LegalTermsVersion;Notes=Terms.Notes;
   Files.Clear();foreach(var f in d.Files)Files.Add(f);OnPropertyChanged("");Notify();
  }
- private void Notify(){foreach(var n in new[]{nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary)})OnPropertyChanged(n);}
+ private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary)})OnPropertyChanged(n);}
  public async Task LoadAsync(long id)
  {
   if(IsBusy)return;IsBusy=true;
@@ -170,4 +170,12 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  }
  public Task<byte[]> DownloadAsync(ContractFileInfo file)=>Detail is not null?api.DownloadAsync(Detail.Contract.Id,file.Id):throw new InvalidOperationException();
  public async Task ReadDepositAsync(){if(Detail is null||IsBusy)return;try{DepositSummary="Trạng thái cọc từ module thanh toán: "+await api.DepositAsync(Detail.Contract.Id);}catch(Exception e){DepositSummary="Chưa xác minh: "+e.Message;}}
+ public async Task CheckDepositAsync()
+ {
+  if(Detail is null||IsBusy)return;
+  IsBusy=true;DepositSummary="Đang kiểm tra kết quả cọc với VNPay…";
+  try{DepositSummary="Kết quả kiểm tra cọc: "+await api.CheckDepositAsync(Detail.Contract.Id);}
+  catch(Exception e){DepositSummary="Chưa xác minh: "+e.Message;}
+  finally{IsBusy=false;}
+ }
 }

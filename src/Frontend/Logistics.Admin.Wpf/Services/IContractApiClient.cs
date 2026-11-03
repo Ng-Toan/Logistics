@@ -9,4 +9,5 @@ public interface IContractApiClient
     Task<ContractDetail> UploadAsync(long id,long rowVersion,string name,string contentType,byte[] bytes,string key);
     Task<byte[]> DownloadAsync(long id,long fileId);
     Task<string> DepositAsync(long id);
+    Task<string> CheckDepositAsync(long id);
 }

@@ -32,7 +32,8 @@ public sealed class DatabaseMigrationTests
         db.Run(LegacyCatalog(), MigrationOperation.Bootstrap);
         db.Execute("DROP SCHEMA logistics_migrations CASCADE");
         var verified = db.Run(catalog, MigrationOperation.VerifyLegacy);
-        Assert.Equal(MigrationCatalog.Log25Name, Assert.Single(verified.Pending));
+        Assert.Equal(MigrationCatalog.Log25Name, verified.Pending[0]);
+        Assert.Equal(MigrationCatalog.Log26Name, verified.Pending[1]);
         db.Run(catalog, MigrationOperation.AdoptLegacy, verified.VerificationToken);
         var log25 = Assert.Single(catalog.Scripts, s => s.Name == MigrationCatalog.Log25Name);
         db.Execute("BEGIN;\n" + log25.Sql + "\nCOMMIT;"); // Emulate manual application in this owned DB only.
@@ -49,8 +50,8 @@ public sealed class DatabaseMigrationTests
         using var db = new OwnedDatabase();
         var catalog = new MigrationCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
-        Assert.Equal(59L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
-        Assert.Equal(2L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal(60L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+        Assert.Equal(3L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
         Assert.Equal(MigrationCatalog.Log25Name, db.Scalar("SELECT script_name FROM logistics_migrations.history WHERE ordinal=1"));
         Assert.Equal(MigrationCatalog.Log25Sha256, db.Scalar("SELECT sha256 FROM logistics_migrations.history WHERE ordinal=1"));
         var before = db.Scalar("SELECT applied_at::text FROM logistics_migrations.history WHERE ordinal=1");
@@ -65,7 +66,7 @@ public sealed class DatabaseMigrationTests
         using var db = new OwnedDatabase();
         var catalog = new MigrationCatalog();
         db.Run(LegacyCatalog(), MigrationOperation.Bootstrap);
-        Assert.Equal(MigrationCatalog.Log25Name, Assert.Single(db.Run(catalog, MigrationOperation.Status).Pending));
+        Assert.Equal(MigrationCatalog.Log25Name, db.Run(catalog, MigrationOperation.Status).Pending[0]);
         db.Execute("CREATE TABLE public.contract_snapshots(synthetic_partial_application integer)");
         foreach (var operation in new[] { MigrationOperation.Status, MigrationOperation.Migrate })
             Assert.Contains("Unjournaled LOG-25", Assert.Throws<MigrationValidationException>(() => db.Run(catalog, operation)).Message);
@@ -73,7 +74,7 @@ public sealed class DatabaseMigrationTests
         Assert.Equal(true, db.Scalar("SELECT to_regclass('public.quotation_email_outbox') IS NULL"));
         db.Execute("DROP TABLE public.contract_snapshots"); // This test's own synthetic marker only.
         db.Run(catalog, MigrationOperation.Migrate);
-        Assert.Equal(2L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal(3L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
     }
 
     [DbUpFact]
@@ -87,7 +88,7 @@ public sealed class DatabaseMigrationTests
         foreach (var operation in new[] { MigrationOperation.Migrate, MigrationOperation.VerifyLegacy, MigrationOperation.AdoptLegacy })
             Assert.Throws<MigrationValidationException>(() => db.Run(catalog, operation));
         Assert.Equal(true, db.Scalar("SELECT to_regclass('logistics_migrations.history') IS NULL"));
-        Assert.Equal(59L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+        Assert.Equal(60L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
     }
 
     [DbUpFact]

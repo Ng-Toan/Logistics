@@ -12,6 +12,7 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("payment_transactions", table =>
         {
+            table.HasCheckConstraint("ck_payment_gateway_context", "merchant_reference IS NULL OR (gateway_created_at IS NOT NULL AND gateway_expires_at > gateway_created_at AND gateway_ip IS NOT NULL AND payment_url IS NOT NULL)");
             table.HasCheckConstraint("ck_payment_failure", "(((status)::text <> 'FAILED'::text) OR (length(TRIM(BOTH FROM failure_message)) > 0))");
             table.HasCheckConstraint("ck_payment_success", "(((status)::text <> 'SUCCESS'::text) OR ((paid_amount IS NOT NULL) AND (paid_amount = expected_amount) AND (paid_at IS NOT NULL) AND (provider_reference IS NOT NULL) AND (length(TRIM(BOTH FROM provider_reference)) > 0) AND (amount_comparison_status IS NOT NULL) AND ((amount_comparison_status)::text = 'EXACT'::text)))");
             table.HasCheckConstraint("payment_transactions_amount_comparison_status_check", "((amount_comparison_status IS NULL) OR ((amount_comparison_status)::text = 'EXACT'::text))");
@@ -67,6 +68,12 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
             .HasColumnName("provider_reference")
             .HasMaxLength(100);
 
+        builder.Property(e => e.MerchantReference).HasColumnName("merchant_reference").HasMaxLength(100);
+        builder.Property(e => e.GatewayCreatedAt).HasColumnName("gateway_created_at").HasColumnType("timestamptz");
+        builder.Property(e => e.GatewayExpiresAt).HasColumnName("gateway_expires_at").HasColumnType("timestamptz");
+        builder.Property(e => e.GatewayIp).HasColumnName("gateway_ip").HasMaxLength(45);
+        builder.Property(e => e.PaymentUrl).HasColumnName("payment_url").HasColumnType("text");
+
         builder.Property(e => e.FailureCode)
             .HasColumnName("failure_code")
             .HasMaxLength(50);
@@ -98,6 +105,11 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
 
         builder.HasIndex(e => new { e.ContractId, e.Purpose, e.Status }, "ix_payments_contract")
             .HasDatabaseName("ix_payments_contract");
+
+        builder.HasIndex(e => e.MerchantReference, "uq_payment_merchant_reference")
+            .IsUnique().HasFilter("merchant_reference IS NOT NULL");
+        builder.HasIndex(e => e.ContractId, "uq_payment_one_pending_deposit")
+            .IsUnique().HasFilter("purpose='DEPOSIT' AND status='PENDING'");
 
         builder.HasIndex(e => new { e.ContractId, e.Purpose }, "ux_payment_one_exact_success")
             .HasDatabaseName("ux_payment_one_exact_success")
