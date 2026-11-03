@@ -5,6 +5,7 @@ using Logistics.Application.Trips;
 using Logistics.Contracts.Trips;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Contracts;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -15,11 +16,13 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 {
     public async Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token)
     {
+        var paidRequests = TripDepositGuard.PaidRequestIds(db);
         return await db.TransportRequests.AsNoTracking()
             .Where(r => r.RequestType == TransportRequestType.Normal
                 && r.ParentRequestId == null
                 && r.Status == TransportRequestStatus.ReadyForDispatch
                 && r.ApprovedAt != null && r.DeletedAt == null
+                && paidRequests.Contains(r.Id)
                 && !db.Trips.Any(t => t.RequestId == r.Id))
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
             .Select(r => new EligibleTripRequestResponse(r.Id, r.RequestCode,
@@ -30,12 +33,13 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     public async Task<TripCreatePreviewResponse> PreviewAsync(long requestId, CancellationToken token)
     {
+        var paidRequests = TripDepositGuard.PaidRequestIds(db);
         var request = await db.TransportRequests.AsNoTracking().Include(r => r.Customer)
             .SingleOrDefaultAsync(r => r.Id == requestId && r.DeletedAt == null
                 && r.RequestType == TransportRequestType.Normal
                 && r.ParentRequestId == null
                 && r.Status == TransportRequestStatus.ReadyForDispatch
-                && r.ApprovedAt != null, token)
+                && r.ApprovedAt != null && paidRequests.Contains(r.Id), token)
             ?? throw new NotFoundException("Yêu cầu không còn đủ điều kiện tạo chuyến.");
         if (await db.Trips.AnyAsync(t => t.RequestId == requestId, token))
             throw new ConflictException("Yêu cầu này đã có chuyến.");

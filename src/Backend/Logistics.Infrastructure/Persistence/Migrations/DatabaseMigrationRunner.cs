@@ -116,9 +116,12 @@ public sealed class DatabaseMigrationRunner(MigrationCatalog catalog)
             while (reader.Read())
             {
                 var index = executed.Count;
-                if (index >= catalog.Scripts.Count || reader.GetInt32(0) != index || reader.GetString(1) != catalog.Scripts[index].Name || reader.GetString(2) != catalog.Scripts[index].Sha256)
+                if (index >= catalog.Scripts.Count || reader.GetInt32(0) != index ||
+                    (reader.GetString(1) != catalog.Scripts[index].Name &&
+                     !MigrationCatalog.IsHistoricalLog26Name(reader.GetString(1), catalog.Scripts[index])) ||
+                    reader.GetString(2) != catalog.Scripts[index].Sha256)
                     throw new MigrationValidationException("Migration history/checksum mismatch or insertion into released history. Review before proceeding.");
-                executed.Add(reader.GetString(1));
+                executed.Add(catalog.Scripts[index].Name);
             }
             if (executed.Count == 0) throw new MigrationValidationException("Empty journal is not a verified baseline. Review before proceeding.");
         }

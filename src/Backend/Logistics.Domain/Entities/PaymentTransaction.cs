@@ -13,6 +13,11 @@ public class PaymentTransaction
     public decimal ExpectedAmount { get; set; }
     public decimal? PaidAmount { get; set; }
     public string? ProviderReference { get; set; }
+    public string? MerchantReference { get; set; }
+    public DateTimeOffset? GatewayCreatedAt { get; set; }
+    public DateTimeOffset? GatewayExpiresAt { get; set; }
+    public string? GatewayIp { get; set; }
+    public string? PaymentUrl { get; set; }
     public string? FailureCode { get; set; }
     public string? FailureMessage { get; set; }
     public DateTimeOffset? PaidAt { get; set; }

@@ -16,8 +16,8 @@ public static class ContractFoundationRules
 {
     public static CurrentContractResolution Resolve(long? pointer, IReadOnlyList<ContractIdentity> contracts)
     {
-        if(contracts.Any(c=>c.AcceptedAt.HasValue&&c.Status!=ContractStatus.Active))
-            return new(CurrentContractState.NeedsReview,null,"Lịch sử có mốc ký nhưng trạng thái không ACTIVE; cần đối soát, không suy ra chưa có hợp đồng đã ký.");
+        if(contracts.Any(c=>c.AcceptedAt.HasValue&&c.Status is not (ContractStatus.Active or ContractStatus.ExpiredUnpaidDeposit)))
+            return new(CurrentContractState.NeedsReview,null,"Lịch sử có mốc ký nhưng trạng thái không phù hợp; cần đối soát, không suy ra chưa có hợp đồng đã ký.");
         if (contracts.Count == 0)
             return pointer is null ? new(CurrentContractState.None, null, null)
                 : new(CurrentContractState.NeedsReview, null, "Pointer không có hợp đồng tương ứng.");
@@ -25,10 +25,10 @@ public static class ContractFoundationRules
             return new(CurrentContractState.None, null, null); // Explicitly historical, not an inferred current.
         if (pointer is null || !contracts.Any(c => c.Id == pointer))
             return new(CurrentContractState.NeedsReview, null, "Hợp đồng cũ chưa được xác định bản hiện hành; cần đối soát.");
-        if (contracts.Any(c => c.Status == ContractStatus.Active && c.Id != pointer))
-            return new(CurrentContractState.NeedsReview, null, "Có hợp đồng ACTIVE khác; không được coi là chưa có hợp đồng ACTIVE.");
-        if (contracts.Single(c => c.Id == pointer).Status is not (ContractStatus.Draft or ContractStatus.PendingConfirmation or ContractStatus.Active))
-            return new(CurrentContractState.NeedsReview, null, "Current phải thuộc DRAFT/PENDING_CONFIRMATION/ACTIVE.");
+        if (contracts.Any(c => (c.Status is ContractStatus.Active or ContractStatus.ExpiredUnpaidDeposit) && c.Id != pointer))
+            return new(CurrentContractState.NeedsReview, null, "Có hợp đồng đã ký khác; cần đối soát bản hiện hành.");
+        if (contracts.Single(c => c.Id == pointer).Status is not (ContractStatus.Draft or ContractStatus.PendingConfirmation or ContractStatus.Active or ContractStatus.ExpiredUnpaidDeposit))
+            return new(CurrentContractState.NeedsReview, null, "Trạng thái hợp đồng hiện hành không phù hợp.");
         return new(CurrentContractState.Resolved, pointer, null);
     }
 

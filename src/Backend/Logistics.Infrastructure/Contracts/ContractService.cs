@@ -20,7 +20,7 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
     IContractEmailProtector protector, IOptions<ContractBusinessOptions> business, TimeProvider clock) : IContractService
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    private static string State(ContractStatus status)=>status switch {ContractStatus.PendingConfirmation=>"PENDING_CONFIRMATION",ContractStatus.RevisionRequested=>"REVISION_REQUESTED",_=>status.ToString().ToUpperInvariant()};
+    private static string State(ContractStatus status)=>status switch {ContractStatus.PendingConfirmation=>"PENDING_CONFIRMATION",ContractStatus.RevisionRequested=>"REVISION_REQUESTED",ContractStatus.ExpiredUnpaidDeposit=>"EXPIRED_UNPAID_DEPOSIT",_=>status.ToString().ToUpperInvariant()};
     private async Task<ContractSummary> Summary(Contract c,CancellationToken ct)
     {
         var request=await db.TransportRequests.AsNoTracking().Include(r=>r.Customer).SingleAsync(r=>r.Id==c.RequestId,ct);

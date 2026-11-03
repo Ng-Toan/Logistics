@@ -11,7 +11,8 @@ namespace Logistics.Api.Controllers;
 
 [ApiController,Route("api/contracts"),Authorize(Policy=AuthorizationPolicies.AdminOnly)]
 public sealed class ContractsController(IContractService service,IQuotationCommandRunner commands,
-    IContractEvidenceContentInspector inspector,IOptions<ContractBusinessOptions> business,IContractDepositGateway deposit) : ControllerBase
+    IContractEvidenceContentInspector inspector,IOptions<ContractBusinessOptions> business,IContractDepositGateway deposit,
+    IDepositPaymentService depositPayments) : ControllerBase
 {
     private long Actor()=>long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier)??User.FindFirstValue("sub"),out var id)&&id>0?id:throw new UnauthorizedAccessException();
     private string Key()=>Request.Headers["Idempotency-Key"].ToString();
@@ -27,6 +28,12 @@ public sealed class ContractsController(IContractService service,IQuotationComma
     {
         var detail=await service.ReadAsync(id,ct);var result=await deposit.ReadAsync(id,ct);
         if(result.ContractId!=id||result.DueAt!=detail.Contract.DepositDueAt)throw new ContractUnavailableException("Adapter trả sai hợp đồng hoặc không dùng cùng mốc hạn cọc đã lưu.");return result;
+    }
+    [HttpPost("{id:long:min(1)}/deposit/check")]
+    public async Task<ContractDepositState> CheckDeposit(long id,CancellationToken ct)
+    {
+        await service.ReadAsync(id,ct);
+        return await depositPayments.CheckResultAsync(id,ct);
     }
     private static void ValidateTerms(ContractTermsInput input){var errors=ContractInputValidation.Validate(input);if(errors.Count>0)throw new Logistics.Application.Common.Exceptions.ValidationException(errors);}
     [HttpPost]public Task<ContractDetail> Create(CreateContractInput input,CancellationToken ct){ValidateTerms(input.Terms);return Run(null,"",input,()=>service.CreateAsync(input,Actor(),ct),ct);}

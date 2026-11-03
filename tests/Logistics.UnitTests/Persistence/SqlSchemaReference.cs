@@ -142,6 +142,50 @@ internal sealed class SqlSchemaReference
                 if(result.Tables.TryGetValue(check.Groups[1].Value,out var table)) table.Checks[check.Groups[2].Value]=NormalizeWhitespace(check.Groups[3].Value);
         }
         result.Tables["contracts"].Columns.Add("deposit_due_at",new Column("timestamptz",true,null));
+        var depositSql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261101_010000_LOG_26_deposit_payment.sql"));
+        var linkDefinition = Regex.Match(depositSql, @"CREATE TABLE public\.contract_deposit_links \((.*?)\r?\n\);", RegexOptions.Singleline);
+        if (!linkDefinition.Success) throw new InvalidOperationException("Missing LOG-26 deposit link table.");
+        var links = new Table();
+        result.Tables.Add("contract_deposit_links", links);
+        foreach (var item in SplitExpressions(linkDefinition.Groups[1].Value))
+        {
+            var check = Regex.Match(item, @"^CONSTRAINT (\w+) CHECK \((.*)\)$");
+            if (check.Success)
+            {
+                links.Checks.Add(check.Groups[1].Value, check.Groups[2].Value);
+                continue;
+            }
+
+            var column = Regex.Match(item, @"^(\w+) (\w+(?:\(\d+\))?)(.*)$");
+            var name = column.Groups[1].Value;
+            var attributes = column.Groups[3].Value;
+            var defaultValue = Regex.Match(attributes, @" DEFAULT (.+)$");
+            var primaryKey = attributes.Contains(" PRIMARY KEY");
+            links.Columns.Add(name, new Column(column.Groups[2].Value,
+                !primaryKey && !attributes.Contains(" NOT NULL"), defaultValue.Success ? defaultValue.Groups[1].Value : null));
+            if (primaryKey) { links.PrimaryKey = [name]; links.UniqueKeys.Add([name]); }
+            if (attributes.Contains(" UNIQUE"))
+            {
+                links.UniqueKeys.Add([name]);
+                links.Indexes.Add(new Index($"contract_deposit_links_{name}_key", [name], true, null, [false]));
+            }
+            var foreignKey = Regex.Match(attributes, @"REFERENCES public\.(\w+)\((\w+)\) ON DELETE (RESTRICT|SET NULL)");
+            if (foreignKey.Success)
+                links.ForeignKeys.Add(new ForeignKey($"contract_deposit_links_{name}_fkey", [name],
+                    foreignKey.Groups[1].Value, [foreignKey.Groups[2].Value], foreignKey.Groups[3].Value));
+        }
+
+        foreach (Match addition in Regex.Matches(depositSql, @"ALTER TABLE public\.(\w+) ADD COLUMN (\w+) ([^;]+);"))
+            result.Tables[addition.Groups[1].Value].Columns.Add(addition.Groups[2].Value, new Column(addition.Groups[3].Value, true, null));
+        foreach (Match check in Regex.Matches(depositSql, @"ALTER TABLE public\.(\w+) ADD CONSTRAINT (\w+)\s+CHECK\s*\((.*?)\);", RegexOptions.Singleline))
+            result.Tables[check.Groups[1].Value].Checks[check.Groups[2].Value] = NormalizeWhitespace(check.Groups[3].Value);
+        foreach (Match index in Regex.Matches(depositSql, @"CREATE UNIQUE INDEX (\w+) ON public\.(\w+)\((.*?)\)\s+WHERE ([^;]+);"))
+        {
+            var columns = SplitExpressions(index.Groups[3].Value);
+            result.Tables[index.Groups[2].Value].Indexes.Add(new Index(index.Groups[1].Value,
+                columns, true, index.Groups[4].Value, new bool[columns.Length]));
+        }
+
         return result;
     }
 

@@ -45,13 +45,16 @@ internal sealed class ContractApiClient(HttpClient http,IAuthenticationSession s
         if(!response.IsSuccessStatusCode){var problem=await ApiProblemDetails.ReadAsync(response,default);throw new AuthenticationApiException(problem.Detail??"Không tải được file.",response.StatusCode);}
         return await response.Content.ReadAsByteArrayAsync();
     }
-    public async Task<string> DepositAsync(long id)
+    public Task<string> DepositAsync(long id)=>DepositStateAsync(id,false);
+    public Task<string> CheckDepositAsync(long id)=>DepositStateAsync(id,true);
+    private async Task<string> DepositStateAsync(long id,bool check)
     {
-        var data=await Send<JsonElement>(Request(HttpMethod.Get,$"api/contracts/{id}/deposit"));
+        var data=await Send<JsonElement>(Request(check?HttpMethod.Post:HttpMethod.Get,
+            check?$"api/contracts/{id}/deposit/check":$"api/contracts/{id}/deposit"));
         if(data.GetProperty("contractId").GetInt64()!=id)throw new AuthenticationApiException("Trạng thái cọc không thuộc hợp đồng này.");
         var state=data.GetProperty("state").GetString()??"Chưa xác định";
         var paid=data.TryGetProperty("paidAt",out var paidAt)&&paidAt.ValueKind==JsonValueKind.String&&paidAt.TryGetDateTimeOffset(out var time)?time.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm"):"chưa có";
-        var check=data.TryGetProperty("requiresVerification",out var needs)&&needs.ValueKind==JsonValueKind.True?" · Cần kiểm tra kết quả qua module Khiêm.":"";
-        return $"{state} · Thời điểm thanh toán thành công: {paid} (giờ Việt Nam){check}";
+        var warning=data.TryGetProperty("requiresVerification",out var needs)&&needs.ValueKind==JsonValueKind.True?" · Cần tiếp tục đối soát.":"";
+        return $"{state} · Thời điểm thanh toán thành công: {paid} (giờ Việt Nam){warning}";
     }
 }

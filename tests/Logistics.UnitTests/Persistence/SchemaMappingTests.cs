@@ -19,7 +19,7 @@ public sealed class SchemaMappingTests
         var schema = SqlSchemaReference.Load();
         using var db = CreateContext();
         var model = db.GetService<IDesignTimeModel>().Model;
-        Assert.Equal(47, schema.Tables.Count);
+        Assert.Equal(48, schema.Tables.Count);
         Assert.Equal(schema.Tables.Keys.Order(), ReferenceEntities(model.GetEntityTypes()).Select(entity => entity.GetTableName()!).Order());
         foreach (var entity in ReferenceEntities(model.GetEntityTypes()))
         {
