@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Contracts;
@@ -123,6 +124,27 @@ public partial class ContractEditorWindow : Window
  {
   if((FilesGrid.SelectedItem??ExportedFilesGrid.SelectedItem) is not ContractFileInfo file)return;var dialog=new SaveFileDialog{FileName=file.Name,Filter="Tài liệu|*.*"};if(dialog.ShowDialog(this)!=true)return;
   try{await File.WriteAllBytesAsync(dialog.FileName,await _model.DownloadAsync(file));}catch(Exception ex){MessageBox.Show(this,ex.Message,"Không tải được file");}
+ }
+ private void DocumentGrid_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+ {
+  if (e.Delta == 0)
+   return;
+
+  var grid = (DataGrid)sender;
+  if (grid.Template?.FindName("DG_ScrollViewer", grid) is ScrollViewer gridScroll)
+  {
+   var canScroll = e.Delta > 0
+    ? gridScroll.VerticalOffset > 0
+    : gridScroll.VerticalOffset < gridScroll.ScrollableHeight;
+   if (canScroll)
+    return;
+  }
+
+  e.Handled = true;
+  FormScrollViewer.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+  {
+   RoutedEvent = Mouse.MouseWheelEvent
+  });
  }
  private void DocumentSelectionChanged(object sender,SelectionChangedEventArgs e)
  {

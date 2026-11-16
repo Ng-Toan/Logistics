@@ -1,10 +1,21 @@
 using System.Net;
 using System.Net.Http;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
+using Logistics.Admin.Wpf.Views.Contracts;
 using Logistics.Contracts.Contracts;
 namespace Logistics.Admin.Wpf.Tests;
 
+[CollectionDefinition("Contract editor window", DisableParallelization = true)]
+public sealed class ContractEditorWindowCollection
+{
+}
+
+[Collection("Contract editor window")]
 public sealed class ContractEditorTests
 {
  [Theory][InlineData("INDIVIDUAL","Collapsed")][InlineData("BUSINESS","Visible")][InlineData(null,"Collapsed")]
@@ -126,6 +137,88 @@ public sealed class ContractEditorTests
   thread.IsBackground=true;thread.SetApartmentState(ApartmentState.STA);thread.Start();
   Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
   if(failure is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+ }
+ [Theory]
+ [InlineData("ExportedFilesGrid", 0)]
+ [InlineData("FilesGrid", 0)]
+ [InlineData("FilesGrid", 10)]
+ public void Document_wheel_scrolls_the_form_at_grid_edges(string gridName, int fileCount)
+ {
+  Exception? failure = null;
+  var thread = new Thread(() =>
+  {
+   try
+   {
+    var files = Enumerable.Range(1, fileCount)
+     .Select(id => new ContractFileInfo(id, $"signed-{id}.pdf", "application/pdf", 100, id, $"hash-{id}", "SIGNED_EVIDENCE"))
+     .ToArray();
+    var model = new ContractEditorViewModel(new Client { Value = Detail("PENDING_CONFIRMATION") with { Files = files } });
+    model.LoadAsync(1).GetAwaiter().GetResult();
+    var window = new ContractEditorWindow(model);
+    var content = Assert.IsType<Grid>(window.Content);
+
+    void Layout()
+    {
+     content.UpdateLayout();
+     content.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+     content.UpdateLayout();
+    }
+
+    content.Measure(new Size(1000, 570));
+    content.Arrange(new Rect(0, 0, 1000, 570));
+    Layout();
+    var form = Assert.IsType<ScrollViewer>(window.FindName("FormScrollViewer"));
+    var grid = Assert.IsType<DataGrid>(window.FindName(gridName));
+    var inner = Assert.IsType<ScrollViewer>(grid.Template.FindName("DG_ScrollViewer", grid));
+
+    void Wheel(int delta)
+    {
+     var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+     {
+      RoutedEvent = Mouse.PreviewMouseWheelEvent
+     };
+     inner.RaiseEvent(args);
+     if (!args.Handled)
+     {
+      args.RoutedEvent = Mouse.MouseWheelEvent;
+      inner.RaiseEvent(args);
+     }
+     Layout();
+    }
+
+    form.ScrollToVerticalOffset(form.ScrollableHeight / 2);
+    Layout();
+    var formOffset = form.VerticalOffset;
+    Assert.True(formOffset > 0);
+
+    // A wheel-up at the first row or on an empty grid goes to the form.
+    Wheel(120);
+    Assert.True(form.VerticalOffset < formOffset);
+    formOffset = form.VerticalOffset;
+
+    if (fileCount > 0)
+    {
+     Wheel(-120);
+     Assert.True(inner.VerticalOffset > 0);
+     Assert.Equal(formOffset, form.VerticalOffset);
+     inner.ScrollToBottom();
+     Layout();
+    }
+
+    // A wheel-down from an empty grid or the last row also goes to the form.
+    Wheel(-120);
+    Assert.True(form.VerticalOffset > formOffset);
+   }
+   catch (Exception error)
+   {
+    failure = error;
+   }
+  }) { IsBackground = true };
+  thread.SetApartmentState(ApartmentState.STA);
+  thread.Start();
+  Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "Contract editor scroll test timed out.");
+  if (failure is not null)
+   System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
  }
  private static ContractDetail Detail(string state="DRAFT")=>new(new(1,"CON-000001",1,"REQ-1",1,"QUO-000001","Khách hàng",1,state,100005,30002,70003,7,true,null,null,null),null,new(),[],"RESOLVED",null);
  private sealed class Client : IContractApiClient

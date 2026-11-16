@@ -1,7 +1,11 @@
-﻿using System.Windows;
+﻿using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Views.Customers;
 using Logistics.Admin.Wpf.Views;
 using Logistics.Admin.Wpf.Views.Tracking;
@@ -25,10 +29,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.Admin.Wpf
 {
-    public partial class MainWindow : Window
+    public partial class MainWindow : FluentShellWindow
     {
         private readonly IAuthenticationApiClient _authenticationApiClient;
         private readonly IAuthenticationSession _authenticationSession;
+        private Button? _activeMenu;
+        private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
 
         public MainWindow(
             IAuthenticationApiClient authenticationApiClient,
@@ -70,75 +76,111 @@ namespace Logistics.Admin.Wpf
             SetActiveMenu(activeButton);
         }
 
-        /// <summary>
-        /// Đưa tất cả menu về style mặc định,
-        /// sau đó tô xanh menu đang được chọn.
-        /// </summary>
         private void SetActiveMenu(Button activeButton)
         {
-            Button[] menuButtons =
-            {
-                DashboardButton,
-                TrackingButton,
-                NotificationButton,
+            if (_activeMenu is not null)
+                _activeMenu.SetValue(Selector.IsSelectedProperty, false);
 
-                CustomerButton,
-                SupplierButton,
-                RequestButton,
-                PricingButton,
-                QuoteButton,
-                ContractButton,
-
-                DispatchButton,
-                TripButton,
-                RouteButton,
-                DriverButton,
-                ScheduleButton,
-                IncidentButton,
-
-                PayrollButton,
-                ReportButton,
-                SettingsButton
-            };
-
-            foreach (Button button in menuButtons)
-            {
-                // Xóa local value để Button quay về SidebarButtonStyle.
-                button.ClearValue(Control.BackgroundProperty);
-                button.ClearValue(Control.ForegroundProperty);
-                button.ClearValue(Control.FontWeightProperty);
-            }
-
-            // Nền xanh nhạt cho menu hiện tại.
-            activeButton.Background =
-                new SolidColorBrush(
-                    Color.FromRgb(237, 243, 255));
-
-            // Dùng PrimaryBrush hiện có trong ResourceDictionary.
-            if (TryFindResource("PrimaryBrush") is Brush primaryBrush)
-            {
-                activeButton.Foreground = primaryBrush;
-            }
-            else
-            {
-                // Fallback nếu resource chưa tồn tại.
-                activeButton.Foreground =
-                    new SolidColorBrush(
-                        Color.FromRgb(37, 99, 235));
-            }
-
-            activeButton.FontWeight =
-                FontWeights.SemiBold;
-
-            // Nếu menu nằm thấp trong sidebar thì tự đưa nó vào vùng nhìn thấy.
-            activeButton.BringIntoView();
+            _activeMenu = activeButton;
+            activeButton.SetValue(Selector.IsSelectedProperty, true);
+            RevealActiveMenu();
         }
+
+        private void ToggleNavigation_Click(object sender, RoutedEventArgs e)
+        {
+            var open = NavigationScroll.Visibility != Visibility.Visible;
+            NavigationColumn.Width = new GridLength(open ? 220 : 56);
+            NavigationSearch.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            NavigationScroll.Visibility = NavigationSearch.Visibility;
+            AdminIdentity.Visibility = NavigationSearch.Visibility;
+            var toggleLabel = open ? "Thu menu" : "Bung menu";
+            ToggleNavigation.ToolTip = toggleLabel;
+            AutomationProperties.SetName(ToggleNavigation, toggleLabel);
+
+            if (!open)
+            {
+                SettingsButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            ApplyNavigationFilter();
+            RevealActiveMenu();
+        }
+
+        private void RevealActiveMenu()
+        {
+            if (NavigationScroll.Visibility != Visibility.Visible || _activeMenu is not { } activeButton)
+                return;
+
+            if (activeButton.Visibility != Visibility.Visible)
+                NavigationSearch.Clear();
+
+            if (activeButton.Parent is StackPanel { Parent: Expander group })
+                group.IsExpanded = true;
+
+            Dispatcher.InvokeAsync(() => activeButton.BringIntoView(), DispatcherPriority.Loaded);
+        }
+
+        private void NavigationSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (NavigationItems is not null)
+                ApplyNavigationFilter();
+        }
+
+        private void ApplyNavigationFilter()
+        {
+            var query = NormalizeMenuText(NavigationSearch.Text.Trim());
+            var isFiltering = query.Length > 0;
+            var groups = NavigationItems.Children.OfType<Expander>();
+            if (isFiltering && _expandedGroupsBeforeSearch is null)
+                _expandedGroupsBeforeSearch = groups.ToDictionary(group => group, group => group.IsExpanded);
+
+            var found = MatchesMenu(SettingsButton.Content, query);
+            SettingsButton.Visibility = found ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var button in NavigationItems.Children.OfType<Button>())
+            {
+                var matches = MatchesMenu(button.Content, query);
+                button.Visibility = matches ? Visibility.Visible : Visibility.Collapsed;
+                found |= matches;
+            }
+
+            foreach (var group in groups)
+            {
+                var matchesGroup = MatchesMenu(group.Tag, query);
+                var buttons = ((StackPanel)group.Content).Children.OfType<Button>();
+                var hasMatch = false;
+                foreach (var button in buttons)
+                {
+                    var visible = matchesGroup || MatchesMenu(button.Content, query);
+                    button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                    hasMatch |= visible;
+                }
+
+                group.Visibility = hasMatch ? Visibility.Visible : Visibility.Collapsed;
+                found |= hasMatch;
+                if (isFiltering)
+                    group.IsExpanded = hasMatch;
+                else if (_expandedGroupsBeforeSearch is not null)
+                    group.IsExpanded = _expandedGroupsBeforeSearch[group]
+                        || buttons.Any(button => button == _activeMenu);
+            }
+
+            NavigationEmpty.Visibility = found ? Visibility.Collapsed : Visibility.Visible;
+            if (!isFiltering)
+                _expandedGroupsBeforeSearch = null;
+        }
+
+        private static bool MatchesMenu(object? value, string query) =>
+            value is string label && CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+                NormalizeMenuText(label), query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+
+        private static string NormalizeMenuText(string text) => text.Replace('đ', 'd').Replace('Đ', 'D');
 
         private void ShowDashboard()
         {
             ShowPage(
                 new DashboardView(),
-                "Dashboard",
+                "Tổng quan",
                 DashboardButton);
         }
 
@@ -175,7 +217,7 @@ namespace Logistics.Admin.Wpf
         {
             ShowPage(
                 new CustomerView(),
-                "Customer",
+                "Khách hàng",
                 CustomerButton);
         }
 
@@ -265,7 +307,7 @@ namespace Logistics.Admin.Wpf
         {
             ShowPage(
                 new DriverView(),
-                "Quản lý Driver",
+                "Quản lý tài xế",
                 DriverButton);
         }
 
