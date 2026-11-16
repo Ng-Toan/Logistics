@@ -1,15 +1,22 @@
 <UserControl x:Class="Logistics.Admin.Wpf.Views.Requests.RequestView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls"
              Loaded="RequestView_Loaded"
              Unloaded="RequestView_Unloaded">
 
     <UserControl.Resources><ResourceDictionary>
-        <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries>
-        <!-- Match the existing create/edit/detail buttons' Windows template, scoped to this toolbar. -->
-        <Style x:Key="RequestListToolbarButton" TargetType="Button">
-            <Setter Property="Height" Value="38"/><Setter Property="Padding" Value="16,0"/>
-            <Setter Property="Margin" Value="0,0,10,0"/><Setter Property="VerticalAlignment" Value="Center"/>
+        <ResourceDictionary.MergedDictionaries>
+            <ui:ThemesDictionary Theme="Light"/>
+            <ui:ControlsDictionary/>
+            <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
+            <ResourceDictionary Source="RequestStyles.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
+        <Style x:Key="RequestListToolbarButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Margin" Value="0,0,8,6"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="RequestListFilterItem" TargetType="ComboBoxItem">
             <Setter Property="Padding" Value="10,7"/><Setter Property="Background" Value="White"/>
@@ -30,7 +37,7 @@
             <Setter Property="ItemContainerStyle" Value="{StaticResource RequestListFilterItem}"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
                 <Grid>
-                    <Border x:Name="FilterSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                    <Border x:Name="FilterSurface" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions>
                             <TextBlock x:Name="SelectedStatusLabel" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" Text="{Binding SelectedItem.Label,RelativeSource={RelativeSource TemplatedParent}}"/>
                             <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#475569" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
@@ -84,10 +91,10 @@
 				<WrapPanel Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="1" Margin="0,16,0,0"
 							Orientation="Horizontal"
 							VerticalAlignment="Center">
-					<Button x:Name="CreateRequestButton" Content="+ Tạo yêu cầu"
+					<Button x:Name="CreateRequestButton" Tag="Add24" Content="Tạo yêu cầu"
 							Height="38"
 							Padding="16,0"
-							Margin="0,0,10,0"
+							Margin="0,0,8,6"
 							Background="#2563EB"
 							Foreground="White"
 							BorderThickness="0"
@@ -101,7 +108,7 @@
                             </ContextMenu>
                         </Button.ContextMenu>
 						<Button.Style>
-							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
+							<Style TargetType="Button" BasedOn="{StaticResource WorkspacePrimaryButton}">
 								<Setter Property="IsEnabled" Value="True"/>
 								<Style.Triggers><DataTrigger Binding="{Binding ExcelImport.IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
 									<DataTrigger Binding="{Binding IsBusy}" Value="True">
@@ -112,10 +119,10 @@
 						</Button.Style>
 					</Button>
 
-					<Button Content="Sửa nháp"
+					<Button Tag="Edit24" Content="Sửa nháp"
 							Height="38"
 							Padding="16,0"
-							Margin="0,0,10,0"
+							Margin="0,0,8,6"
 							Click="EditDraft_Click">
 						<Button.Style>
 							<Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
@@ -132,10 +139,10 @@
 							</Style>
 						</Button.Style>
 					</Button>
-					<Button Content="Xem chi tiết"
+					<Button Tag="Eye24" Content="Xem chi tiết"
 							Height="38"
 							Padding="16,0"
-							Margin="0,0,10,0"
+							Margin="0,0,8,6"
 							Cursor="Hand"
 							Click="ViewDetail_Click">
 						<Button.Style>
@@ -157,17 +164,11 @@
 						</Button.Style>
 					</Button>
 
-                    <Button x:Name="ApproveRequest" Style="{StaticResource RequestListToolbarButton}" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" Background="#2563EB" Foreground="White" BorderThickness="0" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một yêu cầu Chờ duyệt và làm mới dữ liệu trước khi xử lý."/>
-                    <Button x:Name="RejectRequest" Style="{StaticResource RequestListToolbarButton}" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chỉ Admin được từ chối yêu cầu Chờ duyệt."/>
-                    <Button x:Name="DeleteDraftRequest" Style="{StaticResource RequestListToolbarButton}" Content="Xóa nháp" IsEnabled="{Binding CanDeleteDraft}" Click="DeleteDraft_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một bản nháp. Dữ liệu vẫn được giữ trong hệ thống."/>
-					<Button Content="{Binding RefreshButtonText}"
-							Command="{Binding RefreshCommand}"
-							Height="38"
-							Padding="16,0"
-							Background="#2563EB"
-							Foreground="White"
-							BorderThickness="0"
-							Cursor="Hand"/>
+                    <Button x:Name="ApproveRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Checkmark24" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một yêu cầu Chờ duyệt và làm mới dữ liệu trước khi xử lý."/>
+                    <Button x:Name="RejectRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Dismiss24" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chỉ Admin được từ chối yêu cầu Chờ duyệt."/>
+                    <Button x:Name="DeleteDraftRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Delete24" Content="Xóa nháp" IsEnabled="{Binding CanDeleteDraft}" Click="DeleteDraft_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một bản nháp. Dữ liệu vẫn được giữ trong hệ thống."/>
+					<Button Style="{StaticResource RequestListToolbarButton}" Tag="ArrowClockwise24" Content="{Binding RefreshButtonText}"
+							Command="{Binding RefreshCommand}"/>
 				</WrapPanel>
 			</Grid>
 
@@ -186,11 +187,13 @@
 					</Grid.ColumnDefinitions>
 
 					<StackPanel Margin="0,0,12,0">
-						<TextBlock Text="Tìm mã yêu cầu hoặc tên Customer"
+						<TextBlock Text="Tìm mã yêu cầu hoặc tên khách hàng"
                                    Foreground="#667085"
                                    Margin="0,0,0,6"/>
 
-						<TextBox x:Name="RequestSearchBox" Height="36"
+						<controls:FluentSearchBox x:Name="RequestSearchBox" PlaceholderText="Nhập mã yêu cầu hoặc tên khách hàng" Height="36"
+                                 Style="{DynamicResource {x:Type ui:TextBox}}"
+                                 AutomationProperties.Name="Tìm mã yêu cầu hoặc tên khách hàng" ClearButtonEnabled="True"
                                  Padding="10,0"
                                  VerticalContentAlignment="Center"
                                  Text="{Binding SearchText,
@@ -213,8 +216,8 @@
 			</Border>
 
 			<StackPanel Grid.Row="2" Orientation="Horizontal">
-                <Button Content="Trang trước" Command="{Binding PreviousPageCommand}" Margin="0,0,8,8"/>
-                <Button Content="Trang sau" Command="{Binding NextPageCommand}" Margin="0,0,8,8"/>
+                <Button Style="{StaticResource WorkspaceToolbarButton}" Tag="ChevronLeft24" Content="Trang trước" Command="{Binding PreviousPageCommand}" Margin="0,0,8,8"/>
+                <Button Style="{StaticResource WorkspaceToolbarButton}" Tag="ChevronRight24" Content="Trang sau" Command="{Binding NextPageCommand}" Margin="0,0,8,8"/>
                 <TextBlock Text="{Binding PageText}" Margin="8,0,0,8"/>
             </StackPanel>
 			<StackPanel Grid.Row="3">
@@ -240,7 +243,7 @@
                     BorderThickness="1"
                     CornerRadius="8">
 
-				<DataGrid ItemsSource="{Binding RequestsView}"
+				<DataGrid Style="{StaticResource WorkspaceDataGrid}" ItemsSource="{Binding RequestsView}"
                           SelectedItem="{Binding SelectedRequest,
                                                  Mode=TwoWay}"
                           AutoGenerateColumns="False"
@@ -251,41 +254,40 @@
                           SelectionUnit="FullRow"
                           HeadersVisibility="Column"
                           GridLinesVisibility="Horizontal"
-                          ColumnHeaderHeight="38"
                           Background="White"
                           BorderThickness="0">
 
 					<DataGrid.Columns>
 						<DataGridTextColumn Header="Mã yêu cầu"
                                             Binding="{Binding RequestCode}"
-                                            Width="140" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
+                                            Width="140" MinWidth="105" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
 
-						<DataGridTextColumn Header="Customer"
+						<DataGridTextColumn Header="Khách hàng"
                                             Binding="{Binding CustomerName}"
                                             Width="*"
                                             MinWidth="160" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
 
-                        <DataGridTemplateColumn Header="Trạng thái" Width="170"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusText}" Style="{StaticResource RequestStatusBadge}" HorizontalAlignment="Left"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Trạng thái" Width="170" MinWidth="115"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusText}" Style="{StaticResource RequestStatusBadge}" HorizontalAlignment="Left"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
 
 						<DataGridTextColumn Header="Khối lượng (kg)"
                                             Binding="{Binding TotalWeightKg, StringFormat=0.###, ConverterCulture=en-US}"
-                                            Width="130" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
+                                            Width="130" MinWidth="120" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
 						<DataGridTextColumn Header="Thể tích (m³)"
                                             Binding="{Binding TotalVolumeM3, StringFormat=0.###, ConverterCulture=en-US}"
-                                            Width="120" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
+                                            Width="120" MinWidth="105" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
 						<DataGridTextColumn Header="Điểm lấy"
                                             Binding="{Binding PickupCount}"
-                                            Width="85" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
+                                            Width="85" MinWidth="75" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
 
 						<DataGridTextColumn Header="Điểm giao"
                                             Binding="{Binding DeliveryCount}"
-                                            Width="85" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
+                                            Width="85" MinWidth="80" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
 
 						<DataGridTextColumn Header="Lô hàng"
                                             Binding="{Binding CargoLotCount}"
-                                            Width="85" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
+                                            Width="85" MinWidth="75" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>
 					</DataGrid.Columns>
 				</DataGrid>
 			</Border>

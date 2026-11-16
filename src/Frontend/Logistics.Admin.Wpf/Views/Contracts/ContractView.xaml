@@ -1,8 +1,69 @@
-<UserControl x:Class="Logistics.Admin.Wpf.Views.Contracts.ContractView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" FontFamily="Segoe UI" FontSize="14" Background="#F5F7FB">
-<UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../Quotes/QuoteStyles.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></UserControl.Resources>
-<Grid Margin="24"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<DockPanel Margin="0,0,0,18"><Button DockPanel.Dock="Right" Content="+ Tạo hợp đồng" Style="{StaticResource Primary}" Click="Create_Click" IsEnabled="{Binding IsIdle}" Height="38" VerticalAlignment="Center" Padding="14,6" Margin="16,0,0,0" ToolTip="Tạo hợp đồng từ báo giá đã được khách hàng chấp nhận."/><StackPanel><TextBlock Text="Hợp đồng" FontSize="28" FontWeight="SemiBold"/><TextBlock Text="Soạn nháp, xuất bản cố định và ghi nhận hợp đồng ký bên ngoài." Style="{StaticResource Hint}"/><TextBlock Text="Chỉ tạo hợp đồng từ báo giá đã được khách hàng chấp nhận." Style="{StaticResource Hint}" Margin="0,4,0,0"/></StackPanel></DockPanel>
-<Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,14"><StackPanel><WrapPanel><TextBox Text="{Binding Search,UpdateSourceTrigger=PropertyChanged}" Width="300" Margin="0,0,10,0"/><Button Content="Tìm / Làm mới" Click="Refresh_Click" IsEnabled="{Binding IsIdle}"/><Button Content="Trang trước" Click="Previous_Click"/><Button Content="Trang sau" Click="Next_Click"/><Button Content="Mở hợp đồng đã chọn" Click="Open_Click" IsEnabled="{Binding IsIdle}"/></WrapPanel><TextBlock Text="{Binding Message}" Style="{StaticResource Hint}" Margin="0,10,0,0"/></StackPanel></Border>
-<DataGrid Grid.Row="2" x:Name="Rows" ItemsSource="{Binding Items}" IsReadOnly="True" AutoGenerateColumns="False" IsEnabled="{Binding IsIdle}" MouseDoubleClick="Open_Click"><DataGrid.Columns>
-<DataGridTextColumn Header="Mã hợp đồng" Binding="{Binding Number}" Width="150" ElementStyle="{StaticResource CellText}"/><DataGridTextColumn Header="Yêu cầu" Binding="{Binding RequestCode}" Width="140" ElementStyle="{StaticResource CellText}"/><DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellText}"/><DataGridTextColumn Header="Phiên bản" Binding="{Binding Version}" Width="90" ElementStyle="{StaticResource CellText}"/><DataGridTextColumn Header="Trạng thái" Binding="{Binding Status}" Width="195" ElementStyle="{StaticResource CellText}"/><DataGridTextColumn Header="Tổng (VND)" Binding="{Binding Total,StringFormat=N0}" Width="150" ElementStyle="{StaticResource Money}"/>
-</DataGrid.Columns></DataGrid></Grid></UserControl>
+<UserControl x:Class="Logistics.Admin.Wpf.Views.Contracts.ContractView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             FontFamily="Segoe UI" FontSize="14" Background="White">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ControlsDictionary/>
+                <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
+                <ResourceDictionary Source="../Quotes/QuoteStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Margin="0,0,0,18">
+            <Button DockPanel.Dock="Right" Content="Tạo hợp đồng" Tag="Add24"
+                    Style="{StaticResource WorkspacePrimaryButton}" Click="Create_Click"
+                    IsEnabled="{Binding IsIdle}" Height="38" VerticalAlignment="Center"
+                    Margin="16,0,0,0" ToolTip="Tạo hợp đồng từ báo giá đã được khách hàng chấp nhận."/>
+            <StackPanel>
+                <TextBlock Text="Hợp đồng" FontSize="28" FontWeight="SemiBold"/>
+                <TextBlock Text="Soạn nháp, xuất bản cố định và ghi nhận hợp đồng ký bên ngoài." Style="{StaticResource Hint}"/>
+                <TextBlock Text="Chỉ tạo hợp đồng từ báo giá đã được khách hàng chấp nhận."
+                           Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,14">
+            <StackPanel>
+                <WrapPanel>
+                    <ui:TextBox PlaceholderText="Tìm hợp đồng" AutomationProperties.Name="Tìm hợp đồng"
+                                ClearButtonEnabled="True" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}"
+                                Width="265" Height="36" Margin="0,0,8,6"/>
+                    <Button Style="{StaticResource WorkspaceToolbarButton}" Tag="ArrowClockwise24"
+                            Content="Tìm / Làm mới" Click="Refresh_Click" IsEnabled="{Binding IsIdle}" Margin="0,0,8,6"/>
+                    <Button Style="{StaticResource WorkspaceToolbarButton}" Tag="ChevronLeft24"
+                            Content="Trang trước" Click="Previous_Click" Margin="0,0,8,6"/>
+                    <Button Style="{StaticResource WorkspaceToolbarButton}" Tag="ChevronRight24"
+                            Content="Trang sau" Click="Next_Click" Margin="0,0,8,6"/>
+                    <Button Style="{StaticResource WorkspaceToolbarButton}" Tag="Eye24"
+                            Content="Mở hợp đồng đã chọn" Click="Open_Click" IsEnabled="{Binding IsIdle}" Margin="0,0,8,6"/>
+                </WrapPanel>
+                <TextBlock Text="{Binding Message}" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <DataGrid Grid.Row="2" x:Name="Rows" Style="{StaticResource WorkspaceDataGrid}"
+                  ItemsSource="{Binding Items}" IsReadOnly="True" AutoGenerateColumns="False"
+                  SelectionMode="Single" CanUserAddRows="False" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                  IsEnabled="{Binding IsIdle}" MouseDoubleClick="Open_Click">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Mã hợp đồng" Binding="{Binding Number}" Width="150" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Yêu cầu" Binding="{Binding RequestCode}" Width="140" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Phiên bản" Binding="{Binding Version}" Width="90" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Trạng thái" Binding="{Binding Status}" Width="195" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Tổng (VND)" Binding="{Binding Total,StringFormat=N0}" Width="150" ElementStyle="{StaticResource Money}"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </Grid>
+</UserControl>

@@ -1,500 +1,199 @@
-﻿<Window x:Class="Logistics.Admin.Wpf.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:views="clr-namespace:Logistics.Admin.Wpf.Views"
-
-        Title="Điều Phối Logistics"
-
-        Width="1280"
-        Height="760"
-
-        MinWidth="1000"
-        MinHeight="650"
-
-        FontFamily="Segoe UI Variable"
-
-        WindowStartupLocation="CenterScreen"
-
-        WindowStyle="SingleBorderWindow"
-        ResizeMode="CanResize"
-
-        Background="{StaticResource WindowBackgroundBrush}">
-
+﻿<controls:FluentShellWindow x:Class="Logistics.Admin.Wpf.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls"
+                 Title="Điều phối Logistics" Width="1280" Height="760"
+                 MinWidth="1000" MinHeight="650"
+                 FontFamily="Segoe UI Variable"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 Style="{DynamicResource {x:Type ui:FluentWindow}}"
+                 Background="{DynamicResource WorkspaceShellBrush}">
+    <controls:FluentShellWindow.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Wpf.Ui;component/Controls/Window/Window.xaml"/>
+                <ResourceDictionary Source="/Wpf.Ui;component/Controls/FluentWindow/FluentWindow.xaml"/>
+                <ResourceDictionary Source="Resources/FluentWorkspace.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </controls:FluentShellWindow.Resources>
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="36"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <ui:TitleBar Title="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                     ShowMinimize="True" ShowMaximize="True" ShowClose="True">
+            <ui:TitleBar.Resources>
+                <ui:ControlsDictionary/>
+            </ui:TitleBar.Resources>
+            <ui:TitleBar.Icon>
+                <ui:SymbolIcon Symbol="ArrowUpRight24" Foreground="{StaticResource PrimaryBrush}"/>
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
 
-        <Grid.ColumnDefinitions>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="NavigationColumn" Width="220"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-            <!-- Sidebar -->
-            <ColumnDefinition Width="220"/>
-
-            <!-- Main content -->
-            <ColumnDefinition Width="*"/>
-
-        </Grid.ColumnDefinitions>
-
-
-        <!-- ===================================================== -->
-        <!-- SIDEBAR                                               -->
-        <!-- ===================================================== -->
-
-        <Border
-            Grid.Column="0"
-            Background="White"
-            BorderBrush="{StaticResource BorderBrush}"
-            BorderThickness="0,0,1,0">
-
-            <Grid>
-
-                <Grid.RowDefinitions>
-
-                    <!-- Logo -->
-                    <RowDefinition Height="70"/>
-
-                    <!-- Menu -->
-                    <RowDefinition Height="*"/>
-
-                    <!-- User -->
-                    <RowDefinition Height="70"/>
-
-                </Grid.RowDefinitions>
-
-
-                <!-- ================================================= -->
-                <!-- LOGO                                              -->
-                <!-- ================================================= -->
-
-                <StackPanel
-                    Grid.Row="0"
-                    Orientation="Horizontal"
-                    Margin="16"
-                    VerticalAlignment="Center">
-
-                    <Border
-                        Width="34"
-                        Height="34"
-                        Background="{StaticResource PrimaryBrush}"
-                        CornerRadius="8">
-
-                        <TextBlock
-                            Text="➜"
-                            Foreground="White"
-                            FontSize="18"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"/>
-
-                    </Border>
-
-
-                    <StackPanel Margin="10,0,0,0">
-
-                        <TextBlock
-                            Text="điều phối."
-                            FontSize="16"
-                            FontWeight="Bold"
-                            Foreground="#172033"/>
-
-                        <TextBlock
-                            Text="LOGISTICS"
-                            FontSize="8"
-                            Foreground="#7A869A"/>
-
-                    </StackPanel>
-
+            <DockPanel Margin="8,2,8,8" LastChildFill="True">
+                <DockPanel.Resources>
+                    <ui:ControlsDictionary/>
+                </DockPanel.Resources>
+                <StackPanel DockPanel.Dock="Top">
+                    <Button x:Name="ToggleNavigation" Style="{StaticResource WorkspaceToolbarButton}" HorizontalAlignment="Left"
+                            ToolTip="Thu menu" AutomationProperties.Name="Thu menu" Click="ToggleNavigation_Click">
+                        <ui:SymbolIcon Symbol="Navigation24" FontSize="16"/>
+                    </Button>
+                    <controls:FluentSearchBox x:Name="NavigationSearch" Margin="0,6,0,8"
+                                Style="{DynamicResource {x:Type ui:TextBox}}"
+                                PlaceholderText="Tìm chức năng" AutomationProperties.Name="Tìm chức năng" ClearButtonEnabled="True"
+                                TextChanged="NavigationSearch_TextChanged"/>
                 </StackPanel>
 
-
-                <!-- ================================================= -->
-                <!-- MENU                                              -->
-                <!-- ================================================= -->
-
-                <ScrollViewer
-                    Grid.Row="1"
-                    VerticalScrollBarVisibility="Hidden"
-                    HorizontalScrollBarVisibility="Disabled">
-
+                <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource WorkspaceBorderBrush}"
+                        BorderThickness="0,1,0,0" Padding="0,6,0,0">
                     <StackPanel>
-
-
-                        <!-- ========================================= -->
-                        <!-- TỔNG QUAN                                -->
-                        <!-- ========================================= -->
-
-                        <TextBlock
-                            Text="TỔNG QUAN"
-                            Margin="15,12,15,5"
-                            FontSize="10"
-                            Foreground="#98A2B3"
-                            FontWeight="SemiBold"/>
-
-
-                        <Button
-                            x:Name="DashboardButton"
-                            Content="▦   Dashboard"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Dashboard_Click"/>
-
-
-                        <Button
-                            x:Name="TrackingButton"
-                            Content="⌖   Theo dõi trực tiếp"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Tracking_Click"/>
-
-
-                        <Button
-                            x:Name="NotificationButton"
-                            Content="♢   Thông báo"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Notification_Click"/>
-
-
-                        <!-- ========================================= -->
-                        <!-- YÊU CẦU & THƯƠNG MẠI                    -->
-                        <!-- ========================================= -->
-
-                        <TextBlock
-                            Text="YÊU CẦU &amp; THƯƠNG MẠI"
-                            Margin="15,18,15,5"
-                            FontSize="10"
-                            Foreground="#98A2B3"
-                            FontWeight="SemiBold"/>
-
-						<Button
-                            x:Name="CustomerButton"
-                            Content="♙   Customer"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Customer_Click"/>
-
-                        <Button
-                            x:Name="SupplierButton"
-                            Content="♙   Nhà cung cấp"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Supplier_Click"/>
-
-
-                        <Button
-                            x:Name="RequestButton"
-                            Content="▣   Yêu cầu vận chuyển"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Request_Click"/>
-
-
-                        <Button
-                            x:Name="PricingButton"
-                            Content="▤   Bảng giá"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Pricing_Click"/>
-
-
-                        <Button
-                            x:Name="QuoteButton"
-                            Content="▤   Báo giá"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Quote_Click"/>
-
-
-                        <Button
-                            x:Name="ContractButton"
-                            Content="▤   Hợp đồng"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Contract_Click"/>
-
-
-                        <!-- ========================================= -->
-                        <!-- ĐIỀU PHỐI & DRIVER                      -->
-                        <!-- ========================================= -->
-
-                        <TextBlock
-                            Text="ĐIỀU PHỐI &amp; DRIVER"
-                            Margin="15,18,15,5"
-                            FontSize="10"
-                            Foreground="#98A2B3"
-                            FontWeight="SemiBold"/>
-
-
-                        <Button
-                            x:Name="DispatchButton"
-                            Content="✦   Điều phối thông minh"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Dispatch_Click"/>
-
-
-                        <Button
-                            x:Name="TripButton"
-                            Content="▰   Quản lý chuyến"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Trip_Click"/>
-
-
-                        <Button
-                            x:Name="RouteButton"
-                            Content="⌘   Tuyến đường"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Route_Click"/>
-
-
-                        <Button
-                            x:Name="DriverButton"
-                            Content="♙   Quản lý Driver"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Driver_Click"/>
-
-
-                        <Button
-                            x:Name="ScheduleButton"
-                            Content="▣   Lịch làm việc"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Schedule_Click"/>
-
-
-                        <Button
-                            x:Name="IncidentButton"
-                            Content="△   Sự cố &amp; giao lại"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Incident_Click"/>
-
-
-                        <!-- ========================================= -->
-                        <!-- TÀI CHÍNH & HỆ THỐNG                    -->
-                        <!-- ========================================= -->
-
-                        <TextBlock
-                            Text="TÀI CHÍNH &amp; HỆ THỐNG"
-                            Margin="15,18,15,5"
-                            FontSize="10"
-                            Foreground="#98A2B3"
-                            FontWeight="SemiBold"/>
-
-
-                        <Button
-                            x:Name="PayrollButton"
-                            Content="▤   Bảng lương"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Payroll_Click"/>
-
-
-                        <Button
-                            x:Name="ReportButton"
-                            Content="▥   Báo cáo thống kê"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Report_Click"/>
-
-
-                        <Button
-                            x:Name="SettingsButton"
-                            Content="⚙   Cấu hình hệ thống"
-                            Style="{StaticResource SidebarButtonStyle}"
-                            Click="Settings_Click"/>
-
+                        <Button x:Name="SettingsButton" Content="Cấu hình hệ thống" Tag="Settings24"
+                                Style="{StaticResource WorkspaceNavigationButton}" Click="Settings_Click"/>
+                        <Button Style="{StaticResource WorkspaceToolbarButton}" Padding="4,3" Margin="0,4,0,0"
+                                HorizontalContentAlignment="Stretch" ToolTip="Hồ sơ quản trị"
+                                AutomationProperties.Name="Hồ sơ quản trị" Click="OpenProfile_Click">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource PrimaryLightBrush}">
+                                    <TextBlock x:Name="AdminInitialsText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{StaticResource PrimaryBrush}" FontWeight="SemiBold"/>
+                                </Border>
+                                <StackPanel x:Name="AdminIdentity" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AdminNameText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="Quản trị viên" Foreground="{StaticResource WorkspaceSecondaryBrush}" FontSize="11"/>
+                                </StackPanel>
+                            </Grid>
+                        </Button>
                     </StackPanel>
-
-                </ScrollViewer>
-
-
-                <!-- ================================================= -->
-                <!-- USER / ADMIN PROFILE                              -->
-                <!-- ================================================= -->
-
-                <Border
-                    Grid.Row="2"
-                    BorderBrush="{StaticResource BorderBrush}"
-                    BorderThickness="0,1,0,0">
-
-                    <Grid Margin="15">
-
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- Avatar -->
-
-                        <Border
-                            Grid.Column="0"
-                            Width="32"
-                            Height="32"
-                            Background="#E9F0FF"
-                            CornerRadius="16"
-                            VerticalAlignment="Center">
-
-                            <TextBlock
-                                x:Name="AdminInitialsText"
-                                Text="AD"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource PrimaryBrush}"
-                                FontWeight="SemiBold"/>
-
-                        </Border>
-
-                        <!-- User Info -->
-
-                        <StackPanel
-                            Grid.Column="1"
-                            Margin="10,0,0,0"
-                            VerticalAlignment="Center">
-
-                            <TextBlock
-                                x:Name="AdminNameText"
-                                Text="Quản trị viên"
-                                FontWeight="SemiBold"
-                                FontSize="12"/>
-
-                            <TextBlock
-                                Text="Quản trị viên"
-                                Foreground="#8B95A7"
-                                FontSize="10"/>
-
-                        </StackPanel>
-
-                        <!-- Gear -->
-
-                        <Button
-                            Grid.Column="2"
-                            Width="34"
-                            Height="34"
-                            Content="⚙"
-                            FontSize="17"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Foreground="#667085"
-                            Cursor="Hand"
-                            ToolTip="Hồ sơ quản trị"
-                            Click="OpenProfile_Click"/>
-
-                    </Grid>
-
                 </Border>
 
-            </Grid>
-
-        </Border>
-
-
-        <!-- ===================================================== -->
-        <!-- RIGHT CONTENT                                         -->
-        <!-- ===================================================== -->
-
-        <Grid Grid.Column="1">
-
-            <Grid.RowDefinitions>
-
-                <!-- Top bar -->
-                <RowDefinition Height="60"/>
-
-                <!-- Page -->
-                <RowDefinition Height="*"/>
-
-            </Grid.RowDefinitions>
-
-
-            <!-- ================================================= -->
-            <!-- TOP BAR                                           -->
-            <!-- ================================================= -->
-
-            <Border
-                Grid.Row="0"
-                Background="White"
-                BorderBrush="{StaticResource BorderBrush}"
-                BorderThickness="0,0,0,1">
-
-                <Grid Margin="20,0">
-
-                    <Grid.ColumnDefinitions>
-
-                        <ColumnDefinition Width="*"/>
-
-                        <ColumnDefinition Width="Auto"/>
-
-                    </Grid.ColumnDefinitions>
-
-
-                    <!-- Breadcrumb -->
-
-                    <TextBlock
-                        x:Name="BreadcrumbText"
-                        Text="Không gian quản trị   /   Dashboard"
-                        VerticalAlignment="Center"
-                        Foreground="#667085"/>
-
-
-                    <!-- Right tools -->
-
-                    <StackPanel
-                        Grid.Column="1"
-                        Orientation="Horizontal"
-                        VerticalAlignment="Center">
-
-
-                        <!-- Search -->
-
-                        <Border
-                            Width="230"
-                            Height="34"
-                            CornerRadius="6"
-                            BorderBrush="{StaticResource BorderBrush}"
-                            BorderThickness="1"
-                            Margin="0,0,20,0">
-
-                            <TextBox
-                                BorderThickness="0"
-                                Background="Transparent"
-                                Margin="10,0"
-                                VerticalContentAlignment="Center"
-                                Text="Tìm mục quản lý..."/>
-
-                        </Border>
-
-
-                        <!-- Date -->
-
-                        <TextBlock
-                            Text="21 tháng 09, 2026"
-                            VerticalAlignment="Center"
-                            Foreground="#697386"
-                            Margin="0,0,20,0"/>
-
-
-                        <!-- Avatar -->
-
-                        <Border
-                            Width="32"
-                            Height="32"
-                            Background="#EDF3FF"
-                            CornerRadius="16">
-
-                            <TextBlock
-                                Text="MA"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Foreground="{StaticResource PrimaryBrush}"
-                                FontSize="11"
-                                FontWeight="Bold"/>
-
-                        </Border>
-
+                <ScrollViewer x:Name="NavigationScroll" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,4">
+                    <StackPanel x:Name="NavigationItems">
+                        <Button x:Name="DashboardButton" Content="Tổng quan" Tag="Home24"
+                                Style="{StaticResource WorkspaceNavigationButton}" Margin="0,2,0,2"
+                                Click="Dashboard_Click"/>
+                        <Button x:Name="NotificationButton" Content="Thông báo" Tag="Alert24"
+                                Style="{StaticResource WorkspaceNavigationButton}" Margin="0,2,0,2"
+                                Click="Notification_Click"/>
+                        <Expander IsExpanded="False" Margin="0,2" Tag="Hồ sơ">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Document24" FontSize="16" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Hồ sơ" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <Button x:Name="CustomerButton" Content="Khách hàng" Tag="Person24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Customer_Click"/>
+                                <Button x:Name="SupplierButton" Content="Nhà cung cấp" Tag="Building24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Supplier_Click"/>
+                                <Button x:Name="RequestButton" Content="Yêu cầu vận chuyển" Tag="Document24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Request_Click"/>
+                                <Button x:Name="PricingButton" Content="Bảng giá" Tag="Tag24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Pricing_Click"/>
+                                <Button x:Name="QuoteButton" Content="Báo giá" Tag="Tag24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Quote_Click"/>
+                                <Button x:Name="ContractButton" Content="Hợp đồng" Tag="Document24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Contract_Click"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander IsExpanded="False" Margin="0,2" Tag="Điều hành">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="VehicleTruck24" FontSize="16" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Điều hành" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <Button x:Name="DispatchButton" Content="Điều phối thông minh" Tag="VehicleTruck24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Dispatch_Click"/>
+                                <Button x:Name="TripButton" Content="Quản lý chuyến" Tag="VehicleTruck24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Trip_Click"/>
+                                <Button x:Name="RouteButton" Content="Tuyến đường" Tag="Location24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Route_Click"/>
+                                <Button x:Name="TrackingButton" Content="Theo dõi trực tiếp" Tag="Location24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Tracking_Click"/>
+                                <Button x:Name="IncidentButton" Content="Sự cố &amp; giao lại" Tag="Warning24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Incident_Click"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander IsExpanded="False" Margin="0,2" Tag="Tài xế">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Person24" FontSize="16" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Tài xế" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <Button x:Name="DriverButton" Content="Quản lý tài xế" Tag="Person24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Driver_Click"/>
+                                <Button x:Name="ScheduleButton" Content="Lịch làm việc" Tag="Calendar24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Schedule_Click"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander IsExpanded="False" Margin="0,2" Tag="Tài chính và báo cáo">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="DataBarVertical24" FontSize="16" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Tài chính và báo cáo" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <Button x:Name="PayrollButton" Content="Bảng lương" Tag="Wallet24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Payroll_Click"/>
+                                <Button x:Name="ReportButton" Content="Báo cáo thống kê" Tag="DataBarVertical24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Report_Click"/>
+                            </StackPanel>
+                        </Expander>
+                        <TextBlock x:Name="NavigationEmpty" Visibility="Collapsed" Text="Không tìm thấy chức năng"
+                                   Margin="8,6" TextWrapping="Wrap" Foreground="{StaticResource WorkspaceSecondaryBrush}"/>
                     </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
 
+            <Border Grid.Column="1" Margin="0,0,0,1" CornerRadius="8,0,0,0"
+                    Background="White" BorderBrush="{StaticResource WorkspaceBorderBrush}" BorderThickness="1,1,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="BreadcrumbText" Margin="24,12,24,8" FontSize="12"
+                               Foreground="{StaticResource WorkspaceSecondaryBrush}"/>
+                    <ContentControl x:Name="MainContent" Grid.Row="1" HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch"/>
                 </Grid>
-
             </Border>
-
-
-            <!-- ================================================= -->
-            <!-- PAGE CONTENT                                      -->
-            <!-- ================================================= -->
-
-            <ContentControl
-                x:Name="MainContent"
-                Grid.Row="1"/>
-
-        </Grid>
-
-
-        <!-- ===================================================== -->
-        <!-- ADMIN PROFILE MODAL                                   -->
-        <!-- ===================================================== -->
 
         <Grid
             x:Name="ProfileOverlay"
@@ -722,6 +421,6 @@
 
         </Grid>
 
+        </Grid>
     </Grid>
-
-</Window>
+</controls:FluentShellWindow>
