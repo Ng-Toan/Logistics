@@ -9,7 +9,6 @@ namespace Logistics.Api.Controllers;
 
 [ApiController]
 [Route("api/transport-requests")]
-[Authorize(Policy = AuthorizationPolicies.AdminOnly)]
 public sealed class TransportRequestsController(
     ITransportRequestReadService readService,
     ITransportRequestWriteService writeService,
@@ -17,16 +16,19 @@ public sealed class TransportRequestsController(
     ITransportRequestReviewService reviewService)
     : ControllerBase
 {
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPost("{id:long:min(1)}/approve")]
     public async Task<ActionResult<TransportRequestDetailResponse>> Approve(long id,
         ApproveTransportRequestRequest request, CancellationToken cancellationToken)
         => Ok(await reviewService.ApproveAsync(id, request, ActorId(), cancellationToken));
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPost("{id:long:min(1)}/reject")]
     public async Task<ActionResult<TransportRequestDetailResponse>> Reject(long id,
         RejectTransportRequestRequest request, CancellationToken cancellationToken)
         => Ok(await reviewService.RejectAsync(id, request, ActorId(), cancellationToken));
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpDelete("{id:long:min(1)}")]
     public async Task<ActionResult<TransportRequestSoftDeleteResponse>> DeleteDraft(long id,
         [FromQuery] DeleteTransportRequestDraftRequest request, CancellationToken cancellationToken)
@@ -39,13 +41,16 @@ public sealed class TransportRequestsController(
             : throw new UnauthorizedAccessException("Access token không có định danh Admin hợp lệ.");
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpPost("{id:long:min(1)}/submit")]
     public async Task<ActionResult<TransportRequestDetailResponse>> Submit(long id,
         SubmitTransportRequestRequest request, CancellationToken cancellationToken)
         => Ok(await writeService.SubmitAsync(id, request, cancellationToken));
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpPost("location-confirmations")]
     public ActionResult<RequestLocationConfirmationResponse> ConfirmLocation(ConfirmRequestLocationRequest request)
         => Ok(locationConfirmation.Confirm(request));
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpGet]
     public async Task<
         ActionResult<TransportRequestPageResponse>> GetList(
@@ -58,6 +63,7 @@ public sealed class TransportRequestsController(
         return Ok(requests);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpGet("{id:long:min(1)}")]
     public async Task<ActionResult<TransportRequestDetailResponse>> GetById(
         long id,
@@ -70,6 +76,7 @@ public sealed class TransportRequestsController(
         return Ok(request);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpPost]
     public async Task<ActionResult<TransportRequestDetailResponse>> CreateDraft(
         CreateTransportRequestDraftRequest request,
@@ -84,6 +91,7 @@ public sealed class TransportRequestsController(
             new { id = created.Request.Id },
             created);
     }
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpPut("{id:long:min(1)}")]
     public async Task<ActionResult<TransportRequestDetailResponse>> UpdateDraft(
     long id,

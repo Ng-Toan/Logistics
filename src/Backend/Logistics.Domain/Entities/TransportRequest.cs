@@ -6,6 +6,7 @@ public class TransportRequest
 {
     // 1. request_id
     public long Id { get; set; }
+    public long? CreatedByAccountId { get; set; }
 
     // 2. request_code
     public string RequestCode { get; set; } = string.Empty;

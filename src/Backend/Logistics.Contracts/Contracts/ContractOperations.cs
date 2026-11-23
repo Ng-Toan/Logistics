@@ -25,7 +25,10 @@ public sealed record ContractFileOrderInput(long RowVersion, IReadOnlyList<long>
 public sealed record ContractFileInfo(long Id, string Name, string ContentType, long ByteLength, int? Position, string Sha256, string Purpose);
 public sealed record ContractSummary(long Id, string Number, long RequestId, string RequestCode, long QuotationId,
     string QuotationNumber, string CustomerName, int Version, string Status, decimal Total, decimal Deposit,
-    decimal Remaining, long RowVersion, bool IsCurrent, DateTimeOffset? CompletedSigningAt, DateTimeOffset? SentAt, DateTimeOffset? DepositDueAt);
+    decimal Remaining, long RowVersion, bool IsCurrent, DateTimeOffset? CompletedSigningAt, DateTimeOffset? SentAt, DateTimeOffset? DepositDueAt)
+{
+    public Logistics.Contracts.Staff.InternalReviewInfo? InternalReview { get; init; }
+}
 public sealed record ContractDetail(ContractSummary Contract, ContractSnapshotData? Snapshot, ContractTermsInput? Terms,
     IReadOnlyList<ContractFileInfo> Files, string Resolution, ContractEmailStatus? Delivery);
 public sealed record ContractPage(IReadOnlyList<ContractSummary> Items, int TotalCount, int Page, int PageSize);

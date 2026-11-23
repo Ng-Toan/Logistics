@@ -4,6 +4,7 @@
     <SolidColorBrush x:Key="WorkspaceShellBrush" Color="#EEF3F9"/>
     <SolidColorBrush x:Key="WorkspaceBorderBrush" Color="#DCE5F0"/>
     <SolidColorBrush x:Key="WorkspaceSecondaryBrush" Color="#475569"/>
+    <SolidColorBrush x:Key="WorkspaceGridHeaderBrush" Color="#EEF3F9"/>
 
     <Style x:Key="WorkspaceToolbarButton" TargetType="Button">
         <Setter Property="Background" Value="White"/>
@@ -112,7 +113,7 @@
     </Style>
 
     <Style x:Key="WorkspaceGridHeader" TargetType="DataGridColumnHeader">
-        <Setter Property="Background" Value="#EEF3F9"/>
+        <Setter Property="Background" Value="{StaticResource WorkspaceGridHeaderBrush}"/>
         <Setter Property="Foreground" Value="#152238"/>
         <Setter Property="BorderBrush" Value="{StaticResource WorkspaceBorderBrush}"/>
         <Setter Property="BorderThickness" Value="0,0,0,1"/>
@@ -168,5 +169,10 @@
         <Setter Property="ColumnHeaderStyle" Value="{StaticResource WorkspaceGridHeader}"/>
         <Setter Property="RowStyle" Value="{StaticResource WorkspaceGridRow}"/>
         <Setter Property="CellStyle" Value="{StaticResource WorkspaceGridCell}"/>
+    </Style>
+    <Style x:Key="RequestListToolbarButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Margin" Value="0,0,8,6"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 </ResourceDictionary>

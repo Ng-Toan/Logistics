@@ -39,6 +39,14 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
         builder.HasOne<Account>().WithMany().HasForeignKey(e => e.DeletedByAccountId)
             .HasConstraintName("transport_requests_deleted_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
 
+        builder.Property(e => e.CreatedByAccountId).HasColumnName("created_by_account_id");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.CreatedByAccountId)
+            .HasConstraintName("transport_requests_created_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(e => new { e.CreatedByAccountId, e.CreatedAt, e.Id })
+            .HasDatabaseName("ix_transport_requests_creator").IsDescending(false, true, true)
+            .HasFilter("deleted_at IS NULL");
+
         builder.HasKey(e => e.Id)
             .HasName("transport_requests_pkey");
 

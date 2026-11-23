@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Quotations;
 using Logistics.Domain.Entities;
@@ -9,12 +11,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.Quotations;
 
-public sealed class QuotationReadService(LogisticsDbContext db) : IQuotationReadService
+public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowActor? actor = null) : IQuotationReadService
 {
     public async Task<QuotationEligibleRequestPage> GetEligibleRequestsAsync(string? search, int page, CancellationToken ct = default)
     {
         if (page < 1) throw new BadRequestException("Trang không hợp lệ.");
-        var source = db.TransportRequests.AsNoTracking().Where(r => r.Status == TransportRequestStatus.Approved
+        var source = db.TransportRequests.AsNoTracking().ForStaff(actor).Where(r => r.Status == TransportRequestStatus.Approved
             && r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null && r.DeletedAt == null
             && r.Customer.IsActive && r.Customer.EmailVerifiedAt != null);
         var text = search?.Trim();
@@ -31,7 +33,7 @@ public sealed class QuotationReadService(LogisticsDbContext db) : IQuotationRead
     {
         if (!Validator.TryValidateObject(query, new(query), [], true))
             throw new BadRequestException("Phân trang hoặc mã yêu cầu không hợp lệ.");
-        var source = db.Quotations.AsNoTracking();
+        var source = ScopedQuotations();
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
             if (!Enum.TryParse<QuotationStatus>(query.Status, out var status) || !Enum.IsDefined(status))
@@ -53,7 +55,7 @@ public sealed class QuotationReadService(LogisticsDbContext db) : IQuotationRead
 
     public async Task<QuotationDetailResponse> GetByIdAsync(long id, CancellationToken cancellationToken = default)
     {
-        var quote = await db.Quotations.AsNoTracking().Include(q => q.Request).ThenInclude(r => r.Customer)
+        var quote = await ScopedQuotations().Include(q => q.Request).ThenInclude(r => r.Customer)
             .Include(q => q.PricingRule).SingleOrDefaultAsync(q => q.Id == id, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy báo giá.");
         var items = await db.QuotationChargeItems.AsNoTracking().Where(i => i.QuotationId == id)
@@ -67,7 +69,16 @@ public sealed class QuotationReadService(LogisticsDbContext db) : IQuotationRead
             quote.CreatedAt, quote.UpdatedAt, items, decision is null ? null : new(decision.ResponseType.ToString(),
                 decision.CustomerComment, decision.RespondedEmail, decision.RespondedAt));
     }
+    private IQueryable<Quotation> ScopedQuotations()
+    {
+        var source = db.Quotations.AsNoTracking();
+        if (!actor.IsStaff()) return source;
+        var requestIds = db.TransportRequests.ForStaff(actor).Select(r => r.Id);
+        return source.Where(q => requestIds.Contains(q.RequestId));
+    }
+
     private static QuotationSummaryResponse Summary(Quotation q, string code, string customer) => new(q.Id,
         q.QuotationNumber, q.RequestId, code, customer, q.VersionNumber, q.Status.ToString(),
-        q.SubtotalAmount, q.DiscountAmount, q.TotalAmount, q.ValidUntil, q.SentAt, q.RowVersion);
+        q.SubtotalAmount, q.DiscountAmount, q.TotalAmount, q.ValidUntil, q.SentAt, q.RowVersion)
+        { InternalReview = InternalReviewRules.Summary(q) };
 }

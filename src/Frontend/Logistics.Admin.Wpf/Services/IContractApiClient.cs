@@ -2,7 +2,7 @@ using Logistics.Contracts.Contracts;
 namespace Logistics.Admin.Wpf.Services;
 public interface IContractApiClient
 {
-    Task<ContractPage> ListAsync(string? search,int page);
+    Task<ContractPage> ListAsync(string? search, int page, string? status = null);
     Task<ContractDetail> ReadAsync(long id);
     Task<ContractEvidenceLimits> LimitsAsync();
     Task<ContractDetail> WriteAsync(long? id,string action,object input,string key);

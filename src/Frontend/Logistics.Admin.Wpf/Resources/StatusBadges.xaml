@@ -1,0 +1,407 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Neutral: draft/inactive. Warning: waiting/action required. Info: in progress.
+         Positive: approved/available/complete. Danger: rejected/locked/failed/cancelled.
+         Classification uses the displayed label so legacy and current list models share one policy. -->
+    <SolidColorBrush x:Key="StatusNeutralText" Color="#475569"/>
+    <SolidColorBrush x:Key="StatusNeutralFill" Color="#F1F5F9"/>
+    <SolidColorBrush x:Key="StatusWarningText" Color="#9A3412"/>
+    <SolidColorBrush x:Key="StatusWarningFill" Color="#FFF7ED"/>
+    <SolidColorBrush x:Key="StatusInfoText" Color="#1D4ED8"/>
+    <SolidColorBrush x:Key="StatusInfoFill" Color="#EFF6FF"/>
+    <SolidColorBrush x:Key="StatusPositiveText" Color="#047857"/>
+    <SolidColorBrush x:Key="StatusPositiveFill" Color="#ECFDF5"/>
+    <SolidColorBrush x:Key="StatusDangerText" Color="#B42318"/>
+    <SolidColorBrush x:Key="StatusDangerFill" Color="#FEF2F2"/>
+    <Style x:Key="StatusBadge" TargetType="TextBlock">
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="Padding" Value="8,4"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource StatusNeutralText}"/>
+        <Setter Property="Background" Value="{StaticResource StatusNeutralFill}"/>
+        <Style.Triggers>
+            <Trigger Property="Text" Value="Đang giao">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang lấy hàng">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Nguy cơ trễ">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Mất GPS">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ duyệt">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ duyệt nội bộ">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ phân công">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ tài xế phản hồi">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ Driver xác nhận">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ xử lý">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ xác nhận">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ đối soát">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Yêu cầu chỉnh sửa">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Trả lại để sửa">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chưa xác minh">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chưa đủ điều kiện">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Cần kiểm tra">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Tạm dừng">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Tạm nghỉ">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Tạm ngưng">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Chờ tính lại">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Có">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="PendingReview">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="WaitingAssignment">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="AwaitingDriverResponse">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="PendingConfirmation">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="AwaitingReconciliation">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Paused">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="RevisionRequested">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="PENDING_REVIEW">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="PENDING_CONFIRMATION">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="RETURNED">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="REVISION_REQUESTED">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã gửi">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã phân công">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang thực hiện">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang xử lý">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang chạy">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Sent">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Assigned">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="InProgress">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="SENT">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="ASSIGNED">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="IN_PROGRESS">
+                <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã chấp nhận">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã duyệt">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã duyệt nội bộ">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã xác minh">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang hoạt động">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang hiệu lực">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang làm">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đang áp dụng">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Sẵn sàng">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Sẵn sàng điều phối">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đủ điều kiện">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã hoàn thành">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã đóng">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã công bố">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã xử lý">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã tính">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã tính lại">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Thành công">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã thanh toán">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Accepted">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Approved">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Active">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Completed">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Closed">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Published">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="ACCEPTED">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="APPROVED">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="ACTIVE">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="COMPLETED">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="CLOSED">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="PUBLISHED">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="SUCCESS">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="PAID">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="READY">
+                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã từ chối">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã khóa">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Đã hủy">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Thất bại">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Giao thất bại">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Hết hạn cọc">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Rejected">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Locked">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Cancelled">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="Failed">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="ExpiredUnpaidDeposit">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="REJECTED">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="LOCKED">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="CANCELLED">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="FAILED">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+            <Trigger Property="Text" Value="EXPIRED_UNPAID_DEPOSIT">
+                <Setter Property="Foreground" Value="{StaticResource StatusDangerText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusDangerFill}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="ListStatusBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
+    <Style x:Key="ListPositiveBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
+    <Style x:Key="ListWarningBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
+    <Style x:Key="RequestStatusBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
+</ResourceDictionary>

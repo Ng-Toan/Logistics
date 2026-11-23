@@ -44,6 +44,7 @@ public partial class DriverView : UserControl
     {
         if (_loading) return;
         _loading = true;
+        UpdateActions();
         try
         {
             StatusText.Text = "Đang tải…";
@@ -53,7 +54,7 @@ public partial class DriverView : UserControl
             ApplyFilters();
         }
         catch (Exception ex) { ShowError(ex); StatusText.Text = "Không tải được dữ liệu"; }
-        finally { _loading = false; }
+        finally { _loading = false; UpdateActions(); }
     }
 
     private void ApplyFilters()
@@ -77,7 +78,23 @@ public partial class DriverView : UserControl
             && (employmentStatus is null || d.EmploymentStatus == employmentStatus)
             && (vehicleTypeId is null || d.VehicleTypeId == vehicleTypeId)).ToArray();
         DriverGrid.ItemsSource = filtered;
-        StatusText.Text = $"Hiển thị {filtered.Length}/{_drivers.Count} Driver";
+        StatusText.Text = _drivers.Count == 0 ? "Chưa có tài xế." : $"Hiển thị {filtered.Length}/{_drivers.Count} tài xế";
+        UpdateActions();
+    }
+
+    private void DriverGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateActions();
+
+    private void UpdateActions()
+    {
+        if (DriverGrid is null || EditDriverButton is null || ReadinessButton is null
+            || AccountButton is null || CreateDriverButton is null || ReloadDriverButton is null) return;
+        var item = DriverGrid.SelectedItem as DriverListItemResponse;
+        CreateDriverButton.IsEnabled = ReloadDriverButton.IsEnabled = DriverGrid.IsEnabled = !_loading;
+        EditDriverButton.IsEnabled = AccountButton.IsEnabled = !_loading && item is not null;
+        ReadinessButton.Content = item?.Readiness == "READY" ? "Tắt sẵn sàng" : "Bật sẵn sàng";
+        ReadinessButton.IsEnabled = !_loading && item is { VehicleTypeId: not null, EmploymentStatus: "ACTIVE",
+            AccountStatus: "ACTIVE", MustChangePassword: false };
+        AccountButton.Content = item?.AccountStatus == "LOCKED" ? "Mở khóa tài khoản" : "Khóa tài khoản";
     }
 
     private static string? SelectedCode(ComboBox combo, string allLabel)
@@ -88,6 +105,8 @@ public partial class DriverView : UserControl
             return null;
         return item.Tag?.ToString() ?? item.Content?.ToString();
     }
+
+    private void Search_Changed(object sender, TextChangedEventArgs e) => Filter_Changed(sender, e);
 
     private void Filter_Changed(object sender, RoutedEventArgs e)
     {
@@ -124,7 +143,8 @@ public partial class DriverView : UserControl
 
     private async void Edit_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not DriverListItemResponse item) return;
+        var item = (sender as FrameworkElement)?.Tag as DriverListItemResponse ?? DriverGrid.SelectedItem as DriverListItemResponse;
+        if (_loading || item is null) return;
         try
         {
             var types = await _api.GetVehicleTypesAsync();
@@ -139,7 +159,8 @@ public partial class DriverView : UserControl
 
     private async void Readiness_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not DriverListItemResponse item) return;
+        var item = (sender as FrameworkElement)?.Tag as DriverListItemResponse ?? DriverGrid.SelectedItem as DriverListItemResponse;
+        if (_loading || item is null) return;
         try
         {
             await _api.SetReadinessAsync(item.Id, item.Readiness != "READY");
@@ -150,7 +171,8 @@ public partial class DriverView : UserControl
 
     private async void Account_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not DriverListItemResponse item) return;
+        var item = (sender as FrameworkElement)?.Tag as DriverListItemResponse ?? DriverGrid.SelectedItem as DriverListItemResponse;
+        if (_loading || item is null) return;
         if (item.AccountStatus == "ACTIVE")
         {
             var reason = AskReason($"Lý do khóa tài khoản {item.Username}");

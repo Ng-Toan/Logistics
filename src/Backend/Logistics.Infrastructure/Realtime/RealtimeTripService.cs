@@ -14,7 +14,8 @@ internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider cl
     {
         var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == accountId, cancellationToken)
             ?? throw new ForbiddenException("Tài khoản không còn hợp lệ.");
-        if (account.Status != AccountStatus.Active || account.MustChangePassword)
+        if (account.Status != AccountStatus.Active || account.MustChangePassword
+            || account.Role is not (AccountRole.Admin or AccountRole.Driver))
             throw new ForbiddenException("Tài khoản không được phép theo dõi chuyến.");
         return account.Role;
     }

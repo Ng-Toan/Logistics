@@ -13,7 +13,7 @@ internal sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.ToTable("accounts", table =>
         {
             table.HasCheckConstraint("accounts_failed_login_count_check", "(failed_login_count >= 0)");
-            table.HasCheckConstraint("accounts_role_check", "((role)::text = ANY ((ARRAY['ADMIN'::character varying, 'DRIVER'::character varying])::text[]))");
+            table.HasCheckConstraint("accounts_role_check", "role IN ('ADMIN','DRIVER','STAFF')");
             table.HasCheckConstraint("accounts_row_version_check", "(row_version >= 0)");
             table.HasCheckConstraint("accounts_status_check", "((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'LOCKED'::character varying])::text[]))");
             table.HasCheckConstraint("ck_accounts_password_hash", "(length(TRIM(BOTH FROM password_hash)) >= 40)");

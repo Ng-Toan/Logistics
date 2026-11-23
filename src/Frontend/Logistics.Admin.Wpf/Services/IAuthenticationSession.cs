@@ -12,6 +12,8 @@ public interface IAuthenticationSession
     string? RefreshToken { get; }
     DateTimeOffset? RefreshTokenExpiresAt { get; }
     bool IsAuthenticated { get; }
+    bool StaffWorkflowEnabled => false;
+    bool IsStaff => string.Equals(Role, "Staff", StringComparison.OrdinalIgnoreCase);
     void Set(LoginResponse response);
     void Update(CurrentUserResponse user);
     void Clear();

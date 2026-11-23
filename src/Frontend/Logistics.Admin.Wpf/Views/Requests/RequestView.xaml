@@ -13,53 +13,6 @@
             <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
             <ResourceDictionary Source="RequestStyles.xaml"/>
         </ResourceDictionary.MergedDictionaries>
-        <Style x:Key="RequestListToolbarButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
-            <Setter Property="Height" Value="38"/>
-            <Setter Property="Margin" Value="0,0,8,6"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style x:Key="RequestListFilterItem" TargetType="ComboBoxItem">
-            <Setter Property="Padding" Value="10,7"/><Setter Property="Background" Value="White"/>
-            <Setter Property="Foreground" Value="#172033"/>
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
-                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><TextBlock Text="{Binding Label}"/></Border>
-                <ControlTemplate.Triggers>
-                    <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#DBEAFE"/><Setter Property="Foreground" Value="#1D4ED8"/></Trigger>
-                    <Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="#EFF6FF"/></Trigger>
-                </ControlTemplate.Triggers>
-            </ControlTemplate></Setter.Value></Setter>
-        </Style>
-        <Style x:Key="RequestListStatusFilter" TargetType="ComboBox">
-            <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="10,0"/>
-            <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#172033"/>
-            <Setter Property="BorderBrush" Value="#CBD5E1"/><Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="ItemContainerStyle" Value="{StaticResource RequestListFilterItem}"/>
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
-                <Grid>
-                    <Border x:Name="FilterSurface" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="30"/></Grid.ColumnDefinitions>
-                            <TextBlock x:Name="SelectedStatusLabel" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" Text="{Binding SelectedItem.Label,RelativeSource={RelativeSource TemplatedParent}}"/>
-                            <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#475569" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                        </Grid>
-                    </Border>
-                    <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
-                        <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
-                    </ToggleButton>
-                    <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" Width="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}">
-                        <Border Background="White" BorderBrush="#CBD5E1" BorderThickness="1" Padding="0,4">
-                            <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
-                        </Border>
-                    </Popup>
-                </Grid>
-                <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FilterSurface" Property="BorderBrush" Value="#94A3B8"/></Trigger>
-                    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FilterSurface" Property="BorderBrush" Value="#2563EB"/></Trigger>
-                    <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="FilterSurface" Property="BorderBrush" Value="#2563EB"/></Trigger>
-                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger>
-                </ControlTemplate.Triggers>
-            </ControlTemplate></Setter.Value></Setter>
-        </Style>
     </ResourceDictionary></UserControl.Resources>
 <Grid Background="#F5F7FB">
 		<Grid Margin="28">
@@ -164,9 +117,9 @@
 						</Button.Style>
 					</Button>
 
-                    <Button x:Name="ApproveRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Checkmark24" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một yêu cầu Chờ duyệt và làm mới dữ liệu trước khi xử lý."/>
-                    <Button x:Name="RejectRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Dismiss24" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chỉ Admin được từ chối yêu cầu Chờ duyệt."/>
-                    <Button x:Name="DeleteDraftRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Delete24" Content="Xóa nháp" IsEnabled="{Binding CanDeleteDraft}" Click="DeleteDraft_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một bản nháp. Dữ liệu vẫn được giữ trong hệ thống."/>
+                    <Button Visibility="{Binding AdminVisibility}" x:Name="ApproveRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Checkmark24" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một yêu cầu Chờ duyệt và làm mới dữ liệu trước khi xử lý."/>
+                    <Button Visibility="{Binding AdminVisibility}" x:Name="RejectRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Dismiss24" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chỉ Admin được từ chối yêu cầu Chờ duyệt."/>
+                    <Button Visibility="{Binding AdminVisibility}" x:Name="DeleteDraftRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Delete24" Content="Xóa nháp" IsEnabled="{Binding CanDeleteDraft}" Click="DeleteDraft_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một bản nháp. Dữ liệu vẫn được giữ trong hệ thống."/>
 					<Button Style="{StaticResource RequestListToolbarButton}" Tag="ArrowClockwise24" Content="{Binding RefreshButtonText}"
 							Command="{Binding RefreshCommand}"/>
 				</WrapPanel>

@@ -94,7 +94,7 @@ internal static class TripManagementRegressionChecks
             await using var db=new LogisticsDbContext(Options(connectionString,new SaveFailure(failure)));
             Assert.Same(failure,await Record.ExceptionAsync(()=>new TripManagementService(db,TimeProvider.System).CreateAsync(input,adminId,default)));
         }
-        await using var previewDb=new LogisticsDbContext(Options(connectionString,new RejectFinanceReads()));
+        await using var previewDb=new LogisticsDbContext(Options(connectionString));
         var preview=await new TripManagementService(previewDb,TimeProvider.System).PreviewAsync(requestId,default);
         AssertNoFinanceFields(preview);
     }

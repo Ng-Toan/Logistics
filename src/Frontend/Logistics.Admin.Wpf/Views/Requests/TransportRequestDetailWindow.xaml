@@ -75,6 +75,7 @@
             <TabItem Header="Thông tin chung">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="16">
+                        <TextBlock Text="{Binding TripProgress}" TextWrapping="Wrap" Foreground="#334155" FontSize="15"/>
                         <TextBlock Text="{Binding DecisionText}" TextWrapping="Wrap" Foreground="#334155" FontSize="15" Margin="0,0,0,16"/>
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
@@ -93,7 +94,7 @@
                                     <TextBlock Text="{Binding Detail.CustomerEmail}" Style="{StaticResource InfoValue}"/>
                                     <TextBlock Text="Trạng thái" Style="{StaticResource InfoLabel}"/>
                                     <Border Background="#EFF4FF" CornerRadius="6" Padding="10,6" HorizontalAlignment="Left">
-                                        <TextBlock Text="{Binding Summary.StatusText}" Foreground="#1D4ED8" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Summary.StatusText}" Style="{StaticResource StatusBadge}"/>
                                     </Border>
                                 </StackPanel>
                             </Border>
@@ -340,8 +341,8 @@
         </TabControl>
 
         <Border Grid.Row="3" Background="White" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="20,16" Margin="0,12,0,0"><WrapPanel HorizontalAlignment="Right">
-        <Button x:Name="ApproveRequest" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" Height="40" Padding="16,0" Margin="0,0,10,0" Background="#2563EB" Foreground="White"/>
-        <Button x:Name="RejectRequest" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" Height="40" Padding="16,0" Margin="0,0,10,0"/>
+        <Button Visibility="{Binding AdminVisibility}" x:Name="ApproveRequest" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" Height="40" Padding="16,0" Margin="0,0,10,0" Background="#2563EB" Foreground="White"/>
+        <Button Visibility="{Binding AdminVisibility}" x:Name="RejectRequest" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" Height="40" Padding="16,0" Margin="0,0,10,0"/>
         <Button
                 Content="Đóng"
                 Width="100"

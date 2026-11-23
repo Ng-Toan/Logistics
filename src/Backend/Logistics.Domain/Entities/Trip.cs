@@ -5,6 +5,7 @@ namespace Logistics.Domain.Entities;
 public class Trip
 {
     public long Id { get; set; }
+    public long? CreatedByAccountId { get; set; }
     public string TripCode { get; set; } = string.Empty;
     public long RequestId { get; set; }
     public long? CurrentDriverId { get; set; }

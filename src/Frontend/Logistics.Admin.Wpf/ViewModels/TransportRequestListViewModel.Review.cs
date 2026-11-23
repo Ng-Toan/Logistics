@@ -7,6 +7,7 @@ namespace Logistics.Admin.Wpf.ViewModels;
 public sealed partial class TransportRequestListViewModel
 {
     public RequestReviewCoordinator? Review {get;}
+    public Visibility AdminVisibility => Review is { IsAdmin: false } ? Visibility.Collapsed : Visibility.Visible;
     private long _loadRevision;
     private bool _dataCurrent,_attached;
     public bool CanReview=>!IsBusy&&_dataCurrent&&!_filtersPending&&SelectedRequest?.Status=="PendingReview"&&Review?.CanAct(SelectedRequest.Id)==true;

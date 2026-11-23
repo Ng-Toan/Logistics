@@ -221,4 +221,9 @@ public partial class TransportRequestEditorWindow : Window
             foreach(var nested in FindElements<T>(child)) yield return nested;
         }
     }
+
+    private async void SearchCustomers_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is TransportRequestEditorViewModel model) await model.SearchCustomersAsync();
+    }
 }

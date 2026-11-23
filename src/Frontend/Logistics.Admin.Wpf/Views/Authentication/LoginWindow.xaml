@@ -1,102 +1,109 @@
 <Window x:Class="Logistics.Admin.Wpf.Views.Authentication.LoginWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Đăng nhập quản trị"
-        Width="960" Height="620" MinWidth="820" MinHeight="560"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="Đăng nhập Logistics"
+        Width="880" Height="566" MinWidth="740" MinHeight="480"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI Variable"
-        Background="{StaticResource WindowBackgroundBrush}">
-    <Grid>
+        FontFamily="Segoe UI Variable" Background="White" UseLayoutRounding="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ControlsDictionary/>
+            </ResourceDictionary.MergedDictionaries>
+            <Geometry x:Key="LoginPanelEdge">
+                M 19,0
+                C 5,26 29,43 23,74
+                C 9,99 35,119 25,148
+                C 20,170 37,191 33,216
+                C 14,247 37,268 29,297
+                C 12,322 34,342 27,369
+                C 10,394 27,416 19,446
+                C 5,471 16,496 0,520
+                L 72,520 L 72,0 Z
+            </Geometry>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid Background="White">
         <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="0.95*"/>
             <ColumnDefinition Width="1.05*"/>
-            <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <Border Background="{StaticResource PrimaryBrush}">
-            <Grid Margin="52">
-                <StackPanel VerticalAlignment="Center">
-                    <Border Width="58" Height="58" Background="White" CornerRadius="14" HorizontalAlignment="Left">
-                        <TextBlock Text="➜" Foreground="{StaticResource PrimaryBrush}" FontSize="30"
+        <Grid>
+            <Grid.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
+                    <GradientStop Color="#123B79" Offset="0"/>
+                    <GradientStop Color="#1763BA" Offset="0.56"/>
+                    <GradientStop Color="#2395E8" Offset="1"/>
+                </LinearGradientBrush>
+            </Grid.Background>
+
+            <StackPanel Margin="28,24,64,24" VerticalAlignment="Center">
+                <Border Width="76" Height="76" Background="#22FFFFFF" BorderBrush="#4DFFFFFF"
+                        BorderThickness="1" CornerRadius="20" HorizontalAlignment="Center">
+                    <ui:SymbolIcon Symbol="VehicleTruck24" FontSize="38" Foreground="White"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <TextBlock Text="điều phối." Margin="0,26,0,0" Foreground="White" FontSize="34" FontWeight="Bold"/>
-                    <TextBlock Text="LOGISTICS ADMIN" Margin="2,4,0,0" Foreground="#CFE0FF" FontSize="12" FontWeight="SemiBold"/>
-                    <TextBlock Text="Điều hành vận tải rõ ràng,&#x0a;nhanh chóng và an toàn."
-                               Margin="0,30,0,0" Foreground="White" FontSize="20" LineHeight="30"/>
-                </StackPanel>
-            </Grid>
-        </Border>
+                </Border>
+                <TextBlock Text="Điều phối Logistics" FontSize="30" FontWeight="SemiBold"
+                           Foreground="White" TextAlignment="Center" TextWrapping="Wrap" Margin="0,20,0,0"/>
+            </StackPanel>
 
-        <Grid Grid.Column="1" Margin="64,48">
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="Chào mừng trở lại" Style="{StaticResource PageTitleStyle}" FontSize="28"/>
-                <TextBlock Text="Đăng nhập bằng tài khoản quản trị Logistics."
-                           Margin="0,8,0,32" Foreground="{StaticResource TextSecondaryBrush}"/>
+            <Path Data="{StaticResource LoginPanelEdge}" Fill="#35FFFFFF" Width="83"
+                  HorizontalAlignment="Right" Stretch="Fill" IsHitTestVisible="False"/>
+            <Path Data="{StaticResource LoginPanelEdge}" Fill="#65FFFFFF" Width="66"
+                  HorizontalAlignment="Right" Stretch="Fill" IsHitTestVisible="False"/>
+            <Path Data="{StaticResource LoginPanelEdge}" Fill="White" Width="49" Margin="0,0,-2,0"
+                  HorizontalAlignment="Right" Stretch="Fill" IsHitTestVisible="False"/>
+        </Grid>
 
-                <TextBlock Text="Tên đăng nhập" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
-                <TextBox x:Name="UsernameBox" Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
-                         Height="42" Margin="0,8,0,18" Padding="12,0" VerticalContentAlignment="Center"/>
+        <ScrollViewer Grid.Column="1" BorderThickness="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      VerticalContentAlignment="Center" Focusable="False">
+            <Grid Margin="24,32,42,32">
+                <StackPanel x:Name="LoginFields" MaxWidth="330" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                    <TextBlock Text="Đăng nhập" Style="{StaticResource PageTitleStyle}" FontSize="30"/>
+                    <TextBlock Text="Dùng tài khoản Logistics để tiếp tục." Margin="0,7,0,25"
+                               Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
 
-                <TextBlock Text="Mật khẩu" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
-                <Grid Margin="0,8,0,12">
-                    <PasswordBox x:Name="PasswordBox" Height="42" Padding="12,0"
-                                 VerticalContentAlignment="Center" PasswordChanged="PasswordBox_PasswordChanged">
-                        <PasswordBox.Style>
-                            <Style TargetType="PasswordBox">
+                    <Label x:Name="UsernameLabel" Content="Tên đăng nhập" Padding="0"
+                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <ui:TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
+                                AutomationProperties.LabeledBy="{Binding ElementName=UsernameLabel}"
+                                PlaceholderText="Nhập tên đăng nhập" ClearButtonEnabled="False"
+                                MinHeight="42" Margin="0,6,0,16"/>
+
+                    <Label x:Name="PasswordLabel" Content="Mật khẩu" Padding="0"
+                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                    <ui:PasswordBox Password="{Binding Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                    AutomationProperties.LabeledBy="{Binding ElementName=PasswordLabel}"
+                                    PlaceholderText="Nhập mật khẩu" RevealButtonEnabled="True" ClearButtonEnabled="False"
+                                    MinHeight="42" Margin="0,6,0,14"/>
+
+                    <CheckBox Content="Ghi nhớ tên đăng nhập" IsChecked="{Binding RememberUsername}"
+                              Margin="0,0,0,20"/>
+
+                    <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6"
+                            Padding="10" Margin="0,0,0,12">
+                        <Border.Style>
+                            <Style TargetType="Border">
                                 <Setter Property="Visibility" Value="Visible"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsChecked, ElementName=ShowPasswordToggle}" Value="True">
+                                    <DataTrigger Binding="{Binding ErrorMessage}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ErrorMessage}" Value="">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
-                        </PasswordBox.Style>
-                    </PasswordBox>
-                    <TextBox Text="{Binding Password, UpdateSourceTrigger=PropertyChanged}" Height="42" Padding="12,0"
-                             VerticalContentAlignment="Center">
-                        <TextBox.Style>
-                            <Style TargetType="TextBox">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsChecked, ElementName=ShowPasswordToggle}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBox.Style>
-                    </TextBox>
-                </Grid>
+                        </Border.Style>
+                        <TextBlock Text="{Binding ErrorMessage}" Foreground="#B42318" TextWrapping="Wrap"/>
+                    </Border>
 
-                <Grid Margin="0,0,0,22">
-                    <CheckBox Content="Ghi nhớ tên đăng nhập" IsChecked="{Binding RememberUsername}" VerticalAlignment="Center"/>
-                    <CheckBox x:Name="ShowPasswordToggle" Content="Hiện mật khẩu" HorizontalAlignment="Right"
-                              VerticalAlignment="Center" Unchecked="ShowPasswordToggle_Unchecked"/>
-                </Grid>
-
-                <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6"
-                        Padding="10" Margin="0,0,0,14">
-                    <Border.Style>
-                        <Style TargetType="Border">
-                            <Setter Property="Visibility" Value="Visible"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ErrorMessage}" Value="{x:Null}">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding ErrorMessage}" Value="">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
-                    <TextBlock Text="{Binding ErrorMessage}" Foreground="#B42318" TextWrapping="Wrap"/>
-                </Border>
-
-                <Button Content="{Binding LoginButtonText}" Command="{Binding LoginCommand}"
-                        Height="44" Style="{StaticResource PrimaryButtonStyle}" IsDefault="True"/>
-                <TextBlock Text="Token đăng nhập chỉ được giữ trong phiên ứng dụng."
-                           Margin="0,16,0,0" HorizontalAlignment="Center" FontSize="11"
-                           Foreground="{StaticResource TextSecondaryBrush}"/>
-            </StackPanel>
-        </Grid>
+                    <Button Content="{Binding LoginButtonText}" Command="{Binding LoginCommand}" Height="44"
+                            Style="{StaticResource PrimaryButtonStyle}" IsDefault="True"/>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
     </Grid>
 </Window>

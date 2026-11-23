@@ -2,6 +2,8 @@ using Logistics.Contracts.Quotations;
 namespace Logistics.Admin.Wpf.Services;
 public interface IQuotationApiClient
 {
+    Task<QuotationDetailResponse> ReviewAsync(long id, string action, object input, string key) => throw new NotSupportedException();
+
     Task<QuotationRevisionContext> GetRevisionContextAsync(long id)
         => throw new NotSupportedException("Provider bản chỉnh sửa chưa được nối.");
     Task<QuotationDetailResponse> CreateRevisionAsync(long id, CreateQuotationRevisionRequest input, string key)

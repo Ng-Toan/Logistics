@@ -3,6 +3,7 @@ using Logistics.Application.Authentication;
 using Logistics.Application.Authentication.Abstractions;
 using Logistics.Application.Authentication.Models;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
 using Logistics.Contracts.Authentication;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
@@ -21,6 +22,7 @@ internal sealed class AuthenticationService : IAuthenticationService
     private readonly IRefreshTokenGenerator _refreshTokenGenerator;
     private readonly JwtOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly bool _staffEnabled;
 
     public AuthenticationService(
         LogisticsDbContext dbContext,
@@ -28,7 +30,8 @@ internal sealed class AuthenticationService : IAuthenticationService
         IPasswordHasher passwordHasher,
         IRefreshTokenGenerator refreshTokenGenerator,
         IOptions<JwtOptions> options,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IOptions<StaffWorkflowOptions>? staffWorkflow = null)
     {
         _dbContext = dbContext;
         _jwtTokenService = jwtTokenService;
@@ -36,14 +39,27 @@ internal sealed class AuthenticationService : IAuthenticationService
         _refreshTokenGenerator = refreshTokenGenerator;
         _options = options.Value;
         _timeProvider = timeProvider;
+        _staffEnabled = staffWorkflow?.Value.Enabled == true;
     }
 
-    public async Task<LoginResponse> LoginAsync(LoginRequest request, AccountRole requiredRole, AuthenticationRequestContext context, CancellationToken cancellationToken = default)
+    public Task<LoginResponse> LoginAsync(LoginRequest request, AccountRole requiredRole, AuthenticationRequestContext context, CancellationToken cancellationToken = default) =>
+        AuthenticateAsync(request, requiredRole, context, cancellationToken);
+
+    public Task<LoginResponse> LoginWorkspaceAsync(LoginRequest request, AuthenticationRequestContext context, CancellationToken cancellationToken = default) =>
+        AuthenticateAsync(request, null, context, cancellationToken);
+
+    private async Task<LoginResponse> AuthenticateAsync(LoginRequest request, AccountRole? requiredRole,
+        AuthenticationRequestContext context, CancellationToken cancellationToken)
     {
+        if (requiredRole == AccountRole.Staff && !_staffEnabled)
+            throw new ForbiddenException("Chức năng Staff chưa được bật.");
         var normalizedUsername = request.Username.Trim().ToLowerInvariant();
-        var account = await _dbContext.Accounts.SingleOrDefaultAsync(
-            candidate => candidate.Role == requiredRole && candidate.Username.ToLower() == normalizedUsername,
-            cancellationToken);
+        var candidates = _dbContext.Accounts.Where(candidate => candidate.Username.ToLower() == normalizedUsername);
+        candidates = requiredRole is { } role
+            ? candidates.Where(candidate => candidate.Role == role)
+            : candidates.Where(candidate => candidate.Role == AccountRole.Admin
+                || (_staffEnabled && candidate.Role == AccountRole.Staff));
+        var account = await candidates.SingleOrDefaultAsync(cancellationToken);
 
         if (account is null)
         {
@@ -95,6 +111,16 @@ internal sealed class AuthenticationService : IAuthenticationService
         var now = _timeProvider.GetUtcNow();
         var tokenHash = _refreshTokenGenerator.ComputeHash(request.RefreshToken);
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+        // Staff account management takes the same account lock before revoking tokens.
+        var staffAccountId = await _dbContext.RefreshTokens
+            .Where(t => t.TokenHash == tokenHash && t.Account.Role == AccountRole.Staff)
+            .Select(t => (long?)t.AccountId).SingleOrDefaultAsync(cancellationToken);
+        if (staffAccountId is { } staffId)
+        {
+            if (!_staffEnabled) throw new ForbiddenException("Chức năng Staff chưa được bật.");
+            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM public.accounts WHERE account_id={staffId} FOR UPDATE", cancellationToken);
+        }
         var currentToken = await _dbContext.RefreshTokens
             .FromSqlInterpolated($"SELECT * FROM refresh_tokens WHERE token_hash = {tokenHash} FOR UPDATE")
             .Include(token => token.Account)
@@ -248,6 +274,8 @@ internal sealed class AuthenticationService : IAuthenticationService
 
     private void EnsureAccountCanAuthenticate(Account account, DateTimeOffset now)
     {
+        if (account.Role == AccountRole.Staff && !_staffEnabled)
+            throw new ForbiddenException("Chức năng Staff chưa được bật.");
         if (account.Status == AccountStatus.Locked)
             throw new ForbiddenException("Tài khoản đã bị quản trị viên khóa.");
         if (account.LockoutEndAt > now)

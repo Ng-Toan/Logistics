@@ -13,6 +13,11 @@ namespace Logistics.Api.Controllers;
 public sealed class AuthController(IAuthenticationService authenticationService) : ControllerBase
 {
     [AllowAnonymous]
+    [HttpPost("workspace/login")]
+    public Task<LoginResponse> WorkspaceLogin(LoginRequest request, CancellationToken cancellationToken) =>
+        authenticationService.LoginWorkspaceAsync(request, CreateRequestContext(request.DeviceName), cancellationToken);
+
+    [AllowAnonymous]
     [HttpPost("admin/login")]
     public Task<LoginResponse> AdminLogin(LoginRequest request, CancellationToken cancellationToken) =>
         authenticationService.LoginAsync(request, AccountRole.Admin, CreateRequestContext(request.DeviceName), cancellationToken);
@@ -21,6 +26,11 @@ public sealed class AuthController(IAuthenticationService authenticationService)
     [HttpPost("driver/login")]
     public Task<LoginResponse> DriverLogin(LoginRequest request, CancellationToken cancellationToken) =>
         authenticationService.LoginAsync(request, AccountRole.Driver, CreateRequestContext(request.DeviceName), cancellationToken);
+
+    [AllowAnonymous]
+    [HttpPost("staff/login")]
+    public Task<LoginResponse> StaffLogin(LoginRequest request, CancellationToken cancellationToken) =>
+        authenticationService.LoginAsync(request, AccountRole.Staff, CreateRequestContext(request.DeviceName), cancellationToken);
 
     [AllowAnonymous]
     [HttpPost("refresh")]
@@ -50,8 +60,13 @@ public sealed class AuthController(IAuthenticationService authenticationService)
 
     [Authorize(Policy = AuthorizationPolicies.AccessTokenOnly)]
     [HttpGet("me")]
-    public Task<CurrentUserResponse> Me(CancellationToken cancellationToken) =>
-        authenticationService.GetCurrentUserAsync(GetAccountId(), cancellationToken);
+    public async Task<CurrentUserResponse> Me(
+        [FromServices] Microsoft.Extensions.Options.IOptions<Logistics.Application.Staff.StaffWorkflowOptions> workflow,
+        CancellationToken cancellationToken)
+    {
+        var user = await authenticationService.GetCurrentUserAsync(GetAccountId(), cancellationToken);
+        return user with { StaffWorkflowEnabled = workflow.Value.Enabled };
+    }
 
     private long GetAccountId()
     {

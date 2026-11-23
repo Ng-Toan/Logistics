@@ -13,6 +13,15 @@ public sealed class AuthenticationRefreshException(AuthenticationRefreshFailure 
 public sealed class AuthenticationRefreshCoordinator(IAuthenticationSession session, IAuthenticationApiClient refreshClient,
     ILogger<AuthenticationRefreshCoordinator>? logger = null)
 {
+    internal bool IsStaff => session.IsStaff;
+
+    internal void RejectStaffToken(string? accessToken)
+    {
+        lock (_gate)
+        {
+            if (IsStaff && session.AccessToken == accessToken) session.Clear();
+        }
+    }
     private readonly object _gate = new();
     private Task<string?>? _flight;
     private string? _rejectedRefresh;
@@ -29,7 +38,11 @@ public sealed class AuthenticationRefreshCoordinator(IAuthenticationSession sess
             var expired = session.AccessTokenExpiresAt is { } expires && expires <= DateTimeOffset.UtcNow;
             if (!expired && (!force || access != attemptedToken)) return access;
             var refresh = session.RefreshToken;
-            if (string.IsNullOrWhiteSpace(refresh) || session.RefreshTokenExpiresAt is { } end && end <= DateTimeOffset.UtcNow) return null;
+            if (string.IsNullOrWhiteSpace(refresh) || session.RefreshTokenExpiresAt is { } end && end <= DateTimeOffset.UtcNow)
+            {
+                if (IsStaff && !string.IsNullOrWhiteSpace(refresh)) session.Clear();
+                return null;
+            }
             if (_rejectedRefresh == refresh && _rejectedAccess == access) return null;
             if (_flight is { IsCompleted: false }) flight = _flight;
             else flight = _flight = RefreshAsync(access, refresh);
@@ -62,7 +75,9 @@ public sealed class AuthenticationRefreshCoordinator(IAuthenticationSession sess
             lock (_gate)
             {
                 if (session.AccessToken != access || session.RefreshToken != refresh) return session.AccessToken;
-                _rejectedAccess = access; _rejectedRefresh = refresh; return null;
+                _rejectedAccess = access; _rejectedRefresh = refresh;
+                if (session.IsStaff) session.Clear();
+                return null;
             }
         }
         catch (AuthenticationApiException error)

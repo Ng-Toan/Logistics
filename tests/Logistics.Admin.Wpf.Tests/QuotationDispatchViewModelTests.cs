@@ -15,6 +15,8 @@ public sealed class QuotationDispatchViewModelTests
     private sealed class Client : IQuotationApiClient
     {
         public QuotationDetailResponse Current = Detail();
+        public Func<object, Task<QuotationDetailResponse>> Review = _ => throw new NotSupportedException();
+        public Task<QuotationDetailResponse> ReviewAsync(long id, string action, object input, string key) => Review(input);
         public int Calls; public List<string> Keys = []; public QuotationDispatchRequest? LastInput;
         public Func<Task<QuotationDispatchResponse>> Send = () => Task.FromResult(new QuotationDispatchResponse(Detail("Sent"), new(1, "PENDING", null, null, null, false)));
         public Task<QuotationDetailResponse> GetByIdAsync(long id) => Task.FromResult(Current);
@@ -26,10 +28,66 @@ public sealed class QuotationDispatchViewModelTests
         public Task<QuotationDetailResponse> UpdateAsync(long id, UpdateQuotationDraftRequest input) => throw new NotSupportedException();
         public Task<QuotationEligibleRequestPage> GetEligibleRequestsAsync(string? search, int page) => throw new NotSupportedException();
     }
-    private static async Task<QuotationListViewModel> Loaded(Client api)
+    private static async Task<QuotationListViewModel> Loaded(Client api, IAuthenticationSession? session = null)
     {
-        var vm = new QuotationListViewModel(api); await vm.LoadAsync(); vm.Selected = vm.Items[0]; vm.DetailCommand.Execute(null);
+        var vm = new QuotationListViewModel(api, session); await vm.LoadAsync(); vm.Selected = vm.Items[0]; vm.DetailCommand.Execute(null);
         Assert.NotNull(vm.Detail); return vm;
+    }
+    [Theory]
+    [InlineData("Staff", true, 1, "NOT_SUBMITTED", true, true, false, false)]
+    [InlineData("Staff", true, 2, "NOT_SUBMITTED", false, false, false, false)]
+    [InlineData("Staff", true, 1, "PENDING_REVIEW", false, false, false, false)]
+    [InlineData("Admin", true, 2, "PENDING_REVIEW", false, false, true, false)]
+    [InlineData("Admin", true, 2, "APPROVED", true, false, false, true)]
+    [InlineData("Admin", false, 2, "NOT_SUBMITTED", true, false, false, true)]
+    public async Task Review_actions_follow_role_ownership_and_server_flag(string role, bool enabled,
+        long author, string status, bool edit, bool submit, bool decide, bool publish)
+    {
+        var detail = Detail();
+        var session = (IAuthenticationSession)Activator.CreateInstance(
+            typeof(QuotationListViewModel).Assembly.GetType("Logistics.Admin.Wpf.Services.AuthenticationSession", throwOnError: true)!)!;
+        session.Update(new(1, "fixture", role, false) { StaffWorkflowEnabled = enabled });
+        var api = new Client { Current = detail with
+        {
+            Quotation = detail.Quotation with
+            {
+                InternalReview = new(status, author, null, null, null, null, null, false)
+            }
+        } };
+        var vm = await Loaded(api, session);
+        Assert.Equal(edit, vm.CanEditDetail);
+        Assert.Equal(submit, vm.CanSubmitReview);
+        Assert.Equal(decide, vm.CanDecideReview);
+        Assert.Equal(publish, vm.SendCommand.CanExecute(null));
+        if (!publish)
+        {
+            await vm.DispatchAsync(false);
+            Assert.Equal(0, api.Calls);
+        }
+    }
+    [Fact]
+    public async Task Return_conflict_retains_reason_and_sends_the_loaded_row_version()
+    {
+        var detail = Detail(version: 8);
+        var session = (IAuthenticationSession)Activator.CreateInstance(
+            typeof(QuotationListViewModel).Assembly.GetType("Logistics.Admin.Wpf.Services.AuthenticationSession", throwOnError: true)!)!;
+        session.Update(new(1, "fixture", "Admin", false) { StaffWorkflowEnabled = true });
+        var api = new Client { Current = detail with { Quotation = detail.Quotation with
+        {
+            InternalReview = new("PENDING_REVIEW", 2, 2, null, null, null, null, false)
+        } }, Review = input =>
+        {
+            var command = Assert.IsType<Logistics.Contracts.Staff.ReturnInternalReviewRequest>(input);
+            Assert.Equal(8, command.RowVersion);
+            Assert.Equal("Xem lại giá", command.Reason);
+            throw new AuthenticationApiException("Phiên bản đã thay đổi.", HttpStatusCode.Conflict);
+        } };
+        var vm = await Loaded(api, session);
+        vm.ReviewReason = "  Xem lại giá  ";
+        await vm.ReviewAsync("return");
+        Assert.Equal("  Xem lại giá  ", vm.ReviewReason);
+        Assert.Contains("tải lại", vm.Message);
+        Assert.False(vm.IsBusy);
     }
     [Fact]
     public async Task Ambiguous_network_result_retains_detail_and_reuses_command_key()

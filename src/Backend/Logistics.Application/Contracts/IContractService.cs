@@ -4,7 +4,7 @@ namespace Logistics.Application.Contracts;
 
 public interface IContractService
 {
-    Task<ContractPage> ListAsync(string? search, int page, CancellationToken ct);
+    Task<ContractPage> ListAsync(string? search, int page, CancellationToken ct, string? status = null);
     Task<ContractDetail> ReadAsync(long id, CancellationToken ct);
     Task<ContractDetail> CreateAsync(CreateContractInput input, long actor, CancellationToken ct);
     Task<ContractDetail> UpdateAsync(long id, UpdateContractInput input, long actor, CancellationToken ct);

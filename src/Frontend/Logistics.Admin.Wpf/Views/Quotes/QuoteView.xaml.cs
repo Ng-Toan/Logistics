@@ -1,40 +1,54 @@
-﻿using System.Windows.Controls;
+using System.Windows.Controls;
 
 namespace Logistics.Admin.Wpf.Views.Quotes
 {
     public partial class QuoteView : UserControl
     {
-        private bool _openingRevision;
-        private async void Resend_Click(object sender, System.Windows.RoutedEventArgs e)
-        {
-            if (DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model || !model.CanResend) return;
-            if (System.Windows.MessageBox.Show(System.Windows.Window.GetWindow(this),
-                "Email có thể đã được gửi. Gửi lại có thể tạo email trùng; token và thời hạn không đổi. Bạn xác nhận gửi lại?",
-                "Gửi lại báo giá", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) == System.Windows.MessageBoxResult.Yes)
-                await model.DispatchAsync(true, true);
-        }
         public QuoteView() : this(Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
             .GetRequiredService<Logistics.Admin.Wpf.ViewModels.QuotationListViewModel>(App.Services)) { }
         public QuoteView(Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model)
         {
             InitializeComponent();
+            ReviewColumn.Visibility = model.IsReviewEnabled ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             DataContext = model;
             Loaded += async (_, _) => await model.LoadAsync();
         }
-        private async void Edit_Click(object sender, System.Windows.RoutedEventArgs e)
+        private bool _openingDetail;
+
+        private async void Open_Click(object sender, System.Windows.RoutedEventArgs e)
         {
-            if (DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model
-                || model.IsBusy || model.Detail is not { } detail) return;
-            if (detail.Quotation.Status != "Draft")
+            if (_openingDetail || DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model
+                || model.IsBusy || model.Selected is null) return;
+
+            _openingDetail = true;
+            try
             {
-                return;
+                await model.LoadDetailAsync();
+                if (model.Detail is null || System.Windows.Window.GetWindow(this) is not { IsVisible: true } owner)
+                    return;
+
+                new QuotationDetailWindow(model) { Owner = owner }.ShowDialog();
+                await model.ReloadPageAsync();
             }
-            var api = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
-                .GetRequiredService<Logistics.Admin.Wpf.Services.IQuotationApiClient>(App.Services);
-            var editor = new Logistics.Admin.Wpf.ViewModels.QuotationEditorViewModel(api, detail);
-            new QuotationEditorWindow(editor) { Owner = System.Windows.Window.GetWindow(this) }.ShowDialog();
-            if (editor.Saved) await model.LoadAsync();
+            finally { _openingDetail = false; }
         }
+
+        private async void Search_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Enter) return;
+            e.Handled = true;
+            if (DataContext is Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model)
+                await model.LoadAsync();
+        }
+
+        private async void Status_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded || sender is not ComboBox { SelectedItem: Logistics.Admin.Wpf.ViewModels.RequestStatusOption option }
+                || DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model) return;
+            model.Status = option.Code ?? "";
+            await model.LoadAsync();
+        }
+
         private async void Create_Click(object sender, System.Windows.RoutedEventArgs e)
         {
             if (DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model || model.IsBusy) return;
@@ -43,34 +57,6 @@ namespace Logistics.Admin.Wpf.Views.Quotes
             var editor = new Logistics.Admin.Wpf.ViewModels.QuotationEditorViewModel(api);
             new QuotationEditorWindow(editor) { Owner = System.Windows.Window.GetWindow(this) }.ShowDialog();
             await model.LoadAsync();
-        }
-        private async void Revision_Click(object sender, System.Windows.RoutedEventArgs e)
-        {
-            if (DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model
-                || model.IsBusy || _openingRevision || model.Detail is not { } detail) return;
-            _openingRevision = true;
-            try
-            {
-            var api = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
-                .GetRequiredService<Logistics.Admin.Wpf.Services.IQuotationApiClient>(App.Services);
-            Logistics.Contracts.Quotations.QuotationRevisionContext context;
-            try { context = await api.GetRevisionContextAsync(detail.Quotation.Id); }
-            catch (System.Exception error) when (error is Logistics.Admin.Wpf.Services.AuthenticationApiException
-                or System.Net.Http.HttpRequestException or System.Threading.Tasks.TaskCanceledException or System.Text.Json.JsonException or System.NotSupportedException)
-            {
-                System.Windows.MessageBox.Show(System.Windows.Window.GetWindow(this), error.Message, "Không mở được bản chỉnh sửa");
-                return;
-            }
-            if (!context.CanRevise)
-            {
-                System.Windows.MessageBox.Show(System.Windows.Window.GetWindow(this), context.Notice, "Không thể tạo bản chỉnh sửa");
-                return;
-            }
-            var editor = Logistics.Admin.Wpf.ViewModels.QuotationEditorViewModel.Revision(api, detail, context);
-            new QuotationEditorWindow(editor) { Owner = System.Windows.Window.GetWindow(this) }.ShowDialog();
-            await model.LoadAsync();
-            }
-            finally { _openingRevision = false; }
         }
     }
 }

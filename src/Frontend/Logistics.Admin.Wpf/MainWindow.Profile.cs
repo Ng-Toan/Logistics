@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 
 namespace Logistics.Admin.Wpf
 {
@@ -67,7 +67,9 @@ namespace Logistics.Admin.Wpf
 
         private void OpenLoginAndClose()
         {
+            if (Application.Current.MainWindow != this) return;
             ProfileOverlay.Visibility = Visibility.Collapsed;
+            MainContent.Content = null;
             var loginWindow = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
                 .GetRequiredService<Views.Authentication.LoginWindow>(App.Services);
             Application.Current.MainWindow = loginWindow;

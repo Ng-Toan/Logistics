@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Quotations;
 using Logistics.Domain.Entities;
@@ -12,19 +14,19 @@ namespace Logistics.Infrastructure.Quotations;
 
 public sealed class QuotationDispatchService(LogisticsDbContext db, IQuotationCommandRunner commands,
     IQuotationReadService read, IQuotationPayloadProtector protector, IOptions<QuotationDeliveryOptions> options,
-    TimeProvider clock) : IQuotationDispatchService
+    TimeProvider clock, IOptions<StaffWorkflowOptions>? staffWorkflow = null) : IQuotationDispatchService
 {
     public async Task<QuotationDispatchResponse> DispatchAsync(long actor, long id, string key, QuotationDispatchRequest input, bool resend, CancellationToken ct)
     {
         try { return await commands.RunAsync(actor, "POST", $"/api/quotations/{id}/{(resend ? "resend" : "send")}", key, input,
-            commandId => Enqueue(id, input, resend, commandId, ct), ct); }
+            commandId => Enqueue(actor, id, input, resend, commandId, ct), ct); }
         catch (Npgsql.PostgresException e) when (e.SqlState is "42P01" or "42703")
         { throw new QuotationDeliveryUnavailableException("Schema Báo giá chưa đồng bộ; cần quản trị viên kiểm tra migration trước khi gửi."); }
         catch (DbUpdateException e) when (e.InnerException is Npgsql.PostgresException { SqlState: "42P01" or "42703" })
         { throw new QuotationDeliveryUnavailableException("Schema Báo giá chưa đồng bộ; cần quản trị viên kiểm tra migration trước khi gửi."); }
     }
 
-    private async Task<QuotationDispatchResponse> Enqueue(long id, QuotationDispatchRequest input, bool resend, long commandId, CancellationToken ct)
+    private async Task<QuotationDispatchResponse> Enqueue(long actor, long id, QuotationDispatchRequest input, bool resend, long commandId, CancellationToken ct)
     {
         if (!options.Value.IsValid) throw new QuotationDeliveryUnavailableException("Chưa cấu hình QuotationDelivery: Enabled, PublicBaseUrl HTTPS, KeyRingPath và thời gian hợp lệ.");
         protector.EnsureReady();
@@ -35,6 +37,8 @@ public sealed class QuotationDispatchService(LogisticsDbContext db, IQuotationCo
         var quote = await db.Quotations.FromSqlInterpolated(
             $"SELECT * FROM public.quotations WHERE quotation_id={id} FOR UPDATE").AsNoTracking().SingleAsync(ct);
         if (!input.RowVersion.HasValue || input.RowVersion != quote.RowVersion) throw new ConflictException("Báo giá đã thay đổi; hãy tải lại trước khi phát hành/gửi lại.");
+        if (!resend && staffWorkflow?.Value.Enabled == true)
+            InternalReviewRules.RequireApproved(quote.InternalReviewStatus);
         var rules = new QuotationDraftRules(clock);
         var eligibility = rules.ValidateRequest(request);
         if (eligibility.Count != 0) throw new ValidationException(eligibility);
@@ -114,10 +118,18 @@ public sealed class QuotationDispatchService(LogisticsDbContext db, IQuotationCo
             PayloadVersion = QuotationStoredMoney.EmailPayloadVersion,
             CommandId = commandId, Kind = resend ? "RESEND" : "INITIAL", ProtectedPayload = protectedPayload,
             CreatedAt = now, AvailableAt = now };
-        db.QuotationEmailOutbox.Add(job); await db.SaveChangesAsync(ct);
+        db.QuotationEmailOutbox.Add(job);
+        await db.SaveChangesAsync(ct);
+        var published = await read.GetByIdAsync(id, ct);
+        StaffScope.Audit(db, null, now, "QUOTATION", id,
+            resend ? "QUOTATION_RESEND_QUEUED" : "QUOTATION_SEND_QUEUED",
+            new { quote.VersionNumber, beforeVersion = quote.RowVersion, afterVersion = published.Quotation.RowVersion,
+                beforeStatus = quote.Status.ToString(), afterStatus = published.Quotation.Status },
+            fallbackAccountId: actor);
+        await db.SaveChangesAsync(ct);
         if (quote.ValidUntil <= clock.GetUtcNow())
             throw new ValidationException(new Dictionary<string, string[]> { ["ValidUntil"] = ["Báo giá đã hết hạn trong lúc xử lý; chưa xếp email gửi."] });
-        return new(await read.GetByIdAsync(id, ct), new(id, job.State, null, null, quote.SentAt, false));
+        return new(published, new(id, job.State, null, null, quote.SentAt, false));
     }
 
     public async Task<QuotationDeliveryResponse> DeliveryAsync(long id, CancellationToken ct)

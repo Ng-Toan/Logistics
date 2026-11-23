@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -10,7 +10,6 @@ using Logistics.Admin.Wpf.Views.Customers;
 using Logistics.Admin.Wpf.Views;
 using Logistics.Admin.Wpf.Views.Tracking;
 using Logistics.Admin.Wpf.Views.Notifications;
-using Logistics.Admin.Wpf.Views.Suppliers;
 using Logistics.Admin.Wpf.Views.Requests;
 using Logistics.Admin.Wpf.Views.Pricing;
 using Logistics.Admin.Wpf.Views.Quotes;
@@ -46,12 +45,41 @@ namespace Logistics.Admin.Wpf
             _authenticationSession = authenticationSession;
             AdminNameText.Text = authenticationSession.Username ?? "Quản trị viên";
             ProfileAdminNameText.Text = AdminNameText.Text;
+            if (WorkspaceAccess.IsStaff(authenticationSession))
+                SidebarRoleText.Text = ProfileRoleText.Text = ProfileRoleDetail.Text = "Nhân viên nghiệp vụ";
             AdminInitialsText.Text = GetInitials(AdminNameText.Text);
             ProfileAdminInitialsText.Text = AdminInitialsText.Text;
 
-            // Trang mặc định khi mở ứng dụng.
-            ShowDashboard();
+            if (authenticationSession is AuthenticationSession state)
+            {
+                state.StaffSessionEnded += StaffSessionEnded;
+                Closed += (_, _) => state.StaffSessionEnded -= StaffSessionEnded;
+            }
+            ApplyNavigationFilter();
+            if (WorkspaceAccess.IsStaff(authenticationSession))
+                Customer_Click(this, new RoutedEventArgs());
+            else
+                ShowDashboard();
         }
+
+        private bool CanOpen(Button button)
+        {
+            if (_authenticationSession is null || !_authenticationSession.IsAuthenticated) return false;
+            if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
+            return !WorkspaceAccess.IsStaff(_authenticationSession)
+                || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton;
+        }
+
+        private void StaffSessionEnded(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
+        {
+            if (_authenticationSession.IsAuthenticated || Application.Current.MainWindow != this) return;
+            MainContent.Content = null;
+            OpenLoginAndClose();
+        });
+
+        private void StaffAccounts_Click(object sender, RoutedEventArgs e) =>
+            ShowPage(() => new Views.Staff.StaffAccountsView(App.Services.GetRequiredService<StaffAccountsApiClient>()),
+                "Quản lý nhân viên", StaffAccountsButton);
 
         private static string GetInitials(string username)
         {
@@ -64,14 +92,15 @@ namespace Logistics.Admin.Wpf
         /// đổi breadcrumb và đánh dấu menu hiện tại.
         /// </summary>
         private void ShowPage(
-            UserControl page,
+            Func<UserControl> createPage,
             string title,
             Button activeButton)
         {
-            MainContent.Content = page;
+            if (!CanOpen(activeButton)) return;
+            MainContent.Content = createPage();
 
             BreadcrumbText.Text =
-                $"Không gian quản trị   /   {title}";
+                $"{(WorkspaceAccess.IsStaff(_authenticationSession) ? "Không gian nghiệp vụ" : "Không gian quản trị")}   /   {title}";
 
             SetActiveMenu(activeButton);
         }
@@ -99,7 +128,7 @@ namespace Logistics.Admin.Wpf
 
             if (!open)
             {
-                SettingsButton.Visibility = Visibility.Collapsed;
+                StaffAccountsButton.Visibility = SettingsButton.Visibility = Visibility.Collapsed;
                 return;
             }
 
@@ -135,11 +164,14 @@ namespace Logistics.Admin.Wpf
             if (isFiltering && _expandedGroupsBeforeSearch is null)
                 _expandedGroupsBeforeSearch = groups.ToDictionary(group => group, group => group.IsExpanded);
 
-            var found = MatchesMenu(SettingsButton.Content, query);
+            var found = CanOpen(SettingsButton) && MatchesMenu(SettingsButton.Content, query);
             SettingsButton.Visibility = found ? Visibility.Visible : Visibility.Collapsed;
+            var staffMatches = CanOpen(StaffAccountsButton) && MatchesMenu(StaffAccountsButton.Content, query);
+            StaffAccountsButton.Visibility = staffMatches ? Visibility.Visible : Visibility.Collapsed;
+            found |= staffMatches;
             foreach (var button in NavigationItems.Children.OfType<Button>())
             {
-                var matches = MatchesMenu(button.Content, query);
+                var matches = CanOpen(button) && MatchesMenu(button.Content, query);
                 button.Visibility = matches ? Visibility.Visible : Visibility.Collapsed;
                 found |= matches;
             }
@@ -151,7 +183,7 @@ namespace Logistics.Admin.Wpf
                 var hasMatch = false;
                 foreach (var button in buttons)
                 {
-                    var visible = matchesGroup || MatchesMenu(button.Content, query);
+                    var visible = CanOpen(button) && (matchesGroup || MatchesMenu(button.Content, query));
                     button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                     hasMatch |= visible;
                 }
@@ -179,7 +211,7 @@ namespace Logistics.Admin.Wpf
         private void ShowDashboard()
         {
             ShowPage(
-                new DashboardView(),
+                () => new DashboardView(),
                 "Tổng quan",
                 DashboardButton);
         }
@@ -196,7 +228,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                App.Services.GetRequiredService<TrackingView>(),
+                () => App.Services.GetRequiredService<TrackingView>(),
                 "Theo dõi trực tiếp",
                 TrackingButton);
         }
@@ -206,7 +238,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new NotificationView(),
+                () => new NotificationView(),
                 "Thông báo",
                 NotificationButton);
         }
@@ -216,19 +248,9 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new CustomerView(),
+                () => new CustomerView(),
                 "Khách hàng",
                 CustomerButton);
-        }
-
-        private void Supplier_Click(
-            object sender,
-            RoutedEventArgs e)
-        {
-            ShowPage(
-                new SupplierView(),
-                "Nhà cung cấp",
-                SupplierButton);
         }
 
         private void Request_Click(
@@ -236,7 +258,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new RequestView(),
+                () => new RequestView(),
                 "Yêu cầu vận chuyển",
                 RequestButton);
         }
@@ -246,7 +268,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new PricingView(),
+                () => new PricingView(),
                 "Bảng giá",
                 PricingButton);
         }
@@ -256,7 +278,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new QuoteView(),
+                () => new QuoteView(),
                 "Báo giá",
                 QuoteButton);
         }
@@ -266,7 +288,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new ContractView(),
+                () => new ContractView(),
                 "Hợp đồng",
                 ContractButton);
         }
@@ -276,7 +298,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new DispatchView(),
+                () => new DispatchView(),
                 "Điều phối thông minh",
                 DispatchButton);
         }
@@ -286,7 +308,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new TripView(),
+                () => new TripView(),
                 "Quản lý chuyến",
                 TripButton);
         }
@@ -296,7 +318,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new RouteView(),
+                () => new RouteView(),
                 "Tuyến đường",
                 RouteButton);
         }
@@ -306,7 +328,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new DriverView(),
+                () => new DriverView(),
                 "Quản lý tài xế",
                 DriverButton);
         }
@@ -316,7 +338,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new ScheduleView(),
+                () => new ScheduleView(),
                 "Lịch làm việc",
                 ScheduleButton);
         }
@@ -326,7 +348,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new IncidentView(),
+                () => new IncidentView(),
                 "Sự cố & giao lại",
                 IncidentButton);
         }
@@ -336,7 +358,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new PayrollView(),
+                () => new PayrollView(),
                 "Bảng lương",
                 PayrollButton);
         }
@@ -346,7 +368,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new ReportView(),
+                () => new ReportView(),
                 "Báo cáo thống kê",
                 ReportButton);
         }
@@ -356,7 +378,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                new SettingsView(),
+                () => new SettingsView(),
                 "Cấu hình hệ thống",
                 SettingsButton);
         }

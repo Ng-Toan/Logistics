@@ -12,6 +12,7 @@ public partial class CustomerView : UserControl
 {
     private readonly ICustomerApiClient _customerApiClient;
     private bool _isLoading;
+    private readonly bool _isStaff;
 
     public ObservableCollection<CustomerResponse> Customers { get; } = new();
 
@@ -22,7 +23,18 @@ public partial class CustomerView : UserControl
         _customerApiClient =
             App.Services.GetRequiredService<ICustomerApiClient>();
 
+        _isStaff = WorkspaceAccess.IsStaff(App.Services.GetRequiredService<IAuthenticationSession>());
+        if (_isStaff)
+        {
+            UpdateCustomerButton.Visibility = SendVerificationButton.Visibility = Visibility.Collapsed;
+            LookupPanel.Visibility = Visibility.Visible;
+            foreach (var column in CustomersGrid.Columns)
+                column.Visibility = Visibility.Collapsed;
+
+            LookupCodeColumn.Visibility = LookupNameColumn.Visibility = LookupEligibilityColumn.Visibility = Visibility.Visible;
+        }
         DataContext = this;
+        UpdateAvailableActions();
     }
 
     private async void CustomerView_Loaded(
@@ -56,7 +68,7 @@ public partial class CustomerView : UserControl
     object sender,
     RoutedEventArgs e)
     {
-        if (_isLoading)
+        if (_isStaff || _isLoading)
         {
             return;
         }
@@ -64,8 +76,8 @@ public partial class CustomerView : UserControl
         if (CustomersGrid.SelectedItem is not CustomerResponse customer)
         {
             MessageBox.Show(
-                "Hãy chọn một Customer trong danh sách.",
-                "Cập nhật Customer",
+                "Hãy chọn một khách hàng trong danh sách.",
+                "Cập nhật khách hàng",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
 
@@ -87,28 +99,28 @@ public partial class CustomerView : UserControl
     object sender,
     RoutedEventArgs e)
     {
-        if (_isLoading)
+        if (_isStaff || _isLoading)
         {
             return;
         }
 
         if (CustomersGrid.SelectedItem is not CustomerResponse customer)
         {
-            StatusText.Text = "Hãy chọn một Customer trong danh sách.";
+            StatusText.Text = "Hãy chọn một khách hàng trong danh sách.";
             return;
         }
 
         if (!customer.IsActive)
         {
             StatusText.Text =
-                "Customer đã ngừng sử dụng, không thể gửi email xác minh.";
+                "Khách hàng đã ngừng sử dụng, không thể gửi email xác minh.";
             return;
         }
 
         if (customer.IsEmailVerified)
         {
             StatusText.Text =
-                "Email của Customer đã được xác minh. Không cần gửi lại.";
+                "Email của khách hàng đã được xác minh. Không cần gửi lại.";
             return;
         }
 
@@ -135,10 +147,7 @@ public partial class CustomerView : UserControl
         }
 
         _isLoading = true;
-        AddCustomerButton.IsEnabled = false;
-        UpdateCustomerButton.IsEnabled = false;
-        RefreshButton.IsEnabled = false;
-        SendVerificationButton.IsEnabled = false;
+        UpdateAvailableActions();
         SendVerificationButton.Content = "Đang gửi...";
         StatusText.Text = $"Đang gửi email xác minh đến {customer.Email}...";
 
@@ -175,10 +184,7 @@ public partial class CustomerView : UserControl
         finally
         {
             _isLoading = false;
-            AddCustomerButton.IsEnabled = true;
-            UpdateCustomerButton.IsEnabled = true;
-            RefreshButton.IsEnabled = true;
-            SendVerificationButton.IsEnabled = true;
+            UpdateAvailableActions();
             SendVerificationButton.Content = "Gửi lại email xác minh";
         }
     }
@@ -198,11 +204,18 @@ public partial class CustomerView : UserControl
         }
 
         _isLoading = true;
-        RefreshButton.IsEnabled = false;
-        StatusText.Text = "Đang tải danh sách Customer...";
+        UpdateAvailableActions();
+        StatusText.Text = "Đang tải danh sách khách hàng…";
+        EmptyState.Visibility = Visibility.Collapsed;
 
         try
         {
+            if (_isStaff)
+            {
+                CustomersGrid.ItemsSource = await _customerApiClient.LookupAsync(LookupSearch.Text);
+                ShowResult(CustomersGrid.Items.Count, $"Tìm thấy {CustomersGrid.Items.Count} khách hàng (tối đa 50 kết quả).");
+                return;
+            }
             var customers = await _customerApiClient.GetListAsync();
 
             Customers.Clear();
@@ -212,9 +225,7 @@ public partial class CustomerView : UserControl
                 Customers.Add(customer);
             }
 
-            StatusText.Text = Customers.Count == 0
-                ? "Chưa có Customer."
-                : $"Đã tải {Customers.Count} Customer.";
+            ShowResult(Customers.Count, $"Đã tải {Customers.Count} khách hàng.");
         }
         catch (InvalidOperationException exception)
         {
@@ -233,29 +244,41 @@ public partial class CustomerView : UserControl
         }
         catch (System.Text.Json.JsonException)
         {
-            ShowLoadError("Dữ liệu Customer từ API không hợp lệ.");
+            ShowLoadError("Dữ liệu khách hàng từ API không hợp lệ.");
         }
         catch (Exception)
         {
-            ShowLoadError("Không thể tải danh sách Customer.");
+            ShowLoadError("Không thể tải danh sách khách hàng.");
         }
         finally
         {
             _isLoading = false;
-            RefreshButton.IsEnabled = true;
+            UpdateAvailableActions();
         }
+    }
+
+    private void CustomersGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateAvailableActions();
+
+    private void UpdateAvailableActions()
+    {
+        var selected = CustomersGrid.SelectedItem as CustomerResponse;
+        AddCustomerButton.IsEnabled = RefreshButton.IsEnabled = LookupButton.IsEnabled = !_isLoading;
+        UpdateCustomerButton.IsEnabled = !_isLoading && !_isStaff && selected is not null;
+        SendVerificationButton.IsEnabled = !_isLoading && !_isStaff
+            && selected is { IsActive: true, IsEmailVerified: false };
+    }
+
+    private void ShowResult(int count, string summary)
+    {
+        StatusText.Text = count == 0 ? "" : summary;
+        EmptyState.Text = _isStaff ? "Không tìm thấy khách hàng phù hợp." : "Chưa có khách hàng.";
+        EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowLoadError(string message)
     {
-        StatusText.Text = Customers.Count > 0
+        StatusText.Text = CustomersGrid.Items.Count > 0
             ? message + " Danh sách đang hiển thị là dữ liệu lần tải trước."
             : message;
-
-        MessageBox.Show(
-            message,
-            "Không tải được Customer",
-            MessageBoxButton.OK,
-            MessageBoxImage.Warning);
     }
 }

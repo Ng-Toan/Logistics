@@ -9,25 +9,29 @@ namespace Logistics.Api.Controllers;
 
 [ApiController]
 [Route("api/trips")]
-[Authorize(Policy = AuthorizationPolicies.AdminOnly)]
 public sealed class TripsController(ITripManagementService trips) : ControllerBase
 {
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpGet("eligible-requests")]
     public Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequests(CancellationToken token)
         => trips.EligibleRequestsAsync(token);
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpGet]
     public Task<IReadOnlyList<TripSummaryResponse>> List(CancellationToken token)
         => trips.ListAsync(token);
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpGet("eligible-requests/{requestId:long:min(1)}")]
     public Task<TripCreatePreviewResponse> Preview(long requestId, CancellationToken token)
         => trips.PreviewAsync(requestId, token);
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpGet("{id:long:min(1)}")]
     public Task<TripDetailResponse> Get(long id, CancellationToken token)
         => trips.GetAsync(id, token);
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPost]
     public async Task<ActionResult<TripDetailResponse>> Create(CreateTripRequest input, CancellationToken token)
     {
@@ -35,6 +39,7 @@ public sealed class TripsController(ITripManagementService trips) : ControllerBa
         return CreatedAtAction(nameof(Get), new { id = created.Trip.Id }, created);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPut("{id:long:min(1)}/planned-time")]
     public Task<TripDetailResponse> UpdateTime(long id, UpdateTripTimeRequest input, CancellationToken token)
         => trips.UpdateTimeAsync(id, input, ActorId(), token);

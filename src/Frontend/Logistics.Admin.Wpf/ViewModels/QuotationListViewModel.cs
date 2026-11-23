@@ -4,6 +4,7 @@ using System.Text.Json;
 using Logistics.Admin.Wpf.Commands;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Quotations;
+using Logistics.Contracts.Staff;
 namespace Logistics.Admin.Wpf.ViewModels;
 public sealed class QuotationListViewModel : BaseViewModel
 {
@@ -17,18 +18,24 @@ public sealed class QuotationListViewModel : BaseViewModel
     private QuotationDetailResponse? _detail;
     private QuotationDeliveryResponse? _delivery;
     private string? _dispatchKey, _dispatchContext;
-    public QuotationListViewModel(IQuotationApiClient api)
+    private readonly IAuthenticationSession? _session;
+    public QuotationListViewModel(IQuotationApiClient api, IAuthenticationSession? session = null)
     {
         _api = api;
+        _session = session;
         RefreshCommand = new(async () => await LoadAsync(1), () => !IsBusy);
         PreviousCommand = new(async () => await LoadAsync(_page - 1), () => !IsBusy && _page > 1);
         NextCommand = new(async () => await LoadAsync(_page + 1), () => !IsBusy && (long)_page * 25 < _total);
         DetailCommand = new(LoadDetailAsync, () => !IsBusy && Selected is not null);
-        SendCommand = new(() => DispatchAsync(false), () => CanEditDetail);
-        DeliveryCommand = new(LoadDeliveryAsync, () => !IsBusy && Detail is not null);
+        SendCommand = new(() => DispatchAsync(false), () => CanPublish);
+        DeliveryCommand = new(LoadDeliveryAsync, () => !IsBusy && !IsStaff && Detail is not null);
     }
     public ObservableCollection<QuotationSummaryResponse> Items { get; } = [];
     public string[] Statuses { get; } = ["", "Draft", "Sent", "Accepted", "Rejected", "RevisionRequested", "Superseded"];
+    public IReadOnlyList<RequestStatusOption> StatusOptions => Statuses.Select(status =>
+        new RequestStatusOption(status, Views.Quotes.QuoteStatusConverter.Label(status))).ToArray();
+    public bool CanOpenDetail => !IsBusy && Selected is not null;
+
     public string Search { get => _search; set => SetProperty(ref _search, value); }
     public string Status { get => _status; set => SetProperty(ref _status, value); }
     public string Message { get => _message; private set => SetProperty(ref _message, value); }
@@ -43,10 +50,24 @@ public sealed class QuotationListViewModel : BaseViewModel
     public string ListStateHint => _listFailed ? Message : _listLoading ? "Vui lòng chờ trong giây lát."
         : "Tạo báo giá mới hoặc điều chỉnh bộ lọc tìm kiếm.";
     public bool HasDetail => Detail is not null;
-    public bool CanEditDetail => !IsBusy && Detail?.Quotation.Status == "Draft";
+    public bool IsStaff => WorkspaceAccess.IsStaff(_session);
+    public System.Windows.Visibility AdminVisibility => IsStaff ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+    public bool IsReviewEnabled => _session?.StaffWorkflowEnabled == true;
+    public System.Windows.Visibility ReviewVisibility => Detail is not null && IsReviewEnabled
+        ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    public bool CanEditDetail => !IsBusy && Detail?.Quotation.Status == "Draft" && WorkspaceAccess.CanEdit(_session, Detail.Quotation.InternalReview);
+    public bool CanPublish => CanEditDetail && WorkspaceAccess.CanPublish(_session, Detail?.Quotation.InternalReview);
+    public bool CanSubmitReview => _session?.StaffWorkflowEnabled == true && CanEditDetail
+        && Detail?.Quotation.InternalReview?.Status is "NOT_SUBMITTED" or "RETURNED";
+    public bool CanDecideReview => !IsBusy && !IsStaff && _session?.StaffWorkflowEnabled == true
+        && Detail?.Quotation is { Status: "Draft", InternalReview.Status: "PENDING_REVIEW" };
+    public string ReviewStatus => WorkspaceAccess.ReviewLabel(Detail?.Quotation.InternalReview);
+    public string? ReturnedReason => Detail?.Quotation.InternalReview?.ReturnReason;
+    private string _reviewReason = "";
+    public string ReviewReason { get => _reviewReason; set => SetProperty(ref _reviewReason, value); }
     public bool CanSelect => !IsBusy;
-    public bool CanReviseDetail => !IsBusy && Detail is not null;
-    public bool CanResend => !IsBusy && Detail?.Quotation.Status == "Sent" && _delivery?.CanResend == true;
+    public bool CanReviseDetail => !IsStaff && !IsBusy && Detail is not null;
+    public bool CanResend => !IsStaff && !IsBusy && Detail?.Quotation.Status == "Sent" && _delivery?.CanResend == true;
     public string DeliveryLabel => _delivery is null ? "Chưa tải kết quả email." : "Email: " + (_delivery.State switch
     {
         "PENDING" => "Chờ gửi", "PROCESSING" => "Đang gửi", "SENT" => "Đã gửi", "FAILED" => "Gửi thất bại",
@@ -66,14 +87,25 @@ public sealed class QuotationListViewModel : BaseViewModel
     public QuotationSummaryResponse? Selected
     {
         get => _selected;
-        set { if (SetProperty(ref _selected, value)) { Detail = null; _delivery = null; _dispatchKey = _dispatchContext = null; DetailCommand.NotifyCanExecuteChanged(); } }
+        set
+        {
+            var previousId = _selected?.Id;
+            if (!SetProperty(ref _selected, value)) return;
+            if (value?.Id != previousId) ReviewReason = "";
+            Detail = null;
+            _delivery = null;
+            _dispatchKey = _dispatchContext = null;
+            OnPropertyChanged(nameof(CanOpenDetail));
+            DetailCommand.NotifyCanExecuteChanged();
+        }
     }
     public QuotationDetailResponse? Detail { get => _detail; private set { SetProperty(ref _detail, value); NotifyPresentation(); } }
     public bool IsBusy { get => _busy; private set { SetProperty(ref _busy, value); NotifyPresentation(); } }
     private void NotifyPresentation()
     {
         foreach (var name in new[] { nameof(PageLabel), nameof(ListLoading), nameof(ListFailed), nameof(HasItems),
-            nameof(ShowListState), nameof(ListStateTitle), nameof(ListStateHint), nameof(HasDetail), nameof(CanEditDetail), nameof(CanReviseDetail), nameof(CanResend), nameof(DeliveryLabel), nameof(CanSelect) }) OnPropertyChanged(name);
+            nameof(ShowListState), nameof(ListStateTitle), nameof(ListStateHint), nameof(HasDetail), nameof(CanEditDetail), nameof(CanReviseDetail), nameof(CanResend), nameof(DeliveryLabel), nameof(CanSelect), nameof(CanOpenDetail),
+            nameof(ReviewVisibility), nameof(ReviewStatus), nameof(ReturnedReason), nameof(CanSubmitReview), nameof(CanDecideReview), nameof(CanPublish) }) OnPropertyChanged(name);
     }
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand PreviousCommand { get; }
@@ -87,17 +119,26 @@ public sealed class QuotationListViewModel : BaseViewModel
         NextCommand.NotifyCanExecuteChanged(); DetailCommand.NotifyCanExecuteChanged();
         SendCommand.NotifyCanExecuteChanged(); DeliveryCommand.NotifyCanExecuteChanged();
     }
+    private string? _appliedSearch, _appliedStatus;
+
+    public Task ReloadPageAsync() => LoadAsync(_page);
+
     public async Task LoadAsync(int page = 1)
     {
         if (IsBusy) return;
+        var search = Search;
+        var status = Status;
+        if (search != _appliedSearch || status != _appliedStatus) page = 1;
         _listLoading = true; _listFailed = false;
         IsBusy = true; NotifyCommands(); Message = "Đang tải báo giá…";
         try
         {
-            var response = await _api.GetPageAsync(new() { Page = page, PageSize = 25, Search = Search, Status = Status });
+            var response = await _api.GetPageAsync(new() { Page = page, PageSize = 25, Search = search, Status = status });
             Items.Clear(); Selected = null; Detail = null;
             foreach (var item in response.Items) Items.Add(item);
             _page = response.Page; _total = response.TotalCount;
+            _appliedSearch = search;
+            _appliedStatus = status;
             _loaded = true;
             Message = Items.Count == 0 ? "Không có báo giá phù hợp." : $"Đã tải {Items.Count} báo giá.";
         }
@@ -110,7 +151,7 @@ public sealed class QuotationListViewModel : BaseViewModel
         }
         finally { _listLoading = false; IsBusy = false; NotifyCommands(); }
     }
-    private async Task LoadDetailAsync()
+    public async Task LoadDetailAsync()
     {
         if (IsBusy || Selected is null) return;
         var id = Selected.Id;
@@ -126,7 +167,7 @@ public sealed class QuotationListViewModel : BaseViewModel
     }
     public async Task DispatchAsync(bool resend, bool confirmPossibleDuplicate = false)
     {
-        if (IsBusy || Detail is null || (!resend && Detail.Quotation.Status != "Draft")
+        if (IsBusy || Detail is null || (!resend && !CanPublish)
             || (resend && !CanResend)) return;
         var quote = Detail.Quotation;
         var context = $"{quote.Id}:{quote.RowVersion}:{resend}:{confirmPossibleDuplicate}";
@@ -143,9 +184,36 @@ public sealed class QuotationListViewModel : BaseViewModel
         { Message = e is AuthenticationApiException or NotSupportedException ? e.Message : "Chưa xác định kết quả. Giữ nội dung và cùng command key khi thử lại; kiểm tra trạng thái trước."; }
         finally { IsBusy = false; NotifyCommands(); }
     }
+    public async Task ReviewAsync(string action)
+    {
+        if (Detail is not { } detail || (action == "submit" ? !CanSubmitReview : !CanDecideReview)) return;
+        if (action == "return" && string.IsNullOrWhiteSpace(ReviewReason))
+        {
+            Message = "Nhập lý do trả lại.";
+            return;
+        }
+
+        IsBusy = true;
+        NotifyCommands();
+        try
+        {
+            object input = action == "return"
+                ? new ReturnInternalReviewRequest { RowVersion = detail.Quotation.RowVersion, Reason = ReviewReason.Trim() }
+                : new InternalReviewVersionRequest { RowVersion = detail.Quotation.RowVersion };
+            ApplyDetail(await _api.ReviewAsync(detail.Quotation.Id, action, input, Guid.NewGuid().ToString("N")));
+            ReviewReason = "";
+            Message = "Đã cập nhật duyệt nội bộ.";
+        }
+        catch (AuthenticationApiException e) when (e.StatusCode == System.Net.HttpStatusCode.Conflict)
+        { Message = "Hồ sơ vừa thay đổi. Đóng rồi mở lại chi tiết để tải lại dữ liệu."; }
+        catch (Exception e) when (e is AuthenticationApiException or HttpRequestException or TaskCanceledException or JsonException)
+        { Message = e.Message; }
+        finally { IsBusy = false; NotifyCommands(); }
+    }
+
     private async Task LoadDeliveryAsync()
     {
-        if (IsBusy || Detail is null) return;
+        if (IsStaff || IsBusy || Detail is null) return;
         IsBusy = true; NotifyCommands();
         try
         {

@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Logistics.Api.Realtime;
 
-[Authorize(Policy = AuthorizationPolicies.AccessTokenOnly)]
+[Authorize(Policy = AuthorizationPolicies.AccessTokenOnly, Roles = nameof(AccountRole.Admin) + "," + nameof(AccountRole.Driver))]
 public sealed class LogisticsHub(
     IRealtimeTripService trips,
     IRealtimeEventPublisher publisher,

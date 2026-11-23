@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Contracts;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Contracts;
@@ -17,7 +19,7 @@ public sealed record ContractDocumentSnapshot(ContractSnapshotData Data, Contrac
 
 public sealed class ContractService(LogisticsDbContext db, ICurrentContractReader current, IQuotationCommandRunner commands,
     IContractFileStore files, IContractEvidenceContentInspector inspector, IContractPdfRenderer renderer,
-    IContractEmailProtector protector, IOptions<ContractBusinessOptions> business, TimeProvider clock) : IContractService
+    IContractEmailProtector protector, IOptions<ContractBusinessOptions> business, TimeProvider clock, IStaffWorkflowActor? actorContext = null, IOptions<StaffWorkflowOptions>? staffWorkflow = null) : IContractService
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static string State(ContractStatus status)=>status switch {ContractStatus.PendingConfirmation=>"PENDING_CONFIRMATION",ContractStatus.RevisionRequested=>"REVISION_REQUESTED",ContractStatus.ExpiredUnpaidDeposit=>"EXPIRED_UNPAID_DEPOSIT",_=>status.ToString().ToUpperInvariant()};
@@ -27,19 +29,27 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         var quote=await db.Quotations.AsNoTracking().SingleAsync(q=>q.Id==c.QuotationId,ct);
         var selected=await db.CurrentContractRecords.AsNoTracking().AnyAsync(p=>p.ContractId==c.Id,ct);
         return new(c.Id,c.ContractNumber,c.RequestId,request.RequestCode,c.QuotationId,quote.QuotationNumber,request.Customer.CustomerName,
-            c.VersionNumber,State(c.Status),c.TotalAmount,c.DepositAmount,c.RemainingAmount,c.RowVersion,selected,c.AcceptedAt,c.SentAt,c.DepositDueAt);
+            c.VersionNumber,State(c.Status),c.TotalAmount,c.DepositAmount,c.RemainingAmount,c.RowVersion,selected,c.AcceptedAt,c.SentAt,c.DepositDueAt) { InternalReview = InternalReviewRules.Summary(c) };
     }
-    public async Task<ContractPage> ListAsync(string? search,int page,CancellationToken ct)
+    public async Task<ContractPage> ListAsync(string? search, int page, CancellationToken ct, string? status = null)
     {
         if(page<1 || page>1_000_000 || search?.Length>250)throw new BadRequestException("Phân trang/từ khóa không hợp lệ.");
-        var query=db.Contracts.AsNoTracking();var text=search?.Trim();
+        var query=ScopedContracts();var text=search?.Trim();
         if(!string.IsNullOrEmpty(text))query=query.Where(c=>c.ContractNumber.Contains(text)||c.Request.RequestCode.Contains(text)||c.Request.Customer.CustomerName.Contains(text));
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var wanted = status.Trim();
+            var state = Enum.GetValues<ContractStatus>().FirstOrDefault(value =>
+                string.Equals(State(value), wanted, StringComparison.OrdinalIgnoreCase));
+            if (state == default) throw new BadRequestException("Trạng thái hợp đồng không hợp lệ.");
+            query = query.Where(c => c.Status == state);
+        }
         var count=await query.CountAsync(ct);var rows=await query.OrderByDescending(c=>c.Id).Skip((page-1)*25).Take(25).ToArrayAsync(ct);
         List<ContractSummary> items=[];foreach(var c in rows)items.Add(await Summary(c,ct));return new(items,count,page,25);
     }
     public async Task<ContractDetail> ReadAsync(long id,CancellationToken ct)
     {
-        var c=await db.Contracts.AsNoTracking().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new NotFoundException("Không tìm thấy hợp đồng.");
+        var c=await ScopedContracts().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new NotFoundException("Không tìm thấy hợp đồng.");
         var snap=await db.ContractSnapshotRecords.AsNoTracking().SingleOrDefaultAsync(s=>s.ContractId==id,ct);
         ContractDocumentSnapshot? document=null;
         if(snap is not null){try{document=snap.Payload.RootElement.Deserialize<ContractDocumentSnapshot>(Json);}catch(JsonException){}}
@@ -51,30 +61,43 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
             resolution.State==CurrentContractState.NeedsReview || document?.Data is null || c.Status==ContractStatus.Draft && (snap?.SchemaVersion!=ContractSnapshotValidator.CurrentSchemaVersion || document.Data.Customer?.CustomerType is not ("INDIVIDUAL" or "BUSINESS"))?"NEEDS_REVIEW":resolution.State.ToString().ToUpperInvariant(),
             job is null?null:new(job.State,job.AttemptCount,job.ErrorCode,job.FirstSentAt,job.State=="UNKNOWN"));
     }
+    private IQueryable<Contract> ScopedContracts()
+    {
+        var source = db.Contracts.AsNoTracking();
+        if (!actorContext.IsStaff()) return source;
+        var requestIds = db.TransportRequests.ForStaff(actorContext).Select(r => r.Id);
+        return source.Where(c => requestIds.Contains(c.RequestId));
+    }
+
     private static void Terms(ContractTermsInput input,bool export=false,string? customerType=null)
     {var errors=ContractInputValidation.Validate(input,export,customerType);if(errors.Count>0)throw new ValidationException(errors);}
-    private async Task Admin(long actor,CancellationToken ct)
+    private async Task RequireActor(long actor,CancellationToken ct, bool allowStaff = false)
     {
-        if(!await db.Accounts.AnyAsync(a=>a.Id==actor&&a.Role==AccountRole.Admin&&a.Status==AccountStatus.Active,ct))throw new ForbiddenException("Cần Admin đang hoạt động.");
+        var staff = allowStaff && actorContext.IsStaff() && actorContext?.AccountId == actor
+            && staffWorkflow?.Value.Enabled == true;
+        var role = staff ? AccountRole.Staff : AccountRole.Admin;
+        if (!await db.Accounts.AnyAsync(a => a.Id == actor && a.Role == role && a.Status == AccountStatus.Active, ct))
+            throw new ForbiddenException("Tài khoản không có quyền thao tác hợp đồng.");
         if(db.Database.CurrentTransaction is null)throw new InvalidOperationException("Command hợp đồng cần transaction/idempotency runner.");
     }
-    private async Task<Contract> Lock(long id,long version,long actor,CancellationToken ct,params ContractStatus[] allowed)
+    private async Task<Contract> Lock(long id,long version,long actor,CancellationToken ct,ContractStatus allowed, bool allowStaff = false)
     {
-        await Admin(actor,ct);
-        var found=await db.Contracts.AsNoTracking().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new NotFoundException("Không tìm thấy hợp đồng.");
+        await RequireActor(actor,ct,allowStaff);
+        var found=await ScopedContracts().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new NotFoundException("Không tìm thấy hợp đồng.");
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={found.RequestId} FOR UPDATE",ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.quotations WHERE quotation_id={found.QuotationId} FOR UPDATE",ct);
         var c=await db.Contracts.FromSqlInterpolated($"SELECT * FROM public.contracts WHERE contract_id={id} FOR UPDATE").AsNoTracking().SingleAsync(ct);
         if(c.Status!=ContractStatus.Active)
         {
             var request=await db.TransportRequests.AsNoTracking().SingleAsync(r=>r.Id==c.RequestId,ct);
+            actorContext.RequireRequest(request);
             if(request.DeletedAt is not null||request.Status!=TransportRequestStatus.Approved||request.RequestType!=TransportRequestType.Normal)
                 throw new ConflictException("Yêu cầu không còn NORMAL/APPROVED hoặc đã bị xóa.");
             var customer=await db.Customers.FromSqlInterpolated($"SELECT * FROM public.customers WHERE customer_id={request.CustomerId} FOR SHARE").AsNoTracking().SingleOrDefaultAsync(ct);
             if(QuotationDraftRules.ValidateCustomer(customer).Count>0)throw new ConflictException("Customer không còn hoạt động hoặc chưa xác minh email.");
         }
         var selected=await current.ReadAsync(c.RequestId,ct);
-        if(selected.State!=CurrentContractState.Resolved||selected.ContractId!=id||c.RowVersion!=version||!allowed.Contains(c.Status))
+        if(selected.State!=CurrentContractState.Resolved||selected.ContractId!=id||c.RowVersion!=version||c.Status!=allowed)
             throw new ConflictException("Bản không còn hiện hành, RowVersion cũ hoặc trạng thái không cho phép; tải lại dữ liệu.");
         return c;
     }
@@ -89,18 +112,19 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         }
         catch(JsonException){throw new ConflictException("Snapshot lịch sử không đúng cấu trúc; cần đối soát, không tự thay dữ liệu.");}
     }
-    private void Audit(long id,long actor,string action,string? reason=null)=>db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=AuditActorType.Admin,Action=action,Description=action,EntityType="CONTRACT",EntityId=id,Reason=reason,CreatedAt=clock.GetUtcNow()});
+    private void Audit(long id,long actor,string action,string? reason=null)=>db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=actorContext.IsStaff()?AuditActorType.Staff:AuditActorType.Admin,Action=action,Description=action,EntityType="CONTRACT",EntityId=id,Reason=reason,CreatedAt=clock.GetUtcNow()});
 
     public async Task<ContractDetail> CreateAsync(CreateContractInput input,long actor,CancellationToken ct)
     {
-        Terms(input.Terms);await Admin(actor,ct);
+        Terms(input.Terms);await RequireActor(actor,ct,allowStaff: true);
         var quote=await db.Quotations.AsNoTracking().SingleOrDefaultAsync(q=>q.Id==input.QuotationId,ct)??throw new NotFoundException("Không tìm thấy báo giá.");
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={quote.RequestId} FOR UPDATE",ct);
         quote=await db.Quotations.FromSqlInterpolated($"SELECT * FROM public.quotations WHERE quotation_id={quote.Id} FOR UPDATE").AsNoTracking().SingleAsync(ct);
+        var request=await db.TransportRequests.AsNoTracking().Include(r=>r.Customer).SingleAsync(r=>r.Id==quote.RequestId,ct);
+        actorContext.RequireRequest(request);
         var selected=await current.ReadAsync(quote.RequestId,ct);
         if(selected.State!=CurrentContractState.None)throw new ConflictException("Yêu cầu có hợp đồng hiện hành hoặc dữ liệu lịch sử cần đối soát.");
         if(!ContractLifecycleRules.CanCreateFrom(quote,quote.RequestId,quote.TotalAmount))throw new ConflictException("Chỉ tạo từ báo giá ACCEPTED đúng yêu cầu và tổng tiền.");
-        var request=await db.TransportRequests.AsNoTracking().Include(r=>r.Customer).SingleAsync(r=>r.Id==quote.RequestId,ct);
         if(request.DeletedAt is not null||request.Status!=TransportRequestStatus.Approved||request.RequestType!=TransportRequestType.Normal||!request.Customer.IsActive||request.Customer.EmailVerifiedAt is null)
             throw new ConflictException("Yêu cầu/Customer không còn đủ điều kiện tạo hợp đồng.");
         var terms=ContractInputValidation.Normalize(input.Terms);
@@ -126,8 +150,8 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         var number=$"CON-{id:000000}";var now=clock.GetUtcNow();var m=data.Amounts;
         var payload=JsonSerializer.Serialize(new ContractDocumentSnapshot(data,terms),Json);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO public.contracts(contract_id,contract_number,request_id,quotation_id,version_number,status,customer_snapshot,total_amount,deposit_percentage,deposit_amount,remaining_amount,created_at)
-            OVERRIDING SYSTEM VALUE VALUES ({id},{number},{data.RequestId},{quote},{data.ContractVersion},'DRAFT',CAST({payload} AS jsonb),{m.TotalAmount},{m.DepositPercentage},{m.DepositAmount},{m.RemainingAmount},{now})
+            INSERT INTO public.contracts(contract_id,contract_number,request_id,quotation_id,version_number,status,customer_snapshot,total_amount,deposit_percentage,deposit_amount,remaining_amount,created_at,created_by_account_id)
+            OVERRIDING SYSTEM VALUE VALUES ({id},{number},{data.RequestId},{quote},{data.ContractVersion},'DRAFT',CAST({payload} AS jsonb),{m.TotalAmount},{m.DepositPercentage},{m.DepositAmount},{m.RemainingAmount},{now},{actor})
             """,ct);
         db.ContractSnapshotRecords.Add(new(){ContractId=id,SchemaVersion=ContractSnapshotValidator.CurrentSchemaVersion,Payload=JsonDocument.Parse(payload)});
         db.CurrentContractRecords.Add(new(){RequestId=data.RequestId,ContractId=id});Audit(id,actor,"CONTRACT_DRAFT_CREATED");
@@ -135,15 +159,35 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
     }
     public async Task<ContractDetail> UpdateAsync(long id,UpdateContractInput input,long actor,CancellationToken ct)
     {
-        Terms(input.Terms);await Lock(id,input.RowVersion,actor,ct,ContractStatus.Draft);
+        Terms(input.Terms);
+        var contract = await Lock(id,input.RowVersion,actor,ct,ContractStatus.Draft,allowStaff: true);
+        actorContext.RequireAuthor(contract.CreatedByAccountId);
+        var beforeReview = InternalReviewRules.Code(contract.InternalReviewStatus);
+        InternalReviewRules.PrepareEdit(contract);
         var snap=await Snapshot(id,ct);if(snap.FrozenAt.HasValue)throw new ConflictException("Snapshot đã cố định.");
         var old=Decode(snap);var terms=ContractInputValidation.Normalize(input.Terms);
         if(snap.SchemaVersion!=ContractSnapshotValidator.CurrentSchemaVersion || old.Data.Customer.CustomerType is not ("INDIVIDUAL" or "BUSINESS"))throw new ConflictException("Nháp lịch sử thiếu loại khách; cần đối soát, không tự cập nhật snapshot.");
         if(old.Data.Customer.CustomerType=="INDIVIDUAL")terms=terms with {CustomerRepresentative=old.Data.Customer.Name,CustomerTitle=""};
         var updated=old.Data with { Customer=old.Data.Customer with {Address=terms.CustomerAddress},Issuer=old.Data.Issuer with {Name=terms.IssuerName,Address=terms.IssuerAddress,TaxCode=terms.IssuerTaxCode,Phone=terms.IssuerPhone},ApprovedLegalTerms=terms.LegalTerms,LegalTermsVersion=terms.LegalTermsVersion };
         var payload=JsonSerializer.Serialize(new ContractDocumentSnapshot(updated,terms),Json);snap.Payload=JsonDocument.Parse(payload);
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET customer_snapshot=CAST({payload} AS jsonb) WHERE contract_id={id}",ct);
-        Audit(id,actor,"CONTRACT_DRAFT_UPDATED");await db.SaveChangesAsync(ct);return await ReadAsync(id,ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE public.contracts SET customer_snapshot=CAST({payload} AS jsonb),
+                internal_review_status={InternalReviewRules.Code(contract.InternalReviewStatus)},
+                internal_review_submitted_by={contract.InternalReviewSubmittedBy},
+                internal_review_submitted_at={contract.InternalReviewSubmittedAt},
+                internal_review_decided_by={contract.InternalReviewDecidedBy},
+                internal_review_decided_at={contract.InternalReviewDecidedAt},
+                internal_review_return_reason={contract.InternalReviewReturnReason}
+            WHERE contract_id={id}
+            """, ct);
+        await db.SaveChangesAsync(ct);
+        var result = await ReadAsync(id, ct);
+        StaffScope.Audit(db, actorContext, clock.GetUtcNow(), "CONTRACT", id, "CONTRACT_DRAFT_UPDATED",
+            new { contract.VersionNumber, beforeVersion = input.RowVersion, afterVersion = result.Contract.RowVersion,
+                status = result.Contract.Status, beforeReview, afterReview = InternalReviewRules.Code(contract.InternalReviewStatus) },
+            fallbackAccountId: actor);
+        await db.SaveChangesAsync(ct);
+        return result;
     }
     public async Task<ContractDetail> ReviseAsync(long id,ContractVersionInput input,long actor,CancellationToken ct)
     {
@@ -175,13 +219,17 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         if(before.Contract.Status!="DRAFT"||before.Contract.RowVersion!=input.RowVersion||before.Snapshot is null||before.Terms is null)
             return await commands.RunAsync<ContractDetail>(actor,"POST",$"/api/contracts/{id}/export",key,input,
                 _=>throw new ConflictException("Chỉ xuất nháp hiện hành có snapshot; không tạo PDF thay thế."),ct);
+        if(staffWorkflow?.Value.Enabled == true && before.Contract.InternalReview?.Status != "APPROVED")
+            throw new ConflictException("Phiên bản này phải được Admin duyệt nội bộ trước khi xuất PDF để ký.");
         if(before.Resolution=="NEEDS_REVIEW")throw new ConflictException("Nháp cần đối soát snapshot/loại khách trước khi xuất PDF; không tự sửa dữ liệu lịch sử.");
         Terms(before.Terms,true,before.Snapshot.Customer.CustomerType);var errors=ContractSnapshotValidator.Validate(before.Snapshot);if(errors.Count>0)throw new ValidationException(errors);
         var bytes=await renderer.RenderAsync(before.Contract.Number,before.Snapshot,before.Terms,ct);
         if(bytes.Length is <=0 or >20_000_000)throw new ContractUnavailableException("PDF xuất không hợp lệ hoặc vượt giới hạn.");
         var storage=await files.PutAsync(bytes,ct);var hash=Convert.ToHexStringLower(SHA256.HashData(bytes));
         return await commands.RunAsync(actor,"POST",$"/api/contracts/{id}/export",key,input,async _=>{
-            await Lock(id,input.RowVersion,actor,ct,ContractStatus.Draft);var snap=await Snapshot(id,ct);var now=clock.GetUtcNow();
+            var contract = await Lock(id,input.RowVersion,actor,ct,ContractStatus.Draft);
+            if (staffWorkflow?.Value.Enabled == true) InternalReviewRules.RequireApproved(contract.InternalReviewStatus);
+            var snap=await Snapshot(id,ct);var now=clock.GetUtcNow();
             var set=new ContractDocumentSet{ContractId=id,Purpose="EXPORTED_FOR_SIGNATURE",CreatedBy=actor,CreatedAt=now};
             db.ContractDocumentSetRecords.Add(set);await db.SaveChangesAsync(ct);
             var file=new ContractDocumentFile{SetId=set.Id,ContractId=id,Position=1,StorageKey=storage,OriginalName=before.Contract.Number+".pdf",ContentType="application/pdf",ByteLength=bytes.Length,Sha256=hash,UploadedBy=actor,UploadedAt=now};
@@ -189,7 +237,12 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
             set.FrozenAt=now;set.FrozenBy=actor;snap.FrozenAt=now;snap.FrozenBy=actor;await db.SaveChangesAsync(ct);
             db.ContractPdfExportRecords.Add(new(){ContractId=id,DocumentFileId=file.Id,ExportedBy=actor,ExportedAt=now});await db.SaveChangesAsync(ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET status='PENDING_CONFIRMATION' WHERE contract_id={id}",ct);
-            Audit(id,actor,"CONTRACT_PDF_FIXED");await db.SaveChangesAsync(ct);return await ReadAsync(id,ct);
+            var exported = await ReadAsync(id, ct);
+            StaffScope.Audit(db, actorContext, now, "CONTRACT", id, "CONTRACT_PDF_FIXED",
+                new { contract.VersionNumber, beforeVersion = input.RowVersion, afterVersion = exported.Contract.RowVersion,
+                    beforeStatus = State(contract.Status), afterStatus = exported.Contract.Status }, fallbackAccountId: actor);
+            await db.SaveChangesAsync(ct);
+            return exported;
         },ct);
     }
     public async Task<ContractDetail> AddEvidenceAsync(long id,ContractVersionInput input,ContractEvidenceFile file,long actor,string key,CancellationToken ct)

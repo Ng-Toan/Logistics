@@ -65,7 +65,9 @@ public sealed partial class TransportRequestEditorViewModel
             _excelImport = import;
             _sourceType = "Excel";
             ImportTemplateVersionText = import.TemplateVersion?.ToString(CultureInfo.InvariantCulture) ?? Raw(import.RawValues, "Phiên bản mẫu");
-            SelectedCustomerId = import.Customer is { } customer && Customers.Any(c => c.Id == customer.Id && c.IsActive && c.IsEmailVerified)
+            if (IsStaff && import.Customer is { } imported && Customers.All(c => c.Id != imported.Id))
+                Customers.Add(new(imported.Id, imported.Code, imported.Name, true));
+            SelectedCustomerId = import.Customer is { } customer && Customers.Any(c => c.Id == customer.Id && c.Eligible)
                 ? customer.Id : null;
             RequestedPickupText = ImportTime(import.RequestedPickupAt, import.RawValues, "Thời gian lấy dự kiến");
             RequestedDeliveryText = ImportTime(import.RequestedDeliveryAt, import.RawValues, "Thời gian giao dự kiến");
@@ -222,7 +224,7 @@ public sealed partial class TransportRequestEditorViewModel
             foreach (var group in stops.Select((s, i) => (Stop: s, Index: i)).Where(x => x.Stop.SequenceNumber > 0)
                          .GroupBy(x => x.Stop.SequenceNumber).Where(g => g.Count() > 1))
                 foreach (var item in group) Add($"Stops[{item.Index}].SequenceNumber", "Thứ tự điểm bị trùng.");
-            if (!Customers.Any(c => c.Id == SelectedCustomerId && c.IsActive && c.IsEmailVerified))
+            if (!Customers.Any(c => c.Id == SelectedCustomerId && c.Eligible))
                 Add("CustomerId", $"Chọn khách hàng hoạt động, đã xác minh email. Mã trong file: {ImportCustomerCode}.");
             foreach (var (path, messages) in TransportRequestTimeRules.Validate(input, _clock))
                 foreach (var message in messages) Add(path, message);

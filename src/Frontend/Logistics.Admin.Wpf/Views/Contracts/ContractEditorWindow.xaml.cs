@@ -27,6 +27,7 @@ public partial class ContractEditorWindow : Window
     await FindQuotesAsync(openResults:false);
    }
   };
+  if(model.IsStaff && model.Detail is not null) Loaded+=async(_,_)=>await model.ReadDepositAsync();
   var boundContract=model.Detail?.Contract.Id;
   model.PropertyChanged+=(_,change)=>
   {
@@ -72,6 +73,10 @@ public partial class ContractEditorWindow : Window
  {if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;await FindQuotesAsync(newSearch:true);}}
  private void QuoteSelected(object sender,SelectionChangedEventArgs e){_model.NewQuotationId=(Quotes.SelectedItem as QuotationSummaryResponse)?.Id;}
  private async void Save_Click(object sender,RoutedEventArgs e){await _model.SaveAsync();if(_model.Detail is not null)QuotePicker.Visibility=Visibility.Collapsed;}
+ private async void Review_Click(object sender,RoutedEventArgs e)
+ {
+  if(sender is Button {Tag:string action})await _model.ReviewAsync(action);
+ }
  private async void Export_Click(object sender,RoutedEventArgs e)=>await _model.ActionAsync("export");
  private async void Revision_Click(object sender,RoutedEventArgs e){if(MessageBox.Show(this,"Bản chờ ký hiện tại sẽ ngừng sử dụng. Tạo nháp mới giữ nguyên giá?","Thay phiên bản",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await _model.ActionAsync("revisions");}
  private bool _openingPriceRevision;
@@ -92,7 +97,7 @@ public partial class ContractEditorWindow : Window
  }
  private async void Reject_Click(object sender,RoutedEventArgs e)=>await _model.RejectAsync();
  private async void Resend_Click(object sender,RoutedEventArgs e){if(MessageBox.Show(this,"Email có thể đã được gửi. Gửi lại có thể tạo email trùng, không thay bản ký hoặc gia hạn cọc. Tiếp tục?","Gửi lại",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes)await _model.ActionAsync("resend",true);}
- private async void Reload_Click(object sender,RoutedEventArgs e){if(_model.Detail is {} d)await _model.LoadAsync(d.Contract.Id);await _model.LoadLimitsAsync();}
+ private async void Reload_Click(object sender,RoutedEventArgs e){if(_model.Detail is {} d)await _model.LoadAsync(d.Contract.Id);await _model.LoadLimitsAsync();if(_model.IsStaff)await _model.ReadDepositAsync();}
  private async void Deposit_Click(object sender,RoutedEventArgs e)=>await _model.ReadDepositAsync();
  private async void CheckDeposit_Click(object sender,RoutedEventArgs e)=>await _model.CheckDepositAsync();
  private async void Sign_Click(object sender,RoutedEventArgs e)
@@ -122,6 +127,7 @@ public partial class ContractEditorWindow : Window
  }
  private async void Download_Click(object sender,RoutedEventArgs e)
  {
+  if(_model.IsStaff)return;
   if((FilesGrid.SelectedItem??ExportedFilesGrid.SelectedItem) is not ContractFileInfo file)return;var dialog=new SaveFileDialog{FileName=file.Name,Filter="Tài liệu|*.*"};if(dialog.ShowDialog(this)!=true)return;
   try{await File.WriteAllBytesAsync(dialog.FileName,await _model.DownloadAsync(file));}catch(Exception ex){MessageBox.Show(this,ex.Message,"Không tải được file");}
  }

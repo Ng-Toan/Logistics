@@ -71,13 +71,16 @@ public sealed class LoginViewModel : BaseViewModel
         _session.Clear();
         try
         {
-            var response = await _apiClient.LoginAdminAsync(new LoginRequest
+            var input = new LoginRequest
             {
                 Username = Username.Trim(),
                 Password = Password,
-                DeviceName = $"Logistics Admin WPF - {Environment.MachineName}"
-            });
+                DeviceName = $"Logistics WPF - {Environment.MachineName}"
+            };
+            var response = await _apiClient.LoginWorkspaceAsync(input);
 
+            if (!WorkspaceAccess.IsSupported(response.Role))
+                throw new AuthenticationApiException("Vai trò không có quyền sử dụng ứng dụng Logistics.");
             _session.Set(response);
             _preferences.SaveUsername(RememberUsername ? Username : null);
 
@@ -87,7 +90,7 @@ public sealed class LoginViewModel : BaseViewModel
                 return;
             }
 
-            await VerifyAdminSessionAsync();
+            await VerifySessionAsync();
             AuthenticationCompleted?.Invoke(this, false);
         }
         catch (AuthenticationApiException exception)
@@ -106,12 +109,12 @@ public sealed class LoginViewModel : BaseViewModel
         }
     }
 
-    private async Task VerifyAdminSessionAsync()
+    private async Task VerifySessionAsync()
     {
         var user = await _apiClient.GetCurrentUserAsync();
-        if (!string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase))
+        if (!WorkspaceAccess.IsSupported(user.Role))
         {
-            throw new AuthenticationApiException("Tài khoản này không có quyền truy cập ứng dụng Admin.");
+            throw new AuthenticationApiException("Tài khoản này không có quyền truy cập ứng dụng Logistics.");
         }
         if (user.MustChangePassword)
         {

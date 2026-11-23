@@ -51,13 +51,58 @@ public sealed class DatabaseMigrationTests
         var catalog = new MigrationCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
         Assert.Equal(60L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
-        Assert.Equal(3L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal((long)catalog.Scripts.Count, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
         Assert.Equal(MigrationCatalog.Log25Name, db.Scalar("SELECT script_name FROM logistics_migrations.history WHERE ordinal=1"));
         Assert.Equal(MigrationCatalog.Log25Sha256, db.Scalar("SELECT sha256 FROM logistics_migrations.history WHERE ordinal=1"));
         var before = db.Scalar("SELECT applied_at::text FROM logistics_migrations.history WHERE ordinal=1");
         Assert.Empty(db.Run(catalog, MigrationOperation.Status).Pending);
         Assert.Empty(db.Run(catalog, MigrationOperation.Migrate).Pending);
         Assert.Equal(before, db.Scalar("SELECT applied_at::text FROM logistics_migrations.history WHERE ordinal=1"));
+    }
+
+    [DbUpFact]
+    public void Log29DistinguishesExistingReleasedDocumentsFromDraftsWithoutCreatingReviewHistory()
+    {
+        using var db = new OwnedDatabase();
+        var catalog = new MigrationCatalog();
+        var log29 = Assert.Single(catalog.Scripts, script => script.Name.Contains("_LOG_29_", StringComparison.Ordinal));
+        db.Run(new MigrationCatalog(catalog.Scripts.Where(s => s.Name != log29.Name), catalog.ExpectedLegacySchemaHash),
+            MigrationOperation.Bootstrap);
+        db.Execute("""
+            INSERT INTO public.customers(customer_code,customer_name,customer_type,phone,email,email_verified_at)
+                VALUES ('LOG29-LEGACY','Synthetic upgrade customer','INDIVIDUAL','0901234567','upgrade@example.invalid',CURRENT_TIMESTAMP);
+            INSERT INTO public.transport_requests(request_code,customer_id,source_type,status,approved_at)
+                SELECT 'LOG29-LEGACY',customer_id,'MANUAL','APPROVED',CURRENT_TIMESTAMP FROM public.customers WHERE customer_code='LOG29-LEGACY';
+            INSERT INTO public.quotations(quotation_number,request_id,version_number,subtotal_amount,total_amount,valid_until)
+                SELECT 'LOG29-RELEASED',request_id,1,100,100,CURRENT_TIMESTAMP+interval '7 days' FROM public.transport_requests WHERE request_code='LOG29-LEGACY'
+                UNION ALL
+                SELECT 'LOG29-DRAFT',request_id,2,100,100,CURRENT_TIMESTAMP+interval '7 days' FROM public.transport_requests WHERE request_code='LOG29-LEGACY';
+            UPDATE public.quotations SET status='ACCEPTED' WHERE quotation_number='LOG29-RELEASED';
+            INSERT INTO public.contracts(contract_number,request_id,quotation_id,version_number,status,customer_snapshot,
+                total_amount,deposit_percentage,deposit_amount,remaining_amount)
+                SELECT 'LOG29-LEGACY',request_id,quotation_id,1,'PENDING_CONFIRMATION',jsonb_build_object('fixture',true),100,30,30,70
+                FROM public.quotations WHERE quotation_number='LOG29-RELEASED';
+            """);
+        var version = db.Scalar("SELECT row_version FROM public.quotations WHERE quotation_number='LOG29-RELEASED'");
+
+        Assert.Equal(log29.Name, Assert.Single(db.Run(catalog, MigrationOperation.Status).Pending));
+        db.Run(catalog, MigrationOperation.Migrate);
+        Assert.Equal(version, db.Scalar("SELECT row_version FROM public.quotations WHERE quotation_number='LOG29-RELEASED'"));
+        Assert.Equal(true, db.Scalar("SELECT internal_review_legacy_release AND status='ACCEPTED' FROM public.quotations WHERE quotation_number='LOG29-RELEASED'"));
+        Assert.Equal(false, db.Scalar("SELECT internal_review_legacy_release FROM public.quotations WHERE quotation_number='LOG29-DRAFT'"));
+        Assert.Equal(2L, db.Scalar("""
+            SELECT count(*) FROM public.quotations
+            WHERE created_by_account_id IS NULL AND internal_review_status='NOT_SUBMITTED'
+              AND internal_review_submitted_by IS NULL AND internal_review_decided_by IS NULL
+            """));
+        Assert.Equal(true, db.Scalar("""
+            SELECT internal_review_legacy_release AND status='PENDING_CONFIRMATION'
+                AND internal_review_status='NOT_SUBMITTED' AND created_by_account_id IS NULL
+                AND internal_review_submitted_by IS NULL AND internal_review_decided_by IS NULL
+            FROM public.contracts WHERE contract_number='LOG29-LEGACY'
+            """));
+        Assert.Equal(0L, db.Scalar("SELECT count(*) FROM public.audit_logs"));
+        Assert.Empty(db.Run(catalog, MigrationOperation.Migrate).Pending);
     }
 
     [DbUpFact]
@@ -74,7 +119,7 @@ public sealed class DatabaseMigrationTests
         Assert.Equal(true, db.Scalar("SELECT to_regclass('public.quotation_email_outbox') IS NULL"));
         db.Execute("DROP TABLE public.contract_snapshots"); // This test's own synthetic marker only.
         db.Run(catalog, MigrationOperation.Migrate);
-        Assert.Equal(3L, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
+        Assert.Equal((long)catalog.Scripts.Count, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
     }
 
     [DbUpFact]

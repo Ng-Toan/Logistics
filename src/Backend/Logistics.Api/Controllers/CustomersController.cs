@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using Logistics.Application.Customers;
+using Logistics.Application.Staff;
 using Logistics.Contracts.Customers;
+using Logistics.Contracts.Staff;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.AspNetCore.Authorization;
@@ -11,11 +13,11 @@ namespace Logistics.Api.Controllers;
 
 [ApiController]
 [Route("api/customers")]
-[Authorize(Policy = AuthorizationPolicies.AdminOnly)]
 public sealed class CustomersController(
     ICustomerService customerService,
     ILogger<CustomersController> logger) : ControllerBase
 {
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<CustomerResponse>>> GetList(
         CancellationToken cancellationToken)
@@ -26,6 +28,7 @@ public sealed class CustomersController(
         return Ok(customers);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpGet("{id:long:min(1)}")]
     public async Task<ActionResult<CustomerResponse>> GetById(
         long id,
@@ -37,6 +40,12 @@ public sealed class CustomersController(
         return Ok(customer);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
+    [HttpGet("lookup")]
+    public Task<IReadOnlyList<CustomerLookupItem>> Lookup([FromQuery] string? search,
+        [FromServices] IStaffCustomerLookup lookup, CancellationToken ct) => lookup.SearchAsync(search, ct);
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpPost]
     public async Task<ActionResult<CreateCustomerResponse>> Create(
         CreateCustomerRequest request,
@@ -44,6 +53,9 @@ public sealed class CustomersController(
     {
         var customer = await customerService.CreateAsync(
             request, cancellationToken);
+        if (User?.IsInRole("Staff") == true)
+            return StatusCode(StatusCodes.Status201Created,
+                new CreateCustomerResponse(customer, false, "Đã tạo khách hàng. Admin gửi liên kết xác minh."));
 
         var emailSent = false;
         var message = "Đã tạo Customer và gửi email xác minh.";
@@ -88,6 +100,7 @@ public sealed class CustomersController(
             response);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPut("{id:long:min(1)}")]
     public async Task<ActionResult<CustomerResponse>> Update(
         long id,
@@ -100,6 +113,7 @@ public sealed class CustomersController(
         return Ok(customer);
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpDelete("{id:long:min(1)}")]
     public async Task<IActionResult> Deactivate(
         long id,
@@ -114,6 +128,7 @@ public sealed class CustomersController(
         return NoContent();
     }
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPost("{id:long:min(1)}/verification-email")]
     public async Task<IActionResult> SendVerificationEmail(
         long id,

@@ -47,6 +47,10 @@
                     </StackPanel>
                   </StackPanel>
                   <TextBlock Text="Khách hàng *" Style="{StaticResource FieldLabel}" />
+                  <WrapPanel Visibility="{Binding CustomerLookupVisibility}" Margin="0,0,0,8">
+                    <TextBox Text="{Binding CustomerSearch,UpdateSourceTrigger=PropertyChanged}" MaxLength="250" Width="200" AutomationProperties.Name="Tìm khách hàng"/>
+                    <Button Content="Tra cứu" Click="SearchCustomers_Click" IsEnabled="{Binding CanChooseCustomer}" Margin="8,0,0,0"/>
+                  </WrapPanel>
                   <ComboBox x:Name="CustomerInput" Tag="CustomerId" IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding Customers}" SelectedValuePath="Id" SelectedValue="{Binding SelectedCustomerId, Mode=TwoWay}" IsEnabled="{Binding CanChooseCustomer}" MinWidth="0" AutomationProperties.Name="Khách hàng">
                     <ComboBox.ItemTemplate>
                       <DataTemplate>

@@ -1,6 +1,8 @@
 using System.Data;
 using System.Text.Json;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Trips;
 using Logistics.Contracts.Trips;
 using Logistics.Domain.Entities;
@@ -12,7 +14,7 @@ using Npgsql;
 
 namespace Logistics.Infrastructure.Trips;
 
-public sealed class TripManagementService(LogisticsDbContext db, TimeProvider clock) : ITripManagementService
+public sealed class TripManagementService(LogisticsDbContext db, TimeProvider clock, IStaffWorkflowActor? actor = null) : ITripManagementService
 {
     public async Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token)
     {
@@ -60,7 +62,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     public async Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token)
     {
-        var rows = await db.Trips.AsNoTracking().OrderByDescending(t => t.CreatedAt)
+        var rows = await ScopedTrips().OrderByDescending(t => t.CreatedAt)
             .ThenByDescending(t => t.Id)
             .Select(t => new { Trip = t, t.Request.RequestCode,
                 CustomerName = t.Request.Customer.CustomerName,
@@ -73,9 +75,14 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     public async Task<TripDetailResponse> GetAsync(long id, CancellationToken token)
     {
-        var trip = await db.Trips.AsNoTracking().Include(t => t.Request)
+        var trip = await ScopedTrips().Include(t => t.Request)
             .ThenInclude(r => r.Customer).SingleOrDefaultAsync(t => t.Id == id, token)
             ?? throw new NotFoundException("Không tìm thấy chuyến.");
+        if (actor.IsStaff())
+            return new TripDetailResponse(Summary(trip, trip.Request.RequestCode, trip.Request.Customer.CustomerName,
+                await db.TripStops.CountAsync(s => s.TripId == id && s.StopType == StopType.Pickup, token),
+                await db.TripStops.CountAsync(s => s.TripId == id && s.StopType == StopType.Delivery, token)),
+                trip.Request.RequestedPickupAt, trip.Request.RequestedDeliveryAt, [], [], false);
         var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == id)
             .Include(s => s.RequestStop).OrderBy(s => s.PlannedSequence).ToListAsync(token);
         var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == trip.RequestId)
@@ -132,6 +139,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             {
                 TripCode = "TRP-" + Guid.NewGuid().ToString("N")[..24].ToUpperInvariant(),
                 RequestId = request.Id, Status = TripStatus.WaitingAssignment,
+                CreatedByAccountId = actorId,
                 PlannedStartAt = input.PlannedStartAt.ToUniversalTime(),
                 PlannedEndAt = input.PlannedEndAt.ToUniversalTime()
             };
@@ -223,6 +231,14 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             if (current is PostgresException { SqlState: "55P03" or "40P01" or "40001" })
                 return true;
         return false;
+    }
+
+    private IQueryable<Trip> ScopedTrips()
+    {
+        var source = db.Trips.AsNoTracking();
+        if (!actor.IsStaff()) return source;
+        var requestIds = db.TransportRequests.ForStaff(actor).Select(r => r.Id);
+        return source.Where(t => requestIds.Contains(t.RequestId));
     }
 
     private async Task EnsureAdminAsync(long id, CancellationToken token)

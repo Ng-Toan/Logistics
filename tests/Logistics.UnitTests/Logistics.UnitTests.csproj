@@ -41,6 +41,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\database\migrations\20261117_025046_LOG_29_staff_workflow.sql" Link="Schema\20261117_025046_LOG_29_staff_workflow.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\database\migrations\20261101_010000_LOG_26_deposit_payment.sql" Link="Schema\20261101_010000_LOG_26_deposit_payment.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\database\migrations\20261029_120001_LOG-25_manual_quotation_and_contracts.sql" Link="Schema\20261029_120001_LOG-25_manual_quotation_and_contracts.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\data\geospatial\hcm-pre-merger-ocha2020.geojson" Link="data/geospatial/hcm-pre-merger-ocha2020.geojson" CopyToOutputDirectory="PreserveNewest" />

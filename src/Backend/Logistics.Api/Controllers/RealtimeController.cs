@@ -11,7 +11,7 @@ namespace Logistics.Api.Controllers;
 
 [ApiController]
 [Route("api/realtime")]
-[Authorize(Policy = AuthorizationPolicies.AccessTokenOnly)]
+[Authorize(Policy = AuthorizationPolicies.AccessTokenOnly, Roles = nameof(AccountRole.Admin) + "," + nameof(AccountRole.Driver))]
 public sealed class RealtimeController(IRealtimeTripService trips, LogisticsDbContext db) : ControllerBase
 {
     [HttpGet("trips")]

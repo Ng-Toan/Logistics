@@ -4,6 +4,9 @@ namespace Logistics.Admin.Wpf.Services;
 
 public interface ICustomerApiClient
 {
+    Task<IReadOnlyList<Logistics.Contracts.Staff.CustomerLookupItem>> LookupAsync(string? search, CancellationToken token = default)
+        => throw new NotSupportedException();
+
     Task<IReadOnlyList<CustomerResponse>> GetListAsync(
         CancellationToken cancellationToken = default);
 

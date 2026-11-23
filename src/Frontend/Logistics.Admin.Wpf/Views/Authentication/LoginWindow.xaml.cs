@@ -1,31 +1,26 @@
 using System.Windows;
 using Logistics.Admin.Wpf.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
+using FluentTextBox = global::Wpf.Ui.Controls.TextBox;
+using FluentPasswordBox = global::Wpf.Ui.Controls.PasswordBox;
 
 namespace Logistics.Admin.Wpf.Views.Authentication;
 
 public partial class LoginWindow : Window
 {
-    private readonly LoginViewModel _viewModel;
-
     public LoginWindow(LoginViewModel viewModel)
     {
         InitializeComponent();
-        _viewModel = viewModel;
         DataContext = viewModel;
         viewModel.AuthenticationCompleted += AuthenticationCompleted;
         Loaded += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(viewModel.Username)) UsernameBox.Focus();
-            else PasswordBox.Focus();
+            if (string.IsNullOrWhiteSpace(viewModel.Username))
+                LoginFields.Children.OfType<FluentTextBox>().FirstOrDefault()?.Focus();
+            else
+                LoginFields.Children.OfType<FluentPasswordBox>().FirstOrDefault()?.Focus();
         };
     }
-
-    private void PasswordBox_PasswordChanged(object sender, RoutedEventArgs e) =>
-        _viewModel.Password = PasswordBox.Password;
-
-    private void ShowPasswordToggle_Unchecked(object sender, RoutedEventArgs e) =>
-        PasswordBox.Password = _viewModel.Password;
 
     private void AuthenticationCompleted(object? sender, bool requiresPasswordChange)
     {

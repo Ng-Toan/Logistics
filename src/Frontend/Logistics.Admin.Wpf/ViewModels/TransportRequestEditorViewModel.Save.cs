@@ -160,8 +160,7 @@ public sealed partial class TransportRequestEditorViewModel
             item => item.Id == SelectedCustomerId);
 
         if (customer is null
-            || !customer.IsActive
-            || !customer.IsEmailVerified)
+            || !customer.Eligible)
         {
             AddValidationMessage(
                 "Vui lòng chọn Customer đang hoạt động và đã xác minh email.","CustomerId");

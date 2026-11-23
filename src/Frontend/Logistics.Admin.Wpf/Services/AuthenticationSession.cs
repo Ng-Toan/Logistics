@@ -4,6 +4,8 @@ namespace Logistics.Admin.Wpf.Services;
 
 internal sealed class AuthenticationSession : IAuthenticationSession
 {
+    public bool StaffWorkflowEnabled { get; private set; }
+    public event EventHandler? StaffSessionEnded;
     public long? AccountId { get; private set; }
     public string? Username { get; private set; }
     public string? Role { get; private set; }
@@ -29,10 +31,13 @@ internal sealed class AuthenticationSession : IAuthenticationSession
         AccountId = user.AccountId;
         Username = user.Username;
         Role = user.Role;
+        StaffWorkflowEnabled = user.StaffWorkflowEnabled;
     }
 
     public void Clear()
     {
+        var staff = string.Equals(Role, "Staff", StringComparison.OrdinalIgnoreCase);
+        StaffWorkflowEnabled = false;
         AccountId = null;
         Username = null;
         Role = null;
@@ -40,5 +45,6 @@ internal sealed class AuthenticationSession : IAuthenticationSession
         AccessTokenExpiresAt = null;
         RefreshToken = null;
         RefreshTokenExpiresAt = null;
+        if (staff) StaffSessionEnded?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -1,4 +1,4 @@
-﻿using Logistics.Infrastructure;
+using Logistics.Infrastructure;
 using Logistics.Api.ExceptionHandling;
 using Logistics.Api;
 using Logistics.Domain.Enums;
@@ -49,6 +49,8 @@ builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.J
 // Add services to the container.
 
 builder.Services.AddControllers();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Logistics.Application.Staff.IStaffWorkflowActor, Logistics.Api.Staff.HttpStaffWorkflowActor>();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddAntiforgery();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -130,6 +132,14 @@ builder.Services
                     context.Fail("Tài khoản đã bị khóa hoặc không còn tồn tại.");
                     return;
                 }
+                var staffEnabled = context.HttpContext.RequestServices
+                    .GetRequiredService<Microsoft.Extensions.Options.IOptions<Logistics.Application.Staff.StaffWorkflowOptions>>().Value.Enabled;
+                if (!string.Equals(context.Principal?.FindFirstValue("role"), account.Role.ToString(), StringComparison.Ordinal)
+                    || (account.Role == AccountRole.Staff && !staffEnabled))
+                {
+                    context.Fail("Vai trò tài khoản không còn hợp lệ.");
+                    return;
+                }
 
                 var credentialStamp = context.Principal?.FindFirstValue(AccountCredentialStamp.ClaimType);
                 if (!string.Equals(
@@ -173,6 +183,8 @@ builder.Services.AddAuthorization(options =>
             .RequireClaim("must_change_password", "true"));
     options.AddPolicy(AuthorizationPolicies.AdminOnly, policy =>
         policy.RequireRole(AccountRole.Admin.ToString()).RequireClaim("token_purpose", "access"));
+    options.AddPolicy(AuthorizationPolicies.AdminOrStaff, policy =>
+        policy.RequireRole(nameof(AccountRole.Admin), nameof(AccountRole.Staff)).RequireClaim("token_purpose", "access"));
     options.AddPolicy(AuthorizationPolicies.DriverOnly, policy =>
         policy.RequireRole(AccountRole.Driver.ToString()).RequireClaim("token_purpose", "access"));
 });
