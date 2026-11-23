@@ -186,6 +186,39 @@ internal sealed class SqlSchemaReference
                 columns, true, index.Groups[4].Value, new bool[columns.Length]));
         }
 
+        var staffSql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261117_025046_LOG_29_staff_workflow.sql"));
+        foreach (Match alteration in Regex.Matches(staffSql, @"ALTER TABLE public\.(\w+)\s+((?:ADD COLUMN|ADD CONSTRAINT).*?);", RegexOptions.Singleline))
+        {
+            var name = alteration.Groups[1].Value;
+            var table = result.Tables[name];
+            foreach (var clause in SplitExpressions(alteration.Groups[2].Value))
+            {
+                var column = Regex.Match(clause, @"^ADD COLUMN (\w+) (bigint|timestamptz|varchar\(\d+\)|boolean)(.*)$");
+                if (column.Success)
+                {
+                    var columnName = column.Groups[1].Value;
+                    var modifiers = column.Groups[3].Value;
+                    var defaultValue = Regex.Match(modifiers, @" DEFAULT (.+)$");
+                    table.Columns.Add(columnName, new Column(column.Groups[2].Value,
+                        !modifiers.Contains(" NOT NULL"), defaultValue.Success ? defaultValue.Groups[1].Value : null));
+                    if (modifiers == " REFERENCES public.accounts(account_id) ON DELETE RESTRICT")
+                        table.ForeignKeys.Add(new ForeignKey($"{name}_{columnName}_fkey",
+                            [columnName], "accounts", ["account_id"], "RESTRICT"));
+                    continue;
+                }
+
+                var check = Regex.Match(clause, @"^ADD CONSTRAINT (\w+) CHECK \((.*)\)$", RegexOptions.Singleline);
+                if (!check.Success) throw new InvalidOperationException("Unrecognized Staff migration clause.");
+                table.Checks[check.Groups[1].Value] = NormalizeWhitespace(check.Groups[2].Value.Trim());
+            }
+        }
+        var ownerIndex = Regex.Match(staffSql, @"CREATE INDEX (\w+) ON public\.transport_requests \((.*?)\) WHERE ([^;]+);");
+        Assert.True(ownerIndex.Success);
+        var ownerColumns = SplitExpressions(ownerIndex.Groups[2].Value);
+        result.Tables["transport_requests"].Indexes.Add(new Index(ownerIndex.Groups[1].Value,
+            ownerColumns.Select(c => c.Split(' ')[0]).ToArray(), false, ownerIndex.Groups[3].Value,
+            ownerColumns.Select(c => c.EndsWith(" DESC", StringComparison.Ordinal)).ToArray()));
+
         return result;
     }
 

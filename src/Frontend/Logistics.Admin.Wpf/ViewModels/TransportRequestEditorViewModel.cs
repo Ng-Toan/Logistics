@@ -12,6 +12,10 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
     private readonly ITransportRequestApiClient _requestClient;
     private readonly ICustomerApiClient _customerClient;
     private readonly TimeProvider _clock;
+    private readonly IAuthenticationSession? _session;
+    public bool IsStaff => WorkspaceAccess.IsStaff(_session);
+    public string CustomerSearch { get; set; } = "";
+    public System.Windows.Visibility CustomerLookupVisibility => IsStaff ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     private readonly List<AsyncRelayCommand> _commands = [];
 
     private long? _requestId;
@@ -36,10 +40,11 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
 
     public TransportRequestEditorViewModel(
         ITransportRequestApiClient requestClient,
-        ICustomerApiClient customerClient, TimeProvider? clock = null)
+        ICustomerApiClient customerClient, TimeProvider? clock = null, IAuthenticationSession? session = null)
     {
         _requestClient = requestClient;
         _customerClient = customerClient;
+        _session = session;
         _clock = clock ?? TimeProvider.System;
 
         InitializeRowCommands();
@@ -47,7 +52,7 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
         InitializeUx();
     }
 
-    public ObservableCollection<CustomerResponse> Customers { get; } = [];
+    public ObservableCollection<RequestCustomerOption> Customers { get; } = [];
 
     public ObservableCollection<TransportRequestStopEditorItem> Stops
     {
@@ -168,6 +173,24 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
         }
     }
 
+    public async Task SearchCustomersAsync()
+    {
+        if (!IsStaff || !CanChooseCustomer) return;
+        var current = SelectedCustomer;
+        IsBusy = true;
+        try
+        {
+            var rows = await _customerClient.LookupAsync(CustomerSearch);
+            Customers.Clear();
+            foreach (var row in rows.Where(row => row.EligibleForRequest)) Customers.Add(RequestCustomerOption.FromLookup(row));
+            if (current is not null && Customers.All(c => c.Id != current.Id)) Customers.Add(current);
+            SelectedCustomerId = current?.Id;
+            StatusMessage = $"Tìm thấy {rows.Count(row => row.EligibleForRequest)} khách hàng đủ điều kiện.";
+        }
+        catch (Exception error) { StatusMessage = error.Message; }
+        finally { IsBusy = false; }
+    }
+
     public async Task InitializeAsync(
         long? requestId = null,
         CancellationToken cancellationToken = default)
@@ -185,8 +208,9 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
 
         try
         {
-            var customers = await _customerClient.GetListAsync(
-                cancellationToken);
+            var customers = (IsStaff
+                ? (await _customerClient.LookupAsync(null, cancellationToken)).Select(RequestCustomerOption.FromLookup)
+                : (await _customerClient.GetListAsync(cancellationToken)).Select(RequestCustomerOption.FromCustomer)).ToList();
 
             TransportRequestDetailResponse? detail = null;
 
@@ -204,6 +228,10 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
                         "Chỉ mở sửa yêu cầu thường từ thủ công hoặc Excel đang là nháp.");
                 }
             }
+
+            if (IsStaff && detail is not null && customers.All(c => c.Id != detail.Request.CustomerId))
+                customers.Add(new(detail.Request.CustomerId, "", detail.Request.CustomerName,
+                    detail.CustomerIsActive && detail.CustomerIsEmailVerified, Email: detail.CustomerEmail));
 
             var stopItems = detail?.Stops
                 .Select(TransportRequestStopEditorItem.FromResponse)
@@ -229,7 +257,7 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
             foreach (var customer in customers)
             {
                 var isEligible =
-                    customer.IsActive && customer.IsEmailVerified;
+                    customer.Eligible;
 
                 var isCurrent =
                     detail is not null

@@ -1,4 +1,4 @@
-﻿using System.Configuration;
+using System.Configuration;
 using System.Data;
 using System.Windows;
 using Logistics.Admin.Wpf.Services;
@@ -105,6 +105,11 @@ namespace Logistics.Admin.Wpf
             .RemoveAllLoggers();
             services.AddSingleton<RequestReviewCoordinator>();
             services.AddHttpClient<IQuotationApiClient, QuotationApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddHttpClient<StaffAccountsApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);

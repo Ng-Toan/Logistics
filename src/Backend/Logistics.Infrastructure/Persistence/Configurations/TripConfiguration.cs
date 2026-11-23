@@ -19,6 +19,10 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
             table.HasCheckConstraint("trips_status_check", "((status)::text = ANY ((ARRAY['WAITING_ASSIGNMENT'::character varying, 'AWAITING_DRIVER_RESPONSE'::character varying, 'ASSIGNED'::character varying, 'IN_PROGRESS'::character varying, 'PAUSED'::character varying, 'AWAITING_RECONCILIATION'::character varying, 'COMPLETED'::character varying])::text[]))");
         });
 
+        builder.Property(e => e.CreatedByAccountId).HasColumnName("created_by_account_id");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.CreatedByAccountId)
+            .HasConstraintName("trips_created_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
+
         builder.HasKey(e => e.Id)
             .HasName("trips_pkey");
 

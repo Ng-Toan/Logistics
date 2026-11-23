@@ -4,24 +4,97 @@ using System.Text.Json;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Contracts;
 using Logistics.Contracts.Quotations;
+using Logistics.Contracts.Staff;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
 public sealed class ContractListViewModel(IContractApiClient api) : BaseViewModel
 {
- public ObservableCollection<ContractSummary> Items {get;}=[];
- private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);OnPropertyChanged(nameof(IsIdle));}}public bool IsIdle=>!IsBusy;
- private string _message="";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
- public string Search{get;set;}="";public int Page{get;private set;}=1;public int Total{get;private set;}
- public async Task LoadAsync(int page=1)
- {
-  if(IsBusy)return;IsBusy=true;Message="Đang tải hợp đồng…";
-  try{var result=await api.ListAsync(Search,page);Items.Clear();foreach(var row in result.Items)Items.Add(row);Page=result.Page;Total=result.TotalCount;Message=Total==0?"Chưa có hợp đồng phù hợp. Tạo từ báo giá đã được khách hàng chấp nhận.":$"Trang {Page} · {Total} hợp đồng";}
-  catch(Exception e){Message="Tải thất bại: "+e.Message;}
-  finally{IsBusy=false;}
- }
+    public static IReadOnlyList<RequestStatusOption> StatusOptions { get; } =
+    [
+        new("", "Tất cả trạng thái"), new("DRAFT", "Bản nháp"),
+        new("PENDING_CONFIRMATION", "Chờ xác nhận"), new("ACTIVE", "Đang hiệu lực"),
+        new("REJECTED", "Đã từ chối"), new("REVISION_REQUESTED", "Yêu cầu chỉnh sửa"),
+        new("SUPERSEDED", "Đã thay thế"), new("EXPIRED_UNPAID_DEPOSIT", "Hết hạn cọc")
+    ];
+
+    public ObservableCollection<ContractSummary> Items { get; } = [];
+    public string Search { get; set; } = "";
+    public string Status { get; set; } = "";
+    public int Page { get; private set; } = 1;
+    public int Total { get; private set; }
+    public string PageLabel => $"Trang {Page} · Tổng {Total} hợp đồng";
+    public bool CanPrevious => IsIdle && Page > 1;
+    public bool CanNext => IsIdle && (long)Page * 25 < Total;
+    public bool CanOpenDetail => IsIdle && Selected is not null;
+
+    private ContractSummary? _selected;
+    public ContractSummary? Selected
+    {
+        get => _selected;
+        set
+        {
+            if (SetProperty(ref _selected, value)) OnPropertyChanged(nameof(CanOpenDetail));
+        }
+    }
+
+    private bool _busy;
+    public bool IsBusy
+    {
+        get => _busy;
+        private set
+        {
+            if (!SetProperty(ref _busy, value)) return;
+            OnPropertyChanged(nameof(IsIdle));
+            OnPropertyChanged(nameof(CanPrevious));
+            OnPropertyChanged(nameof(CanNext));
+            OnPropertyChanged(nameof(CanOpenDetail));
+        }
+    }
+
+    public bool IsIdle => !IsBusy;
+    private string _message = "";
+    public string Message { get => _message; private set => SetProperty(ref _message, value); }
+    private string? _appliedSearch;
+    private string? _appliedStatus;
+
+    public async Task LoadAsync(int page = 1)
+    {
+        if (IsBusy) return;
+        var search = Search;
+        var status = Status;
+        if (search != _appliedSearch || status != _appliedStatus) page = 1;
+        IsBusy = true;
+        Message = "Đang tải hợp đồng…";
+        try
+        {
+            var result = await api.ListAsync(search, page, status);
+            Items.Clear();
+            Selected = null;
+            foreach (var row in result.Items) Items.Add(row);
+            Page = result.Page;
+            Total = result.TotalCount;
+            _appliedSearch = search;
+            _appliedStatus = status;
+            Message = Total == 0 ? "Chưa có hợp đồng phù hợp." : $"Đã tải {Items.Count} hợp đồng.";
+        }
+        catch (Exception e)
+        {
+            Items.Clear();
+            Selected = null;
+            Page = 1;
+            Total = 0;
+            Message = "Tải thất bại: " + e.Message;
+        }
+        finally
+        {
+            OnPropertyChanged(nameof(PageLabel));
+            IsBusy = false;
+        }
+    }
 }
-public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider? clock=null) : BaseViewModel
+
+public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider? clock=null,IAuthenticationSession? session=null) : BaseViewModel
 {
  private readonly TimeProvider _clock=clock??TimeProvider.System;
  public ContractDetail? Detail{get;private set;}public long? NewQuotationId{get;set;}
@@ -46,21 +119,31 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}public bool IsIdle=>!IsBusy;
  private bool _unknown;public bool OutcomeUnknown{get=>_unknown;private set{SetProperty(ref _unknown,value);Notify();}}
  private string _message="Nhập thông tin từ nguồn đã kiểm tra. Không tự điền dữ liệu pháp lý.";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
- public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
+ public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||WorkspaceAccess.CanEdit(session,Detail.Contract.InternalReview))&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
  public string EditAvailability=>IsBusy?"Đang xử lý…":OutcomeUnknown?"Đang khóa sửa vì kết quả thao tác trước chưa rõ. Tải lại trạng thái để kiểm tra."
   :Detail is null?"Chưa lưu hợp đồng.":$"{Detail.Contract.Number} · {Detail.Contract.Status} · {(Detail.Contract.IsCurrent?"Bản hiện hành":"Không phải bản hiện hành")} · "
    +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản DRAFT hiện hành mới được sửa.");
- public bool CanExport=>CanEdit&&Detail is not null;
- public bool CanPending=>!IsBusy&&!OutcomeUnknown&&Detail?.Contract is {Status:"PENDING_CONFIRMATION",IsCurrent:true};
+ public bool IsStaff=>WorkspaceAccess.IsStaff(session);
+ public System.Windows.Visibility AdminVisibility=>IsStaff?System.Windows.Visibility.Collapsed:System.Windows.Visibility.Visible;
+ public System.Windows.Visibility ReviewVisibility=>session?.StaffWorkflowEnabled==true&&Detail is not null?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
+ public bool CanSubmitReview=>session?.StaffWorkflowEnabled==true&&CanEdit&&Detail?.Contract.InternalReview?.Status is "NOT_SUBMITTED" or "RETURNED";
+ public bool CanDecideReview=>session?.StaffWorkflowEnabled==true&&!IsStaff&&!IsBusy&&!OutcomeUnknown&&Detail?.Contract is {Status:"DRAFT",IsCurrent:true,InternalReview.Status:"PENDING_REVIEW"};
+ public string ReviewStatus=>WorkspaceAccess.ReviewLabel(Detail?.Contract.InternalReview);
+ public string? ReturnedReason=>Detail?.Contract.InternalReview?.ReturnReason;
+ private string _reviewReason="";
+ public string ReviewReason{get=>_reviewReason;set=>SetProperty(ref _reviewReason,value);}
+ public bool CanExport=>CanEdit&&Detail is not null&&WorkspaceAccess.CanPublish(session,Detail.Contract.InternalReview);
+ public bool CanPending=>!IsStaff&&!IsBusy&&!OutcomeUnknown&&Detail?.Contract is {Status:"PENDING_CONFIRMATION",IsCurrent:true};
  public ContractEvidenceLimits? Limits{get;private set;}
  public bool CanUpload=>CanPending&&Limits is not null;
  public string EvidenceHint=>Limits is {} l?$"PDF/JPG/PNG · tối đa {l.MaxFiles} file · {l.MaxFileBytes:N0} byte/file · tổng {l.MaxTotalBytes:N0} byte. Upload không tự ACTIVE; bản ký giữ nguyên bytes.":"Chưa tải được giới hạn bằng chứng từ server. Chưa cho upload để tránh dùng sai cấu hình.";
  public async Task LoadLimitsAsync()
  {
+  if(IsStaff)return;
   try{Limits=await api.LimitsAsync();OnPropertyChanged(nameof(Limits));OnPropertyChanged(nameof(EvidenceHint));OnPropertyChanged(nameof(CanUpload));}
   catch(Exception e){Message="Không tải được giới hạn bằng chứng: "+e.Message;}
  }
- public bool CanResend=>!IsBusy&&!OutcomeUnknown&&Detail?.Contract.Status=="ACTIVE"&&Detail.Delivery?.State is "FAILED" or "UNKNOWN" or "SENT";
+ public bool CanResend=>!IsStaff&&!IsBusy&&!OutcomeUnknown&&Detail?.Contract.Status=="ACTIVE"&&Detail.Delivery?.State is "FAILED" or "UNKNOWN" or "SENT";
  public string Title=>Detail is null?"Tạo hợp đồng từ báo giá đã chấp nhận":$"{Detail.Contract.Number} · Phiên bản {Detail.Contract.Version} · {Detail.Contract.Status}";
  public string AmountSummary=>Detail is null?"Số tiền được lấy từ báo giá đã được khách hàng chấp nhận.":$"Tổng {Detail.Contract.Total:N0} VND · Cọc {Detail.Contract.Deposit:N0} VND · Còn lại {Detail.Contract.Remaining:N0} VND";
  public string DeliverySummary=>Detail?.Delivery is not {} d?"Chưa có email hợp đồng; chỉ tạo công việc sau khi ACTIVE.":$"Email: {DeliveryState(d.State)} · {d.AttemptCount} lần · {DeliveryError(d.ErrorCode)} · Hạn cọc: {(Detail.Contract.DepositDueAt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm")??"chưa bắt đầu")}";
@@ -80,7 +163,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   LegalTerms=Terms.LegalTerms;LegalTermsVersion=Terms.LegalTermsVersion;Notes=Terms.Notes;
   Files.Clear();foreach(var f in d.Files)Files.Add(f);OnPropertyChanged("");Notify();
  }
- private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary)})OnPropertyChanged(n);}
+ private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary),nameof(ReviewVisibility),nameof(CanSubmitReview),nameof(CanDecideReview),nameof(ReviewStatus),nameof(ReturnedReason)})OnPropertyChanged(n);}
  public async Task LoadAsync(long id)
  {
   if(IsBusy)return;IsBusy=true;
@@ -93,6 +176,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   try{Apply(await action(Guid.NewGuid().ToString("N")));Message=success;}
   catch(Exception e)when(e is TaskCanceledException or HttpRequestException){OutcomeUnknown=true;Message="Chưa xác định kết quả server. Dữ liệu đang nhập được giữ; tải lại để kiểm tra trước khi thao tác mới.";}
   catch(AuthenticationApiException e)when((int?)e.StatusCode>=500){OutcomeUnknown=true;Message="Máy chủ chưa xác nhận kết quả: "+e.Message+". Kiểm tra lại dữ liệu đã lưu trước khi thực hiện command mới.";}
+  catch(AuthenticationApiException e)when(e.StatusCode==System.Net.HttpStatusCode.Conflict){Message="Hồ sơ vừa thay đổi hoặc trạng thái không còn hợp lệ. Bấm Tải lại trạng thái. "+e.Message;}
   catch(AuthenticationApiException e)when(e.ValidationErrors is not null){Message=string.Join("\n",e.ValidationErrors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));}
   catch(Exception e){Message=e.Message;}finally{IsBusy=false;}
  }
@@ -104,9 +188,21 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(Detail is null&&NewQuotationId is not >0){Message="Chọn báo giá đã được khách chấp nhận trước.";return;}
   await Execute(key=>Detail is null?api.WriteAsync(null,"",new CreateContractInput(NewQuotationId!.Value,terms),key):api.WriteAsync(Detail.Contract.Id,"draft",new UpdateContractInput(Detail.Contract.RowVersion,terms),key),"Đã lưu nháp; chưa xuất PDF hoặc gửi email.");
  }
+ public async Task ReviewAsync(string action)
+ {
+  if(Detail is not {} detail||(action=="submit"?!CanSubmitReview:!CanDecideReview))return;
+  if(action=="submit"&&Input()!=Terms){Message="Lưu nội dung nháp trước khi gửi duyệt.";return;}
+  if(action=="return"&&string.IsNullOrWhiteSpace(ReviewReason)){Message="Nhập lý do trả lại.";return;}
+  object input=action=="return"
+   ?new ReturnInternalReviewRequest{RowVersion=detail.Contract.RowVersion,Reason=ReviewReason.Trim()}
+   :new InternalReviewVersionRequest{RowVersion=detail.Contract.RowVersion};
+  var previousVersion=detail.Contract.RowVersion;
+  await Execute(key=>api.WriteAsync(detail.Contract.Id,$"internal-review/{action}",input,key),"Đã cập nhật duyệt nội bộ.");
+  if(Detail?.Contract.RowVersion!=previousVersion)ReviewReason="";
+ }
  public Task ActionAsync(string action,bool confirmPossibleDuplicate=false)
  {
-  if(Detail is null)return Task.CompletedTask;
+  if(IsStaff||Detail is null)return Task.CompletedTask;
   if(action=="export"&&JsonSerializer.Serialize(Input())!=JsonSerializer.Serialize(Terms)){Message="Có nội dung chưa lưu. Lưu nháp thành công trước khi xuất PDF.";return Task.CompletedTask;}
   if(action=="export")
   {
@@ -168,11 +264,11 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(!CanPending||Detail is null)return Task.CompletedTask;
   return Execute(key=>api.WriteAsync(Detail.Contract.Id,"evidence/order",new ContractFileOrderInput(Detail.Contract.RowVersion,ids),key),"Đã lưu thứ tự bằng chứng.");
  }
- public Task<byte[]> DownloadAsync(ContractFileInfo file)=>Detail is not null?api.DownloadAsync(Detail.Contract.Id,file.Id):throw new InvalidOperationException();
+ public Task<byte[]> DownloadAsync(ContractFileInfo file)=>!IsStaff&&Detail is not null?api.DownloadAsync(Detail.Contract.Id,file.Id):throw new InvalidOperationException();
  public async Task ReadDepositAsync(){if(Detail is null||IsBusy)return;try{DepositSummary="Trạng thái cọc từ module thanh toán: "+await api.DepositAsync(Detail.Contract.Id);}catch(Exception e){DepositSummary="Chưa xác minh: "+e.Message;}}
  public async Task CheckDepositAsync()
  {
-  if(Detail is null||IsBusy)return;
+  if(IsStaff||Detail is null||IsBusy)return;
   IsBusy=true;DepositSummary="Đang kiểm tra kết quả cọc với VNPay…";
   try{DepositSummary="Kết quả kiểm tra cọc: "+await api.CheckDepositAsync(Detail.Contract.Id);}
   catch(Exception e){DepositSummary="Chưa xác minh: "+e.Message;}

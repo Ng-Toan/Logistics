@@ -6,7 +6,7 @@ namespace Logistics.Admin.Wpf.Views.Drivers;
 
 internal sealed class DriverActionReasonDialog : Window
 {
-    public DriverActionReasonDialog(string title)
+    public DriverActionReasonDialog(string title, int maxLength = 500)
     {
         Title = title;
         Width = 480;
@@ -20,9 +20,9 @@ internal sealed class DriverActionReasonDialog : Window
         save.Click += (_, _) =>
         {
             var value = reasonBox.Text.Trim();
-            if (value.Length is < 1 or > 500)
+            if (value.Length < 1 || value.Length > maxLength)
             {
-                error.Text = "Vui lòng nhập lý do, tối đa 500 ký tự.";
+                error.Text = $"Vui lòng nhập lý do, tối đa {maxLength} ký tự.";
                 return;
             }
             Reason = value;

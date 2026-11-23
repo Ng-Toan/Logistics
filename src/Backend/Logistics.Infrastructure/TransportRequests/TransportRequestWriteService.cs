@@ -1,6 +1,8 @@
 using System.Data;
 using System.Globalization;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Customers;
 using Logistics.Application.Geospatial;
 using Logistics.Application.TransportRequests;
@@ -20,9 +22,15 @@ public sealed partial class TransportRequestWriteService(
     ITransportRequestReadService readService,
     IServiceAreaValidator serviceAreaValidator,
     TimeProvider timeProvider,
-    IRequestLocationConfirmationService locationConfirmation)
+    IRequestLocationConfirmationService locationConfirmation,
+    IStaffWorkflowActor? actor = null)
     : ITransportRequestWriteService
 {
+    private void WriteAudit(TransportRequestDetailResponse result, string action,
+        long? beforeVersion = null, string? beforeStatus = null) =>
+        StaffScope.Audit(dbContext, actor, timeProvider.GetUtcNow(), "TRANSPORT_REQUEST", result.Request.Id, action,
+            new { beforeVersion, beforeStatus, afterVersion = result.Request.RowVersion, afterStatus = result.Request.Status });
+
     private const decimal MaximumTotal = 99999999999.999m;
 
     public async Task<TransportRequestDetailResponse> CreateDraftAsync(
@@ -85,6 +93,7 @@ public sealed partial class TransportRequestWriteService(
                 // Sau khi database cấp ID sẽ thay bằng mã chính thức.
                 RequestCode = TemporaryCode(),
                 CustomerId = customerId,
+                CreatedByAccountId = actor?.AccountId,
                 ParentRequestId = null,
                 RequestType = TransportRequestType.Normal,
                 SourceType = request.SourceType == "Excel" ? TransportRequestSourceType.Excel : TransportRequestSourceType.Manual,
@@ -193,6 +202,8 @@ public sealed partial class TransportRequestWriteService(
                 cancellationToken);
             result = Correlate(result, stopsByKey, lotsByKey);
 
+            WriteAudit(result, "REQUEST_DRAFT_CREATED");
+            await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
             return result;

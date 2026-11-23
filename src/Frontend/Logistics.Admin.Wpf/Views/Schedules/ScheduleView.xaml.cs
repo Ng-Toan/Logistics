@@ -437,10 +437,10 @@ public partial class ScheduleView : UserControl
     {
         var border = new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(228, 232, 240)),
+            BorderBrush = (Brush)FindResource("WorkspaceBorderBrush"),
             BorderThickness = new Thickness(0, 0, 1, 1),
-            Background = new SolidColorBrush(header ? Color.FromRgb(241, 245, 252)
-                : closed ? Color.FromRgb(249, 250, 252) : Colors.White),
+            Background = header ? (Brush)FindResource("WorkspaceGridHeaderBrush")
+                : new SolidColorBrush(closed ? Color.FromRgb(249, 250, 252) : Colors.White),
             Padding = new Thickness(10),
             MinHeight = row == 0 ? 54 : 100
         };

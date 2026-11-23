@@ -8,9 +8,9 @@ namespace Logistics.Api.Controllers;
 
 [ApiController]
 [Route("api/transport-requests/import/excel")]
-[Authorize(Policy = AuthorizationPolicies.AdminOnly)]
 public sealed class TransportRequestExcelController(ITransportRequestExcelImportService importer) : ControllerBase
 {
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(5 * 1024 * 1024 + 65536)]

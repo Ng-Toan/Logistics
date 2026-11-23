@@ -1,5 +1,6 @@
 using System.Data;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.TransportRequests;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Enums;
@@ -21,6 +22,8 @@ public sealed partial class TransportRequestWriteService
             var rows = await dbContext.TransportRequests.FromSqlInterpolated(
                 $"SELECT * FROM public.transport_requests WHERE request_id = {id} AND deleted_at IS NULL FOR UPDATE").ToListAsync(cancellationToken);
             var entity = rows.SingleOrDefault() ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
+            actor.RequireRequest(entity);
+            var beforeVersion = entity.RowVersion;
             if (entity.Status != TransportRequestStatus.Draft || entity.RowVersion != request.RowVersion)
                 throw new ConflictException("Yêu cầu đã thay đổi hoặc không còn ở trạng thái nháp. Hãy tải lại trước khi gửi.");
             if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel) || entity.RequestType != TransportRequestType.Normal)
@@ -62,6 +65,8 @@ public sealed partial class TransportRequestWriteService
             entity.Status = TransportRequestStatus.PendingReview;
             await dbContext.SaveChangesAsync(cancellationToken);
             var result = await readService.GetByIdAsync(id, cancellationToken);
+            WriteAudit(result, "REQUEST_SUBMITTED", beforeVersion, "Draft");
+            await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return result;
         }

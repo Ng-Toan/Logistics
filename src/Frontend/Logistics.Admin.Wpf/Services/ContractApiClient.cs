@@ -29,7 +29,9 @@ internal sealed class ContractApiClient(HttpClient http,IAuthenticationSession s
             return await response.Content.ReadFromJsonAsync<T>(Json)??throw new AuthenticationApiException("Kết quả rỗng; cần kiểm tra lại trước khi thử lưu.");
         }
     }
-    public Task<ContractPage> ListAsync(string? search,int page)=>Send<ContractPage>(Request(HttpMethod.Get,$"api/contracts?search={Uri.EscapeDataString(search??"")}&page={page}"));
+    public Task<ContractPage> ListAsync(string? search, int page, string? status = null) =>
+        Send<ContractPage>(Request(HttpMethod.Get,
+            $"api/contracts?search={Uri.EscapeDataString(search ?? "")}&page={page}&status={Uri.EscapeDataString(status ?? "")}"));
     public Task<ContractDetail> ReadAsync(long id)=>Send<ContractDetail>(Request(HttpMethod.Get,$"api/contracts/{id}"));
     public Task<ContractEvidenceLimits> LimitsAsync()=>Send<ContractEvidenceLimits>(Request(HttpMethod.Get,"api/contracts/limits"));
     public Task<ContractDetail> WriteAsync(long? id,string action,object input,string key)=>Send<ContractDetail>(Request(HttpMethod.Post,id.HasValue?$"api/contracts/{id}/{action}":"api/contracts",new StringContent(JsonSerializer.Serialize(input,input.GetType(),Json),Encoding.UTF8,"application/json"),key));

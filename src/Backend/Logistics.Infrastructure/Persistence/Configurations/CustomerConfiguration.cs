@@ -20,6 +20,10 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
             table.HasCheckConstraint("customers_row_version_check", "(row_version >= 0)");
         });
 
+        builder.Property(e => e.CreatedByAccountId).HasColumnName("created_by_account_id");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.CreatedByAccountId)
+            .HasConstraintName("customers_created_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
+
         builder.HasKey(e => e.Id)
             .HasName("customers_pkey");
 

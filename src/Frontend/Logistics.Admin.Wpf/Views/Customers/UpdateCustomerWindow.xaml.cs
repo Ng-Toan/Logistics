@@ -129,9 +129,9 @@ public partial class UpdateCustomerWindow : Window
                 StringComparison.OrdinalIgnoreCase);
 
             var message = emailChanged
-                ? "Đã cập nhật Customer. Email mới chưa được xác minh. "
+                ? "Đã cập nhật khách hàng. Email mới chưa được xác minh. "
                   + "Admin cần gửi email xác minh."
-                : "Đã cập nhật Customer.";
+                : "Đã cập nhật khách hàng.";
 
             MessageBox.Show(
                 message,

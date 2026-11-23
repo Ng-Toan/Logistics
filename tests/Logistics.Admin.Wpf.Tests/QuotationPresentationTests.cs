@@ -63,12 +63,13 @@ public sealed class QuotationPresentationTests
     {
         public bool Fail;
         public bool Empty;
+        public QuotationDetailResponse? Current;
         public TaskCompletionSource<QuotationPageResponse>? Pending;
         public TaskCompletionSource<QuotationDetailResponse>? WritePending;
         public Task<QuotationPageResponse> GetPageAsync(QuotationListQuery query)
             => Fail ? throw new AuthenticationApiException("Không kết nối được máy chủ. Vui lòng thử lại.")
-                : Pending?.Task ?? Task.FromResult(new QuotationPageResponse(Empty ? [] : [Detail().Quotation], Empty ? 0 : 1, 1, 25));
-        public Task<QuotationDetailResponse> GetByIdAsync(long id) => Task.FromResult(Detail());
+                : Pending?.Task ?? Task.FromResult(new QuotationPageResponse(Empty ? [] : [(Current ?? Detail()).Quotation], Empty ? 0 : 1, 1, 25));
+        public Task<QuotationDetailResponse> GetByIdAsync(long id) => Task.FromResult(Current ?? Detail());
         public Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input) => throw new NotSupportedException();
         public Task<QuotationDetailResponse> UpdateAsync(long id, UpdateQuotationDraftRequest input) => WritePending?.Task ?? throw new NotSupportedException();
         public Task<QuotationEligibleRequestPage> GetEligibleRequestsAsync(string? search, int page) => Task.FromResult(new QuotationEligibleRequestPage([], 0, 1));
@@ -127,8 +128,51 @@ public sealed class QuotationPresentationTests
             var api = new Client(); var vm = new QuotationListViewModel(api) { Search = "QUO-000128" };
             vm.LoadAsync().GetAwaiter().GetResult(); vm.Selected = vm.Items[0]; vm.DetailCommand.Execute(null);
             var view = new QuoteView(vm);
-            Render(view, 1120, 900, "list-detail");
+            Render(view, 1120, 900, "list");
             Assert.Equal("Segoe UI", view.FontFamily.Source);
+            var session = (IAuthenticationSession)Activator.CreateInstance(
+                typeof(QuotationListViewModel).Assembly.GetType("Logistics.Admin.Wpf.Services.AuthenticationSession", throwOnError: true)!)!;
+            session.Update(new(1, "fixture", "Staff", false) { StaffWorkflowEnabled = true });
+            var draft = Detail();
+            api.Current = draft with
+            {
+                Quotation = draft.Quotation with
+                {
+                    InternalReview = new("NOT_SUBMITTED", 1, null, null, null, null, null, false)
+                }
+            };
+            var staff = new QuotationListViewModel(api, session);
+            staff.LoadAsync().GetAwaiter().GetResult();
+            staff.Selected = staff.Items[0];
+            staff.LoadDetailAsync().GetAwaiter().GetResult();
+            var detailWindow = new QuotationDetailWindow(staff);
+            var detailContent = (FrameworkElement)detailWindow.Content;
+            detailContent.DataContext = staff;
+            detailContent.Resources.MergedDictionaries.Add(detailWindow.Resources);
+            detailWindow.Content = null;
+            Render(detailContent, 1000, 700, "detail-window");
+            Assert.Contains(Descendants<TextBlock>(detailContent), text => text.Text == staff.Detail!.Quotation.QuotationNumber);
+            var edit = Descendants<Button>(detailContent).Single(button => Equals(button.Content, "Sửa nháp"));
+            var submit = Descendants<Button>(detailContent).Single(button => Equals(button.Content, "Gửi duyệt"));
+            Assert.Equal(Visibility.Visible, edit.Visibility);
+            Assert.Equal(Visibility.Visible, submit.Visibility);
+            Assert.True(edit.IsEnabled && submit.IsEnabled);
+            Assert.True(edit.ActualHeight > 0 && submit.ActualHeight > 0);
+            var editPosition = edit.TranslatePoint(new Point(), detailContent);
+            var submitPosition = submit.TranslatePoint(new Point(), detailContent);
+            Assert.Equal(editPosition.Y, submitPosition.Y);
+            Assert.True(editPosition.X > detailContent.ActualWidth / 2 && submitPosition.X > editPosition.X);
+            Assert.DoesNotContain(Descendants<Button>(detailContent), button => Equals(button.Content, "Tải lại chi tiết"));
+            var submitted = api.Current.Quotation;
+            api.Current = api.Current with
+            {
+                Quotation = submitted with { InternalReview = submitted.InternalReview! with { Status = "PENDING_REVIEW" } }
+            };
+            staff.LoadAsync().GetAwaiter().GetResult();
+            var pendingReview = new QuoteView(staff);
+            Render(pendingReview, 1120, 700, "list-pending-review");
+            Assert.Contains(Descendants<TextBlock>(pendingReview), text => text.Text == "Bản nháp");
+            Assert.Contains(Descendants<TextBlock>(pendingReview), text => text.Text == "Chờ duyệt nội bộ");
             api.Empty = true;
             var empty = new QuotationListViewModel(api); empty.LoadAsync().GetAwaiter().GetResult();
             Render(new QuoteView(empty), 920, 650, "list-empty");

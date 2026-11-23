@@ -8,6 +8,11 @@ namespace Logistics.Admin.Wpf.ViewModels;
 public sealed partial class TransportRequestDetailViewModel : BaseViewModel
 {
     private readonly ITransportRequestApiClient _apiClient;
+    private readonly ITripApiClient? _tripClient;
+    private readonly IAuthenticationSession? _session;
+    public System.Windows.Visibility AdminVisibility => WorkspaceAccess.IsStaff(_session) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+    private string _tripProgress = "";
+    public string TripProgress { get => _tripProgress; private set => SetProperty(ref _tripProgress, value); }
 
     private long _requestId;
     private bool _isBusy;
@@ -15,15 +20,28 @@ public sealed partial class TransportRequestDetailViewModel : BaseViewModel
     private TransportRequestDetailResponse? _detail;
 
     public TransportRequestDetailViewModel(
-        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null)
+        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null,
+        ITripApiClient? tripClient = null, IAuthenticationSession? session = null)
     {
         _apiClient = apiClient;
+        _tripClient = tripClient;
+        _session = session;
         Review=review;
 
         RefreshCommand = new AsyncRelayCommand(
             () => LoadAsync(_requestId),
             () => !IsBusy && _requestId > 0);
     }
+
+    private static string TripStatusText(string status) => status switch
+    {
+        "WaitingAssignment" => "Chờ phân công",
+        "Assigned" => "Đã phân công",
+        "InProgress" => "Đang thực hiện",
+        "Completed" => "Hoàn thành",
+        "Cancelled" => "Đã hủy",
+        _ => status
+    };
 
     public AsyncRelayCommand RefreshCommand { get; }
 
@@ -118,6 +136,20 @@ public sealed partial class TransportRequestDetailViewModel : BaseViewModel
             _dataCurrent=true;Review?.ReadSucceeded(id,reviewRevision);
 
             Detail = detail;
+            if (_tripClient is not null && WorkspaceAccess.IsStaff(_session))
+            {
+                TripProgress = "Đang tải tiến độ chuyến…";
+                try
+                {
+                    var trips = await _tripClient.ListAsync(cancellationToken);
+                    var matches = trips.Where(trip => trip.RequestId == id)
+                        .Select(trip => $"{trip.TripCode} · {TripStatusText(trip.Status)}");
+                    var progress = string.Join("\n", matches);
+                    TripProgress = progress.Length == 0 ? "Chưa có chuyến cho yêu cầu này." : progress;
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                { TripProgress = "Chưa tải được tiến độ chuyến. " + error.Message; }
+            }
 
             Stops.Clear();
 

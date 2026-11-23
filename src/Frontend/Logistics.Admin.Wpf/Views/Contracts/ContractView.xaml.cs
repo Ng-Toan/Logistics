@@ -1,25 +1,85 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
-using Logistics.Contracts.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+
 namespace Logistics.Admin.Wpf.Views.Contracts;
+
 public partial class ContractView : UserControl
 {
- private readonly ContractListViewModel _model;
- public ContractView(){InitializeComponent();_model=App.Services.GetRequiredService<ContractListViewModel>();DataContext=_model;Loaded+=async(_,_)=>await _model.LoadAsync();}
- private async void Refresh_Click(object sender,RoutedEventArgs e)=>await _model.LoadAsync();
- private async void Previous_Click(object sender,RoutedEventArgs e){if(_model.Page>1)await _model.LoadAsync(_model.Page-1);}
- private async void Next_Click(object sender,RoutedEventArgs e){if(_model.Page*25<_model.Total)await _model.LoadAsync(_model.Page+1);}
- private bool _opening;
- private async void Open_Click(object sender,RoutedEventArgs e)
- {
-  if(_opening||Rows.SelectedItem is not ContractSummary row)return;_opening=true;
-  try{var model=new ContractEditorViewModel(App.Services.GetRequiredService<IContractApiClient>());await model.LoadAsync(row.Id);new ContractEditorWindow(model){Owner=Window.GetWindow(this)}.ShowDialog();await _model.LoadAsync(_model.Page);}finally{_opening=false;}
- }
- private async void Create_Click(object sender,RoutedEventArgs e)
- {
-  if(_opening)return;_opening=true;try{new ContractEditorWindow(new(App.Services.GetRequiredService<IContractApiClient>())){Owner=Window.GetWindow(this)}.ShowDialog();await _model.LoadAsync();}finally{_opening=false;}
- }
+    private readonly ContractListViewModel _model;
+    private bool _opening;
+
+    public ContractView()
+    {
+        InitializeComponent();
+        _model = App.Services.GetRequiredService<ContractListViewModel>();
+        DataContext = _model;
+        Loaded += async (_, _) => await _model.LoadAsync();
+    }
+
+    private async void Refresh_Click(object sender, RoutedEventArgs e) => await _model.LoadAsync();
+
+    private async void Search_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        await _model.LoadAsync();
+    }
+
+    private async void Status_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || sender is not ComboBox { SelectedItem: RequestStatusOption option }) return;
+        _model.Status = option.Code ?? "";
+        await _model.LoadAsync();
+    }
+
+    private async void Previous_Click(object sender, RoutedEventArgs e)
+    {
+        if (_model.CanPrevious) await _model.LoadAsync(_model.Page - 1);
+    }
+
+    private async void Next_Click(object sender, RoutedEventArgs e)
+    {
+        if (_model.CanNext) await _model.LoadAsync(_model.Page + 1);
+    }
+
+    private async void Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (_opening || !_model.CanOpenDetail || _model.Selected is not { } row) return;
+        _opening = true;
+        try
+        {
+            var editor = CreateEditor();
+            await editor.LoadAsync(row.Id);
+            if (Window.GetWindow(this) is not { IsVisible: true } owner) return;
+            if (editor.Detail is null)
+            {
+                MessageBox.Show(owner, editor.Message, "Không mở được hợp đồng");
+                return;
+            }
+
+            new ContractEditorWindow(editor) { Owner = owner }.ShowDialog();
+            await _model.LoadAsync(_model.Page);
+        }
+        finally { _opening = false; }
+    }
+
+    private async void Create_Click(object sender, RoutedEventArgs e)
+    {
+        if (_opening || !_model.IsIdle) return;
+        _opening = true;
+        try
+        {
+            new ContractEditorWindow(CreateEditor()) { Owner = Window.GetWindow(this) }.ShowDialog();
+            await _model.LoadAsync();
+        }
+        finally { _opening = false; }
+    }
+
+    private static ContractEditorViewModel CreateEditor() => new(
+        App.Services.GetRequiredService<IContractApiClient>(),
+        session: App.Services.GetRequiredService<IAuthenticationSession>());
 }

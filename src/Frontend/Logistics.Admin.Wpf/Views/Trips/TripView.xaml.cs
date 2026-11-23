@@ -13,6 +13,7 @@ public partial class TripView : UserControl
 {
     private readonly ITripApiClient _api;
     private readonly ICollectionView _view;
+    private bool _loading;
     public ObservableCollection<TripRow> Trips { get; } = [];
 
     public TripView() : this(App.Services.GetRequiredService<ITripApiClient>()) { }
@@ -38,6 +39,8 @@ public partial class TripView : UserControl
                 || row.Source.CustomerName.Contains(term, StringComparison.OrdinalIgnoreCase));
     }
 
+    private void Search_Changed(object sender, TextChangedEventArgs e) => Filter_Changed(sender, e);
+
     private void Filter_Changed(object sender, RoutedEventArgs e)
     {
         if (_view is null) return;
@@ -47,6 +50,10 @@ public partial class TripView : UserControl
 
     private async Task ReloadAsync()
     {
+        if (_loading) return;
+        _loading = true;
+        UpdateActions();
+        ResultCount.Text = "Đang tải chuyến…";
         try
         {
             var rows = await _api.ListAsync();
@@ -57,7 +64,19 @@ public partial class TripView : UserControl
             ProgressCount.Text = Trips.Count(row => row.Source.Status == "InProgress").ToString();
             ResultCount.Text = $"{_view.Cast<object>().Count()} kết quả";
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex) { ResultCount.Text = "Không tải được chuyến. " + ex.Message; ShowError(ex.Message); }
+        finally { _loading = false; UpdateActions(); }
+    }
+
+    private void TripGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateActions();
+
+    private void UpdateActions()
+    {
+        if (TripGrid is null || CreateTripButton is null || EditTripButton is null
+            || DetailTripButton is null || ReloadTripButton is null) return;
+        CreateTripButton.IsEnabled = ReloadTripButton.IsEnabled = TripGrid.IsEnabled = !_loading;
+        DetailTripButton.IsEnabled = !_loading && TripGrid.SelectedItem is TripRow;
+        EditTripButton.IsEnabled = !_loading && TripGrid.SelectedItem is TripRow { CanEdit: true };
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
@@ -70,14 +89,16 @@ public partial class TripView : UserControl
 
     private async void Edit_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not TripRow row) return;
+        var row = (sender as FrameworkElement)?.Tag as TripRow ?? TripGrid.SelectedItem as TripRow;
+        if (_loading || row is null || !row.CanEdit) return;
         var dialog = new TripEditorWindow(_api, row.Source) { Owner = Window.GetWindow(this) };
         if (dialog.ShowDialog() == true) await ReloadAsync();
     }
 
     private async void Detail_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not TripRow row) return;
+        var row = (sender as FrameworkElement)?.Tag as TripRow ?? TripGrid.SelectedItem as TripRow;
+        if (_loading || row is null) return;
         try
         {
             var detail = await _api.GetAsync(row.Source.Id);
@@ -101,24 +122,6 @@ public partial class TripView : UserControl
         public string PlannedStartDisplay => $"Bắt đầu  {PlannedStartAt:dd/MM/yyyy HH:mm}";
         public string PlannedEndDisplay => $"Kết thúc  {PlannedEndAt:dd/MM/yyyy HH:mm}";
         public bool CanEdit => Source.Status == "WaitingAssignment";
-        public string StatusBackground => Source.Status switch
-        {
-            "WaitingAssignment" => "#FFF7ED",
-            "AwaitingDriverResponse" => "#F5F3FF",
-            "Assigned" => "#EFF6FF",
-            "InProgress" => "#ECFDF5",
-            "Completed" => "#F1F5F9",
-            _ => "#F1F5F9"
-        };
-        public string StatusForeground => Source.Status switch
-        {
-            "WaitingAssignment" => "#B45309",
-            "AwaitingDriverResponse" => "#6D28D9",
-            "Assigned" => "#1D4ED8",
-            "InProgress" => "#047857",
-            "Completed" => "#475569",
-            _ => "#475569"
-        };
         public string DisplayStatus => Source.Status switch
         {
             "WaitingAssignment" => "Chờ phân công",

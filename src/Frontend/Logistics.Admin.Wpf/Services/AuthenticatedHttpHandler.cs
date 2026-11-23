@@ -27,8 +27,22 @@ public sealed class AuthenticatedHttpHandler(AuthenticationRefreshCoordinator re
             foreach (var header in request.Content.Headers) retry.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (request.Options.TryGetValue(NoReplay, out var noReplay) && noReplay) return response;
-        if (response.StatusCode != HttpStatusCode.Unauthorized || access != attempted) return response;
+        if (request.Options.TryGetValue(NoReplay, out var noReplay) && noReplay)
+        {
+            if (refresh.IsStaff && response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                try { await refresh.GetTokenAsync(access, true, cancellationToken).ConfigureAwait(false); }
+                catch (AuthenticationRefreshException) { }
+                catch { response.Dispose(); throw; }
+            }
+            return response;
+        }
+        if (response.StatusCode != HttpStatusCode.Unauthorized) return response;
+        if (access != attempted)
+        {
+            refresh.RejectStaffToken(access);
+            return response;
+        }
         try
         {
             var updated = await refresh.GetTokenAsync(access, true, cancellationToken).ConfigureAwait(false);
@@ -37,7 +51,9 @@ public sealed class AuthenticatedHttpHandler(AuthenticationRefreshCoordinator re
             if (contentFactory is not null) { retry.Content?.Dispose(); retry.Content = contentFactory(); }
             response.Dispose();
             // Deliberately bypass this handler: a second 401 is returned, never refreshed again.
-            return await base.SendAsync(retry, cancellationToken).ConfigureAwait(false);
+            var retried = await base.SendAsync(retry, cancellationToken).ConfigureAwait(false);
+            if (retried.StatusCode == HttpStatusCode.Unauthorized) refresh.RejectStaffToken(updated);
+            return retried;
         }
         catch { response.Dispose(); throw; }
     }

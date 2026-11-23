@@ -1,6 +1,8 @@
 using System.Text.Encodings.Web;
 using Logistics.Application.Abstractions.Email;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Customers;
 using Logistics.Contracts.Customers;
 using Logistics.Domain.Entities;
@@ -19,19 +21,22 @@ public sealed class CustomerService : ICustomerService
     private readonly CustomerEmailVerificationOptions _verificationOptions;
     private readonly TimeProvider _timeProvider;
     private readonly IEmailSender _emailSender;
+    private readonly IStaffWorkflowActor? _actor;
 
     public CustomerService(
         LogisticsDbContext dbContext,
         CustomerVerificationTokenGenerator tokenGenerator,
         IOptions<CustomerEmailVerificationOptions> verificationOptions,
         TimeProvider timeProvider,
-        IEmailSender emailSender)
+        IEmailSender emailSender,
+        IStaffWorkflowActor? actor = null)
     {
         _dbContext = dbContext;
         _tokenGenerator = tokenGenerator;
         _verificationOptions = verificationOptions.Value;
         _timeProvider = timeProvider;
         _emailSender = emailSender;
+        _actor = actor;
     }
 
     public async Task<IReadOnlyList<CustomerResponse>> GetListAsync(
@@ -112,6 +117,7 @@ public sealed class CustomerService : ICustomerService
 
         var customer = new Customer
         {
+            CreatedByAccountId = _actor?.AccountId,
             CustomerCode = $"CUS{codeNumber:D6}",
             CustomerName = request.CustomerName.Trim(),
             Type = type,
@@ -122,6 +128,8 @@ public sealed class CustomerService : ICustomerService
             IsActive = true
         };
 
+        await using var transaction = _actor?.AccountId is not null && _dbContext.Database.CurrentTransaction is null
+            ? await _dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
         _dbContext.Customers.Add(customer);
 
         try
@@ -148,6 +156,10 @@ public sealed class CustomerService : ICustomerService
         }
 
         await _dbContext.Entry(customer).ReloadAsync(cancellationToken);
+        StaffScope.Audit(_dbContext, _actor, _timeProvider.GetUtcNow(), "CUSTOMER", customer.Id, "CUSTOMER_CREATED",
+            new { afterVersion = customer.RowVersion, customer.IsActive });
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
 
         return ToResponse(customer);
     }

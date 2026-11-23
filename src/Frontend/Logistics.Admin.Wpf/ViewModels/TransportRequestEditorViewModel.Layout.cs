@@ -4,9 +4,10 @@ namespace Logistics.Admin.Wpf.ViewModels;
 
 public sealed partial class TransportRequestEditorViewModel
 {
-    public CustomerResponse? SelectedCustomer => Customers.FirstOrDefault(c => c.Id == SelectedCustomerId);
+    public RequestCustomerOption? SelectedCustomer => Customers.FirstOrDefault(c => c.Id == SelectedCustomerId);
     public string CustomerStatusText => SelectedCustomer is { } customer
-        ? $"{(customer.IsActive ? "Đang hoạt động" : "Ngừng hoạt động")} · {(customer.IsEmailVerified ? "Email đã xác minh" : "Email chưa xác minh")}"
+        ? IsStaff ? (customer.Eligible ? "Đủ điều kiện lập yêu cầu" : "Chưa đủ điều kiện lập yêu cầu")
+        : $"{(customer.IsActive == true ? "Đang hoạt động" : "Ngừng hoạt động")} · {(customer.IsEmailVerified == true ? "Email đã xác minh" : "Email chưa xác minh")}"
         : "";
     public string CustomerSelectionHint => !SelectedCustomerId.HasValue ? "Chọn khách hàng để bắt đầu nhập yêu cầu."
         : _originalLotCount > 0 ? "Yêu cầu đã có lô không đổi khách hàng."

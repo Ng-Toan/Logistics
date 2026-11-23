@@ -224,7 +224,7 @@ public sealed class ContractEditorTests
  private sealed class Client : IContractApiClient
  {
   public int Writes;public object? Input;public ContractDetail Value=Detail();public Func<Task<ContractDetail>>? Write;
-  public Task<ContractPage> ListAsync(string? s,int p)=>Task.FromResult(new ContractPage([],0,p,25));
+  public Task<ContractPage> ListAsync(string? s,int p,string? status=null)=>Task.FromResult(new ContractPage([],0,p,25));
   public Task<ContractDetail> ReadAsync(long id)=>Task.FromResult(Value);
   public Task<ContractEvidenceLimits> LimitsAsync()=>Task.FromResult(new ContractEvidenceLimits(10,5_000_000,10_000_000));
   public Task<ContractDetail> WriteAsync(long? id,string action,object input,string key){Writes++;Input=input;return Write?.Invoke()??Task.FromResult(Value);}

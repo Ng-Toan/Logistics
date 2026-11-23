@@ -22,6 +22,11 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
             table.HasCheckConstraint("quotations_version_number_check", "(version_number > 0)");
         });
 
+        builder.ConfigureInternalReview();
+        builder.Property(e => e.CreatedByAccountId).HasColumnName("created_by_account_id");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.CreatedByAccountId)
+            .HasConstraintName("quotations_created_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
+
         builder.HasKey(e => e.Id)
             .HasName("quotations_pkey");
 

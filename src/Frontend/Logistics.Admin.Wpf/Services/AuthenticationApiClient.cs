@@ -11,6 +11,12 @@ internal sealed class AuthenticationApiClient(HttpClient httpClient, IAuthentica
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    public Task<LoginResponse> LoginWorkspaceAsync(LoginRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<LoginResponse>(HttpMethod.Post, "api/auth/workspace/login", request, null, cancellationToken);
+
+    public Task<LoginResponse> LoginStaffAsync(LoginRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<LoginResponse>(HttpMethod.Post, "api/auth/staff/login", request, null, cancellationToken);
+
     public Task<LoginResponse> LoginAdminAsync(LoginRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<LoginResponse>(HttpMethod.Post, "api/auth/admin/login", request, null, cancellationToken);
 

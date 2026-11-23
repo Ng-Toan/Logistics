@@ -11,6 +11,21 @@ internal sealed class CustomerApiClient(
     HttpClient httpClient,
     IAuthenticationSession session) : ICustomerApiClient
 {
+    public async Task<IReadOnlyList<Logistics.Contracts.Staff.CustomerLookupItem>> LookupAsync(string? search, CancellationToken token = default)
+    {
+        var url = $"api/customers/lookup?search={Uri.EscapeDataString(search?.Trim() ?? "")}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        using var response = await httpClient.SendAsync(request, token);
+        if (!response.IsSuccessStatusCode)
+        {
+            var problem = await ApiProblemDetails.ReadAsync(response, token);
+            throw new InvalidOperationException(problem.Detail ?? "Không tra cứu được khách hàng.");
+        }
+        return await response.Content.ReadFromJsonAsync<Logistics.Contracts.Staff.CustomerLookupItem[]>(cancellationToken: token)
+            ?? throw new InvalidOperationException("API trả về dữ liệu khách hàng không hợp lệ.");
+    }
+
     public async Task<CreateCustomerResponse> CreateAsync(
     CreateCustomerRequest customerRequest,
     CancellationToken cancellationToken = default)

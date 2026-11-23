@@ -1,4 +1,6 @@
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.TransportRequests;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Entities;
@@ -8,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.TransportRequests;
 
-public sealed class TransportRequestReadService(LogisticsDbContext dbContext, TimeProvider? timeProvider = null)
+public sealed class TransportRequestReadService(LogisticsDbContext dbContext, TimeProvider? timeProvider = null, IStaffWorkflowActor? actor = null)
     : ITransportRequestReadService
 {
     public async Task<TransportRequestPageResponse> GetPageAsync(
@@ -16,7 +18,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
     {
         if (query.Page < 1 || query.PageSize is < 1 or > 100)
             throw new BadRequestException("Phân trang không hợp lệ.");
-        var source = dbContext.TransportRequests.Active().AsNoTracking();
+        var source = dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking();
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
             if (!Enum.TryParse<TransportRequestStatus>(query.Status, out var status)
@@ -43,7 +45,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
     public async Task<IReadOnlyList<TransportRequestSummaryResponse>> GetListAsync(
         CancellationToken cancellationToken = default)
     {
-        var rows = await dbContext.TransportRequests.Active().AsNoTracking()
+        var rows = await dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking()
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
             .Select(r => new
             {
@@ -60,7 +62,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
         long id, CancellationToken cancellationToken = default)
     {
         // A single SQL statement reads the aggregate from one database snapshot.
-        var request = await dbContext.TransportRequests.Active().AsNoTracking().AsSingleQuery()
+        var request = await dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking().AsSingleQuery()
             .Include(r => r.Customer).Include(r => r.Stops).Include(r => r.CargoLots)
             .SingleOrDefaultAsync(r => r.Id == id, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");

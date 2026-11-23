@@ -2,9 +2,17 @@ using Logistics.Domain.Enums;
 
 namespace Logistics.Domain.Entities;
 
-public class Quotation
+public class Quotation : IInternalReviewDocument
 {
     public long Id { get; set; }
+    public long? CreatedByAccountId { get; set; }
+    public InternalReviewStatus InternalReviewStatus { get; set; }
+    public long? InternalReviewSubmittedBy { get; set; }
+    public DateTimeOffset? InternalReviewSubmittedAt { get; set; }
+    public long? InternalReviewDecidedBy { get; set; }
+    public DateTimeOffset? InternalReviewDecidedAt { get; set; }
+    public string? InternalReviewReturnReason { get; set; }
+    public bool InternalReviewLegacyRelease { get; set; }
     public string QuotationNumber { get; set; } = string.Empty;
     public long RequestId { get; set; }
     public long? PricingRuleId { get; set; }

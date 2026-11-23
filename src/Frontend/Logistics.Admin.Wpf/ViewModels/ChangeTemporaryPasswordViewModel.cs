@@ -52,8 +52,8 @@ public sealed class ChangeTemporaryPasswordViewModel : BaseViewModel
             });
             _session.Set(response);
             var user = await _apiClient.GetCurrentUserAsync();
-            if (!string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase))
-                throw new AuthenticationApiException("Tài khoản này không có quyền truy cập ứng dụng Admin.");
+            if (!WorkspaceAccess.IsSupported(user.Role) || user.MustChangePassword)
+                throw new AuthenticationApiException("Tài khoản chưa thể sử dụng ứng dụng Logistics.");
             _session.Update(user);
             PasswordChanged?.Invoke(this, EventArgs.Empty);
         }

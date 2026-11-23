@@ -1,5 +1,6 @@
 using System.Data;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.TransportRequests;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Entities;
@@ -47,6 +48,8 @@ public sealed partial class TransportRequestWriteService
                 ?? throw new NotFoundException(
                     "Không tìm thấy yêu cầu vận chuyển.");
 
+            actor.RequireRequest(entity);
+            var beforeVersion = entity.RowVersion;
             if (entity.Status != TransportRequestStatus.Draft)
             {
                 throw new ConflictException(
@@ -332,6 +335,8 @@ public sealed partial class TransportRequestWriteService
                 cancellationToken);
             result = Correlate(result, stopsByKey, lotsByKey);
 
+            WriteAudit(result, "REQUEST_DRAFT_UPDATED", beforeVersion, "Draft");
+            await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
             return result;

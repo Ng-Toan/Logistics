@@ -115,6 +115,62 @@ public sealed class RealtimeRefreshTests
         }
     }
 
+    [Fact]
+    public async Task Staff_refresh_rejection_clears_session()
+    {
+        var session = Session();
+        session.Set(Login("old-access", "old-refresh", minutes: -1) with { Role = "Staff" });
+        session.Update(new(1, "fixture", "Staff", false) { StaffWorkflowEnabled = true });
+        var auth = new PendingAuth();
+        var coordinator = new AuthenticationRefreshCoordinator(session, auth);
+        var refresh = coordinator.GetTokenAsync("old-access", false, default);
+        auth.Result.SetException(new AuthenticationApiException("Tài khoản bị khóa.", HttpStatusCode.Unauthorized));
+        Assert.Null(await refresh);
+        Assert.False(session.IsAuthenticated);
+        Assert.Null(session.AccountId);
+        Assert.Null(session.RefreshToken);
+        Assert.False(session.StaffWorkflowEnabled);
+    }
+    [Theory]
+    [InlineData("Admin")]
+    [InlineData("Staff")]
+    public async Task Wpf_login_uses_workspace_endpoint_and_authoritative_session_role(string role)
+    {
+        var session = Session();
+        var api = new LoginAuth(role);
+        var vm = new Logistics.Admin.Wpf.ViewModels.LoginViewModel(api, session, new TestPreferences())
+            { Username = "fixture", Password = "synthetic-fixture-only" };
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.AuthenticationCompleted += (_, temporary) => done.TrySetResult(temporary);
+        vm.LoginCommand.Execute(null);
+        Assert.False(await done.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, api.WorkspaceLogins);
+        Assert.Equal(role, session.Role);
+        Assert.True(session.StaffWorkflowEnabled);
+    }
+
+    private sealed class TestPreferences : IUserPreferences
+    {
+        public string? RememberedUsername => null;
+        public void SaveUsername(string? username) { }
+    }
+
+    private sealed class LoginAuth(string role) : IAuthenticationApiClient
+    {
+        public int WorkspaceLogins { get; private set; }
+        public Task<LoginResponse> LoginWorkspaceAsync(LoginRequest request, CancellationToken cancellationToken = default)
+        {
+            WorkspaceLogins++;
+            return Task.FromResult(Login() with { Role = role });
+        }
+        public Task<LoginResponse> LoginAdminAsync(LoginRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<CurrentUserResponse> GetCurrentUserAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CurrentUserResponse(1, "fixture", role, false) { StaffWorkflowEnabled = true });
+        public Task<LoginResponse> RefreshAsync(string refreshToken, string? deviceName = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<LoginResponse> ChangeTemporaryPasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task LogoutAsync(string refreshToken, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
     private sealed class Transport : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

@@ -107,7 +107,7 @@ public partial class CreateCustomerWindow : Window
 
             MessageBox.Show(
                 result.Message,
-                $"Customer {result.Customer.CustomerCode}",
+                $"Khách hàng {result.Customer.CustomerCode}",
                 MessageBoxButton.OK,
                 result.VerificationEmailSent
                     ? MessageBoxImage.Information
@@ -124,18 +124,18 @@ public partial class CreateCustomerWindow : Window
         {
             ShowError(
                 "Kết nối bị lỗi. Hãy làm mới danh sách để kiểm tra "
-                + "Customer đã được tạo hay chưa trước khi thử lại.");
+                + "khách hàng đã được tạo hay chưa trước khi thử lại.");
         }
         catch (OperationCanceledException)
         {
             ShowError(
                 "API phản hồi quá thời gian chờ. Hãy làm mới danh sách "
-                + "để kiểm tra Customer đã được tạo hay chưa trước khi thử lại.");
+                + "để kiểm tra khách hàng đã được tạo hay chưa trước khi thử lại.");
         }
         catch (Exception)
         {
             ShowError(
-                "Không đọc được kết quả tạo Customer. "
+                "Không đọc được kết quả tạo khách hàng. "
                 + "Hãy kiểm tra lại danh sách trước khi thử lại.");
         }
         finally
@@ -144,7 +144,7 @@ public partial class CreateCustomerWindow : Window
             FormPanel.IsEnabled = true;
             SaveButton.IsEnabled = true;
             CancelButton.IsEnabled = true;
-            SaveButton.Content = "Tạo Customer";
+            SaveButton.Content = "Tạo khách hàng";
         }
     }
 

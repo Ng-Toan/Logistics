@@ -1,5 +1,7 @@
 using System.Data;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Staff;
+using Logistics.Infrastructure.Staff;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Quotations;
 using Logistics.Domain.Entities;
@@ -9,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.Quotations;
 
-public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadService read, TimeProvider clock)
+public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadService read, TimeProvider clock, IStaffWorkflowActor? actor = null)
     : IQuotationDraftService
 {
     public async Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input, CancellationToken ct = default)
@@ -27,6 +29,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             var request = await db.TransportRequests.FromSqlInterpolated(
                 $"SELECT * FROM public.transport_requests WHERE request_id = {input.RequestId} FOR UPDATE")
                 .AsNoTracking().SingleOrDefaultAsync(ct);
+            actor.RequireRequest(request);
             var eligibility = new QuotationDraftRules(clock).ValidateRequest(request);
             if (eligibility.Count != 0) throw new ValidationException(eligibility);
             await CheckCustomer(request!.CustomerId, ct);
@@ -49,10 +52,10 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO public.quotations
                   (quotation_id, quotation_number, request_id, pricing_rule_id, version_number, status,
-                   subtotal_amount, discount_amount, total_amount, valid_until, created_at)
+                   subtotal_amount, discount_amount, total_amount, valid_until, created_at, created_by_account_id)
                 OVERRIDING SYSTEM VALUE
                 VALUES ({id}, {number}, {input.RequestId}, {input.PricingRuleId}, {version}, 'DRAFT',
-                        {total}, 0, {total}, {validUntil}, {createdAt})
+                        {total}, 0, {total}, {validUntil}, {createdAt}, {actor?.AccountId})
                 """, ct);
             var amounts = calculated.Lines.ToDictionary(i => i.ClientKey, i => i.Amount);
             foreach (var row in input.Items)
@@ -63,6 +66,9 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             }
             await db.SaveChangesAsync(ct);
             var result = await read.GetByIdAsync(id, ct);
+            StaffScope.Audit(db, actor, clock.GetUtcNow(), "QUOTATION", id, "QUOTATION_DRAFT_CREATED",
+                new { afterVersion = result.Quotation.RowVersion, afterStatus = result.Quotation.Status });
+            await db.SaveChangesAsync(ct);
             if (tx is not null) await tx.CommitAsync(ct);
             return result;
         }
@@ -92,7 +98,12 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
                 $"SELECT * FROM public.quotations WHERE quotation_id = {id} FOR UPDATE")
                 .SingleOrDefaultAsync(ct) ?? throw new NotFoundException("Không tìm thấy báo giá.");
             await db.Entry(quote).ReloadAsync(ct);
+            actor.RequireRequest(request);
+            actor.RequireAuthor(quote.CreatedByAccountId);
+            var beforeVersion = quote.RowVersion;
+            var beforeReview = InternalReviewRules.Code(quote.InternalReviewStatus);
             QuotationDraftUpdatePlan.CheckHeader(quote, input);
+            InternalReviewRules.PrepareEdit(quote);
             var eligibility = new QuotationDraftRules(clock).ValidateRequest(request);
             if (eligibility.Count != 0) throw new ValidationException(eligibility);
             await CheckCustomer(request!.CustomerId, ct);
@@ -130,6 +141,9 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             }
             await db.SaveChangesAsync(ct);
             var result = await read.GetByIdAsync(id, ct);
+            StaffScope.Audit(db, actor, clock.GetUtcNow(), "QUOTATION", id, "QUOTATION_DRAFT_UPDATED",
+                new { quote.VersionNumber, beforeVersion, afterVersion = result.Quotation.RowVersion, status = result.Quotation.Status, beforeReview, afterReview = InternalReviewRules.Code(quote.InternalReviewStatus) });
+            await db.SaveChangesAsync(ct);
             if (tx is not null) await tx.CommitAsync(ct);
             return result;
         }

@@ -18,7 +18,10 @@ public sealed record QuotationEligibleRequest(long Id, string RequestCode, strin
 public sealed record QuotationEligibleRequestPage(IReadOnlyList<QuotationEligibleRequest> Items, long TotalCount, int Page);
 public sealed record QuotationSummaryResponse(long Id, string QuotationNumber, long RequestId, string RequestCode,
     string CustomerName, int VersionNumber, string Status, decimal SubtotalAmount, decimal DiscountAmount,
-    decimal TotalAmount, DateTimeOffset ValidUntil, DateTimeOffset? SentAt, long RowVersion);
+    decimal TotalAmount, DateTimeOffset ValidUntil, DateTimeOffset? SentAt, long RowVersion)
+{
+    public Logistics.Contracts.Staff.InternalReviewInfo? InternalReview { get; init; }
+}
 public sealed record QuotationChargeResponse(long Id, string ChargeType, string Description, decimal Quantity,
     decimal UnitPrice, decimal Amount, int SequenceNumber);
 public sealed record QuotationCustomerDecisionResponse(string ResponseType, string? CustomerComment,
