@@ -1,4 +1,4 @@
-﻿using Logistics.Admin.Wpf.ViewModels;
+using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Models;
 using System.Collections.ObjectModel;
 
@@ -36,7 +36,7 @@ namespace Logistics.Admin.Wpf.ViewModels
                 {
                     Title = "Driver đang làm việc",
                     Value = "24 / 32",
-                    SubValue = "18 đang giao • 6 sẵn sàng",
+                    SubValue = "18 đang giao",
                     Icon = "♙"
                 },
 

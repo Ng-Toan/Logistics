@@ -24,8 +24,6 @@ internal sealed class DriverApiClient(HttpClient httpClient, IAuthenticationSess
         SendAsync<DriverAccountActionResponse>(HttpMethod.Post, $"api/drivers/{id}/lock", request, cancellationToken);
     public Task<DriverAccountActionResponse> UnlockAsync(long id, UnlockDriverAccountRequest request, CancellationToken cancellationToken = default) =>
         SendAsync<DriverAccountActionResponse>(HttpMethod.Post, $"api/drivers/{id}/unlock", request, cancellationToken);
-    public Task<DriverDetailResponse> SetReadinessAsync(long id, bool isReady, CancellationToken cancellationToken = default) =>
-        SendAsync<DriverDetailResponse>(HttpMethod.Put, $"api/drivers/{id}/readiness", new SetDriverReadinessRequest { IsReady = isReady }, cancellationToken);
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {

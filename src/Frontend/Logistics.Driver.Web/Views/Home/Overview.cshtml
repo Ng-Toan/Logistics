@@ -4,22 +4,11 @@
 <section class="driver-panel" data-driver-page="overview">
     <p class="driver-eyebrow">KHÔNG GIAN TÀI XẾ</p>
     <h1>Tổng quan</h1>
-    <p class="driver-muted">Theo dõi và cập nhật trạng thái sẵn sàng của bạn.</p>
-    <div id="readinessLoading" class="driver-feedback" role="status">Đang tải trạng thái...</div>
-    <div id="readinessError" class="alert alert-danger" role="alert" hidden></div>
-    <button id="readinessRetry" class="btn btn-outline-secondary" type="button" hidden>Thử tải lại</button>
-    <div id="readinessContent" hidden>
-        <div class="driver-status-card">
-            <div>
-                <h2>Trạng thái hiện tại</h2>
-                <span id="readinessValue" class="driver-status" aria-live="polite"></span>
-            </div>
-            <div class="driver-status-actions" aria-label="Chọn trạng thái sẵn sàng">
-                <button type="button" class="btn driver-readiness-button" data-readiness="READY" aria-pressed="false">Sẵn sàng</button>
-                <button type="button" class="btn driver-readiness-button" data-readiness="NOT_READY" aria-pressed="false">Chưa sẵn sàng</button>
-            </div>
-        </div>
-        <p id="readinessMessage" class="driver-feedback" role="status" aria-live="polite"></p>
+    <p class="driver-muted">Công việc được điều phối viên phân công theo ca và kế hoạch chuyến.</p>
+    <div data-driver-assignments>
+        <p data-assignment-feedback role="status">Đang tải công việc được phân công...</p>
+        <ul data-assignment-list class="list-group mb-3"></ul>
+        <button data-assignment-refresh type="button" class="btn btn-outline-secondary">Làm mới công việc</button>
     </div>
     <aside class="driver-gps-entry" aria-label="Vị trí GPS">
         <div>
@@ -30,4 +19,4 @@
     </aside>
     <form hidden>@Html.AntiForgeryToken()</form>
 </section>
-@section Scripts { <script src="~/js/driver-profile-readiness.js" asp-append-version="true"></script> }
+@section Scripts { <script src="~/js/driver-assignments.js" asp-append-version="true"></script> }

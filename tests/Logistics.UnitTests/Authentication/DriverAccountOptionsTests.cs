@@ -26,7 +26,7 @@ public sealed class DriverAccountOptionsTests
             (typeof(Logistics.Application.TransportRequests.IRequestLocationConfirmationService), "RequestLocationConfirmationService"),
             (typeof(Logistics.Application.Abstractions.Drivers.IDriverManagementService), "DriverManagementService"),
             (typeof(Logistics.Application.Realtime.IRealtimeTripService), "RealtimeTripService"),
-            (typeof(Logistics.Application.Realtime.IAssignmentOfferLifecycle), "AssignmentOfferLifecycle")
+            (typeof(Logistics.Application.Trips.IDirectAssignmentService), "DirectAssignmentService")
         };
         foreach (var (service, implementation) in expected)
         {

@@ -69,10 +69,6 @@ public sealed class DriverAuthApiClient(HttpClient http)
         return SendAsync<WorkScheduleWeekResponse>(HttpMethod.Get, path, null, accessToken, cancellationToken);
     }
 
-    public Task<DriverDetailResponse> SetMyReadinessAsync(string accessToken, bool isReady,
-        CancellationToken cancellationToken) =>
-        SendAsync<DriverDetailResponse>(HttpMethod.Put, "api/driver/me/readiness",
-            new SetDriverReadinessRequest { IsReady = isReady }, accessToken, cancellationToken);
 
     private async Task<T> SendAsync<T>(string path, object body, string? token, CancellationToken cancellationToken)
         => await SendAsync<T>(HttpMethod.Post, path, body, token, cancellationToken);

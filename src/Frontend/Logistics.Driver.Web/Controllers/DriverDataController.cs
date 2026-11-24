@@ -29,21 +29,6 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." }); }
     }
 
-    [HttpPost("readiness")]
-    public async Task<IActionResult> Readiness([FromBody] ReadinessChangeRequest? request, CancellationToken cancellationToken)
-    {
-        if (!TrySession(out var session)) return Unauthorized();
-        if (request?.Status is not ("READY" or "NOT_READY"))
-            return BadRequest(new { message = "Chỉ có thể chọn READY hoặc NOT_READY." });
-        try
-        {
-            var response = await api.SetMyReadinessAsync(session!.AccessToken, request.Status == "READY", cancellationToken);
-            return Json(new { readiness = response.Readiness });
-        }
-        catch (DriverApiException error) { return StatusCode((int)error.StatusCode, new { message = error.SafeMessage }); }
-        catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được Backend. Trạng thái chưa được xác nhận." }); }
-    }
-
     [HttpGet("gps/session")]
     [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult GpsSession() => TrySession(out _) ? NoContent() : Unauthorized();
@@ -83,5 +68,4 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         session is { MustChangePassword: false };
 }
 
-public sealed record ReadinessChangeRequest(string Status);
 public sealed record DriverGpsLocationRequest(long TripId, decimal Latitude, decimal Longitude, decimal? AccuracyMeters);

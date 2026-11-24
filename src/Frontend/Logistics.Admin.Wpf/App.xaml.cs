@@ -114,6 +114,7 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddHttpClient<IDirectAssignmentApiClient, TripApiClient>(client => { client.BaseAddress = baseAddress; client.Timeout = TimeSpan.FromSeconds(20); }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddTransient<QuotationListViewModel>();
             services.AddHttpClient<IContractApiClient, ContractApiClient>(client =>
             {

@@ -8,7 +8,6 @@ public interface IDriverManagementService
         string? search,
         string? accountStatus,
         string? employmentStatus,
-        string? readiness,
         long? vehicleTypeId,
         CancellationToken cancellationToken = default);
 
@@ -37,17 +36,6 @@ public interface IDriverManagementService
         long driverId,
         UnlockDriverAccountRequest request,
         long adminAccountId,
-        CancellationToken cancellationToken = default);
-
-    Task<DriverDetailResponse> SetDriverReadinessAsync(
-        long driverId,
-        bool isReady,
-        long adminAccountId,
-        CancellationToken cancellationToken = default);
-
-    Task<DriverDetailResponse> SetMyReadinessAsync(
-        long driverAccountId,
-        bool isReady,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<VehicleTypeOptionResponse>> GetVehicleTypeOptionsAsync(

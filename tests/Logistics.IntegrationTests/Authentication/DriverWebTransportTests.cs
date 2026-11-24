@@ -86,7 +86,6 @@ public sealed partial class DriverWebAuthTests
     [InlineData("/driver-data/profile", "/api/driver/me/profile")]
     [InlineData("/driver-data/schedule/week", "/api/driver/me/work-schedules/week")]
     [InlineData("/driver-data/gps/trips", "/api/realtime/trips")]
-    [InlineData("/driver-data/readiness", "/api/driver/me/readiness")]
     public async Task ProxyTimeoutReturns503WithoutRetry(string route, string path)
     {
         var backend = new FakeBackend { TimeoutPath = path };

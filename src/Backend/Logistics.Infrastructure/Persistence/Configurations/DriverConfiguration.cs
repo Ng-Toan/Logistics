@@ -12,13 +12,10 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
     {
         builder.ToTable("drivers", table =>
         {
-            table.HasCheckConstraint("ck_driver_employment_ready", "(((employment_status)::text = 'ACTIVE'::text) OR ((readiness)::text = 'NOT_READY'::text))");
             table.HasCheckConstraint("ck_driver_termination", "((((employment_status)::text = 'TERMINATED'::text) AND (terminated_at IS NOT NULL) AND (hired_at IS NOT NULL) AND (terminated_at >= hired_at)) OR (((employment_status)::text <> 'TERMINATED'::text) AND (terminated_at IS NULL)))");
-            table.HasCheckConstraint("ck_driver_vehicle_ready", "((vehicle_type_id IS NOT NULL) OR ((readiness)::text = 'NOT_READY'::text))");
             table.HasCheckConstraint("drivers_employment_status_check", "((employment_status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'ON_LEAVE'::character varying, 'TERMINATED'::character varying])::text[]))");
             table.HasCheckConstraint("drivers_full_name_check", "(length(TRIM(BOTH FROM full_name)) >= 2)");
             table.HasCheckConstraint("drivers_phone_check", "((phone)::text ~ '^\\+?[0-9]{9,15}$'::text)");
-            table.HasCheckConstraint("drivers_readiness_check", "((readiness)::text = ANY ((ARRAY['NOT_READY'::character varying, 'READY'::character varying])::text[]))");
         });
 
         builder.HasKey(e => e.Id)
@@ -69,12 +66,6 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
             .HasSentinel((DriverEmploymentStatus)0)
             .HasDefaultValueSql("'ACTIVE'");
 
-        builder.Property(e => e.Readiness)
-            .HasColumnName("readiness")
-            .HasMaxLength(20)
-            .HasConversion(new UpperSnakeCaseEnumConverter<DriverReadinessStatus>())
-            .HasSentinel((DriverReadinessStatus)0)
-            .HasDefaultValueSql("'NOT_READY'");
 
         builder.Property(e => e.HiredAt)
             .HasColumnName("hired_at")
@@ -109,7 +100,7 @@ internal sealed class DriverConfiguration : IEntityTypeConfiguration<Driver>
             .HasDatabaseName("drivers_phone_key")
             .IsUnique();
 
-        builder.HasIndex(e => new { e.EmploymentStatus, e.Readiness, e.VehicleTypeId }, "ix_drivers_availability")
+        builder.HasIndex(e => new { e.EmploymentStatus, e.VehicleTypeId }, "ix_drivers_availability")
             .HasDatabaseName("ix_drivers_availability");
 
         // Indexes on lower(...) are created by logistics_schema_reference.sql.

@@ -6,7 +6,7 @@ using Logistics.Contracts.Trips;
 
 namespace Logistics.Admin.Wpf.Services;
 
-internal sealed class TripApiClient(HttpClient http, IAuthenticationSession session) : ITripApiClient
+internal sealed class TripApiClient(HttpClient http, IAuthenticationSession session) : ITripApiClient, IDirectAssignmentApiClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -22,6 +22,9 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
         => SendAsync<TripDetailResponse>(HttpMethod.Post, "api/trips", input, token);
     public Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input, CancellationToken token = default)
         => SendAsync<TripDetailResponse>(HttpMethod.Put, $"api/trips/{id}/planned-time", input, token);
+
+    public async Task AssignAsync(long tripId, long driverId, CancellationToken token = default) =>
+        _ = await SendAsync<System.Text.Json.JsonElement>(HttpMethod.Post, $"api/trips/{tripId}/assignments", new { DriverId = driverId }, token);
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken token)
     {

@@ -54,18 +54,8 @@ body.driver-auth-page { background: #f7f5fb; color: #211a2c; margin-bottom: 0; }
 .driver-status-card h2 { font-size: 1rem; margin-bottom: .6rem; }
 .driver-status { color: var(--driver-purple-dark); font-size: 1.25rem; font-weight: 800; }
 .driver-status-actions { display: flex; gap: .65rem; flex-wrap: wrap; }
-.driver-status-actions .driver-readiness-button { min-height: 48px; padding: .65rem 1rem; border: 2px solid var(--driver-purple-dark); border-radius: 10px; background: #fff; color: var(--driver-purple-dark); font-weight: 700; opacity: 1; box-shadow: none; }
-.driver-status-actions .driver-readiness-button[aria-pressed="true"] { border-color: var(--driver-purple-dark); background: var(--driver-purple-dark); color: #fff; }
-.driver-status-actions .driver-readiness-button:active { border-color: #341568; background: #e7dcfa; color: #341568; }
-.driver-status-actions .driver-readiness-button[aria-pressed="true"]:active { border-color: #341568; background: #341568; color: #fff; }
-.driver-status-actions .driver-readiness-button:disabled { opacity: .65; cursor: wait; }
-.driver-status-actions .driver-readiness-button:focus:not(:focus-visible) { outline: none; box-shadow: none; }
-.driver-status-actions .driver-readiness-button:focus-visible { outline: 3px solid #341568; outline-offset: 3px; box-shadow: none; }
 @media (hover: hover) {
-  .driver-status-actions .driver-readiness-button:not(:disabled):not([aria-pressed="true"]):hover { border-color: #341568; background: #e7dcfa; color: #341568; }
-  .driver-status-actions .driver-readiness-button[aria-pressed="true"]:not(:disabled):hover { border-color: #341568; background: #341568; color: #fff; }
 }
-#readinessMessage:empty { display: none; }
 .driver-gps-entry { display: flex; align-items: center; justify-content: space-between; gap: 1rem 1.5rem; flex-wrap: wrap; margin-top: 1.5rem; padding: 1.2rem 1.4rem; border: 1px solid #e7e0f1; border-radius: 16px; background: #faf8ff; }
 .driver-gps-entry-label { color: var(--driver-purple-dark); font-size: .72rem; font-weight: 800; letter-spacing: .08em; }
 .driver-gps-entry p { margin: .35rem 0 0; color: #655d70; line-height: 1.45; }

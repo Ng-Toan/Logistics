@@ -21,7 +21,6 @@ public partial class TripDetailWindow : Window
             Status = detail.Trip.Status switch
             {
                 "WaitingAssignment" => "Chờ phân công",
-                "AwaitingDriverResponse" => "Chờ tài xế phản hồi",
                 "Assigned" => "Đã phân công",
                 "InProgress" => "Đang thực hiện",
                 "Completed" => "Đã hoàn thành",

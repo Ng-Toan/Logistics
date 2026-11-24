@@ -61,7 +61,6 @@ public partial class DriverView : UserControl
     {
         var search = SearchBox.Text.Trim();
         var accountStatus = SelectedCode(AccountFilter, "Mọi tài khoản");
-        var readiness = SelectedCode(ReadinessFilter, "Mọi trạng thái");
         var employmentStatus = SelectedCode(EmploymentFilter, "Tất cả");
         var vehicleTypeId = VehicleFilter.SelectedItem is ComboBoxItem vehicleItem
             && long.TryParse(vehicleItem.Tag?.ToString(), out var parsedVehicleTypeId)
@@ -74,7 +73,6 @@ public partial class DriverView : UserControl
              || (d.Email?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
              || d.Username.Contains(search, StringComparison.OrdinalIgnoreCase))
             && (accountStatus is null || d.AccountStatus == accountStatus)
-            && (readiness is null || d.Readiness == readiness)
             && (employmentStatus is null || d.EmploymentStatus == employmentStatus)
             && (vehicleTypeId is null || d.VehicleTypeId == vehicleTypeId)).ToArray();
         DriverGrid.ItemsSource = filtered;
@@ -86,14 +84,11 @@ public partial class DriverView : UserControl
 
     private void UpdateActions()
     {
-        if (DriverGrid is null || EditDriverButton is null || ReadinessButton is null
+        if (DriverGrid is null || EditDriverButton is null
             || AccountButton is null || CreateDriverButton is null || ReloadDriverButton is null) return;
         var item = DriverGrid.SelectedItem as DriverListItemResponse;
         CreateDriverButton.IsEnabled = ReloadDriverButton.IsEnabled = DriverGrid.IsEnabled = !_loading;
         EditDriverButton.IsEnabled = AccountButton.IsEnabled = !_loading && item is not null;
-        ReadinessButton.Content = item?.Readiness == "READY" ? "Tắt sẵn sàng" : "Bật sẵn sàng";
-        ReadinessButton.IsEnabled = !_loading && item is { VehicleTypeId: not null, EmploymentStatus: "ACTIVE",
-            AccountStatus: "ACTIVE", MustChangePassword: false };
         AccountButton.Content = item?.AccountStatus == "LOCKED" ? "Mở khóa tài khoản" : "Khóa tài khoản";
     }
 
@@ -152,18 +147,6 @@ public partial class DriverView : UserControl
             var editor = new DriverEditorWindow(types, current) { Owner = Window.GetWindow(this) };
             if (editor.ShowDialog() != true) return;
             await _api.UpdateAsync(item.Id, editor.UpdateRequest!);
-            await ReloadAsync();
-        }
-        catch (Exception ex) { ShowError(ex); }
-    }
-
-    private async void Readiness_Click(object sender, RoutedEventArgs e)
-    {
-        var item = (sender as FrameworkElement)?.Tag as DriverListItemResponse ?? DriverGrid.SelectedItem as DriverListItemResponse;
-        if (_loading || item is null) return;
-        try
-        {
-            await _api.SetReadinessAsync(item.Id, item.Readiness != "READY");
             await ReloadAsync();
         }
         catch (Exception ex) { ShowError(ex); }

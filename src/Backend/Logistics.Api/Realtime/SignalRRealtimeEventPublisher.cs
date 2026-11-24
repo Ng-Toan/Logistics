@@ -31,11 +31,8 @@ internal sealed class SignalRRealtimeEventPublisher(IHubContext<LogisticsHub> hu
             : [RealtimeGroups.TripAdmin(tripId)];
     }
 
-    public Task PublishNewAssignmentAsync(long driverAccountId, NewAssignmentReceived update, CancellationToken cancellationToken) =>
+    public Task PublishDriverAssignedAsync(long driverAccountId, DriverAssigned update, CancellationToken cancellationToken) =>
         hub.Clients.Group(RealtimeGroups.DriverAccount(driverAccountId))
-            .SendAsync(nameof(NewAssignmentReceived), update, cancellationToken);
+            .SendAsync(nameof(DriverAssigned), update, cancellationToken);
 
-    public Task PublishAssignmentExpiredAsync(long driverAccountId, AssignmentExpired update, CancellationToken cancellationToken) =>
-        hub.Clients.Group(RealtimeGroups.DriverAccount(driverAccountId))
-            .SendAsync(nameof(AssignmentExpired), update, cancellationToken);
 }

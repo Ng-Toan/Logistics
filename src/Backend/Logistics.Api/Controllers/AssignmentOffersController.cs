@@ -1,33 +1,14 @@
-using System.Security.Claims;
-using System.IdentityModel.Tokens.Jwt;
-using Logistics.Api;
-using Logistics.Application.Realtime;
-using Logistics.Contracts.Realtime;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-
+using Microsoft.AspNetCore.Authorization;
 namespace Logistics.Api.Controllers;
 
+// Explicitly retire stale clients rather than accepting driver consent.
 [ApiController]
 [Route("api/assignment-offers")]
-public sealed class AssignmentOffersController(IAssignmentOfferLifecycle lifecycle) : ControllerBase
+[Authorize(Policy = AuthorizationPolicies.AccessTokenOnly)]
+public sealed class AssignmentOffersController : ControllerBase
 {
     [HttpPost]
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
-    public Task<NewAssignmentReceived> Create(CreateAssignmentOfferRequest request, CancellationToken cancellationToken) =>
-        lifecycle.CreateAsync(request.TripId, request.DriverId, cancellationToken);
-
     [HttpPost("{offerId:long}/accept")]
-    [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
-    public async Task<IActionResult> Accept(long offerId, CancellationToken cancellationToken)
-    {
-        var identity = User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
-        if (!long.TryParse(identity, out var accountId))
-            throw new UnauthorizedAccessException("Access token không chứa định danh tài khoản hợp lệ.");
-        await lifecycle.AcceptAsync(accountId, offerId, cancellationToken);
-        return NoContent();
-    }
+    public IActionResult Retired() => long.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value, out _) ? StatusCode(410, new { message = "Luồng lời mời đã được thay bằng phân công trực tiếp." }) : Unauthorized();
 }
-
-public sealed record CreateAssignmentOfferRequest(long TripId, long DriverId);

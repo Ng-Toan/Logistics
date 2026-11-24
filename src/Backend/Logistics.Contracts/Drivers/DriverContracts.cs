@@ -24,11 +24,6 @@ public sealed class UpdateDriverRequest
     public DateOnly? HiredAt { get; init; }
 }
 
-public sealed class SetDriverReadinessRequest
-{
-    public bool IsReady { get; init; }
-}
-
 public sealed class UnlockDriverAccountRequest
 {
     public string Reason { get; init; } = string.Empty;
@@ -48,7 +43,6 @@ public sealed record DriverListItemResponse(
     string LicenseNumber,
     DateOnly LicenseExpiresAt,
     string EmploymentStatus,
-    string Readiness,
     long? VehicleTypeId,
     string? VehicleTypeCode,
     string? VehicleTypeName,
@@ -74,7 +68,6 @@ public sealed record DriverDetailResponse(
     string EmploymentStatus,
     DateOnly? HiredAt,
     DateOnly? TerminatedAt,
-    string Readiness,
     long? VehicleTypeId,
     string? VehicleTypeCode,
     string? VehicleTypeName,
@@ -93,7 +86,6 @@ public sealed record MyDriverProfileResponse(
     string LicenseNumber,
     DateOnly LicenseExpiresAt,
     string EmploymentStatus,
-    string Readiness,
     string? VehicleTypeCode,
     string? VehicleTypeName);
 

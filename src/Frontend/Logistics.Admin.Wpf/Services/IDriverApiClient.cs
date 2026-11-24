@@ -11,5 +11,4 @@ public interface IDriverApiClient
     Task<DriverDetailResponse> UpdateAsync(long id, UpdateDriverRequest request, CancellationToken cancellationToken = default);
     Task<DriverAccountActionResponse> LockAsync(long id, LockDriverAccountRequest request, CancellationToken cancellationToken = default);
     Task<DriverAccountActionResponse> UnlockAsync(long id, UnlockDriverAccountRequest request, CancellationToken cancellationToken = default);
-    Task<DriverDetailResponse> SetReadinessAsync(long id, bool isReady, CancellationToken cancellationToken = default);
 }

@@ -25,8 +25,6 @@ public class Driver
     public DriverEmploymentStatus EmploymentStatus { get; set; }
         = DriverEmploymentStatus.Active;
 
-    public DriverReadinessStatus Readiness { get; set; }
-        = DriverReadinessStatus.NotReady;
 
     public DateOnly? HiredAt { get; set; }
 

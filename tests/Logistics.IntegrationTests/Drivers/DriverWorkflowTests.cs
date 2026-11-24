@@ -35,13 +35,13 @@ public sealed class DriverWorkflowTests
         var service = scope.ServiceProvider.GetRequiredService<IDriverManagementService>();
         var created = (await service.CreateDriverAsync(Request(fixture), adminId)).Driver;
         Assert.Equal($"DRV{created.Id:D6}", created.DriverCode);
-        Assert.Equal("Test Driver", created.FullName); Assert.Equal("NOT_READY", created.Readiness);
+        Assert.Equal("Test Driver", created.FullName);
         Assert.True(created.MustChangePassword); Assert.Equal(fixture.Clock.GetUtcNow().AddHours(24), created.TemporaryPasswordExpiresAt);
         var auth = scope.ServiceProvider.GetRequiredService<IAuthenticationService>();
         var login = await auth.LoginAsync(new LoginRequest { Username = created.Username, Password = WeekOneDatabase.Password }, AccountRole.Driver, new(null, null, null));
         Assert.True(login.MustChangePassword); Assert.Null(login.RefreshToken);
-        Assert.Equal(created.Id, Assert.Single(await service.GetDriversAsync(fixture.Prefix.ToUpperInvariant(), "ACTIVE", "ACTIVE", "NOT_READY", null)).Id);
-        Assert.Empty(await service.GetDriversAsync(fixture.Prefix, "LOCKED", null, null, null));
+        Assert.Equal(created.Id, Assert.Single(await service.GetDriversAsync(fixture.Prefix.ToUpperInvariant(), "ACTIVE", "ACTIVE", null)).Id);
+        Assert.Empty(await service.GetDriversAsync(fixture.Prefix, "LOCKED", null, null));
     }
 
     [Theory]
@@ -97,7 +97,7 @@ public sealed class DriverWorkflowTests
         await using (var scope = fixture.Scope())
         {
             var locked = await scope.ServiceProvider.GetRequiredService<IDriverManagementService>().LockDriverAccountAsync(driverId, new() { Reason = "test lock" }, adminId);
-            Assert.Equal("LOCKED", locked.Driver.AccountStatus); Assert.Equal("NOT_READY", locked.Driver.Readiness);
+            Assert.Equal("LOCKED", locked.Driver.AccountStatus);
             var tokens = await scope.ServiceProvider.GetRequiredService<LogisticsDbContext>().RefreshTokens.AsNoTracking().Where(t => t.AccountId == accountId).ToListAsync();
             Assert.Single(tokens); Assert.All(tokens, t => Assert.NotNull(t.RevokedAt));
         }
@@ -106,7 +106,7 @@ public sealed class DriverWorkflowTests
             var service = scope.ServiceProvider.GetRequiredService<IDriverManagementService>();
             var unlocked = await service.UnlockDriverAccountAsync(driverId, new() { Reason = "test unlock" }, adminId);
             Assert.Equal("ACTIVE", unlocked.Driver.AccountStatus); Assert.True(unlocked.Driver.MustChangePassword);
-            Assert.Equal("NOT_READY", unlocked.Driver.Readiness); Assert.Equal(20, unlocked.NewTemporaryPassword!.Length);
+             Assert.Equal(20, unlocked.NewTemporaryPassword!.Length);
             var login = await scope.ServiceProvider.GetRequiredService<IAuthenticationService>().LoginAsync(new LoginRequest { Username = unlocked.Driver.Username, Password = unlocked.NewTemporaryPassword }, AccountRole.Driver, new(null, null, null));
             Assert.True(login.MustChangePassword); Assert.Null(login.RefreshToken);
             await Assert.ThrowsAsync<BusinessRuleException>(() => service.UnlockDriverAccountAsync(driverId, new() { Reason = "again" }, adminId));
@@ -128,9 +128,7 @@ public sealed class DriverWorkflowTests
         Assert.Equal(AccountStatus.Active, stored.Account.Status);
         Assert.False(stored.Account.MustChangePassword);
         Assert.False(await db.TripAssignments.AnyAsync(a => a.DriverId == driver.Id && a.IsCurrent));
-        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => service.SetDriverReadinessAsync(driver.Id, true, adminId));
-        Assert.Equal("Chưa thể chuyển READY vì Driver chưa được gán loại xe.", error.Message);
-        Assert.Equal("NOT_READY", (await service.GetDriverAsync(driver.Id)).Readiness);
+
     }
 
     [PostgreSqlFact]
@@ -148,7 +146,7 @@ public sealed class DriverWorkflowTests
     {
         await using var fixture = await WeekOneDatabase.CreateAsync(); var adminId = await fixture.AdminIdAsync();
         await using var scope = fixture.Scope(); var service = scope.ServiceProvider.GetRequiredService<IDriverManagementService>();
-        await Assert.ThrowsAsync<NotFoundException>(() => service.SetMyReadinessAsync(adminId, true));
+        await Assert.ThrowsAsync<NotFoundException>(() => service.GetMyProfileAsync(adminId));
         await Assert.ThrowsAsync<NotFoundException>(() => service.GetDriverAsync(long.MaxValue));
     }
 }

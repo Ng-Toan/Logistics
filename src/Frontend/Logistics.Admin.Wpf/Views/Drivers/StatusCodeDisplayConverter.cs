@@ -20,12 +20,6 @@ public sealed class StatusCodeDisplayConverter : IValueConverter
                 "TERMINATED" => "Đã nghỉ việc",
                 _ => code.Replace('_', ' ')
             },
-            "Readiness" => status switch
-            {
-                "READY" => "Sẵn sàng",
-                "NOT_READY" or "NOTREADY" => "Chưa sẵn sàng",
-                _ => code.Replace('_', ' ')
-            },
             "Account" => status switch
             {
                 "ACTIVE" => "Đang hoạt động",

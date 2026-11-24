@@ -68,7 +68,7 @@ public static class DependencyInjection
         services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
         services.AddScoped<DevelopmentAdminSeeder>();
         services.AddScoped<IRealtimeTripService, RealtimeTripService>();
-        services.AddScoped<IAssignmentOfferLifecycle, AssignmentOfferLifecycle>();
+        services.AddScoped<Logistics.Application.Trips.IDirectAssignmentService, Logistics.Infrastructure.Trips.DirectAssignmentService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();

@@ -24,7 +24,6 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
             account.UpdatedAt = now;
             if (driversByAccountId.TryGetValue(account.Id, out var driver))
             {
-                driver.Readiness = DriverReadinessStatus.NotReady;
                 driver.UpdatedAt = now;
             }
 
