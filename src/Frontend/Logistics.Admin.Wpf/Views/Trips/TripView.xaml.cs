@@ -125,7 +125,6 @@ public partial class TripView : UserControl
         public string DisplayStatus => Source.Status switch
         {
             "WaitingAssignment" => "Chờ phân công",
-            "AwaitingDriverResponse" => "Chờ tài xế phản hồi",
             "Assigned" => "Đã phân công",
             "InProgress" => "Đang thực hiện",
             "Completed" => "Đã hoàn thành",

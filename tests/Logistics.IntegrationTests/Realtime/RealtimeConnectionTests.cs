@@ -71,34 +71,23 @@ public sealed class RealtimeConnectionTests
     }
 
     [Fact]
-    public async Task OfferEventsReachOnlyTheTargetDriverAccount()
+    public async Task DirectAssignmentNoticeReachesOnlyItsDriverAccount()
     {
         using var host = await CreateHostAsync();
         var server = host.GetTestServer();
         await using var driverA = CreateClient(server, Token(1, AccountRole.Driver));
         await using var driverB = CreateClient(server, Token(2, AccountRole.Driver));
-        var offerA = new TaskCompletionSource<NewAssignmentReceived>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var expiredB = new TaskCompletionSource<AssignmentExpired>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var wrongDriverEvents = 0;
-        driverA.On<NewAssignmentReceived>(nameof(NewAssignmentReceived), x => offerA.TrySetResult(x));
-        driverB.On<NewAssignmentReceived>(nameof(NewAssignmentReceived), _ => Interlocked.Increment(ref wrongDriverEvents));
-        driverA.On<AssignmentExpired>(nameof(AssignmentExpired), _ => Interlocked.Increment(ref wrongDriverEvents));
-        driverB.On<AssignmentExpired>(nameof(AssignmentExpired), x => expiredB.TrySetResult(x));
+        var received = new TaskCompletionSource<DriverAssigned>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wrong = 0;
+        driverA.On<DriverAssigned>(nameof(DriverAssigned), x => received.TrySetResult(x));
+        driverB.On<DriverAssigned>(nameof(DriverAssigned), _ => Interlocked.Increment(ref wrong));
         await Task.WhenAll(driverA.StartAsync(), driverB.StartAsync());
-
-        var publisher = new SignalRRealtimeEventPublisher(
-            host.Services.GetRequiredService<IHubContext<LogisticsHub>>(), null!);
-        var offer = new NewAssignmentReceived(101, 11, 1, DateTimeOffset.UtcNow.AddMinutes(5));
-        var expired = new AssignmentExpired(202, 22, 2, DateTimeOffset.UtcNow);
-        await publisher.PublishNewAssignmentAsync(1, offer, CancellationToken.None);
-        await publisher.PublishAssignmentExpiredAsync(2, expired, CancellationToken.None);
-
-        Assert.Equal(101, (await offerA.Task.WaitAsync(TimeSpan.FromSeconds(5))).OfferId);
-        Assert.Equal(202, (await expiredB.Task.WaitAsync(TimeSpan.FromSeconds(5))).OfferId);
+        var publisher = new SignalRRealtimeEventPublisher(host.Services.GetRequiredService<IHubContext<LogisticsHub>>(), null!);
+        await publisher.PublishDriverAssignedAsync(1, new DriverAssigned(101, 11, 1, DateTimeOffset.UtcNow), CancellationToken.None);
+        Assert.Equal(101, (await received.Task.WaitAsync(TimeSpan.FromSeconds(5))).AssignmentId);
         await Task.Delay(250);
-        Assert.Equal(0, wrongDriverEvents);
+        Assert.Equal(0, wrong);
     }
-
     [Fact]
     public async Task PasswordChangeTokenCannotConnect()
     {
@@ -205,7 +194,6 @@ public sealed class RealtimeConnectionTests
             hub.Clients.Groups([$"trip:{update.TripId}:admin", $"trip:{update.TripId}:driver:{update.DriverId}"])
                 .SendAsync(nameof(DriverLocationUpdated), update, cancellationToken);
         public Task PublishTripStatusAsync(TripStatusUpdated update, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task PublishNewAssignmentAsync(long driverAccountId, NewAssignmentReceived update, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task PublishAssignmentExpiredAsync(long driverAccountId, AssignmentExpired update, CancellationToken cancellationToken) => Task.CompletedTask;
-    }
+        public Task PublishDriverAssignedAsync(long driverAccountId, DriverAssigned update, CancellationToken cancellationToken) => Task.CompletedTask;
+        }
 }

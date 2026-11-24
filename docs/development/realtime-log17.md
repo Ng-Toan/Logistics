@@ -1,4 +1,6 @@
-# LOG-17: thử nghiệm realtime bằng hai client
+# Realtime GPS và phân công trực tiếp
+
+Từ quyết định LOG-29 ngày 23/11/2026, readiness và offer nhận/từ chối đã ngừng sử dụng. Áp dụng migration bằng runner theo hướng dẫn persistence; không chỉ nạp hai migration LOG-17 cũ. Xem [quyết định phân công trực tiếp](../decisions/2026-11-23-direct-driver-assignment.md).
 
 ## Chuẩn bị
 
@@ -31,7 +33,7 @@
 - Chưa có ETA, bản đồ đầy đủ, tuyến đường hoặc cảnh báo trễ/mất GPS kéo dài. Tần suất GPS và ngưỡng STALE/OFFLINE cần được chốt và cấu hình ở task tương ứng.
 - Driver Web giữ access/refresh token trong bộ nhớ tab; tải lại trang thì đăng nhập lại. Không ghi token vào file hay `localStorage`.
 - SignalR không tự phát lại event trong lúc client mất kết nối. Client join lại và nhận snapshot từ database.
-- GPS và hai event offer có outbox riêng. SignalR vẫn có thể phát trùng khi server dừng sau gửi nhưng trước khi đánh dấu đã phát; client nên bỏ qua offer event trùng theo `(offerId, event name)`.
+- GPS và thông báo phân công trực tiếp có outbox riêng. Sự kiện DriverAssigned có assignmentId để nhận biết bản trùng, không có hạn phản hồi. Tải lại danh sách công việc để khôi phục dữ liệu khi mất kết nối.
 - Nếu không có client đang theo dõi lúc worker phát, SignalR không lưu hàng đợi riêng cho client; snapshot sau reconnect khôi phục vị trí cuối. Toàn bộ lịch sử GPS vẫn ở `gps_locations`.
 
 ## Kiểm tra tự động

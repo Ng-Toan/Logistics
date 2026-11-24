@@ -35,7 +35,6 @@ public sealed class AccessPolicyRegressionTests
                 LicenseNumber = "TEST-LICENSE",
                 LicenseExpiresAt = new DateOnly(2030, 1, 1),
                 EmploymentStatus = DriverEmploymentStatus.Active,
-                Readiness = DriverReadinessStatus.NotReady
             });
             await db.SaveChangesAsync();
         }
@@ -46,7 +45,7 @@ public sealed class AccessPolicyRegressionTests
         var profile = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("DRV000002", profile.GetProperty("driverCode").GetString());
         Assert.Equal("Tài xế kiểm thử", profile.GetProperty("fullName").GetString());
-        Assert.Equal("NOT_READY", profile.GetProperty("readiness").GetString());
+        Assert.False(profile.TryGetProperty("readiness", out _));
         Assert.False(profile.TryGetProperty("accountId", out _));
         Assert.False(profile.TryGetProperty("passwordHash", out _));
     }
@@ -66,7 +65,6 @@ public sealed class AccessPolicyRegressionTests
             ("GET", "/api/driver/me/work-schedules/week?date=2099-01-01", true),
             ("POST", "/api/drivers", false), ("PUT", "/api/drivers/1", false),
             ("POST", "/api/drivers/1/lock", false), ("POST", "/api/drivers/1/unlock", false),
-            ("PUT", "/api/drivers/1/readiness", false), ("PUT", "/api/driver/me/readiness", true),
             ("GET", "/api/driver/me/profile", true),
             ("GET", "/api/customers", false), ("POST", "/api/customers", false),
             ("PUT", "/api/customers/1", false), ("DELETE", "/api/customers/1?rowVersion=0", false),
@@ -74,7 +72,7 @@ public sealed class AccessPolicyRegressionTests
             ("GET", "/api/transport-requests", false), ("GET", "/api/transport-requests/1", false),
             ("POST", "/api/transport-requests", false), ("PUT", "/api/transport-requests/1", false),
             ("POST", "/api/transport-requests/1/submit", false), ("POST", "/api/transport-requests/location-confirmations", false),
-            ("POST", "/api/assignment-offers", false), ("POST", "/api/assignment-offers/1/accept", true)
+            ("POST", "/api/trips/1/assignments", false)
         };
         foreach (var endpoint in endpoints)
             foreach (var caller in new[] { "anonymous", "wrong-role", "password-change" })
@@ -157,11 +155,11 @@ public sealed class AccessPolicyRegressionTests
         using var identity = await client.GetAsync("/api/auth/me");
         Assert.Equal(HttpStatusCode.OK, identity.StatusCode);
         using var response = await client.PostAsync("/api/assignment-offers/0/accept", null);
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
     }
 
     [Theory]
-    [InlineData("normal", HttpStatusCode.BadRequest)]
+    [InlineData("normal", HttpStatusCode.Gone)]
     [InlineData("missing", HttpStatusCode.Unauthorized)]
     [InlineData("invalid", HttpStatusCode.Unauthorized)]
     public async Task OfferIdentityIsValidatedThroughJwtPipeline(string identity, HttpStatusCode expected)

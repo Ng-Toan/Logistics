@@ -97,9 +97,8 @@ public sealed class LogisticsHubTests
             return Task.CompletedTask;
         }
         public Task PublishTripStatusAsync(TripStatusUpdated update, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task PublishNewAssignmentAsync(long driverAccountId, NewAssignmentReceived update, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task PublishAssignmentExpiredAsync(long driverAccountId, AssignmentExpired update, CancellationToken cancellationToken) => Task.CompletedTask;
-    }
+        public Task PublishDriverAssignedAsync(long driverAccountId, DriverAssigned update, CancellationToken cancellationToken) => Task.CompletedTask;
+        }
 
     private sealed class CapturingGroups : IGroupManager
     {

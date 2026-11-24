@@ -165,8 +165,8 @@ internal static class TripManagementRegressionChecks
             VALUES (@code,'LOG27 test vehicle',100,100) RETURNING vehicle_type_id
             """,("code",code+"-vehicle"));
         var driver=await Insert("""
-            INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at,readiness)
-            VALUES (@account,@vehicle,@code,'LOG27 test driver','0901234567',@code,@expiry,'READY') RETURNING driver_id
+            INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at)
+            VALUES (@account,@vehicle,@code,'LOG27 test driver','0901234567',@code,@expiry) RETURNING driver_id
             """,("account",driverAccountId),("vehicle",vehicle),("code",code+"-driver"),("expiry",week.AddYears(1)));
         var schedule=await Insert("""
             INSERT INTO work_schedules(schedule_code,period_start,period_end,status,published_at)
@@ -181,12 +181,11 @@ internal static class TripManagementRegressionChecks
         var offerGate=new TripLockGate(pause:false);
         await using var editDb=new LogisticsDbContext(Options(connectionString,editGate));
         await using var offerDb=new LogisticsDbContext(Options(connectionString,offerGate));
-        var offers=(IAssignmentOfferLifecycle)Activator.CreateInstance(typeof(TripManagementService).Assembly
-            .GetType("Logistics.Infrastructure.Realtime.AssignmentOfferLifecycle",true)!,offerDb,TimeProvider.System)!;
+        var offers = (Logistics.Application.Trips.IDirectAssignmentService)Activator.CreateInstance(typeof(TripManagementService).Assembly.GetType("Logistics.Infrastructure.Trips.DirectAssignmentService", true)!, offerDb, TimeProvider.System)!;
         var edit=new TripManagementService(editDb,TimeProvider.System).UpdateTimeAsync(detail.Trip.Id,
             new(detail.Trip.PlannedStartAt.AddHours(1),detail.Trip.PlannedEndAt.AddHours(1),detail.Trip.RowVersion),adminId,default);
         await editGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        var offer=offers.CreateAsync(detail.Trip.Id,driver,default);
+        var offer=offers.AssignAsync(detail.Trip.Id,driver,adminId,default);
         try
         {
             await offerGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15));
@@ -196,21 +195,50 @@ internal static class TripManagementRegressionChecks
         var edited=await edit;
         var offered=await offer;
         await using var check=new LogisticsDbContext(Options(connectionString));
-        var stored=await check.AssignmentOffers.AsNoTracking().SingleAsync(o=>o.Id==offered.OfferId);
-        Assert.Equal(edited.Trip.PlannedStartAt,stored.ScheduleSnapshot.RootElement.GetProperty("tripStartAt").GetDateTimeOffset());
+        var stored=await check.TripAssignments.AsNoTracking().SingleAsync(o=>o.Id==offered);
+        Assert.Null(stored.AssignmentOfferId); Assert.Equal(driver, stored.DriverId);
         var service=new TripManagementService(check,TimeProvider.System);
         var fresh=await service.GetAsync(detail.Trip.Id,default);
         Assert.False(fresh.CanEditPlannedTime);
         await Assert.ThrowsAsync<ConflictException>(()=>service.UpdateTimeAsync(detail.Trip.Id,
             new(edited.Trip.PlannedStartAt,edited.Trip.PlannedEndAt,fresh.Trip.RowVersion),adminId,default));
-        // Existing lifecycle owns acceptance/assignment. LOG-27 may not edit after either step.
-        await offers.AcceptAsync(driverAccountId,offered.OfferId,default);
-        fresh=await service.GetAsync(detail.Trip.Id,default);
-        Assert.False(fresh.CanEditPlannedTime);
-        await Assert.ThrowsAsync<ConflictException>(()=>service.UpdateTimeAsync(detail.Trip.Id,
-            new(edited.Trip.PlannedStartAt,edited.Trip.PlannedEndAt,fresh.Trip.RowVersion),adminId,default));
+        await VerifyAssignmentNotification(connectionString, stored.Id, driver);
     }
 
+    private static async Task VerifyAssignmentNotification(string connectionString, long assignmentId, long driverId)
+    {
+        var publisher = new AssignmentPublisher();
+        await using var services = new ServiceCollection()
+            .AddDbContext<LogisticsDbContext>(o => o.UseNpgsql(connectionString))
+            .AddSingleton<IRealtimeEventPublisher>(publisher).BuildServiceProvider();
+        var worker = new Logistics.Api.Realtime.DirectAssignmentOutboxWorker(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Logistics.Api.Realtime.DirectAssignmentOutboxWorker>.Instance);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => worker.ProcessOneAsync(default));
+        await using var check = new LogisticsDbContext(Options(connectionString));
+        Assert.Equal(1, await check.Database.SqlQuery<long>($"SELECT count(*) AS \"Value\" FROM public.direct_assignment_outbox WHERE assignment_id={assignmentId} AND published_at IS NULL").SingleAsync());
+        publisher.Fail = false;
+        await worker.ProcessOneAsync(default);
+        Assert.Equal(assignmentId, publisher.Delivered!.AssignmentId);
+        Assert.Equal(driverId, publisher.Delivered.DriverId);
+        Assert.Equal(0, await check.Database.SqlQuery<long>($"SELECT count(*) AS \"Value\" FROM public.direct_assignment_outbox WHERE assignment_id={assignmentId} AND published_at IS NULL").SingleAsync());
+        await worker.ProcessOneAsync(default);
+        Assert.Equal(1, publisher.Deliveries);
+    }
+
+    private sealed class AssignmentPublisher : IRealtimeEventPublisher
+    {
+        public bool Fail = true;
+        public int Deliveries;
+        public Logistics.Contracts.Realtime.DriverAssigned? Delivered;
+        public Task PublishLocationAsync(Logistics.Contracts.Realtime.DriverLocationUpdated update, CancellationToken token) => Task.CompletedTask;
+        public Task PublishTripStatusAsync(Logistics.Contracts.Realtime.TripStatusUpdated update, CancellationToken token) => Task.CompletedTask;
+        public Task PublishDriverAssignedAsync(long accountId, Logistics.Contracts.Realtime.DriverAssigned update, CancellationToken token)
+        {
+            if (Fail) throw new InvalidOperationException("Synthetic delivery failure");
+            Delivered = update; Deliveries++; return Task.CompletedTask;
+        }
+    }
     private sealed class TripLockGate(bool pause) : DbCommandInterceptor
     {
         public TaskCompletionSource Arrived {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);

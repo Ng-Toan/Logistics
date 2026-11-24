@@ -38,7 +38,6 @@
                     <ComboBox x:Name="StatusFilter" Style="{StaticResource WorkspaceChoiceFilter}" SelectionChanged="Filter_Changed">
                         <ComboBoxItem Content="Tất cả trạng thái" IsSelected="True" />
                         <ComboBoxItem Content="Chờ phân công" Tag="WaitingAssignment" />
-                        <ComboBoxItem Content="Chờ tài xế phản hồi" Tag="AwaitingDriverResponse" />
                         <ComboBoxItem Content="Đã phân công" Tag="Assigned" />
                         <ComboBoxItem Content="Đang thực hiện" Tag="InProgress" />
                         <ComboBoxItem Content="Đã hoàn thành" Tag="Completed" />

@@ -50,14 +50,6 @@
                 <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
             </Trigger>
-            <Trigger Property="Text" Value="Chờ tài xế phản hồi">
-                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
-                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
-            </Trigger>
-            <Trigger Property="Text" Value="Chờ Driver xác nhận">
-                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
-                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
-            </Trigger>
             <Trigger Property="Text" Value="Chờ xử lý">
                 <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
@@ -115,10 +107,6 @@
                 <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
             </Trigger>
             <Trigger Property="Text" Value="WaitingAssignment">
-                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
-                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
-            </Trigger>
-            <Trigger Property="Text" Value="AwaitingDriverResponse">
                 <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
             </Trigger>
@@ -230,10 +218,6 @@
                 <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
             </Trigger>
-            <Trigger Property="Text" Value="Sẵn sàng">
-                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
-                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
-            </Trigger>
             <Trigger Property="Text" Value="Sẵn sàng điều phối">
                 <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
@@ -327,10 +311,6 @@
                 <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
             </Trigger>
             <Trigger Property="Text" Value="PAID">
-                <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
-                <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
-            </Trigger>
-            <Trigger Property="Text" Value="READY">
                 <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
             </Trigger>

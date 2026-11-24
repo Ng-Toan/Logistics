@@ -21,7 +21,6 @@
             <WrapPanel Margin="0,16,0,0">
                 <Button x:Name="CreateDriverButton" Content="Thêm tài xế" Tag="Add24" Click="Create_Click" Height="38" Padding="16,0" Margin="0,0,8,6" Style="{StaticResource WorkspacePrimaryButton}" />
                 <Button x:Name="EditDriverButton" Content="Cập nhật" Tag="Edit24" Click="Edit_Click" Style="{StaticResource RequestListToolbarButton}" IsEnabled="False" />
-                <Button x:Name="ReadinessButton" Content="Bật sẵn sàng" Tag="Checkmark24" Click="Readiness_Click" Style="{StaticResource RequestListToolbarButton}" IsEnabled="False" />
                 <Button x:Name="AccountButton" Content="Khóa tài khoản" Tag="LockClosed24" Click="Account_Click" Style="{StaticResource RequestListToolbarButton}" IsEnabled="False" />
                 <Button x:Name="ReloadDriverButton" Content="Làm mới" Tag="ArrowClockwise24" Click="Reload_Click" Style="{StaticResource RequestListToolbarButton}" />
             </WrapPanel>
@@ -30,15 +29,8 @@
             <StackPanel>
                 <TextBlock Text="Tìm tài xế" Foreground="#667085" Margin="0,0,0,6" />
                 <controls:FluentSearchBox x:Name="SearchBox" Height="36" Padding="10,0" VerticalContentAlignment="Center" PlaceholderText="Nhập mã, tên, điện thoại, email hoặc tên đăng nhập" ClearButtonEnabled="True" Style="{DynamicResource {x:Type ui:TextBox}}" TextChanged="Search_Changed" />
-                <UniformGrid Columns="4" Margin="0,12,0,0">
-                    <StackPanel Margin="0,0,12,0">
-                        <TextBlock Text="Sẵn sàng" Foreground="#667085" Margin="0,0,0,6" />
-                        <ComboBox x:Name="ReadinessFilter" Style="{StaticResource WorkspaceChoiceFilter}" SelectionChanged="Filter_Changed">
-                            <ComboBoxItem Content="Mọi trạng thái" IsSelected="True" />
-                            <ComboBoxItem Content="Sẵn sàng" Tag="READY" />
-                            <ComboBoxItem Content="Chưa sẵn sàng" Tag="NOT_READY" />
-                        </ComboBox>
-                    </StackPanel>
+                <UniformGrid Columns="3" Margin="0,12,0,0">
+
                     <StackPanel Margin="0,0,12,0">
                         <TextBlock Text="Tài khoản" Foreground="#667085" Margin="0,0,0,6" />
                         <ComboBox x:Name="AccountFilter" Style="{StaticResource WorkspaceChoiceFilter}" SelectionChanged="Filter_Changed">
@@ -78,11 +70,7 @@
                             <TextBlock Text="{Binding EmploymentStatus, Converter={StaticResource StatusCodeDisplayConverter}, ConverterParameter=Employment}" Style="{StaticResource ListStatusBadge}"/>
                         </DataTemplate></DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="Sẵn sàng" Width="140" MinWidth="110">
-                        <DataGridTemplateColumn.CellTemplate><DataTemplate>
-                            <TextBlock Text="{Binding Readiness, Converter={StaticResource StatusCodeDisplayConverter}, ConverterParameter=Readiness}" Style="{StaticResource ListStatusBadge}"/>
-                        </DataTemplate></DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
+
                     <DataGridTemplateColumn Header="Tài khoản" Width="145" MinWidth="110">
                         <DataGridTemplateColumn.CellTemplate><DataTemplate>
                             <TextBlock Text="{Binding AccountStatus, Converter={StaticResource StatusCodeDisplayConverter}, ConverterParameter=Account}" Style="{StaticResource ListStatusBadge}"/>

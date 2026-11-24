@@ -15,6 +15,5 @@ public interface IRealtimeEventPublisher
 {
     Task PublishLocationAsync(DriverLocationUpdated update, CancellationToken cancellationToken);
     Task PublishTripStatusAsync(TripStatusUpdated update, CancellationToken cancellationToken);
-    Task PublishNewAssignmentAsync(long driverAccountId, NewAssignmentReceived update, CancellationToken cancellationToken);
-    Task PublishAssignmentExpiredAsync(long driverAccountId, AssignmentExpired update, CancellationToken cancellationToken);
+    Task PublishDriverAssignedAsync(long driverAccountId, DriverAssigned update, CancellationToken cancellationToken);
 }

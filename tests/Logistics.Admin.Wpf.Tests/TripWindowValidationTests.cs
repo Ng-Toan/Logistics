@@ -188,7 +188,6 @@ public sealed class TripWindowValidationTests
 
     [Theory]
     [InlineData("WaitingAssignment", true, "Chờ phân công")]
-    [InlineData("AwaitingDriverResponse", false, "Chờ tài xế phản hồi")]
     [InlineData("Assigned", false, "Đã phân công")]
     [InlineData("InProgress", false, "Đang thực hiện")]
     [InlineData("Completed", false, "Đã hoàn thành")]

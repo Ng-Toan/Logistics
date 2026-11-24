@@ -35,7 +35,6 @@ internal sealed class DriverManagementService : IDriverManagementService
         string? search,
         string? accountStatus,
         string? employmentStatus,
-        string? readiness,
         long? vehicleTypeId,
         CancellationToken cancellationToken = default)
     {
@@ -59,8 +58,7 @@ internal sealed class DriverManagementService : IDriverManagementService
             query = query.Where(driver => driver.Account.Status == parsedAccountStatus);
         if (TryParseEmploymentStatus(employmentStatus, out var parsedEmploymentStatus))
             query = query.Where(driver => driver.EmploymentStatus == parsedEmploymentStatus);
-        if (TryParseReadiness(readiness, out var parsedReadiness))
-            query = query.Where(driver => driver.Readiness == parsedReadiness);
+
         if (vehicleTypeId is not null)
             query = query.Where(driver => driver.VehicleTypeId == vehicleTypeId);
 
@@ -78,7 +76,6 @@ internal sealed class DriverManagementService : IDriverManagementService
             driver.LicenseNumber,
             driver.LicenseExpiresAt,
             ToCode(driver.EmploymentStatus),
-            ToCode(driver.Readiness),
             driver.VehicleTypeId,
             driver.VehicleType?.Code,
             driver.VehicleType?.Name,
@@ -113,7 +110,6 @@ internal sealed class DriverManagementService : IDriverManagementService
             driver.LicenseNumber,
             driver.LicenseExpiresAt,
             ToCode(driver.EmploymentStatus),
-            ToCode(driver.Readiness),
             driver.VehicleType?.Code,
             driver.VehicleType?.Name);
     }
@@ -156,7 +152,6 @@ internal sealed class DriverManagementService : IDriverManagementService
                 LicenseNumber = request.LicenseNumber.Trim(),
                 LicenseExpiresAt = request.LicenseExpiresAt,
                 EmploymentStatus = DriverEmploymentStatus.Active,
-                Readiness = DriverReadinessStatus.NotReady,
                 HiredAt = request.HiredAt,
                 CreatedAt = now,
                 UpdatedAt = now
@@ -215,14 +210,10 @@ internal sealed class DriverManagementService : IDriverManagementService
             driver.VehicleTypeId = request.VehicleTypeId;
             driver.EmploymentStatus = employmentStatus;
             driver.HiredAt = request.HiredAt;
-            if (employmentStatus != DriverEmploymentStatus.Active)
-                driver.Readiness = DriverReadinessStatus.NotReady;
             if (employmentStatus == DriverEmploymentStatus.Terminated && !wasTerminated)
                 driver.TerminatedAt = LocalDate(_timeProvider.GetUtcNow());
             else if (employmentStatus != DriverEmploymentStatus.Terminated)
                 driver.TerminatedAt = null;
-            if (driver.VehicleTypeId is null || account.Status == AccountStatus.Locked)
-                driver.Readiness = DriverReadinessStatus.NotReady;
             if (employmentStatus == DriverEmploymentStatus.Terminated && driver.HiredAt is null)
                 throw FieldValidation(nameof(request.HiredAt), "Cần ngày tuyển dụng trước khi chuyển Driver sang TERMINATED.");
             if (employmentStatus == DriverEmploymentStatus.Terminated
@@ -262,7 +253,6 @@ internal sealed class DriverManagementService : IDriverManagementService
         var now = _timeProvider.GetUtcNow();
         account.Status = AccountStatus.Locked;
         account.UpdatedAt = now;
-        driver.Readiness = DriverReadinessStatus.NotReady;
         driver.UpdatedAt = now;
         await RevokeActiveRefreshTokensAsync(account.Id, now, "Tài khoản Driver bị Admin khóa.", cancellationToken);
         AddAudit(adminAccountId, "DRIVER_ACCOUNT_LOCKED", driver.Id, "Admin khóa Account của Driver.", now, reason);
@@ -296,7 +286,6 @@ internal sealed class DriverManagementService : IDriverManagementService
 
         account.Status = AccountStatus.Active;
         account.UpdatedAt = now;
-        driver.Readiness = DriverReadinessStatus.NotReady;
         driver.UpdatedAt = now;
         await RevokeActiveRefreshTokensAsync(account.Id, now, "Admin mở khóa Account Driver.", cancellationToken);
         AddAudit(adminAccountId, "DRIVER_ACCOUNT_UNLOCKED", driver.Id,
@@ -305,67 +294,6 @@ internal sealed class DriverManagementService : IDriverManagementService
         await transaction.CommitAsync(cancellationToken);
         await LoadDriverReferencesAsync(driver, cancellationToken);
         return new DriverAccountActionResponse(MapDetail(driver, await HasUnfinishedTripAsync(driver.Id, cancellationToken)), issuedPassword);
-    }
-
-    public async Task<DriverDetailResponse> SetDriverReadinessAsync(
-        long driverId,
-        bool isReady,
-        long adminAccountId,
-        CancellationToken cancellationToken = default) =>
-        await SetReadinessCoreAsync(driverId, isReady, adminAccountId, AuditActorType.Admin, cancellationToken);
-
-    public async Task<DriverDetailResponse> SetMyReadinessAsync(
-        long driverAccountId,
-        bool isReady,
-        CancellationToken cancellationToken = default)
-    {
-        var driverId = await _db.Drivers.AsNoTracking()
-            .Where(driver => driver.AccountId == driverAccountId)
-            .Select(driver => driver.Id)
-            .SingleOrDefaultAsync(cancellationToken);
-        if (driverId == 0)
-            throw new NotFoundException("Không tìm thấy hồ sơ Driver của tài khoản đang đăng nhập.");
-        return await SetReadinessCoreAsync(driverId, isReady, driverAccountId, AuditActorType.Driver, cancellationToken);
-    }
-
-    private async Task<DriverDetailResponse> SetReadinessCoreAsync(
-        long driverId,
-        bool isReady,
-        long actorAccountId,
-        AuditActorType actorType,
-        CancellationToken cancellationToken)
-    {
-        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
-        var driver = await LockDriverAsync(driverId, cancellationToken);
-        var account = await LockAccountAsync(driver.AccountId, cancellationToken);
-        if (isReady)
-        {
-            if (driver.VehicleTypeId is null)
-                throw new BusinessRuleException("Chưa thể chuyển READY vì Driver chưa được gán loại xe.");
-            if (!await _db.VehicleTypes.AnyAsync(type => type.Id == driver.VehicleTypeId && type.IsActive, cancellationToken))
-                throw new BusinessRuleException("Loại xe đã ngừng hoạt động nên Driver không thể chuyển READY.");
-            if (driver.EmploymentStatus != DriverEmploymentStatus.Active)
-                throw new BusinessRuleException("Chỉ Driver có trạng thái việc làm ACTIVE mới được chuyển READY.");
-            if (account.Status != AccountStatus.Active)
-                throw new BusinessRuleException("Account đang bị khóa nên Driver không thể chuyển READY.");
-            if (account.MustChangePassword)
-                throw new BusinessRuleException("Driver phải đổi mật khẩu tạm trước khi chuyển READY.");
-            if (await HasUnfinishedTripAsync(driver.Id, cancellationToken))
-                throw new BusinessRuleException("Driver còn chuyến chưa xử lý xong nên không thể chuyển READY.");
-        }
-
-        var now = _timeProvider.GetUtcNow();
-        driver.Readiness = isReady ? DriverReadinessStatus.Ready : DriverReadinessStatus.NotReady;
-        driver.UpdatedAt = now;
-        AddAudit(actorAccountId, isReady ? "DRIVER_SET_READY" : "DRIVER_SET_NOT_READY", driver.Id,
-            actorType == AuditActorType.Admin
-                ? (isReady ? "Admin chuyển Driver sang READY." : "Admin chuyển Driver sang NOT_READY.")
-                : (isReady ? "Driver chuyển sang READY." : "Driver chuyển sang NOT_READY."),
-            now, actorType: actorType);
-        await _db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        await LoadDriverReferencesAsync(driver, cancellationToken);
-        return MapDetail(driver, await HasUnfinishedTripAsync(driver.Id, cancellationToken));
     }
 
     public async Task<IReadOnlyList<VehicleTypeOptionResponse>> GetVehicleTypeOptionsAsync(CancellationToken cancellationToken = default) =>
@@ -519,7 +447,6 @@ internal sealed class DriverManagementService : IDriverManagementService
         ToCode(driver.EmploymentStatus),
         driver.HiredAt,
         driver.TerminatedAt,
-        ToCode(driver.Readiness),
         driver.VehicleTypeId,
         driver.VehicleType?.Code,
         driver.VehicleType?.Name,
@@ -536,8 +463,6 @@ internal sealed class DriverManagementService : IDriverManagementService
     private static bool TryParseEmploymentStatus(string? value, out DriverEmploymentStatus status) =>
         TryParseEnumCode(value, out status);
 
-    private static bool TryParseReadiness(string? value, out DriverReadinessStatus status) =>
-        TryParseEnumCode(value, out status);
 
     private static bool TryParseEnumCode<TEnum>(string? value, out TEnum parsed)
         where TEnum : struct, Enum

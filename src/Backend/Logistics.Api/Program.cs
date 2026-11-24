@@ -66,7 +66,8 @@ builder.Services.AddOpenApi();
 builder.Services.AddSignalR();
 builder.Services.AddScoped<IRealtimeEventPublisher, SignalRRealtimeEventPublisher>();
 builder.Services.AddHostedService<GpsRealtimeOutboxWorker>();
-builder.Services.AddHostedService<OfferRealtimeOutboxWorker>();
+builder.Services.AddHostedService<DirectAssignmentOutboxWorker>();
+
 builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => policy
     .WithOrigins("http://localhost:5094", "https://localhost:7049")
     .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));

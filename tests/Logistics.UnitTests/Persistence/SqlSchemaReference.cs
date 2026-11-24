@@ -219,6 +219,13 @@ internal sealed class SqlSchemaReference
             ownerColumns.Select(c => c.Split(' ')[0]).ToArray(), false, ownerIndex.Groups[3].Value,
             ownerColumns.Select(c => c.EndsWith(" DESC", StringComparison.Ordinal)).ToArray()));
 
+        // LOG-29 forward migration removes the obsolete manually controlled readiness.
+        result.Tables["drivers"].Columns.Remove("readiness");
+        foreach (var key in new[] { "ck_driver_employment_ready", "ck_driver_vehicle_ready", "drivers_readiness_check" })
+            result.Tables["drivers"].Checks.Remove(key);
+        result.Tables["drivers"].Indexes.RemoveAll(i => i.Name == "ix_drivers_availability");
+        result.Tables["drivers"].Indexes.Add(new Index("ix_drivers_availability", ["employment_status", "vehicle_type_id"], false, null, [false, false]));
+        result.Tables["trips"].Checks["trips_status_check"] = result.Tables["trips"].Checks["trips_status_check"].Replace("'AWAITING_DRIVER_RESPONSE'::character varying, ", "");
         return result;
     }
 

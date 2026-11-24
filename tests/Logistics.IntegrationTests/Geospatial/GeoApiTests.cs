@@ -448,7 +448,7 @@ public sealed class GeoApiTests
                 foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
                     && (service.ImplementationType?.Name == "TemporaryPasswordExpiryWorker"
                         || service.ImplementationType == typeof(Logistics.Api.Realtime.GpsRealtimeOutboxWorker)
-                        || service.ImplementationType == typeof(Logistics.Api.Realtime.OfferRealtimeOutboxWorker)
+                        || service.ImplementationType == typeof(Logistics.Api.Realtime.DirectAssignmentOutboxWorker)
                           || service.ImplementationType == typeof(Logistics.Api.Quotations.QuotationOutboxWorker)
                           || service.ImplementationType == typeof(Logistics.Api.Quotations.ContractEmailWorker))).ToArray())
                     services.Remove(worker);

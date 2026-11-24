@@ -16,7 +16,7 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
             table.HasCheckConstraint("ck_trip_planned_time", "((planned_end_at IS NULL) OR (planned_end_at > planned_start_at))");
             table.HasCheckConstraint("trips_actual_distance_km_check", "((actual_distance_km IS NULL) OR (actual_distance_km >= (0)::numeric))");
             table.HasCheckConstraint("trips_planned_distance_km_check", "((planned_distance_km IS NULL) OR (planned_distance_km >= (0)::numeric))");
-            table.HasCheckConstraint("trips_status_check", "((status)::text = ANY ((ARRAY['WAITING_ASSIGNMENT'::character varying, 'AWAITING_DRIVER_RESPONSE'::character varying, 'ASSIGNED'::character varying, 'IN_PROGRESS'::character varying, 'PAUSED'::character varying, 'AWAITING_RECONCILIATION'::character varying, 'COMPLETED'::character varying])::text[]))");
+            table.HasCheckConstraint("trips_status_check", "((status)::text = ANY ((ARRAY['WAITING_ASSIGNMENT'::character varying, 'ASSIGNED'::character varying, 'IN_PROGRESS'::character varying, 'PAUSED'::character varying, 'AWAITING_RECONCILIATION'::character varying, 'COMPLETED'::character varying])::text[]))");
         });
 
         builder.Property(e => e.CreatedByAccountId).HasColumnName("created_by_account_id");

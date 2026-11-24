@@ -18,10 +18,9 @@ public sealed class DriversController(IDriverManagementService driverManagementS
         [FromQuery] string? search,
         [FromQuery] string? accountStatus,
         [FromQuery] string? employmentStatus,
-        [FromQuery] string? readiness,
         [FromQuery] long? vehicleTypeId,
         CancellationToken cancellationToken) =>
-        driverManagementService.GetDriversAsync(search, accountStatus, employmentStatus, readiness, vehicleTypeId, cancellationToken);
+        driverManagementService.GetDriversAsync(search, accountStatus, employmentStatus, vehicleTypeId, cancellationToken);
 
     [HttpGet("vehicle-types")]
     public Task<IReadOnlyList<VehicleTypeOptionResponse>> GetVehicleTypes(CancellationToken cancellationToken) =>
@@ -49,10 +48,6 @@ public sealed class DriversController(IDriverManagementService driverManagementS
     [HttpPost("{driverId:long}/unlock")]
     public Task<DriverAccountActionResponse> UnlockDriver(long driverId, UnlockDriverAccountRequest request, CancellationToken cancellationToken) =>
         driverManagementService.UnlockDriverAccountAsync(driverId, request, GetAdminAccountId(), cancellationToken);
-
-    [HttpPut("{driverId:long}/readiness")]
-    public Task<DriverDetailResponse> SetReadiness(long driverId, SetDriverReadinessRequest request, CancellationToken cancellationToken) =>
-        driverManagementService.SetDriverReadinessAsync(driverId, request.IsReady, GetAdminAccountId(), cancellationToken);
 
     private long GetAdminAccountId()
     {

@@ -98,8 +98,7 @@
                 byId("tripStatus").textContent = `Trạng thái: ${event.status}${event.isDemo ? " (demo)" : ""}`;
                 log(`Trạng thái: ${event.status}${event.isDemo ? " (demo)" : ""}`);
             });
-            connection.on("NewAssignmentReceived", event => { log(`Có đề nghị phân công cho chuyến ${event.tripId}`); listTrips().catch(() => {}); });
-            connection.on("AssignmentExpired", event => { log(`Đề nghị ${event.offerId} đã hết hạn`); listTrips().catch(() => {}); });
+            connection.on("DriverAssigned", event => { log(`Đã được phân công chuyến ${event.tripId}`); listTrips().catch(() => {}); });
             connection.onreconnecting(() => connectionStatus("Đang kết nối lại..."));
             connection.onreconnected(async () => {
                 connectionStatus("Đã kết nối lại");

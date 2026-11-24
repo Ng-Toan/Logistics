@@ -16,12 +16,6 @@ public sealed class DriverSelfController(IDriverManagementService driverManageme
     public Task<MyDriverProfileResponse> GetProfile(CancellationToken cancellationToken) =>
         driverManagementService.GetMyProfileAsync(GetAccountId(), cancellationToken);
 
-    [HttpPut("readiness")]
-    public Task<DriverDetailResponse> SetReadiness(SetDriverReadinessRequest request, CancellationToken cancellationToken)
-    {
-        return driverManagementService.SetMyReadinessAsync(GetAccountId(), request.IsReady, cancellationToken);
-    }
-
     private long GetAccountId()
     {
         var accountIdText = User.FindFirstValue(ClaimTypes.NameIdentifier)

@@ -72,7 +72,7 @@ internal static class AssignedTripFixture
             VALUES (@code, @name, 100, 100) RETURNING vehicle_type_id
             """, ("code", code + "-vehicle"), ("name", prefix));
         await Insert("""
-            UPDATE drivers SET vehicle_type_id = @vehicle, readiness = 'READY' WHERE driver_id = @driver RETURNING driver_id
+            UPDATE drivers SET vehicle_type_id = @vehicle WHERE driver_id = @driver RETURNING driver_id
             """, ("vehicle", vehicleId), ("driver", driverId));
         // Transaction-scoped reservation lasts until the caller rolls back.
         var weekStart = await ScheduleWeekReservation.InTransactionAsync(db);
@@ -91,15 +91,10 @@ internal static class AssignedTripFixture
             INSERT INTO trips(trip_code, request_id, status, planned_start_at, planned_end_at)
             VALUES (@code, @request, 'ASSIGNED', @start, @end) RETURNING trip_id
             """, ("code", code + "-trip"), ("request", requestId), ("start", start.AddHours(1)), ("end", end.AddHours(-1)));
-        var offerId = await Insert("""
-            INSERT INTO assignment_offers(trip_id, driver_id, status, offered_at, expires_at, schedule_snapshot)
-            VALUES (@trip, @driver, 'ACCEPTED', CURRENT_TIMESTAMP - INTERVAL '1 minute', CURRENT_TIMESTAMP + INTERVAL '1 hour', '{}')
-            RETURNING assignment_offer_id
-            """, ("trip", tripId), ("driver", driverId));
         await Insert("""
-            INSERT INTO trip_assignments(trip_id, driver_id, assignment_offer_id)
-            VALUES (@trip, @driver, @offer) RETURNING trip_assignment_id
-            """, ("trip", tripId), ("driver", driverId), ("offer", offerId));
+            INSERT INTO trip_assignments(trip_id, driver_id)
+            VALUES (@trip, @driver) RETURNING trip_assignment_id
+            """, ("trip", tripId), ("driver", driverId));
         return tripId;
     }
 }

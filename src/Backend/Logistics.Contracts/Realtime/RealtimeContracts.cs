@@ -23,17 +23,12 @@ public sealed record TripStatusUpdated(
     DateTimeOffset OccurredAt,
     bool IsDemo = false);
 
-public sealed record NewAssignmentReceived(
-    long OfferId,
+public sealed record DriverAssigned(
+    long AssignmentId,
     long TripId,
     long DriverId,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset AssignedAt);
 
-public sealed record AssignmentExpired(
-    long OfferId,
-    long TripId,
-    long DriverId,
-    DateTimeOffset ExpiredAt);
 
 public sealed record TripRealtimeSnapshot(
     long TripId,

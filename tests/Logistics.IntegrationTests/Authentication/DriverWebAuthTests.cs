@@ -45,7 +45,7 @@ public sealed partial class DriverWebAuthTests
         Assert.Contains("jquery.validate.unobtrusive.min.js", changeHtml);
         Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/driver-data/profile")));
         var token = Regex.Match(changeHtml, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/driver-data/readiness")
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/driver-data/schedule/week")
         { Content = JsonContent.Create(new { status = "READY" }) };
         request.Headers.Add("RequestVerificationToken", token);
         using var blocked = await client.SendAsync(request);
@@ -55,7 +55,7 @@ public sealed partial class DriverWebAuthTests
     }
 
     [Theory]
-    [InlineData("/Home/Overview", "/Home/Overview", true)]
+    [InlineData("/Home/Overview", "/Home/Overview", false)]
     [InlineData("/Home/Profile", "/Home/Profile", true)]
     [InlineData("/", "/Home/Overview", false)]
     public async Task FullSessionKeepsResponsiveShellRoutesAndPageAssets(string path, string activePath, bool hasProfileScript)
@@ -80,9 +80,9 @@ public sealed partial class DriverWebAuthTests
         Assert.Single(scripts, s => s.Contains("bootstrap.bundle.min.js"));
         Assert.Single(scripts, s => s.Contains("jquery.min.js"));
         Assert.Single(scripts, s => s.Contains("driver-auth.js"));
-        Assert.Equal(hasProfileScript ? 1 : 0, scripts.Count(s => s.Contains("driver-profile-readiness.js")));
-        Assert.Equal(hasProfileScript ? 0 : 1, scripts.Count(s => s.Contains("driver-gps-sharing.js")));
-        if (!hasProfileScript)
+        Assert.Equal(hasProfileScript ? 1 : 0, scripts.Count(s => s.Contains("driver-profile.js")));
+        Assert.Equal(path == "/" ? 1 : 0, scripts.Count(s => s.Contains("driver-gps-sharing.js")));
+        if (path == "/")
         {
             Assert.Contains("data-driver-gps", html);
             Assert.Contains("Bật chia sẻ vị trí", html);
@@ -107,7 +107,7 @@ public sealed partial class DriverWebAuthTests
         using var client = CreateClient(factory);
         await LoginFullAsync(client);
         using var get = await client.GetAsync("/account/logout");
-        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
         using var missingToken = await client.PostAsync("/account/logout", new FormUrlEncodedContent(new Dictionary<string, string>()));
         Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
         Assert.Equal(0, backend.LogoutCalls);
@@ -126,7 +126,7 @@ public sealed partial class DriverWebAuthTests
         Assert.Contains("class=\"driver-footer\"", html);
         Assert.DoesNotContain("id=\"driverNavigation\"", html);
         Assert.DoesNotContain("class=\"driver-nav\"", html);
-        Assert.DoesNotContain("driver-profile-readiness.js", html);
+        Assert.DoesNotContain("driver-profile.js", html);
         Assert.DoesNotContain("driver-realtime.js", html);
         Assert.DoesNotContain("data-driver-page=", html);
         Assert.Single(Regex.Matches(html, "src=\"[^\"]*/js/driver-auth\\.js").Cast<Match>());
@@ -316,41 +316,28 @@ public sealed partial class DriverWebAuthTests
         var profilePage = await client.GetStringAsync("/Home/Profile");
         Assert.Contains("Đang tải hồ sơ", profilePage);
         var overviewPage = await client.GetStringAsync("/Home/Overview");
-        Assert.Contains("Đang tải trạng thái", overviewPage);
+        Assert.DoesNotContain("data-readiness", overviewPage);
         var response = await client.GetAsync("/driver-data/profile");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var profile = await response.Content.ReadFromJsonAsync<Logistics.Contracts.Drivers.MyDriverProfileResponse>();
         Assert.Equal("DRV000001", profile?.DriverCode);
-        Assert.Equal("NOT_READY", profile?.Readiness);
+
         Assert.Equal(1, backend.ProfileCalls);
     }
 
     [Fact]
-    public async Task ReadinessShowsBackendRuleFailureAndUsesReturnedStatus()
+    public async Task RetiredReadinessCannotChangeDriverState()
     {
         var backend = new FakeBackend();
         using var factory = CreateFactory(backend);
         using var client = CreateClient(factory);
         await LoginFullAsync(client);
         var html = await client.GetStringAsync("/Home/Overview");
-        var token = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
-        Assert.NotEmpty(token);
-        async Task<HttpResponseMessage> Send(string status)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/driver-data/readiness")
-            { Content = JsonContent.Create(new { status }) };
-            request.Headers.Add("RequestVerificationToken", token);
-            return await client.SendAsync(request);
-        }
-        var refused = await Send("READY");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
-        Assert.Contains("chưa được cấp loại xe", await refused.Content.ReadAsStringAsync());
-        var accepted = await Send("NOT_READY");
-        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
-        Assert.Contains("NOT_READY", await accepted.Content.ReadAsStringAsync());
-        Assert.Equal(2, backend.ReadinessCalls);
+        Assert.DoesNotContain("data-readiness", html);
+        using var result = await client.PostAsJsonAsync("/driver-data/readiness", new { status = "READY" });
+        Assert.False(result.IsSuccessStatusCode);
+        Assert.Equal(0, backend.ReadinessCalls);
     }
-
     private static Task<HttpResponseMessage> LoginFullAsync(HttpClient client) =>
         PostFormAsync(client, "/account/login", new Dictionary<string, string>
         {
@@ -358,7 +345,7 @@ public sealed partial class DriverWebAuthTests
         });
 
     private static WebApplicationFactory<DriverWebMarker> CreateFactory(FakeBackend backend) =>
-        new WebApplicationFactory<DriverWebMarker>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        new WebApplicationFactory<DriverWebMarker>().WithWebHostBuilder(builder => builder.UseSetting("ReloadStaticAssetsAtRuntime", "false").ConfigureTestServices(services =>
         {
             services.RemoveAll<DriverAuthApiClient>();
             services.AddTransient(_ => new DriverAuthApiClient(new HttpClient(backend)
@@ -454,7 +441,7 @@ public sealed partial class DriverWebAuthTests
                 {
                     Content = JsonContent.Create(new Logistics.Contracts.Drivers.MyDriverProfileResponse(
                         "DRV000001", "driver.test", "Test Driver", "0123456789", null,
-                        "LICENSE-1", new DateOnly(2030, 1, 1), "ACTIVE", "NOT_READY", null, null))
+                        "LICENSE-1", new DateOnly(2030, 1, 1), "ACTIVE", null, null))
                 });
             }
             if (path == "/api/driver/me/work-schedules/week")

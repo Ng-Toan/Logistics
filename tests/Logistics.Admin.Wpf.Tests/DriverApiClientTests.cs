@@ -34,16 +34,16 @@ public sealed class DriverApiClientTests
 
     [Theory]
     [InlineData(true)] [InlineData(false)]
-    public async Task ReadinessSendsCorrectDriverIdAndBoolean(bool ready)
+    public async Task LockActionSendsCorrectDriverIdAndBoolean(bool ready)
     {
         var handler = new Handler(async (request, token) =>
         {
-            Assert.Equal(HttpMethod.Put, request.Method); Assert.Equal("/api/drivers/42/readiness", request.RequestUri!.AbsolutePath);
-            var body = await request.Content!.ReadFromJsonAsync<Logistics.Contracts.Drivers.SetDriverReadinessRequest>(cancellationToken: token);
-            Assert.Equal(ready, body!.IsReady);
+            Assert.Equal(HttpMethod.Post, request.Method); Assert.Equal("/api/drivers/42/lock", request.RequestUri!.AbsolutePath);
+            var body = await request.Content!.ReadFromJsonAsync<Logistics.Contracts.Drivers.LockDriverAccountRequest>(cancellationToken: token);
+            Assert.Equal(ready.ToString(), body!.Reason);
             return new(HttpStatusCode.Conflict) { Content = JsonContent.Create(new { detail = "Test rule rejected" }) };
         });
-        var error = await Assert.ThrowsAsync<AuthenticationApiException>(() => Client(handler).SetReadinessAsync(42, ready));
+        var error = await Assert.ThrowsAsync<AuthenticationApiException>(() => Client(handler).LockAsync(42, new Logistics.Contracts.Drivers.LockDriverAccountRequest { Reason = ready.ToString() }));
         Assert.Equal(HttpStatusCode.Conflict, error.StatusCode); Assert.Equal("Test rule rejected", error.Message);
     }
 
