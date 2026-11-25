@@ -430,3 +430,6 @@ FodyWeavers.xsd
 
 # Local Map Test credentials (never publish automatically)
 mapsettings.local.json
+
+
+/docs/

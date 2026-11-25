@@ -83,8 +83,6 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             stop.ContactName = r.Text("Người liên hệ", "ContactName", true);
             stop.ContactPhone = r.Text("Số điện thoại", "ContactPhone", true, textOnly: true);
             stop.Address = r.Text("Địa chỉ", "Address", true);
-            stop.WindowStartAt = r.Date("Bắt đầu khung giờ", "WindowStartAt");
-            stop.WindowEndAt = r.Date("Kết thúc khung giờ", "WindowEndAt");
             stop.Note = r.Text("Ghi chú", "Note");
             result.Stops.Add(stop);
             foreach (var (column, field) in new[] { ("Loại điểm", "StopType"), ("Thứ tự", "SequenceNumber"),

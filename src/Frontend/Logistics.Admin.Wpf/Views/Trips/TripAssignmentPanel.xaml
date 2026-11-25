@@ -1,0 +1,77 @@
+<UserControl x:Class="Logistics.Admin.Wpf.Views.Trips.TripAssignmentPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml" Background="#F5F7FB">
+ <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ui:ThemesDictionary Theme="Light"/><ui:ControlsDictionary/><ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/><ResourceDictionary Source="../Requests/RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+  <BooleanToVisibilityConverter x:Key="VisibleIf"/>
+  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#E1E7F0"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,0,0,14"/></Style>
+  <Style x:Key="Heading" TargetType="TextBlock"><Setter Property="FontSize" Value="17"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#172033"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
+  <Style x:Key="Caption" TargetType="TextBlock"><Setter Property="Foreground" Value="#64748B"/><Setter Property="FontSize" Value="12"/><Setter Property="Margin" Value="0,0,0,6"/></Style>
+  <Style x:Key="Metric" TargetType="TextBlock"><Setter Property="Foreground" Value="#172033"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="16"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  <Style x:Key="Line" TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/></Style>
+ </ResourceDictionary></UserControl.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Border Background="#EFF5FF" BorderBrush="#D7E5FC" BorderThickness="0,0,0,1" Padding="22,12"><StackPanel><TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="#244573"/><ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0" Visibility="{Binding IsBusy, Converter={StaticResource VisibleIf}}"/></StackPanel></Border>
+  <ScrollViewer x:Name="WorkspaceScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <StackPanel Margin="22,18">
+    <Border Style="{StaticResource Card}"><StackPanel>
+     <TextBlock Text="{Binding TripCode}" FontSize="23" FontWeight="SemiBold" Foreground="#173B75" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding TripCode}"/>
+     <TextBlock Text="{Binding Subtitle}" Foreground="#64748B" Margin="0,7,0,10" TextWrapping="Wrap"/>
+     <Expander Header="Điểm lấy/giao và hàng trên chuyến"><TextBlock Text="{Binding Manifest}" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="#475569"/></Expander>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Card}"><StackPanel>
+     <TextBlock Text="Kế hoạch đã lưu" Style="{StaticResource Heading}"/>
+     <TextBlock Text="{Binding PlanState}" TextWrapping="Wrap" Foreground="#1D4ED8" Margin="0,0,0,14"/>
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <StackPanel Margin="0,0,14,14"><TextBlock Text="Bắt đầu thực hiện" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavedPresentation.Start, TargetNullValue=—, FallbackValue=—}" Style="{StaticResource Metric}"/></StackPanel>
+      <StackPanel Grid.Column="1" Margin="0,0,14,14"><TextBlock Text="Hoàn tất thực hiện" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavedPresentation.Completion, TargetNullValue=—, FallbackValue=—}" Style="{StaticResource Metric}"/></StackPanel>
+      <StackPanel Grid.Column="2" Margin="0,0,0,14"><TextBlock Text="Chiếm lịch đến · có dự phòng" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavedPresentation.Occupied, TargetNullValue=—, FallbackValue=—}" Style="{StaticResource Metric}"/></StackPanel>
+     </Grid>
+     <UniformGrid Columns="3" Margin="0,0,0,14">
+      <StackPanel><TextBlock Text="Di chuyển" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavedPresentation.Travel, TargetNullValue=—, FallbackValue=—}" Style="{StaticResource Metric}"/></StackPanel>
+      <StackPanel><TextBlock Text="Bốc / dỡ" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavedPresentation.Handling, TargetNullValue=—, FallbackValue=—}" Style="{StaticResource Metric}"/></StackPanel>
+      <StackPanel><TextBlock Text="Dự phòng cả chuyến" Style="{StaticResource Caption}"/><TextBlock Text="{Binding SavedPresentation.Buffer, TargetNullValue=—, FallbackValue=—}" Style="{StaticResource Metric}"/></StackPanel>
+     </UniformGrid>
+     <TextBlock Text="{Binding SavedPresentation.Desired, StringFormat=Giờ giao khách mong muốn: {0}, FallbackValue=Chưa có giờ mong muốn để đối chiếu}" Foreground="#475569"/>
+     <TextBlock Text="{Binding SavedPresentation.Comparison}" TextWrapping="Wrap" Foreground="#64748B" Margin="0,5,0,0"/>
+     <TextBlock Text="{Binding Legacy}" TextWrapping="Wrap" Foreground="#94A3B8" FontSize="11" Margin="0,12,0,0"/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Card}" BorderBrush="#F1CA79" Background="#FFFCF5" Visibility="{Binding HasPreview, Converter={StaticResource VisibleIf}}"><StackPanel>
+     <TextBlock Text="Xem trước phương án · CHƯA LƯU" Style="{StaticResource Heading}" Foreground="#965A10"/>
+     <WrapPanel><TextBlock Text="{Binding PreviewPresentation.Start, StringFormat=Bắt đầu: {0}}" Margin="0,0,20,8"/><TextBlock Text="{Binding PreviewPresentation.Completion, StringFormat=Hoàn tất: {0}}" Margin="0,0,20,8"/><TextBlock Text="{Binding PreviewPresentation.Occupied, StringFormat=Chiếm lịch đến: {0}}" Margin="0,0,0,8"/></WrapPanel>
+     <WrapPanel><TextBlock Text="{Binding PreviewPresentation.Travel, StringFormat=Di chuyển: {0}}" Margin="0,0,20,8"/><TextBlock Text="{Binding PreviewPresentation.Handling, StringFormat=Bốc/dỡ: {0}}" Margin="0,0,20,8"/><TextBlock Text="{Binding PreviewPresentation.Buffer, StringFormat=Dự phòng: {0}}"/></WrapPanel>
+     <TextBlock Text="{Binding PreviewPresentation.Comparison}" TextWrapping="Wrap" Foreground="#64748B"/><TextBlock Text="{Binding PreviewPresentation.Issues}" TextWrapping="Wrap" Foreground="#965A10" Margin="0,8,0,0"/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Card}" Visibility="{Binding ShowManagement, Converter={StaticResource VisibleIf}}"><StackPanel>
+     <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="Tài xế cho chuyến này" Style="{StaticResource Heading}" Margin="0"/><CheckBox Content="Chỉ đủ điều kiện" Grid.Column="1" IsChecked="{Binding OnlyEligible}" VerticalAlignment="Center"/></Grid>
+     <TextBlock Text="Chọn dòng để xem đầy đủ lý do. Chỉ tài xế đủ điều kiện mới có thể được xác nhận phân công." TextWrapping="Wrap" Foreground="#64748B" Margin="0,0,0,10"/>
+     <DataGrid x:Name="CandidateGrid" ItemsSource="{Binding CandidateView}" SelectedItem="{Binding SelectedCandidate, Mode=TwoWay}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" Style="{StaticResource WorkspaceDataGrid}" Height="190" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+      <DataGrid.Columns><DataGridTextColumn Header="Mã tài xế" Binding="{Binding Code}" Width="130" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Tài xế" Binding="{Binding Name}" Width="*" MinWidth="150" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Loại xe" Binding="{Binding Vehicle}" Width="140" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Khả năng nhận chuyến" Binding="{Binding Outcome}" Width="170" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Tóm tắt điều kiện" Binding="{Binding Summary}" Width="200" ElementStyle="{StaticResource Line}"/></DataGrid.Columns>
+     </DataGrid>
+     <Grid Margin="0,16,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <StackPanel Margin="0,0,18,0">
+       <TextBlock Text="{Binding SelectedCandidate.InvalidExplanation, FallbackValue=Chưa chọn tài xế.}" TextWrapping="Wrap" Foreground="#B42318"/>
+       <TextBlock Text="Không đáp ứng" FontWeight="SemiBold" Foreground="#B42318" Margin="0,8,0,7"/><TextBlock Text="{Binding SelectedCandidate.Failed}" TextWrapping="Wrap" Foreground="#475569"/>
+       <TextBlock Text="Cần bổ sung dữ liệu" FontWeight="SemiBold" Foreground="#965A10" Margin="0,16,0,7"/><TextBlock Text="{Binding SelectedCandidate.Missing}" TextWrapping="Wrap" Foreground="#475569"/>
+       <Expander Header="Điều kiện đã đáp ứng" Margin="0,16,0,0"><TextBlock Text="{Binding SelectedCandidate.Passed}" TextWrapping="Wrap" Foreground="#475569" Margin="0,10,0,0"/></Expander>
+       <ItemsControl ItemsSource="{Binding SelectedCandidate.RelatedTrips}" Margin="0,10,0,0"><ItemsControl.ItemTemplate><DataTemplate><Button Tag="{Binding}" Click="RelatedTrip_Click" HorizontalAlignment="Left" ToolTip="{Binding Code}" Style="{StaticResource RequestListToolbarButton}"><TextBlock Text="{Binding Code, StringFormat=Xem chuyến {0}}" MaxWidth="360" TextTrimming="CharacterEllipsis"/></Button></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      </StackPanel>
+      <StackPanel Grid.Column="1"><TextBlock Text="Căn cứ di chuyển nối tiếp" FontWeight="SemiBold" Margin="0,0,0,7"/><TextBlock Text="{Binding SelectedCandidate.Connections}" TextWrapping="Wrap" Foreground="#475569"/></StackPanel>
+     </Grid>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Card}"><StackPanel>
+     <TextBlock Text="Phân công hiện tại và lịch sử" Style="{StaticResource Heading}"/><TextBlock Text="{Binding CurrentAssignment}" Foreground="#1D4ED8" Margin="0,0,0,12" TextWrapping="Wrap"/>
+     <DataGrid ItemsSource="{Binding History}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" Style="{StaticResource WorkspaceDataGrid}" Height="145" Visibility="{Binding ShowAdmin, Converter={StaticResource VisibleIf}}"><DataGrid.Columns><DataGridTextColumn Header="Phân công" Binding="{Binding Id}" Width="90"/><DataGridTextColumn Header="Tài xế" Binding="{Binding Driver}" Width="*" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Thời điểm phân công" Binding="{Binding Assigned}" Width="190"/><DataGridTextColumn Header="Hiệu lực" Binding="{Binding Status}" Width="160"/></DataGrid.Columns></DataGrid>
+    </StackPanel></Border>
+   </StackPanel>
+  </ScrollViewer>
+  <Border Grid.Row="2" Background="White" BorderBrush="#E1E7F0" BorderThickness="0,1,0,0" Padding="22,12"><StackPanel>
+   <TextBlock Text="{Binding AssignmentHint}" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,9"/>
+   <WrapPanel><Button Content="Làm mới" Command="{Binding ReloadCommand}" Style="{StaticResource RequestListToolbarButton}"/>
+    <Button Content="Sửa giờ" Click="Edit_Click" ToolTip="{Binding PlanningHint}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding CanEditTime}" Visibility="{Binding ShowManagement, Converter={StaticResource VisibleIf}}" Style="{StaticResource RequestListToolbarButton}"/>
+    <Button Content="Xem trước phương án" Command="{Binding PreviewCommand}" ToolTip="{Binding PlanningHint}" ToolTipService.ShowOnDisabled="True" Visibility="{Binding ShowManagement, Converter={StaticResource VisibleIf}}" Style="{StaticResource RequestListToolbarButton}"/>
+    <Button Content="Lưu phương án" Click="Save_Click" ToolTip="{Binding PlanningHint}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding CanSave}" Visibility="{Binding ShowManagement, Converter={StaticResource VisibleIf}}" Style="{StaticResource RequestListToolbarButton}"/>
+    <Button x:Name="ConfirmAssignmentButton" Content="Xác nhận phân công" Click="Assign_Click" IsEnabled="{Binding CanAssign}" ToolTip="{Binding AssignmentHint}" ToolTipService.ShowOnDisabled="True" Visibility="{Binding ShowManagement, Converter={StaticResource VisibleIf}}" Style="{StaticResource WorkspacePrimaryButton}" Padding="16,8" Margin="0,0,0,6"/>
+    <Button Content="Đóng" IsCancel="True" Style="{StaticResource RequestListToolbarButton}"/>
+   </WrapPanel>
+  </StackPanel></Border>
+ </Grid>
+</UserControl>

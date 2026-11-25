@@ -53,9 +53,8 @@ public static class TransportRequestReviewRules
         var warnings = new List<TransportRequestReviewWarning>();
         if (outsideStopIds?.Count > 0 || (outsideStopIds is null && request.GeographicStatus == GeographicStatus.OutsideWarning))
             warnings.Add(new("OutsideServiceArea", "Có điểm ngoài vùng phục vụ; cần xác nhận cảnh báo trước khi duyệt.", outsideStopIds ?? []));
-        var elapsed = request.Stops.Where(s => s.WindowStartAt <= now || s.WindowEndAt <= now).Select(s => s.Id).ToArray();
-        if (request.RequestedPickupAt <= now || request.RequestedDeliveryAt <= now || elapsed.Length > 0)
-            warnings.Add(new("RequestedTimeElapsed", "Ngày giờ mong muốn hoặc khung giờ đã qua; cần xem xét khả năng thực hiện.", elapsed));
+        if (request.RequestedPickupAt <= now || request.RequestedDeliveryAt <= now)
+            warnings.Add(new("RequestedTimeElapsed", "Ngày giờ mong muốn đã qua; cần xem xét khả năng thực hiện.", []));
         return warnings;
     }
 }

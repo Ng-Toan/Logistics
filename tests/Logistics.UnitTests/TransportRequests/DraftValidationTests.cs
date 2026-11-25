@@ -80,14 +80,14 @@ public sealed class DraftValidationTests
     }
 
     [Fact]
-    public void IncompleteWindow_IsRejected()
+    public void LegacyStopWindow_IsIgnored()
     {
         var errors = TransportRequestDraftValidator.Validate(new CreateTransportRequestDraftRequest
         {
             CustomerId = 1,
             Stops = [Stop(Guid.NewGuid(), "PICKUP", 1, start: DateTimeOffset.UtcNow)]
         });
-        Assert.Contains("Stops[0].WindowEndAt", errors.Keys);
+        Assert.DoesNotContain("Stops[0].WindowEndAt", errors.Keys);
     }
 
     [Theory]

@@ -1,18 +1,1 @@
-<UserControl x:Class="Logistics.Admin.Wpf.Views.Dispatch.DispatchView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Logistics.Admin.Wpf.Views.Dispatch" Background="#F5F7FB">
- <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries>
-  <ResourceDictionary Source="../Requests/RequestStyles.xaml"/><ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
- </ResourceDictionary.MergedDictionaries><local:DispatchTimeConverter x:Key="VietnamTime"/></ResourceDictionary></UserControl.Resources>
- <Grid Margin="28" Background="#F5F7FB">
-  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <StackPanel Margin="0,0,0,18">
-   <TextBlock Text="Điều phối" FontSize="26" FontWeight="SemiBold"/>
-   <TextBlock Text="Phân công trực tiếp theo ca và kế hoạch chuyến." Foreground="#64748B" Margin="0,6,0,16"/>
-   <WrapPanel><Button x:Name="AssignButton" Content="Phân công" Tag="PersonAdd24" Height="38" Padding="16,0" Click="Assign_Click" Style="{StaticResource WorkspacePrimaryButton}" IsEnabled="False" Margin="0,0,8,0"/><Button x:Name="ReloadButton" Content="Làm mới" Tag="ArrowClockwise24" Click="Reload_Click" Style="{StaticResource RequestListToolbarButton}"/></WrapPanel>
-  </StackPanel>
-  <Border Grid.Row="1" Background="White" Padding="14" CornerRadius="8" BorderBrush="#E4E8F0" BorderThickness="1"><StackPanel><TextBlock Text="Tài xế" Margin="0,0,0,6"/><ComboBox x:Name="DriverBox" SelectionChanged="Selection_Changed" Style="{StaticResource WorkspaceChoiceFilter}"/></StackPanel></Border>
-  <TextBlock Grid.Row="2" x:Name="Feedback" TextWrapping="Wrap" Margin="0,12" Foreground="#64748B"/>
-  <DataGrid Grid.Row="3" x:Name="TripGrid" Style="{StaticResource WorkspaceDataGrid}" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionChanged="Selection_Changed"><DataGrid.Columns>
-   <DataGridTextColumn Header="Chuyến" Binding="{Binding TripCode}" Width="180"/><DataGridTextColumn Header="Yêu cầu" Binding="{Binding RequestCode}" Width="150"/><DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*"/><DataGridTextColumn Header="Bắt đầu dự kiến" Binding="{Binding PlannedStartAt, Converter={StaticResource VietnamTime}}" Width="200"/><DataGridTextColumn Header="Kết thúc dự kiến" Binding="{Binding PlannedEndAt, Converter={StaticResource VietnamTime}}" Width="200"/>
-  </DataGrid.Columns></DataGrid>
- </Grid>
-</UserControl>
+<UserControl x:Class="Logistics.Admin.Wpf.Views.Dispatch.DispatchView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:trips="clr-namespace:Logistics.Admin.Wpf.Views.Trips"><trips:TripView /></UserControl>

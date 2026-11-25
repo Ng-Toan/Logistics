@@ -182,7 +182,7 @@
                         <DataTemplate>
                             <Border Background="#F5F8FE" Padding="16">
                                 <StackPanel>
-                                    <TextBlock Text="Khoảng thời gian tại điểm • giờ Việt Nam" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                                    <TextBlock Text="Khung giờ lịch sử · không áp dụng lập lịch" FontWeight="SemiBold" Margin="0,0,0,10"/>
                                     <WrapPanel>
                                         <StackPanel Width="260" Margin="0,0,16,12">
                                             <TextBlock Text="Bắt đầu" Foreground="#667085" Margin="0,0,0,6"/>

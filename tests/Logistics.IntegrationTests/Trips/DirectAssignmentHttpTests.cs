@@ -22,7 +22,7 @@ public sealed class DirectAssignmentHttpTests
         }));
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<Logistics.Application.Authentication.Abstractions.IJwtTokenService>().CreateAccessToken(basis.Admin, false).Token);
-        using var result = await client.PostAsJsonAsync("/api/trips/21/assignments", new { driverId = 7, actorId = 9999, accepted = false });
+        using var result = await client.PostAsJsonAsync("/api/trips/21/assignments", new { driverId = 7, actorId = 9999, accepted = false, rowVersion = 3, planningBasis = "test-basis" });
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
         Assert.Equal((21L, 7L, basis.Admin.Id), service.LastCall);
         var body = await result.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
@@ -36,5 +36,10 @@ public sealed class DirectAssignmentHttpTests
         public (long, long, long)? LastCall { get; private set; }
         public Task<long> AssignAsync(long tripId, long driverId, long actorId, CancellationToken cancellationToken)
         { LastCall = (tripId, driverId, actorId); return Task.FromResult(1L); }
+        public Task<long> AssignAsync(long tripId, long driverId, long actorId, long rowVersion, string basis, CancellationToken token)
+        {
+            Assert.Equal(3,rowVersion); Assert.Equal("test-basis",basis);
+            return AssignAsync(tripId,driverId,actorId,token);
+        }
     }
 }

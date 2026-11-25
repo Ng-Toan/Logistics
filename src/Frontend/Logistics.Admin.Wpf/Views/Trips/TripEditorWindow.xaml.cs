@@ -18,10 +18,12 @@ public partial class TripEditorWindow : Window
     private bool _saving;
     private bool _detailReady;
     private int _previewVersion;
+    private bool _outcomeUnknown;
 
     internal TripEditorWindow(ITripApiClient api, TripSummaryResponse? editing)
     {
         InitializeComponent();
+        MaxHeight = Math.Max(570,SystemParameters.WorkArea.Height-24);
         Loaded += (_, _) =>
         {
             SetDateWatermark(StartDate);
@@ -41,7 +43,7 @@ public partial class TripEditorWindow : Window
         else
         {
             Title = "Điều chỉnh giờ chuyến";
-            FormEyebrow.Text = "ĐIỀU PHỐI  /  ĐIỀU CHỈNH THỜI GIAN";
+            FormEyebrow.Text = "QUẢN LÝ CHUYẾN  /  ĐIỀU CHỈNH THỜI GIAN";
             Heading.Text = "Điều chỉnh giờ dự kiến";
             FooterHint.Text = "Chỉ điều chỉnh thời gian của chuyến đang chờ phân công";
             SaveButton.Content = "Lưu thay đổi";
@@ -62,7 +64,7 @@ public partial class TripEditorWindow : Window
             if (requests.Count == 0)
                 PreviewText.Text = "Hiện chưa có yêu cầu đủ điều kiện để tạo chuyến.";
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex) { ShowError(TripErrorMessage.From(ex)); }
         finally { _loading = false; }
     }
 
@@ -95,18 +97,18 @@ public partial class TripEditorWindow : Window
             PreviewText.Text = FormatPreview(_preview);
             if (_preview.RequestedPickupAt is { } pickup)
             {
-                StartDate.SelectedDate = pickup.ToLocalTime().Date;
-                SetTime(StartHour, StartMinute, pickup.ToLocalTime());
+                StartDate.SelectedDate = pickup.ToOffset(TimeSpan.FromHours(7)).Date;
+                SetTime(StartHour, StartMinute, pickup.ToOffset(TimeSpan.FromHours(7)));
             }
             if (_preview.RequestedDeliveryAt is { } delivery)
             {
-                EndDate.SelectedDate = delivery.ToLocalTime().Date;
-                SetTime(EndHour, EndMinute, delivery.ToLocalTime());
+                EndDate.SelectedDate = delivery.ToOffset(TimeSpan.FromHours(7)).Date;
+                SetTime(EndHour, EndMinute, delivery.ToOffset(TimeSpan.FromHours(7)));
             }
         }
         catch (Exception ex)
         {
-            if (version == _previewVersion && ReferenceEquals(RequestPicker.SelectedItem, option)) ShowError(ex.Message);
+            if (version == _previewVersion && ReferenceEquals(RequestPicker.SelectedItem, option)) ShowError(TripErrorMessage.From(ex));
         }
     }
 
@@ -121,17 +123,18 @@ public partial class TripEditorWindow : Window
         {
             var detail = await _api.GetAsync(id);
             _editing = detail.Trip;
+            _outcomeUnknown = false;
             _detailReady = detail.CanEditPlannedTime && detail.Trip.Status == "WaitingAssignment";
-            StartDate.SelectedDate = detail.Trip.PlannedStartAt.ToLocalTime().Date;
-            SetTime(StartHour, StartMinute, detail.Trip.PlannedStartAt.ToLocalTime());
-            EndDate.SelectedDate = detail.Trip.PlannedEndAt.ToLocalTime().Date;
-            SetTime(EndHour, EndMinute, detail.Trip.PlannedEndAt.ToLocalTime());
+            StartDate.SelectedDate = detail.Trip.PlannedStartAt.ToOffset(TimeSpan.FromHours(7)).Date;
+            SetTime(StartHour, StartMinute, detail.Trip.PlannedStartAt.ToOffset(TimeSpan.FromHours(7)));
+            EndDate.SelectedDate = detail.Trip.PlannedEndAt.ToOffset(TimeSpan.FromHours(7)).Date;
+            SetTime(EndHour, EndMinute, detail.Trip.PlannedEndAt.ToOffset(TimeSpan.FromHours(7)));
             PreviewText.Text = $"Yêu cầu: {detail.Trip.RequestCode} — {detail.Trip.CustomerName}\n" +
                 $"Trạng thái: {detail.Trip.Status}\n" +
                 $"Điểm dừng: {detail.Stops.Count}, lô hàng: {detail.CargoLots.Count}.";
             if (!_detailReady) ShowError("Chuyến không còn đủ điều kiện sửa giờ trước phân công. Hãy đóng và tải lại danh sách.");
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex) { ShowError(TripErrorMessage.From(ex)); }
         finally
         {
             _loading = false;
@@ -144,7 +147,7 @@ public partial class TripEditorWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_loading || _saving || (_editingId is not null && !_detailReady)) return;
+        if (_loading || _saving || _outcomeUnknown || (_editingId is not null && !_detailReady)) return;
         if (_editingId is null && _preview is null)
         {
             ShowError("Hãy chọn một yêu cầu đủ điều kiện.");
@@ -166,7 +169,7 @@ public partial class TripEditorWindow : Window
             {
                 if (MessageBox.Show(this,
                     $"Tạo chuyến cho yêu cầu {_preview!.RequestCode}?\n" +
-                    $"Dự kiến: {start.ToLocalTime():dd/MM/yyyy HH:mm} – {end.ToLocalTime():dd/MM/yyyy HH:mm}\n" +
+                    $"Dự kiến: {start.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm} – {end.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\n" +
                     "Chuyến sẽ ở trạng thái Chờ phân công.",
                     "Xác nhận tạo chuyến", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                     return;
@@ -182,16 +185,25 @@ public partial class TripEditorWindow : Window
         {
             _detailReady = false;
             if (_editingId is null) _preview = null;
-            ShowError(ex.Message + (_editingId is null
+            ShowError(TripErrorMessage.From(ex) + (_editingId is null
                 ? " Chọn lại yêu cầu để tải dữ liệu mới trước khi thử lại."
                 : " Dữ liệu nhập được giữ lại. Nhấn Tải lại chi tiết để đọc bản mới (giờ đang nhập sẽ được thay thế), kiểm tra rồi lưu lại."));
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (AuthenticationApiException ex) when (ex.OutcomeUnknown || ex.IsTimeout)
+        {
+            _outcomeUnknown = true; _detailReady = false;
+            if (_editingId is null) _preview = null;
+            ShowError(TripErrorMessage.From(ex) + (_editingId is null
+                ? " Đóng cửa sổ và làm mới danh sách để kiểm tra chuyến đã được tạo hay chưa trước khi tạo lại."
+                : " Nhấn Tải lại chi tiết để kiểm tra kết quả ghi và xem xét lại trước khi lưu tiếp."));
+        }
+        catch (Exception ex) { ShowError(TripErrorMessage.From(ex)); }
         finally
         {
             _saving = false;
-            RequestPicker.IsEnabled = ReloadDetailButton.IsEnabled = true;
-            SaveButton.IsEnabled = _editingId is null ? _preview is not null : _detailReady;
+            RequestPicker.IsEnabled = !_outcomeUnknown;
+            ReloadDetailButton.IsEnabled = true;
+            SaveButton.IsEnabled = !_outcomeUnknown && (_editingId is null ? _preview is not null : _detailReady);
         }
     }
 
@@ -220,8 +232,7 @@ public partial class TripEditorWindow : Window
             || h is < 0 or > 23 || m is < 0 or > 59)
             return false;
         var local = day.Date.AddHours(h).AddMinutes(m);
-        if (TimeZoneInfo.Local.IsInvalidTime(local)) return false;
-        value = new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
+        value = new DateTimeOffset(local, TimeSpan.FromHours(7));
         return true;
     }
 
@@ -229,16 +240,15 @@ public partial class TripEditorWindow : Window
     {
         var stops = string.Join("\n", p.Stops.Select(s =>
             $"  {s.SequenceNumber}. {(s.StopType == "Pickup" ? "Lấy" : "Giao")} — {s.Address}\n" +
-            $"     Liên hệ: {s.ContactName} ({s.ContactPhone}); khung giờ: " +
-            $"{s.WindowStartAt?.ToLocalTime():dd/MM HH:mm} – {s.WindowEndAt?.ToLocalTime():dd/MM HH:mm}" +
+            $"     Liên hệ: {s.ContactName} ({s.ContactPhone})" +
             (string.IsNullOrWhiteSpace(s.Note) ? "" : $"; ghi chú: {s.Note}")));
         var cargo = string.Join("\n", p.CargoLots.Select(c =>
             $"  • {c.CargoName} ({c.CargoCode}): {c.Quantity} {c.Unit}, {c.WeightKg} kg; " +
             $"điểm lấy #{p.Stops.FirstOrDefault(s => s.RequestStopId == c.PickupStopId)?.SequenceNumber}, " +
             $"điểm giao #{p.Stops.FirstOrDefault(s => s.RequestStopId == c.DeliveryStopId)?.SequenceNumber}"));
         return $"Yêu cầu: {p.RequestCode} — {p.CustomerName}\n" +
-               $"Khách mong muốn lấy: {p.RequestedPickupAt?.ToLocalTime():dd/MM/yyyy HH:mm}\n" +
-               $"Khách mong muốn giao: {p.RequestedDeliveryAt?.ToLocalTime():dd/MM/yyyy HH:mm}\n" +
+               $"Khách mong muốn lấy: {p.RequestedPickupAt?.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\n" +
+               $"Khách mong muốn giao: {p.RequestedDeliveryAt?.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\n" +
                $"Tổng: {p.TotalWeightKg} kg, {p.TotalVolumeM3} m³\n\nĐiểm dừng:\n{stops}\n\nLô hàng:\n{cargo}";
     }
 

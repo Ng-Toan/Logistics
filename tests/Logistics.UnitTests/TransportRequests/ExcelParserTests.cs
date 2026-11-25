@@ -142,10 +142,7 @@ public sealed class ExcelParserTests
         var result = await Parse(book);
         Assert.Equal(DateTimeOffset.Parse("2026-10-27T01:30:00Z"), result.RequestedPickupAt);
         Assert.Equal(DateTimeOffset.Parse("2026-10-27T03:00:00Z"), result.RequestedDeliveryAt);
-        Assert.Contains(result.Issues, i => i.FieldPath == "Stops[0].WindowStartAt" && i.Message.Contains("đã qua"));
-        Assert.Contains(result.Issues, i => i.FieldPath == "Stops[0].WindowEndAt");
-        Assert.Contains(result.Issues, i => i.FieldPath == "Stops[1].WindowEndAt");
-        Assert.Contains(result.Issues, i => i.Code == "InvalidDateTime" && i.FieldPath == "Stops[2].WindowEndAt");
+        Assert.DoesNotContain(result.Issues, i => i.FieldPath.Contains("Window"));
     }
 
     [Fact]

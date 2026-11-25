@@ -211,20 +211,6 @@
                           <TextBlock Text="{Binding LongitudeText, StringFormat=Kinh độ: {0}}" Tag="LongitudeText" />
                         </StackPanel>
                       </Expander>
-                      <Expander Header="Khung giờ riêng tại điểm · tùy chọn" IsExpanded="False" Margin="0,0,0,16" ToolTip="Để trống cả hai hoặc nhập đủ bắt đầu/kết thúc; không phải thời lượng bốc/dỡ." x:Name="StopWindowExpander">
-                        <StackPanel Margin="0,14,0,0">
-                          <StackPanel Margin="0,0,0,14">
-                            <TextBlock Text="Bắt đầu khung giờ" Style="{StaticResource FieldLabel}" />
-                            <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" x:Name="StopStart" Tag="WindowStartText" AutomationProperties.Name="Bắt đầu khung giờ" Text="{Binding WindowStartText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" Width="338" HorizontalAlignment="Left" />
-                            <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopStart, Path=(Validation.Errors)[0].ErrorContent}" />
-                          </StackPanel>
-                          <StackPanel Margin="0,0,0,14">
-                            <TextBlock Text="Kết thúc khung giờ" Style="{StaticResource FieldLabel}" />
-                            <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" x:Name="StopEnd" Tag="WindowEndText" AutomationProperties.Name="Kết thúc khung giờ" Text="{Binding WindowEndText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" Width="338" HorizontalAlignment="Left" />
-                            <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopEnd, Path=(Validation.Errors)[0].ErrorContent}" />
-                          </StackPanel>
-                        </StackPanel>
-                      </Expander>
                       <StackPanel Margin="0,0,0,14">
                         <TextBlock Text="Ghi chú tại điểm" Style="{StaticResource FieldLabel}" />
                         <TextBox x:Name="StopNote" Tag="Note" AutomationProperties.Name="Ghi chú tại điểm" LostFocus="Field_LostFocus" Text="{Binding Note, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="65" MaxHeight="160" VerticalScrollBarVisibility="Auto" />

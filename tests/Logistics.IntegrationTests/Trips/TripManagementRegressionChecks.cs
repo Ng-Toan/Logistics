@@ -177,15 +177,23 @@ internal static class TripManagementRegressionChecks
             INSERT INTO work_schedule_entries(work_schedule_id,driver_id,entry_type,shift_type,start_at,end_at)
             VALUES (@schedule,@driver,'SHIFT','MORNING',@start,@end) RETURNING work_schedule_entry_id
             """,("schedule",schedule),("driver",driver),("start",shiftStart),("end",shiftStart.AddHours(8)));
+        await using(var preparation=new LogisticsDbContext(Options(connectionString)))
+        {
+            var planning=new TripPlanningService(preparation,new PlanningRoutes(),TimeProvider.System);
+            var preview=await planning.PreviewTripAsync(detail.Trip.Id,default);
+            await planning.ApplyAsync(detail.Trip.Id,new(detail.Trip.RowVersion,preview.Basis,detail.Trip.PlannedStartAt),adminId,default);
+            detail=await new TripManagementService(preparation,TimeProvider.System).GetAsync(detail.Trip.Id,default);
+        }
         var editGate=new TripLockGate(pause:true);
         var offerGate=new TripLockGate(pause:false);
         await using var editDb=new LogisticsDbContext(Options(connectionString,editGate));
         await using var offerDb=new LogisticsDbContext(Options(connectionString,offerGate));
-        var offers = (Logistics.Application.Trips.IDirectAssignmentService)Activator.CreateInstance(typeof(TripManagementService).Assembly.GetType("Logistics.Infrastructure.Trips.DirectAssignmentService", true)!, offerDb, TimeProvider.System)!;
+        var offers = new DirectAssignmentService(offerDb,TimeProvider.System,new(offerDb,new PlanningRoutes(),TimeProvider.System));
+        var planBasis=(await offerDb.Trips.AsNoTracking().SingleAsync(t=>t.Id==detail.Trip.Id)).PlanningBasis!;
         var edit=new TripManagementService(editDb,TimeProvider.System).UpdateTimeAsync(detail.Trip.Id,
             new(detail.Trip.PlannedStartAt.AddHours(1),detail.Trip.PlannedEndAt.AddHours(1),detail.Trip.RowVersion),adminId,default);
         await editGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        var offer=offers.AssignAsync(detail.Trip.Id,driver,adminId,default);
+        var offer=offers.AssignAsync(detail.Trip.Id,driver,adminId,detail.Trip.RowVersion,planBasis,default);
         try
         {
             await offerGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15));
@@ -193,7 +201,16 @@ internal static class TripManagementRegressionChecks
         }
         finally {editGate.Release.TrySetResult();}
         var edited=await edit;
-        var offered=await offer;
+        await Assert.ThrowsAsync<ConflictException>(()=>offer);
+        long offered;
+        await using(var retry=new LogisticsDbContext(Options(connectionString)))
+        {
+            var planning=new TripPlanningService(retry,new PlanningRoutes(),TimeProvider.System);
+            var preview=await planning.PreviewTripAsync(detail.Trip.Id,default);
+            await planning.ApplyAsync(detail.Trip.Id,new(edited.Trip.RowVersion,preview.Basis,edited.Trip.PlannedStartAt),adminId,default);
+            var current=await retry.Trips.AsNoTracking().SingleAsync(t=>t.Id==detail.Trip.Id);
+            offered=await new DirectAssignmentService(retry,TimeProvider.System,planning).AssignAsync(current.Id,driver,adminId,current.RowVersion,current.PlanningBasis!,default);
+        }
         await using var check=new LogisticsDbContext(Options(connectionString));
         var stored=await check.TripAssignments.AsNoTracking().SingleAsync(o=>o.Id==offered);
         Assert.Null(stored.AssignmentOfferId); Assert.Equal(driver, stored.DriverId);
@@ -238,6 +255,12 @@ internal static class TripManagementRegressionChecks
             if (Fail) throw new InvalidOperationException("Synthetic delivery failure");
             Delivered = update; Deliveries++; return Task.CompletedTask;
         }
+    }
+    private sealed class PlanningRoutes : Logistics.Application.Geospatial.IRoutingService
+    {
+        public Task<Logistics.Application.Geospatial.RouteCalculationResult> CalculateAsync(IReadOnlyList<Logistics.Domain.ValueObjects.GeoCoordinate> coordinates,CancellationToken token)
+            => Task.FromResult(new Logistics.Application.Geospatial.RouteCalculationResult(1000,600,coordinates)
+                { Legs=[new Logistics.Application.Geospatial.RouteLegResult(1000,600)] });
     }
     private sealed class TripLockGate(bool pause) : DbCommandInterceptor
     {

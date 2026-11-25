@@ -61,6 +61,8 @@ public static class DependencyInjection
         services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
         services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<ITripManagementService, TripManagementService>();
+        services.AddScoped<TripPlanningService>();
+        services.AddScoped<ITripPlanningService>(sp => sp.GetRequiredService<TripPlanningService>());
         services.AddScoped<TemporaryPasswordExpiryService>();
         services.AddHostedService<TemporaryPasswordExpiryWorker>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();

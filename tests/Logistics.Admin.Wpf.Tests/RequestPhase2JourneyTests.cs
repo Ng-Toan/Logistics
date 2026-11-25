@@ -71,7 +71,7 @@ public sealed partial class TransportRequestEditorValidationTests
         var baseline=stored!;Assert.Equal(750,stored!.Request.TotalWeightKg);Assert.Equal(3,stored.Request.TotalVolumeM3);
         var reopened=new TransportRequestEditorViewModel(requests,new Customers(),new EditorClock());reopened.InitializeAsync(1).GetAwaiter().GetResult();
         var stale=new TransportRequestEditorViewModel(requests,new Customers(),new EditorClock());stale.InitializeAsync(1).GetAwaiter().GetResult();
-        Assert.Equal(vm.Stops[0].Note,reopened.Stops[0].Note);Assert.Equal(vm.Stops[0].WindowEndText,reopened.Stops[0].WindowEndText);
+        Assert.Equal(vm.Stops[0].Note,reopened.Stops[0].Note);Assert.Empty(reopened.Stops[0].WindowEndText);
         Map(reopened,true);Assert.Equal("10.765433",reopened.Stops[0].LatitudeText);Assert.Equal("106.123457",reopened.Stops[0].LongitudeText);
         reopened.SaveCommand.Execute(null);Assert.True(stored!.Request.RowVersion>baseline.Request.RowVersion);
         Assert.Equal("Kho mới tại ghim, cổng 8, đường tổng hợp",stored.Stops[0].Address);Assert.NotNull(stored.Stops[0].LocationConfirmedAt);
