@@ -115,6 +115,49 @@ public sealed class TripWindowValidationTests
             window.Close();
         });
 
+    [Theory]
+    [InlineData(DateTimeKind.Local)]
+    [InlineData(DateTimeKind.Unspecified)]
+    [InlineData(DateTimeKind.Utc)]
+    public void TimeInputsPreserveWallTimeAndVietnamOffsetRegardlessOfDateKind(DateTimeKind kind)
+        => OnSta(() =>
+        {
+            var window = Editor(new StubClient(), null);
+            try
+            {
+                var date = Field<DatePicker>(window, "StartDate");
+                var hour = Field<ComboBox>(window, "StartHour");
+                var minute = Field<ComboBox>(window, "StartMinute");
+                date.SelectedDate = new DateTime(2026, 12, 2, 0, 0, 0, kind);
+                Assert.Equal(kind, date.SelectedDate!.Value.Kind);
+
+                foreach (var (h, m, utc) in new[]
+                {
+                    ("00", "15", new DateTime(2026, 12, 1, 17, 15, 0, DateTimeKind.Utc)),
+                    ("23", "59", new DateTime(2026, 12, 2, 16, 59, 0, DateTimeKind.Utc))
+                })
+                {
+                    hour.Text = h; minute.Text = m;
+                    Assert.True(ReadTime(date, hour, minute, out var value));
+                    Assert.Equal(new DateTime(2026, 12, 2, int.Parse(h), int.Parse(m), 0,
+                        DateTimeKind.Unspecified), value.DateTime);
+                    Assert.Equal(TimeSpan.FromHours(7), value.Offset);
+                    Assert.Equal(utc, value.UtcDateTime);
+                }
+
+                foreach (var (h, m) in new[]
+                {
+                    ("24", "00"), ("-1", "00"), ("", "00"), ("abc", "30"),
+                    ("12", "60"), ("12", "-1"), ("12", ""), ("12", "abc")
+                })
+                {
+                    hour.Text = h; minute.Text = m;
+                    Assert.False(ReadTime(date, hour, minute, out _));
+                }
+            }
+            finally { window.Close(); }
+        });
+
     [Fact]
     public void EarlierPreviewCannotReplaceNewlySelectedRequest()
         => OnStaAsync(async () =>

@@ -231,8 +231,9 @@ public partial class TripEditorWindow : Window
             || !int.TryParse(minute.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var m)
             || h is < 0 or > 23 || m is < 0 or > 59)
             return false;
-        var local = day.Date.AddHours(h).AddMinutes(m);
-        value = new DateTimeOffset(local, TimeSpan.FromHours(7));
+        var wallTime = new DateTime(day.Year, day.Month, day.Day,
+            h, m, 0, DateTimeKind.Unspecified);
+        value = new DateTimeOffset(wallTime, TimeSpan.FromHours(7));
         return true;
     }
 
