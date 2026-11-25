@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="..\..\database\migrations\20261124_210000_LOG_30_shared_trip_planning.sql" Link="Schema\20261124_210000_LOG_30_shared_trip_planning.sql" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\ScheduleOperationState.cs" Link="Schedules/ScheduleOperationState.cs" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Authentication*.cs" Link="Authentication/%(Filename)%(Extension)" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\AuthenticatedHttpHandler.cs" Link="Authentication/AuthenticatedHttpHandler.cs" />

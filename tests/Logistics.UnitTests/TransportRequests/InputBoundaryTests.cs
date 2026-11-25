@@ -44,14 +44,14 @@ public sealed class InputBoundaryTests
         Assert.NotEmpty(Validate(Stop(name: new string('A', 151))));
         Assert.NotEmpty(Validate(Stop(name: "   ")));
     }
-    [Fact] public void CoordinateBounds_AndEqualOrReversedWindow_AreRejected()
+    [Fact] public void CoordinateBoundsRejectInvalidValuesButLegacyWindowsAreIgnored()
     {
         Assert.Empty(Validate(Stop()));
         Assert.NotEmpty(Validate(Stop(lat: 90.000001m)));
         Assert.NotEmpty(Validate(Stop(lon: -180.000001m)));
         var at = new DateTimeOffset(2026, 10, 20, 8, 0, 0, TimeSpan.FromHours(7));
-        Assert.NotEmpty(Validate(Stop(start: at, end: at)));
-        Assert.NotEmpty(Validate(Stop(start: at, end: at.AddMinutes(-1))));
+        Assert.Empty(Validate(Stop(start: at, end: at)));
+        Assert.Empty(Validate(Stop(start: at, end: at.AddMinutes(-1))));
         Assert.Empty(Validate(Stop(start: at, end: at.AddMinutes(1))));
     }
 }

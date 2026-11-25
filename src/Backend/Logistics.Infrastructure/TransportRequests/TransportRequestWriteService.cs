@@ -129,10 +129,6 @@ public sealed partial class TransportRequestWriteService(
                     Address = input.Address.Trim(),
                     Latitude = input.Latitude!.Value,
                     Longitude = input.Longitude!.Value,
-                    WindowStartAt =
-                        input.WindowStartAt?.ToUniversalTime(),
-                    WindowEndAt =
-                        input.WindowEndAt?.ToUniversalTime(),
                     Note = NormalizeOptional(input.Note),
                     CreatedAt = now
                 };

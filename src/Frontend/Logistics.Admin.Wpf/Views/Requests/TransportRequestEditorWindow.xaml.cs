@@ -129,7 +129,6 @@ public partial class TransportRequestEditorWindow : Window
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
             {
                 GeneralScroll.ScrollToTop(); StopDetailScroll.ScrollToTop(); CargoDetailScroll.ScrollToTop();
-                StopWindowExpander.IsExpanded = false;
             }));
     }
     private void FocusAddedField(string name) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
@@ -204,7 +203,6 @@ public partial class TransportRequestEditorWindow : Window
         _viewModel.NavigateIssue(issue);
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(() =>
         {
-            if (issue.Field is "WindowStartText" or "WindowEndText") StopWindowExpander.IsExpanded = true;
             if(issue.Row is TransportRequestStopEditorItem stop) StopSummaryList.ScrollIntoView(stop);
             if(issue.Row is TransportRequestCargoEditorItem lot) CargoSummaryList.ScrollIntoView(lot);
             var target = issue.Field is "LatitudeText" or "LongitudeText" ? OpenRequestMapButton : FindElements<FrameworkElement>(this).FirstOrDefault(v=>Equals(v.Tag,issue.Field)

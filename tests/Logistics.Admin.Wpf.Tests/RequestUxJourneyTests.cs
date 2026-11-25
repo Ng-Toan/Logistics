@@ -179,7 +179,7 @@ public sealed partial class TransportRequestEditorValidationTests
         Assert.NotNull(detail); requests.DetailResponse=_=>Task.FromResult(detail with { Stops=detail.Stops.OrderBy(s=>s.SequenceNumber).ToArray() });
         var reopened=new TransportRequestEditorViewModel(requests,new Customers(),new EditorClock()); reopened.InitializeAsync(1).GetAwaiter().GetResult();
         Assert.False(reopened.HasUnsavedChanges); Assert.Equal("Giữ ghi chú tại kho",reopened.Stops[0].Note);
-        Assert.Equal("2026-10-21 01:00",reopened.Stops[0].WindowEndText);
+        Assert.Empty(reopened.Stops[0].WindowEndText);
         var lot=reopened.CargoLots.Single(l=>l.Id==vm.CargoLots[0].Id); Assert.Equal("Giữ khô ráo",lot.HandlingNote);
         Assert.Equal(reopened.Stops[0].ClientKey,lot.PickupStopKey);
         reopened.Stops[0].ContactName="Sửa tạm"; Assert.True(reopened.HasUnsavedChanges);

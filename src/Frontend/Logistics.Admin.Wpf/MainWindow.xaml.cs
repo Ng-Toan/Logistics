@@ -14,7 +14,7 @@ using Logistics.Admin.Wpf.Views.Requests;
 using Logistics.Admin.Wpf.Views.Pricing;
 using Logistics.Admin.Wpf.Views.Quotes;
 using Logistics.Admin.Wpf.Views.Contracts;
-using Logistics.Admin.Wpf.Views.Dispatch;
+
 using Logistics.Admin.Wpf.Views.Trips;
 using Logistics.Admin.Wpf.Views.Routes;
 using Logistics.Admin.Wpf.Views.Drivers;
@@ -67,7 +67,7 @@ namespace Logistics.Admin.Wpf
             if (_authenticationSession is null || !_authenticationSession.IsAuthenticated) return false;
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
             return !WorkspaceAccess.IsStaff(_authenticationSession)
-                || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton;
+                || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
         }
 
         private void StaffSessionEnded(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
@@ -107,6 +107,10 @@ namespace Logistics.Admin.Wpf
 
         private void SetActiveMenu(Button activeButton)
         {
+            foreach (var button in NavigationItems.Children.OfType<Button>().Concat(
+                NavigationItems.Children.OfType<Expander>().SelectMany(group => ((StackPanel)group.Content).Children.OfType<Button>()))
+                .Concat(new[] { SettingsButton, StaffAccountsButton }))
+                button.SetValue(Selector.IsSelectedProperty, false);
             if (_activeMenu is not null)
                 _activeMenu.SetValue(Selector.IsSelectedProperty, false);
 
@@ -291,16 +295,6 @@ namespace Logistics.Admin.Wpf
                 () => new ContractView(),
                 "Hợp đồng",
                 ContractButton);
-        }
-
-        private void Dispatch_Click(
-            object sender,
-            RoutedEventArgs e)
-        {
-            ShowPage(
-                () => new DispatchView(),
-                "Điều phối thông minh",
-                DispatchButton);
         }
 
         private void Trip_Click(

@@ -12,6 +12,11 @@ public class Trip
     public TripStatus Status { get; set; } = TripStatus.WaitingAssignment;
     public DateTimeOffset PlannedStartAt { get; set; }
     public DateTimeOffset? PlannedEndAt { get; set; }
+    public DateTimeOffset? ExecutionStartAt { get; set; }
+    public DateTimeOffset? ExecutionCompletionAt { get; set; }
+    public DateTimeOffset? OccupiedUntil { get; set; }
+    public string? PlanningBasis { get; set; }
+    public string? PlanningSnapshot { get; set; }
     public DateTimeOffset? ActualStartAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public decimal? PlannedDistanceKm { get; set; }

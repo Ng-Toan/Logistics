@@ -17,7 +17,7 @@ public sealed class FutureTimeValidationTests
     [InlineData("2026-10-16T10:01:00+07:00", true)]
     [InlineData("2026-10-17T00:00:00+07:00", true)]
     [InlineData(null, true)]
-    public void HeaderAndStopTimes_AreComparedToControlledClock(string? value, bool valid)
+    public void HeaderTimesUseClockAndLegacyStopTimesAreIgnored(string? value, bool valid)
     {
         var at = value is null ? (DateTimeOffset?)null : DateTimeOffset.Parse(value);
         var request = new CreateTransportRequestDraftRequest
@@ -29,7 +29,7 @@ public sealed class FutureTimeValidationTests
         };
         var errors = TransportRequestDraftValidator.Validate(request, new Clock());
         Assert.Equal(!valid, errors.ContainsKey("RequestedPickupAt"));
-        Assert.Equal(!valid, errors.ContainsKey("Stops[0].WindowStartAt"));
+        Assert.False(errors.ContainsKey("Stops[0].WindowStartAt"));
         if (valid) Assert.Empty(errors);
     }
 

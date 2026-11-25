@@ -311,8 +311,7 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
             if (detail is not null)
             {
                 var now = _clock.GetUtcNow();
-                if (detail.RequestedPickupAt < now || detail.RequestedDeliveryAt < now
-                    || detail.Stops.Any(s => s.WindowStartAt < now || s.WindowEndAt < now))
+                if (detail.RequestedPickupAt < now || detail.RequestedDeliveryAt < now)
                     StatusMessage += " Có thời gian đã qua; dữ liệu được giữ nguyên. Hãy điều chỉnh trước khi lưu/gửi.";
             }
         }

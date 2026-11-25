@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Views.Trips;
 using Logistics.Contracts.Trips;
 
@@ -114,6 +115,49 @@ public sealed class TripWindowValidationTests
             window.Close();
         });
 
+    [Theory]
+    [InlineData(DateTimeKind.Local)]
+    [InlineData(DateTimeKind.Unspecified)]
+    [InlineData(DateTimeKind.Utc)]
+    public void TimeInputsPreserveWallTimeAndVietnamOffsetRegardlessOfDateKind(DateTimeKind kind)
+        => OnSta(() =>
+        {
+            var window = Editor(new StubClient(), null);
+            try
+            {
+                var date = Field<DatePicker>(window, "StartDate");
+                var hour = Field<ComboBox>(window, "StartHour");
+                var minute = Field<ComboBox>(window, "StartMinute");
+                date.SelectedDate = new DateTime(2026, 12, 2, 0, 0, 0, kind);
+                Assert.Equal(kind, date.SelectedDate!.Value.Kind);
+
+                foreach (var (h, m, utc) in new[]
+                {
+                    ("00", "15", new DateTime(2026, 12, 1, 17, 15, 0, DateTimeKind.Utc)),
+                    ("23", "59", new DateTime(2026, 12, 2, 16, 59, 0, DateTimeKind.Utc))
+                })
+                {
+                    hour.Text = h; minute.Text = m;
+                    Assert.True(ReadTime(date, hour, minute, out var value));
+                    Assert.Equal(new DateTime(2026, 12, 2, int.Parse(h), int.Parse(m), 0,
+                        DateTimeKind.Unspecified), value.DateTime);
+                    Assert.Equal(TimeSpan.FromHours(7), value.Offset);
+                    Assert.Equal(utc, value.UtcDateTime);
+                }
+
+                foreach (var (h, m) in new[]
+                {
+                    ("24", "00"), ("-1", "00"), ("", "00"), ("abc", "30"),
+                    ("12", "60"), ("12", "-1"), ("12", ""), ("12", "abc")
+                })
+                {
+                    hour.Text = h; minute.Text = m;
+                    Assert.False(ReadTime(date, hour, minute, out _));
+                }
+            }
+            finally { window.Close(); }
+        });
+
     [Fact]
     public void EarlierPreviewCannotReplaceNewlySelectedRequest()
         => OnStaAsync(async () =>
@@ -144,18 +188,12 @@ public sealed class TripWindowValidationTests
                 Summary("InProgress") with { Id = 3, TripCode = "TRP-OTHER", CustomerName = "Khách khác" }] };
             var view = (TripView)Activator.CreateInstance(typeof(TripView),
                 BindingFlags.Instance | BindingFlags.NonPublic, null, [api], null)!;
-            ((Task)typeof(TripView).GetMethod("ReloadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(view, null)!).GetAwaiter().GetResult();
-            Assert.Equal("2", Field<System.Windows.Controls.TextBlock>(view, "TotalCount").Text);
-            var filtered = Field<ICollectionView>(view, "_view");
-            Assert.Equal(2, filtered.Cast<object>().Count());
-            Field<TextBox>(view, "SearchBox").Text = "OTHER";
-            Assert.Single(filtered.Cast<object>());
-            Assert.Equal("1 kết quả", Field<System.Windows.Controls.TextBlock>(view, "ResultCount").Text);
-            Field<TextBox>(view, "SearchBox").Text = "";
-            Field<ComboBox>(view, "StatusFilter").SelectedIndex = 1;
-            Assert.Single(filtered.Cast<object>());
-            Assert.Equal("TRP-TEST", ((TripView.TripRow)filtered.Cast<object>().Single()).TripCode);
+            view.Model.ReloadAsync().GetAwaiter().GetResult();
+            Assert.Equal(2,view.Model.Trips.Count);
+            view.Model.Search="OTHER";
+            Assert.Single(view.Model.View.Cast<object>());
+            view.Model.Search=""; view.Model.Status="WaitingAssignment";
+            Assert.Equal("TRP-TEST",((TripListRow)view.Model.View.Cast<object>().Single()).TripCode);
         });
 
     [Fact]
@@ -175,13 +213,13 @@ public sealed class TripWindowValidationTests
             EventManager.RegisterClassHandler(typeof(TripDetailWindow), FrameworkElement.LoadedEvent, closeDialog);
             try
             {
-                InvokeHandler(view, "Refresh_Click", new Button());
-                Assert.Single(view.Trips);
+                view.Model.ReloadAsync().GetAwaiter().GetResult();
+                Assert.Single(view.Model.Trips);
                 InvokeHandler(view, "Create_Click", new Button());
-                var row = view.Trips.Single();
-                InvokeHandler(view, "Edit_Click", new Button { Tag = row });
-                InvokeHandler(view, "Detail_Click", new Button { Tag = row });
-                Assert.Single(view.Trips);
+                var row = view.Model.Trips.Single();
+                view.Model.Selected=row; InvokeHandler(view, "Edit_Click", new Button { Tag = row });
+                view.Model.Selected=view.Model.Trips.Single(); InvokeHandler(view, "Detail_Click", new Button { Tag = row });
+                Assert.Single(view.Model.Trips);
             }
             finally { active = false; }
         });
@@ -193,9 +231,9 @@ public sealed class TripWindowValidationTests
     [InlineData("Completed", false, "Đã hoàn thành")]
     public void RowActionsRespectStatus(string status, bool canEdit, string label)
     {
-        var row = new TripView.TripRow(Summary(status));
-        Assert.Equal(canEdit, row.CanEdit);
-        Assert.Equal(label, row.DisplayStatus);
+        using var model=new TripListViewModel(new StubClient(),true); model.Selected=new(Summary(status));
+        Assert.Equal(canEdit, model.CanEdit);
+        Assert.Equal(label, model.Selected.Status);
     }
 
     [Fact]
@@ -214,7 +252,7 @@ public sealed class TripWindowValidationTests
             Assert.False(Field<Button>(window,"SaveButton").IsEnabled);
             InvokeSave(window);
             Assert.Null(api.Updated);
-            Assert.Contains("Không tải",Field<TextBlock>(window,"ErrorText").Text);
+            Assert.Contains("Không hoàn tất",Field<TextBlock>(window,"ErrorText").Text);
             window.Close();
         });
 

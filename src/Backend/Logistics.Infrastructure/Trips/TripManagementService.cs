@@ -62,20 +62,21 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     public async Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token)
     {
-        var rows = await ScopedTrips().OrderByDescending(t => t.CreatedAt)
+        return await ScopedTrips().OrderByDescending(t => t.CreatedAt)
             .ThenByDescending(t => t.Id)
-            .Select(t => new { Trip = t, t.Request.RequestCode,
-                CustomerName = t.Request.Customer.CustomerName,
-                PickupCount = db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Pickup),
-                DeliveryCount = db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Delivery) })
+            .Select(t => new TripSummaryResponse(t.Id, t.TripCode, t.RequestId, t.Request.RequestCode,
+                t.Request.Customer.CustomerName, t.Status.ToString(), t.PlannedStartAt,
+                t.PlannedEndAt ?? t.PlannedStartAt, t.RowVersion,
+                db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Pickup),
+                db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Delivery),
+                t.ExecutionStartAt, t.ExecutionCompletionAt, t.OccupiedUntil,
+                t.CurrentDriverId, t.CurrentDriver == null ? null : t.CurrentDriver.FullName))
             .ToListAsync(token);
-        return rows.Select(x => Summary(x.Trip, x.RequestCode, x.CustomerName,
-            x.PickupCount, x.DeliveryCount)).ToArray();
     }
 
     public async Task<TripDetailResponse> GetAsync(long id, CancellationToken token)
     {
-        var trip = await ScopedTrips().Include(t => t.Request)
+        var trip = await ScopedTrips().Include(t => t.CurrentDriver).Include(t => t.Request)
             .ThenInclude(r => r.Customer).SingleOrDefaultAsync(t => t.Id == id, token)
             ?? throw new NotFoundException("Không tìm thấy chuyến.");
         if (actor.IsStaff())
@@ -137,7 +138,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
             var trip = new Trip
             {
-                TripCode = "TRP-" + Guid.NewGuid().ToString("N")[..24].ToUpperInvariant(),
+                TripCode = await db.Database.SqlQueryRaw<string>("SELECT public.next_trip_code() AS \"Value\"").SingleAsync(token),
                 RequestId = request.Id, Status = TripStatus.WaitingAssignment,
                 CreatedByAccountId = actorId,
                 PlannedStartAt = input.PlannedStartAt.ToUniversalTime(),
@@ -204,6 +205,12 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             var beforeEnd = trip.PlannedEndAt;
             trip.PlannedStartAt = input.PlannedStartAt.ToUniversalTime();
             trip.PlannedEndAt = input.PlannedEndAt.ToUniversalTime();
+            // Legacy time edits invalidate explicit calculations, without interpreting the legacy end.
+            trip.ExecutionStartAt = null;
+            trip.ExecutionCompletionAt = null;
+            trip.OccupiedUntil = null;
+            trip.PlanningBasis = null;
+            trip.PlanningSnapshot = null;
             await db.SaveChangesAsync(token);
             db.AuditLogs.Add(new AuditLog
             {
@@ -273,7 +280,8 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
     }
 
     private static TripSummaryResponse Summary(Trip t, string code, string customer,
-        int pickups, int deliveries) => new(t.Id, t.TripCode, t.RequestId, code,
+        int pickups, int deliveries, string? driverName = null) => new(t.Id, t.TripCode, t.RequestId, code,
         customer, t.Status.ToString(), t.PlannedStartAt,
-        t.PlannedEndAt ?? t.PlannedStartAt, t.RowVersion, pickups, deliveries);
+        t.PlannedEndAt ?? t.PlannedStartAt, t.RowVersion, pickups, deliveries,
+        t.ExecutionStartAt, t.ExecutionCompletionAt, t.OccupiedUntil, t.CurrentDriverId, driverName ?? t.CurrentDriver?.FullName);
 }

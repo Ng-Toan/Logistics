@@ -63,15 +63,15 @@ public sealed class TripManagementPostgreSqlTests
             RETURNING request_id
             """, ("code", code + "-request"), ("customer", customerId));
         async Task<long> Stop(string kind, int sequence) => await Insert("""
-            INSERT INTO request_stops(request_id,stop_type,sequence_number,contact_name,contact_phone,address,latitude,longitude)
-            VALUES (@request,@kind,@sequence,'LOG27 Contact','0901234567','Test address',10,106)
+            INSERT INTO request_stops(request_id,stop_type,sequence_number,contact_name,contact_phone,address,latitude,longitude,location_confirmed_at)
+            VALUES (@request,@kind,@sequence,'LOG27 Contact','0901234567','Test address',10,106,CURRENT_TIMESTAMP)
             RETURNING request_stop_id
             """, ("request", requestId), ("kind", kind), ("sequence", sequence));
         var pickup = await Stop("PICKUP", 1);
         var delivery = await Stop("DELIVERY", 2);
         await Insert("""
-            INSERT INTO cargo_lots(request_id,pickup_stop_id,delivery_stop_id,cargo_code,cargo_name,quantity,unit,weight_kg)
-            VALUES (@request,@pickup,@delivery,@code,'Test cargo',1,'BOX',10)
+            INSERT INTO cargo_lots(request_id,pickup_stop_id,delivery_stop_id,cargo_code,cargo_name,quantity,unit,weight_kg,volume_m3)
+            VALUES (@request,@pickup,@delivery,@code,'Test cargo',1,'BOX',10,1)
             RETURNING cargo_lot_id
             """, ("request", requestId), ("pickup", pickup), ("delivery", delivery), ("code", code + "-cargo"));
         await TripManagementRegressionChecks.MissingFinanceIsBlocked(settings.ConnectionString, requestId, adminId);

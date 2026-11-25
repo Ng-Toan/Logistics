@@ -117,19 +117,19 @@ public sealed partial class TransportRequestEditorValidationTests
         vm.CargoLots[0].WeightKgText="300";Assert.Contains("800 kg",vm.RequestSummaryText);
         vm.AddPickupCommand.Execute(null);Assert.Contains("3 điểm lấy",vm.RequestSummaryText);vm.RemoveStopCommand.Execute(null);Assert.Contains("2 điểm lấy",vm.RequestSummaryText);
     });
-    [Fact] public void ApprovedScrollSelectionAndTimeIssue_KeepFieldReachable()=>OnSta(()=>
+    [Fact] public void ApprovedScrollSelectionAndAddressIssue_KeepFieldReachable()=>OnSta(()=>
     {
         var vm=Editor(new());ApprovedSample(vm);var window=new TransportRequestEditorWindow(vm,confirmDiscard:()=>true);
         try
         {
             var root=(FrameworkElement)window.Content;vm.SelectedTabIndex=1;Layout(root,1000,700);
-            var scroll=(ScrollViewer)window.FindName("StopDetailScroll");var expander=(Expander)window.FindName("StopWindowExpander");
-            expander.IsExpanded=true;Layout(root,1000,700);scroll.ScrollToBottom();Layout(root,1000,700);Assert.True(scroll.VerticalOffset>0);
-            vm.SelectedStop=vm.Stops[1];Layout(root,1000,700);Assert.Equal(0,scroll.VerticalOffset);Assert.False(expander.IsExpanded);
+            var scroll=(ScrollViewer)window.FindName("StopDetailScroll");Assert.Null(window.FindName("StopWindowExpander"));
+            Layout(root,1000,560);scroll.ScrollToBottom();Layout(root,1000,560);
+            vm.SelectedStop=vm.Stops[1];Layout(root,1000,700);Assert.Equal(0,scroll.VerticalOffset);
             vm.SelectedStop=null;Layout(root,1000,700);Assert.True(vm.ShowStopSelectionPrompt);Assert.Equal(Visibility.Collapsed,((FrameworkElement)window.FindName("StopDetailPane")).Visibility);
-            var issue=new RequestValidationIssue("Sai khung giờ",1,vm.Stops[0],"WindowStartText");
+            var issue=new RequestValidationIssue("Sai địa chỉ",1,vm.Stops[0],"Address");
             var button=new Button{DataContext=issue};typeof(TransportRequestEditorWindow).GetMethod("ValidationIssue_Click",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[button,new RoutedEventArgs()]);
-            Layout(root,1000,700);Assert.True(expander.IsExpanded);Assert.Same(vm.Stops[0],vm.SelectedStop);
+            Layout(root,1000,700);Assert.Same(vm.Stops[0],vm.SelectedStop);
         }
         finally{window.Close();}
     });

@@ -226,6 +226,11 @@ internal sealed class SqlSchemaReference
         result.Tables["drivers"].Indexes.RemoveAll(i => i.Name == "ix_drivers_availability");
         result.Tables["drivers"].Indexes.Add(new Index("ix_drivers_availability", ["employment_status", "vehicle_type_id"], false, null, [false, false]));
         result.Tables["trips"].Checks["trips_status_check"] = result.Tables["trips"].Checks["trips_status_check"].Replace("'AWAITING_DRIVER_RESPONSE'::character varying, ", "");
+        var planningSql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261124_210000_LOG_30_shared_trip_planning.sql"));
+        foreach (Match column in Regex.Matches(planningSql, @"ADD COLUMN (\w+) (timestamptz|varchar\(64\)|jsonb) NULL"))
+            result.Tables["trips"].Columns.Add(column.Groups[1].Value, new Column(column.Groups[2].Value, true, null));
+        var planCheck = Regex.Match(planningSql, @"ADD CONSTRAINT ck_trip_explicit_plan CHECK \((.*?)\);", RegexOptions.Singleline);
+        result.Tables["trips"].Checks["ck_trip_explicit_plan"] = NormalizeWhitespace(planCheck.Groups[1].Value.Trim());
         return result;
     }
 

@@ -156,6 +156,7 @@ public sealed partial class TransportRequestEditorViewModel
 
             void Add(string path, string message, string severity = "Error", string? exactMessage = null)
             {
+                if (path.Contains("WindowStart", StringComparison.Ordinal) || path.Contains("WindowEnd", StringComparison.Ordinal)) return;
                 var (row, field) = FindImportField(path);
                 field = ImportField(field);
                 var tab = row is TransportRequestStopEditorItem || path.StartsWith("Stops") ? 1
@@ -203,9 +204,7 @@ public sealed partial class TransportRequestEditorViewModel
                 if (!int.TryParse(s.SequenceText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) || sequence <= 0)
                     Add(path + "SequenceNumber", "Thứ tự phải là số nguyên dương.");
                 var input = new RequestStopInput { ClientKey = s.ClientKey, StopType = s.StopType, SequenceNumber = sequence,
-                    ContactName = s.ContactName, ContactPhone = s.ContactPhone, Address = s.Address,
-                    WindowStartAt = Time(s.WindowStartText, path + "WindowStartAt", original?.WindowStartAt),
-                    WindowEndAt = Time(s.WindowEndText, path + "WindowEndAt", original?.WindowEndAt) };
+                    ContactName = s.ContactName, ContactPhone = s.ContactPhone, Address = s.Address };
                 Validate(input, path); return input;
             }).ToList();
             var lots = CargoLots.Select((l, i) =>

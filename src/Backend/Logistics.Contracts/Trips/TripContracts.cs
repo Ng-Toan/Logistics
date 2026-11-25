@@ -15,7 +15,9 @@ public sealed record EligibleTripRequestResponse(long Id, string RequestCode,
 public sealed record TripSummaryResponse(long Id, string TripCode, long RequestId,
     string RequestCode, string CustomerName, string Status,
     DateTimeOffset PlannedStartAt, DateTimeOffset PlannedEndAt,
-    long RowVersion, int PickupCount, int DeliveryCount);
+    long RowVersion, int PickupCount, int DeliveryCount,
+    DateTimeOffset? ExecutionStartAt = null, DateTimeOffset? ExecutionCompletionAt = null,
+    DateTimeOffset? OccupiedUntil = null, long? CurrentDriverId = null, string? CurrentDriverName = null);
 
 public sealed record TripStopResponse(long Id, long RequestStopId, string StopType,
     int SequenceNumber, string Address, string ContactName,

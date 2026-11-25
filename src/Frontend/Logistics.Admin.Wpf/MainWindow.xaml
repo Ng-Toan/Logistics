@@ -125,9 +125,6 @@
                                 </StackPanel>
                             </Expander.Header>
                             <StackPanel>
-                                <Button x:Name="DispatchButton" Content="Điều phối" Tag="VehicleTruck24"
-                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
-                                        Click="Dispatch_Click"/>
                                 <Button x:Name="TripButton" Content="Quản lý chuyến" Tag="VehicleTruck24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Trip_Click"/>

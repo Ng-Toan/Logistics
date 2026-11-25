@@ -398,8 +398,6 @@ public sealed partial class TransportRequestWriteService
         stop.Address = input.Address.Trim();
         stop.Latitude = input.Latitude!.Value;
         stop.Longitude = input.Longitude!.Value;
-        stop.WindowStartAt = input.WindowStartAt?.ToUniversalTime();
-        stop.WindowEndAt = input.WindowEndAt?.ToUniversalTime();
         stop.Note = NormalizeOptional(input.Note);
     }
 }

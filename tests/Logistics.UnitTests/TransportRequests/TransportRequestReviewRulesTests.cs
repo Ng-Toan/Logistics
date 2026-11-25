@@ -42,7 +42,7 @@ public sealed class TransportRequestReviewRulesTests
         var request=new TransportRequest { RequestedPickupAt=now.AddHours(-2), GeographicStatus=GeographicStatus.OutsideWarning };
         request.Stops.Add(new RequestStop { Id=42,WindowStartAt=now.AddHours(-1),WindowEndAt=now.AddMinutes(-1) });
         var warnings=TransportRequestReviewRules.Warnings(request,now);
-        Assert.Contains(warnings,w=>w.Code=="RequestedTimeElapsed" && w.StopIds.Contains(42));
+        Assert.Contains(warnings,w=>w.Code=="RequestedTimeElapsed" && w.StopIds.Count==0);
         Assert.Contains(warnings,w=>w.Code=="OutsideServiceArea");
         Assert.Equal(now.AddHours(-2),request.RequestedPickupAt);
     }

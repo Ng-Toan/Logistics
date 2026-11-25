@@ -1,4 +1,3 @@
-using Logistics.Infrastructure.TransportRequests;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Trips;
 using Logistics.Domain.Entities;
@@ -8,22 +7,45 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.Trips;
 
-internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvider clock) : IDirectAssignmentService
+internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvider clock, TripPlanningService planning) : IDirectAssignmentService
 {
-    public async Task<long> AssignAsync(long tripId, long driverId, long actorId, CancellationToken cancellationToken)
+    public Task<long> AssignAsync(long tripId, long driverId, long actorId, CancellationToken cancellationToken)
+        => throw new BadRequestException("Cần phiên bản chuyến và căn cứ kế hoạch hiện hành.");
+
+    public Task<long> AssignAsync(long tripId, long driverId, long actorId, long rowVersion, string basis, CancellationToken cancellationToken)
+        => PlanningConcurrency.ExecuteAsync(() => AssignCoreAsync(tripId, driverId, actorId, rowVersion, basis, cancellationToken));
+
+    private async Task<long> AssignCoreAsync(long tripId, long driverId, long actorId, long rowVersion, string basis, CancellationToken cancellationToken)
     {
         if (tripId <= 0 || driverId <= 0) throw new BadRequestException("Chuyến và tài xế phải hợp lệ.");
         if (!await db.Accounts.AnyAsync(a => a.Id == actorId && a.Role == AccountRole.Admin
             && a.Status == AccountStatus.Active && !a.MustChangePassword, cancellationToken))
             throw new ForbiddenException("Chỉ quản trị viên đang hoạt động được phân công.");
+        // Provider work finishes before any write locks. Recheck all authoritative data under locks below.
+        var before = await db.Trips.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tripId, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy chuyến.");
+        var beforeDriver = await db.Drivers.AsNoTracking().SingleOrDefaultAsync(d => d.Id == driverId, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy tài xế.");
+        var preflight = await planning.EvaluateAsync(before, beforeDriver, await planning.LoadAsync(before.RequestId, tripId, cancellationToken), cancellationToken);
+        if (preflight.Outcome != "Eligible") throw new BadRequestException(string.Join("; ", preflight.Issues.Select(i => i.Message)));
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", cancellationToken);
         var trip = (await db.Trips.FromSqlInterpolated($"SELECT * FROM public.trips WHERE trip_id = {tripId} FOR UPDATE")
             .ToListAsync(cancellationToken)).SingleOrDefault() ?? throw new NotFoundException("Không tìm thấy chuyến.");
         var driver = (await db.Drivers.FromSqlInterpolated($"SELECT * FROM public.drivers WHERE driver_id = {driverId} FOR UPDATE")
             .ToListAsync(cancellationToken)).SingleOrDefault() ?? throw new NotFoundException("Không tìm thấy tài xế.");
+        if (trip.RowVersion != rowVersion || trip.PlanningBasis != basis)
+            throw new ConflictException("Chuyến hoặc kế hoạch đã thay đổi. Hãy tải lại.");
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={trip.RequestId} FOR UPDATE", cancellationToken);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.accounts WHERE account_id={driver.AccountId} OR account_id={actorId} ORDER BY account_id FOR SHARE", cancellationToken);
+        if (driver.VehicleTypeId is { } vehicleId)
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.vehicle_types WHERE vehicle_type_id={vehicleId} FOR SHARE", cancellationToken);
         if (trip.Status != TripStatus.WaitingAssignment || trip.CurrentDriverId is not null || trip.ActualStartAt is not null)
             throw new BadRequestException("Chỉ phân công trực tiếp chuyến đang chờ và chưa khởi hành.");
-        await EnsureEligibleAsync(trip, driver, cancellationToken);
+        if (!await db.Accounts.AsNoTracking().AnyAsync(a => a.Id == actorId && a.Role == AccountRole.Admin && a.Status == AccountStatus.Active && !a.MustChangePassword, cancellationToken))
+            throw new ForbiddenException("Tài khoản Admin không còn hoạt động.");
+        var evaluation = await planning.EvaluateAsync(trip, driver, await planning.LoadAsync(trip.RequestId, tripId, cancellationToken), cancellationToken, allowProvider: false);
+        if (evaluation.Outcome != "Eligible") throw new ConflictException(string.Join("; ", evaluation.Issues.Select(i => i.Message)));
         var assignment = new TripAssignment { TripId = tripId, DriverId = driverId, AssignedAt = clock.GetUtcNow(), IsCurrent = true };
         db.TripAssignments.Add(assignment);
         await db.SaveChangesAsync(cancellationToken);
@@ -40,32 +62,5 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
             """, cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return assignment.Id;
-    }
-    private async Task EnsureEligibleAsync(Trip trip, Driver driver, CancellationToken cancellationToken)
-    {
-        if (trip.PlannedEndAt is not DateTimeOffset end || end <= trip.PlannedStartAt)
-            throw new BadRequestException("Chuyến cần khoảng thời gian dự kiến hợp lệ.");
-        var request = await db.TransportRequests.Active().AsNoTracking().SingleOrDefaultAsync(r => r.Id == trip.RequestId, cancellationToken)
-            ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
-        if (request.Status != TransportRequestStatus.ReadyForDispatch || request.ApprovedAt is null)
-            throw new BadRequestException("Yêu cầu chưa sẵn sàng điều phối.");
-        var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == driver.AccountId, cancellationToken);
-        if (account.Role != AccountRole.Driver || account.Status != AccountStatus.Active || account.MustChangePassword ||
-            driver.EmploymentStatus != DriverEmploymentStatus.Active ||
-            driver.VehicleTypeId is null)
-            throw new BadRequestException("Driver hoặc tài khoản không sẵn sàng.");
-        var vehicle = await db.VehicleTypes.AsNoTracking().SingleAsync(v => v.Id == driver.VehicleTypeId, cancellationToken);
-        var localEnd = TimeZoneInfo.ConvertTime(end, TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"));
-        if (!vehicle.IsActive || driver.LicenseExpiresAt < DateOnly.FromDateTime(localEnd.DateTime) ||
-            vehicle.MaximumWeightKg < request.TotalWeightKg || vehicle.MaximumVolumeM3 < request.TotalVolumeM3)
-            throw new BadRequestException("Loại xe, tải trọng hoặc giấy phép không phù hợp.");
-        if (!await db.WorkScheduleEntries.AsNoTracking().AnyAsync(e => e.DriverId == driver.Id &&
-            e.EntryType == ScheduleEntryType.Shift && e.WorkSchedule.Status == WorkScheduleStatus.Published &&
-            e.StartAt <= trip.PlannedStartAt && e.EndAt >= end, cancellationToken))
-            throw new BadRequestException("Chuyến không nằm trọn trong ca đã công bố.");
-        if (await db.TripAssignments.AsNoTracking().AnyAsync(a => a.DriverId == driver.Id && a.IsCurrent &&
-            a.Trip.Status != TripStatus.Completed && a.Trip.PlannedEndAt > trip.PlannedStartAt &&
-            a.Trip.PlannedStartAt < end, cancellationToken))
-            throw new BadRequestException("Driver đã có chuyến trùng thời gian.");
     }
 }

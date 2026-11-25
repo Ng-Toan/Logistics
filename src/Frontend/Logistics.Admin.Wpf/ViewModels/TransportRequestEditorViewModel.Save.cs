@@ -225,16 +225,6 @@ public sealed partial class TransportRequestEditorViewModel
                 Latitude = latitude,
                 Longitude = longitude,
 
-                WindowStartAt = ReadOptionalTime(
-                    stop.WindowStartText,
-                    $"{label}: giờ bắt đầu",
-                    original?.WindowStartAt ?? _excelImport?.Stops.FirstOrDefault(s=>s.ClientKey==stop.ClientKey)?.WindowStartAt,prefix+".WindowStartAt"),
-
-                WindowEndAt = ReadOptionalTime(
-                    stop.WindowEndText,
-                    $"{label}: giờ kết thúc",
-                    original?.WindowEndAt ?? _excelImport?.Stops.FirstOrDefault(s=>s.ClientKey==stop.ClientKey)?.WindowEndAt,prefix+".WindowEndAt"),
-
                 Note = OptionalText(stop.Note)
             };
 

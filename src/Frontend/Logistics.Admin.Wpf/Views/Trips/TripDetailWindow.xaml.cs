@@ -1,15 +1,33 @@
 using System.Windows;
 using Logistics.Contracts.Trips;
+using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.ViewModels;
+using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace Logistics.Admin.Wpf.Views.Trips;
 
 public partial class TripDetailWindow : Window
 {
+    private TripAssignmentViewModel? operations;
+    internal TripDetailWindow(ITripApiClient api,long id,bool isAdmin)
+    {
+        InitializeComponent(); MaxHeight=Math.Max(480,SystemParameters.WorkArea.Height-24);
+        operations=new(api,isAdmin,false); OperationalPanel.DataContext=operations;
+        DetailReload.Visibility=Visibility.Visible;
+        DetailFeedback.SetBinding(TextBlock.TextProperty,new Binding(nameof(TripAssignmentViewModel.Message)){Source=operations});
+        operations.PropertyChanged+=(_,e)=>
+        { if(e.PropertyName is "" or nameof(TripAssignmentViewModel.Detail)) DataContext=operations.Detail is { } detail ? new DetailViewModel(detail) : null; };
+        Loaded+=async(_,_)=>await operations.SelectTripAsync(id);
+        Closed+=(_,_)=>operations.Dispose();
+    }
     internal TripDetailWindow(TripDetailResponse detail)
     {
         InitializeComponent();
+        OperationsTab.Visibility=Visibility.Collapsed;
         DataContext = new DetailViewModel(detail);
     }
+    private async void Reload_Click(object sender,RoutedEventArgs e) {if(operations is not null)await operations.ReloadAsync();}
 
     public sealed class DetailViewModel
     {
@@ -24,15 +42,20 @@ public partial class TripDetailWindow : Window
                 "Assigned" => "Đã phân công",
                 "InProgress" => "Đang thực hiện",
                 "Completed" => "Đã hoàn thành",
+                "Paused" => "Tạm dừng",
+                "AwaitingReconciliation" => "Chờ đối soát",
                 _ => detail.Trip.Status
             };
             PlannedStart = Format(detail.Trip.PlannedStartAt);
             PlannedEnd = Format(detail.Trip.PlannedEndAt);
+            ExecutionStart = detail.Trip.ExecutionStartAt is null ? "Chưa có kế hoạch tính toán" : TripPresentation.Time(detail.Trip.ExecutionStartAt);
+            ExecutionCompletion = TripPresentation.Time(detail.Trip.ExecutionCompletionAt);
+            Occupied = TripPresentation.Time(detail.Trip.OccupiedUntil);
             Stops = detail.Stops.Select(stop => new StopViewModel(
                 $"{stop.SequenceNumber:00} · {(stop.StopType == "Pickup" ? "Điểm lấy hàng" : "Điểm giao hàng")}",
                 stop.Address,
                 $"Liên hệ: {stop.ContactName} · {stop.ContactPhone}",
-                $"Khung giờ: {Format(stop.WindowStartAt)} – {Format(stop.WindowEndAt)}",
+                stop.WindowStartAt is null && stop.WindowEndAt is null ? "" : $"Khung giờ lịch sử (không áp dụng lập lịch): {Format(stop.WindowStartAt)} – {Format(stop.WindowEndAt)}",
                 string.IsNullOrWhiteSpace(stop.Note) ? "" : $"Ghi chú: {stop.Note}"))
                 .ToArray();
             CargoLots = detail.CargoLots.Select(cargo => new CargoViewModel(
@@ -49,11 +72,14 @@ public partial class TripDetailWindow : Window
         public string Status { get; }
         public string PlannedStart { get; }
         public string PlannedEnd { get; }
+        public string ExecutionStart { get; }
+        public string ExecutionCompletion { get; }
+        public string Occupied { get; }
         public IReadOnlyList<StopViewModel> Stops { get; }
         public IReadOnlyList<CargoViewModel> CargoLots { get; }
 
         private static string Format(DateTimeOffset? value) => value is null ? "—" : Format(value.Value);
-        private static string Format(DateTimeOffset value) => value.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+        private static string Format(DateTimeOffset value) => value.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm");
     }
 
     public sealed record StopViewModel(string Heading, string Address, string Contact, string Window, string Note);

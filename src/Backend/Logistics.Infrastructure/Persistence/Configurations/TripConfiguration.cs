@@ -10,8 +10,14 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
 {
     public void Configure(EntityTypeBuilder<Trip> builder)
     {
+        builder.Property(e => e.ExecutionStartAt).HasColumnName("execution_start_at").HasColumnType("timestamptz");
+        builder.Property(e => e.ExecutionCompletionAt).HasColumnName("execution_completion_at").HasColumnType("timestamptz");
+        builder.Property(e => e.OccupiedUntil).HasColumnName("occupied_until").HasColumnType("timestamptz");
+        builder.Property(e => e.PlanningBasis).HasColumnName("planning_basis").HasMaxLength(64);
+        builder.Property(e => e.PlanningSnapshot).HasColumnName("planning_snapshot").HasColumnType("jsonb");
         builder.ToTable("trips", table =>
         {
+            table.HasCheckConstraint("ck_trip_explicit_plan", "(execution_start_at IS NULL AND execution_completion_at IS NULL AND occupied_until IS NULL AND planning_basis IS NULL AND planning_snapshot IS NULL) OR (execution_start_at IS NOT NULL AND execution_completion_at IS NOT NULL AND occupied_until IS NOT NULL AND execution_completion_at > execution_start_at AND occupied_until = execution_completion_at + INTERVAL '60 minutes' AND planning_basis IS NOT NULL AND planning_snapshot IS NOT NULL)");
             table.HasCheckConstraint("ck_trip_actual_time", "((completed_at IS NULL) OR ((actual_start_at IS NOT NULL) AND (completed_at >= actual_start_at)))");
             table.HasCheckConstraint("ck_trip_planned_time", "((planned_end_at IS NULL) OR (planned_end_at > planned_start_at))");
             table.HasCheckConstraint("trips_actual_distance_km_check", "((actual_distance_km IS NULL) OR (actual_distance_km >= (0)::numeric))");

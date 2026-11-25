@@ -201,7 +201,7 @@ public sealed partial class TransportRequestEditorValidationTests
         input.RequestedPickupAt = instant; input.Stops[0].WindowStartAt = instant; input.Stops[0].WindowEndAt = instant.AddHours(1);
         var api = new Requests { CreateResponse = request =>
         {
-            Assert.Equal(instant, request.RequestedPickupAt); Assert.Equal(instant, request.Stops[0].WindowStartAt);
+            Assert.Equal(instant, request.RequestedPickupAt); Assert.Null(request.Stops[0].WindowStartAt);
             return Task.FromResult(ExcelReply(request));
         } };
         var vm = ExcelEditor(input, api); Assert.Equal("2030-10-27 08:30", vm.RequestedPickupText);

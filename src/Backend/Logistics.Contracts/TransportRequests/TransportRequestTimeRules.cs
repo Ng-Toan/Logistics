@@ -14,14 +14,6 @@ public static class TransportRequestTimeRules
         }
         Check(input.RequestedPickupAt, nameof(input.RequestedPickupAt), "Giờ lấy dự kiến");
         Check(input.RequestedDeliveryAt, nameof(input.RequestedDeliveryAt), "Giờ giao dự kiến");
-        if (input.Stops is not null)
-            for (var i = 0; i < input.Stops.Count; i++)
-            {
-                var stop = input.Stops[i];
-                if (stop is null) continue;
-                Check(stop.WindowStartAt, $"Stops[{i}].WindowStartAt", "Bắt đầu khoảng thời gian tại điểm");
-                Check(stop.WindowEndAt, $"Stops[{i}].WindowEndAt", "Kết thúc khoảng thời gian tại điểm");
-            }
         return errors;
     }
 }

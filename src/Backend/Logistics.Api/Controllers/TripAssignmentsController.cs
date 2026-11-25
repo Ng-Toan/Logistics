@@ -16,9 +16,11 @@ public sealed class TripAssignmentsController(IDirectAssignmentService assignmen
     {
         var identity = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
         if (!long.TryParse(identity, out var actorId)) return Unauthorized();
-        var id = await assignments.AssignAsync(tripId, input.DriverId, actorId, cancellationToken);
+        if (input.RowVersion is null || string.IsNullOrWhiteSpace(input.PlanningBasis))
+            return BadRequest("Cần phiên bản chuyến và căn cứ kế hoạch hiện hành.");
+        var id = await assignments.AssignAsync(tripId, input.DriverId, actorId, input.RowVersion.Value, input.PlanningBasis, cancellationToken);
         return Ok(new { AssignmentId = id, TripId = tripId, input.DriverId, Status = "ASSIGNED" });
     }
 }
 
-public sealed record DirectAssignmentInput(long DriverId);
+public sealed record DirectAssignmentInput(long DriverId, long? RowVersion = null, string? PlanningBasis = null);

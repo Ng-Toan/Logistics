@@ -44,7 +44,7 @@
 
         <Border Background="#1D4ED8" Padding="28,22">
             <StackPanel>
-                <TextBlock x:Name="FormEyebrow" Text="ĐIỀU PHỐI  /  TẠO CHUYẾN" Foreground="#BFDBFE" FontSize="11" FontWeight="Bold"/>
+                <TextBlock x:Name="FormEyebrow" Text="QUẢN LÝ CHUYẾN  /  TẠO CHUYẾN" Foreground="#BFDBFE" FontSize="11" FontWeight="Bold"/>
                 <TextBlock x:Name="Heading" Text="Tạo chuyến từ yêu cầu" FontSize="24" FontWeight="Bold"
                            Foreground="White" Margin="0,7,0,0"/>
                 <TextBlock Text="Kiểm tra yêu cầu và chọn thời gian dự kiến. Tài xế được phân công ở bước sau."

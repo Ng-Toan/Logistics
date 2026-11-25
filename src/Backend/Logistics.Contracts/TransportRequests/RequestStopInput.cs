@@ -80,19 +80,5 @@ public sealed class RequestStopInput : IValidatableObject
                 new[] { nameof(Address) });
         }
 
-        if (WindowStartAt.HasValue != WindowEndAt.HasValue)
-        {
-            yield return new ValidationResult(
-                "Khung giờ cần có cả giờ bắt đầu và giờ kết thúc.",
-                new[] { nameof(WindowStartAt), nameof(WindowEndAt) });
-        }
-        else if (WindowStartAt.HasValue
-                 && WindowEndAt.HasValue
-                 && WindowEndAt.Value <= WindowStartAt.Value)
-        {
-            yield return new ValidationResult(
-                "Giờ kết thúc phải sau giờ bắt đầu.",
-                new[] { nameof(WindowEndAt) });
-        }
     }
 }
