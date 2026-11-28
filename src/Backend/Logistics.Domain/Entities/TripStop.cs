@@ -19,6 +19,7 @@ public class TripStop
     public DateTimeOffset? ServiceStartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public string? FailureReason { get; set; }
+    public bool SkippedNoCargo { get; set; }
     public long RowVersion { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

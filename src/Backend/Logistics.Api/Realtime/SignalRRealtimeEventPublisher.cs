@@ -23,7 +23,8 @@ internal sealed class SignalRRealtimeEventPublisher(IHubContext<LogisticsHub> hu
     private async Task<IReadOnlyList<string>> CurrentTripGroupsAsync(long tripId, CancellationToken cancellationToken)
     {
         var driverAccountId = await db.TripAssignments.AsNoTracking()
-            .Where(a => a.TripId == tripId && a.IsCurrent)
+            .Where(a => a.TripId == tripId && a.IsCurrent && a.Driver.Account.Status == Logistics.Domain.Enums.AccountStatus.Active
+                && !a.Driver.Account.MustChangePassword && a.Driver.EmploymentStatus == Logistics.Domain.Enums.DriverEmploymentStatus.Active)
             .Select(a => (long?)a.Driver.AccountId)
             .SingleOrDefaultAsync(cancellationToken);
         return driverAccountId is long accountId

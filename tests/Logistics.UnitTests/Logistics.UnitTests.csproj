@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><None Include="../../database/migrations/20261125_210000_LOG_31_driver_trip_execution.sql" Link="Schema/20261125_210000_LOG_31_driver_trip_execution.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -6,6 +7,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup><None Include="..\..\database\migrations\20261127_090000_LOG_31_depot_chain_and_buffer_policy.sql" Link="Schema/20261127_090000_LOG_31_depot_chain_and_buffer_policy.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 
   <ItemGroup>
     <None Include="..\..\database\migrations\20261124_210000_LOG_30_shared_trip_planning.sql" Link="Schema\20261124_210000_LOG_30_shared_trip_planning.sql" CopyToOutputDirectory="PreserveNewest" />

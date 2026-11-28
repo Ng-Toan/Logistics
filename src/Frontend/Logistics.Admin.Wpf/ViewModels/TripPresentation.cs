@@ -20,14 +20,18 @@ public sealed record DriverCandidateRow(DriverPlanningResult Source)
     public string Name => Source.Name;
     public string Vehicle => Source.VehicleTypeName ?? "Chưa có loại xe";
     public bool Valid => Source.Outcome is "Eligible" or "Ineligible" or "InsufficientData"
+        && !string.IsNullOrWhiteSpace(Source.ChainBasis)
         && Source.DriverId>0 && !string.IsNullOrWhiteSpace(Source.DriverCode) && Source.Issues is not null && Source.Connections is not null
         && Source.Conditions is {Count:>0} checks && checks.All(c=>c is not null && !string.IsNullOrWhiteSpace(c.Code)
             && !string.IsNullOrWhiteSpace(c.Message) && c.Values is not null && c.Resources is not null && c.Outcome is "Passed" or "Failed" or "InsufficientData"
             && c.Values.All(v=>v is not null && !string.IsNullOrWhiteSpace(v.Name) && !string.IsNullOrWhiteSpace(v.Unit))
             && c.Resources.All(r=>r is not null && r.Id>0 && !string.IsNullOrWhiteSpace(r.Code) && !string.IsNullOrWhiteSpace(r.Kind)))
-        && Source.Connections.All(c=>c is not null && c.TripId>0 && !string.IsNullOrWhiteSpace(c.TripCode)
-            && c.Direction is "Previous" or "Next" && c.Outcome is "Passed" or "Failed" or "InsufficientData"
-            && (c.Outcome=="InsufficientData" || c.TravelSeconds is >=0 && double.IsFinite(c.TravelSeconds.Value) && c.AvailableSeconds is not null && double.IsFinite(c.AvailableSeconds.Value) && c.DepartureAt is not null && c.ArrivalAt is not null))
+        && Source.Connections.All(c=>c is not null && (c.TripId>0 || c.Direction=="ShiftStart" && c.TripId==0) && !string.IsNullOrWhiteSpace(c.TripCode)
+            && c.Direction is "Previous" or "Next" or "ShiftStart" or "TerminalReturn" && c.Outcome is "Passed" or "Failed" or "InsufficientData"
+            && (c.Outcome=="InsufficientData" || c.TravelSeconds is >=0 && double.IsFinite(c.TravelSeconds.Value)
+                && (c.Direction=="TerminalReturn" || c.AvailableSeconds is not null && double.IsFinite(c.AvailableSeconds.Value)) && c.DepartureAt is not null && c.ArrivalAt is not null))
+        && (Source.Warnings is null || Source.Warnings.All(w=>w is not null && !string.IsNullOrWhiteSpace(w.Code) && !string.IsNullOrWhiteSpace(w.Message)
+            && (w.ExcessSeconds is null || double.IsFinite(w.ExcessSeconds.Value) && w.ExcessSeconds>=0)))
         && new[]{"AccountRole","AccountStatus","PasswordChange","Employment","Vehicle","WeightCapacity","VolumeCapacity","License","Shift","RequestStatus","RequestApproval","ContractDeposit","TripState"}.All(code=>checks.Any(c=>c.Code==code))
         && checks.Any(c=>c.Code is "Plan" or "PlanMissingOrStale")
         && checks.Any(c=>c.Code is "Connections" or "ConnectionTime" or "PreviousConnection" or "NextConnection" or "PreviousWorkAmbiguous")
@@ -51,15 +55,18 @@ public sealed record DriverCandidateRow(DriverPlanningResult Source)
     public IReadOnlyList<EvaluationResource> RelatedTrips => Valid ? Source.Conditions!.SelectMany(c=>c.Resources).Where(r=>r.Kind=="Trip").DistinctBy(r=>r.Id).ToArray() : [];
     public string Shift => Source.CoveringShiftId is null ? "Chưa có ca bao phủ được backend xác nhận."
         : $"Ca #{Source.CoveringShiftId} · {Source.CoveringShiftType switch { "Morning" => "Ca sáng", "Afternoon" => "Ca chiều", "Night" => "Ca đêm", _ => "Ca công bố" }}\n{TripPresentation.Time(Source.CoveringShiftStartAt)} → {TripPresentation.Time(Source.CoveringShiftEndAt)}";
+    public string Warnings => string.Join("\n", (Source.Warnings ?? []).Select(w=>$"{w.Message}\nDự kiến về: {TripPresentation.Time(w.DepotArrivalAt)} · Kết ca: {TripPresentation.Time(w.ShiftEndAt)} · Vượt: {TripPresentation.Duration(w.ExcessSeconds)}"));
     public string Connections => !Valid ? "Chưa có phản hồi nối tiếp hợp lệ."
         : Source.Connections.Count == 0 ? string.Join("\n",Source.Conditions!.Where(c=>c.Code is "PreviousConnection" or "NextConnection" or "Connections" or "OtherPlanMissing" or "PreviousWorkAmbiguous").Select(c=>c.Message))
-        : string.Join("\n\n", Source.Connections.Select(c => $"{c.TripCode ?? $"Chuyến #{c.TripId}"} · {(c.Direction == "Previous" ? "Chuyến trước" : "Chuyến sau")}\n" +
-            $"{c.TimeBasis switch { "ActualCompletion" => "Hoàn tất thực tế", "PlannedOccupiedUntil" => "Hết chiếm lịch theo kế hoạch", _ => "Chưa đủ căn cứ hoàn tất" }}: {TripPresentation.Time(c.DepartureAt)}\n" +
+        : Warnings + "\n" + string.Join("\n\n", Source.Connections.Select(c => $"{c.TripCode ?? $"Chuyến #{c.TripId}"} · {c.Direction switch { "Previous"=>"Chuyến trước", "Next"=>"Chuyến sau", "ShiftStart"=>"Kho đầu ca", "TerminalReturn"=>"Về Kho cuối chuỗi", _=>"Chặng chưa xác định" }} · {c.Mode switch { "Direct"=>"Nối thẳng", "ViaDepot"=>"Qua Kho", "FromDepot"=>"Từ Kho", "ToDepot"=>"Về Kho", _=>"" }}\n" +
+            $"{c.TimeBasis switch { "ActualCompletion" => "Hoàn tất thực tế", "PlannedOccupiedUntil" => "Hết chiếm lịch theo kế hoạch", "DepotShiftStart"=>"Kho đầu ca", "ReturningEstimated"=>"Đang về Kho — dự kiến", "ReturnedActual"=>"Đã về Kho thực tế", _ => "Chưa đủ căn cứ hoàn tất" }}: {TripPresentation.Time(c.DepartureAt)}\n" +
             $"Cần di chuyển: {TripPresentation.Duration(c.TravelSeconds)} · Có sẵn: {TripPresentation.Duration(c.AvailableSeconds)}" +
             (c.ShortfallSeconds is >0 ? $" · Thiếu: {TripPresentation.Duration(c.ShortfallSeconds)}" : "")+
             (c.ArrivalAt is null ? "" : $"\nCần đến: {TripPresentation.Time(c.ArrivalAt)}")+
             (c.FromTripStopId is null ? "" : $"\nĐiểm kết thúc #{c.FromTripStopId} · {c.FromLatitude:0.######}, {c.FromLongitude:0.######}")+
-            (c.ToLatitude is null ? "" : $"\nĐiểm đến: {c.ToLatitude:0.######}, {c.ToLongitude:0.######}")));
+            (c.ToLatitude is null ? "" : $"\nĐiểm đến: {c.ToLatitude:0.######}, {c.ToLongitude:0.######}")+
+            (c.DepotArrivalAt is null ? "" : $"\nMốc Kho: {TripPresentation.Time(c.DepotArrivalAt)}")+
+            string.Concat((c.Legs??[]).Select(l=>$"\n{l.Kind switch { "ToDepot"=>"Điểm cuối → Kho", "FromDepot"=>"Kho → điểm lấy", _=>"Nối thẳng" }}: {TripPresentation.Time(l.DepartureAt)} → {TripPresentation.Time(l.ArrivalAt)} · {TripPresentation.Duration(l.TravelSeconds)}"))));
 }
 
 public sealed record AssignmentHistoryRow(TripAssignmentHistory Source)

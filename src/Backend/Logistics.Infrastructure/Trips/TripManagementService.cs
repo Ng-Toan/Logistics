@@ -211,6 +211,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             trip.OccupiedUntil = null;
             trip.PlanningBasis = null;
             trip.PlanningSnapshot = null;
+            trip.PlanningPolicyVersion = null;
             await db.SaveChangesAsync(token);
             db.AuditLogs.Add(new AuditLog
             {

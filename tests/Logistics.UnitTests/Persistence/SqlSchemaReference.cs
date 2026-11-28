@@ -231,6 +231,51 @@ internal sealed class SqlSchemaReference
             result.Tables["trips"].Columns.Add(column.Groups[1].Value, new Column(column.Groups[2].Value, true, null));
         var planCheck = Regex.Match(planningSql, @"ADD CONSTRAINT ck_trip_explicit_plan CHECK \((.*?)\);", RegexOptions.Singleline);
         result.Tables["trips"].Checks["ck_trip_explicit_plan"] = NormalizeWhitespace(planCheck.Groups[1].Value.Trim());
+        var execution = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261125_210000_LOG_31_driver_trip_execution.sql"));
+        foreach (Match alteration in Regex.Matches(execution, @"ALTER TABLE public\.(\w+)\s+(ADD COLUMN .*?);", RegexOptions.Singleline))
+            foreach (var clause in SplitExpressions(alteration.Groups[2].Value))
+            {
+                var column = Regex.Match(clause, @"ADD COLUMN (\w+) (timestamptz|numeric\(\d+,\d+\)|text|uuid|boolean)(.*)");
+                if (!column.Success) throw new InvalidOperationException("Unrecognized execution column migration.");
+                result.Tables[alteration.Groups[1].Value].Columns.Add(column.Groups[1].Value,
+                    new Column(column.Groups[2].Value, !column.Groups[3].Value.Contains("NOT NULL"), column.Groups[3].Value.Contains("DEFAULT false") ? "false" : null));
+            }
+        foreach (Match check in Regex.Matches(execution, @"ALTER TABLE public\.(\w+) ADD CONSTRAINT (\w+) CHECK\s*\((.*?)\);", RegexOptions.Singleline))
+            result.Tables[check.Groups[1].Value].Checks.Add(check.Groups[2].Value, NormalizeWhitespace(check.Groups[3].Value));
+        foreach (Match index in Regex.Matches(execution, @"CREATE (UNIQUE )?INDEX (\w+) ON public\.(\w+)\((.*?)\)(?: WHERE (.*?))?;"))
+        {
+            // The additive GPS outbox is outside this dump-based model comparison; the PostgreSQL retention suite covers it.
+            if (index.Groups[3].Value == "gps_realtime_outbox") continue;
+            var columns = SplitExpressions(index.Groups[4].Value);
+            result.Tables[index.Groups[3].Value].Indexes.Add(new Index(index.Groups[2].Value,
+                columns.Select(c => c.Split(' ')[0]).ToArray(), index.Groups[1].Success,
+                index.Groups[5].Success ? index.Groups[5].Value : null, columns.Select(c => c.EndsWith(" DESC")).ToArray()));
+        }
+        var depot = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261127_090000_LOG_31_depot_chain_and_buffer_policy.sql"));
+        foreach (Match alteration in Regex.Matches(depot,@"ALTER TABLE public\.(\w+)\s+(ADD COLUMN .*?);",RegexOptions.Singleline))
+        foreach (var clause in SplitExpressions(alteration.Groups[2].Value))
+        {
+            var table=result.Tables[alteration.Groups[1].Value];
+            var column=Regex.Match(clause,@"^ADD COLUMN (\w+) (integer|bigint|timestamptz|numeric\(\d+,\d+\)|text|double precision)");
+            if(column.Success) {
+                var name=column.Groups[1].Value;
+                table.Columns.Add(name,new Column(column.Groups[2].Value,true,null));
+                var fk=Regex.Match(clause,@"REFERENCES public\.(\w+)\((\w+)\) ON DELETE (RESTRICT)");
+                if(fk.Success)table.ForeignKeys.Add(new ForeignKey(alteration.Groups[1].Value+"_"+name+"_fkey",[name],fk.Groups[1].Value,[fk.Groups[2].Value],fk.Groups[3].Value));
+            }
+            else {
+                var check=Regex.Match(clause,@"^ADD CONSTRAINT (\w+) CHECK\s*\((.*)\)$",RegexOptions.Singleline);
+                Assert.True(check.Success);table.Checks[check.Groups[1].Value]=NormalizeWhitespace(check.Groups[2].Value.Trim());
+            }
+        }
+        foreach(Match check in Regex.Matches(depot,@"ALTER TABLE public\.(\w+) ADD CONSTRAINT (\w+) CHECK\s*\((.*?)\);",RegexOptions.Singleline))
+            result.Tables[check.Groups[1].Value].Checks[check.Groups[2].Value]=NormalizeWhitespace(check.Groups[3].Value.Trim());
+        foreach(Match index in Regex.Matches(depot,@"CREATE (UNIQUE )?INDEX (\w+) ON public\.(\w+)\((.*?)\)(?:\s+WHERE (.*?))?;",RegexOptions.Singleline))
+        {
+            var columns=SplitExpressions(index.Groups[4].Value);
+            result.Tables[index.Groups[3].Value].Indexes.Add(new Index(index.Groups[2].Value,columns,index.Groups[1].Success,
+                index.Groups[5].Success ? NormalizeWhitespace(index.Groups[5].Value.Trim()) : null,new bool[columns.Length]));
+        }
         return result;
     }
 

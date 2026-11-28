@@ -11,11 +11,14 @@ using Logistics.Domain.ValueObjects;
 using Logistics.Infrastructure.Persistence;
 using Logistics.Infrastructure.Contracts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Trips;
 
-internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutingService routing, TimeProvider clock) : ITripPlanningService
+internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutingService routing, TimeProvider clock,
+    IOptions<CompanyHandoverOptions>? company = null) : ITripPlanningService
 {
+    private CompanyHandoverOptions Depot => company?.Value ?? new();
     private readonly Dictionary<string, RouteCalculationResult> connectionRoutes = new();
 
     private async Task<RouteCalculationResult> ConnectionRouteAsync(GeoCoordinate from, GeoCoordinate to, bool allowProvider, CancellationToken token)
@@ -28,9 +31,11 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         return route;
     }
     internal sealed record Manifest(long RequestId, long RequestVersion, DateTimeOffset? Desired,
-        RequestStop[] Stops, CargoLot[] Lots, TripStop[]? TripStops)
+        RequestStop[] Stops, CargoLot[] Lots, TripStop[]? TripStops, string? DepotBasis = null)
     {
         public string Basis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            { PolicyVersion = TripTimeCalculator.PolicyVersion, Manifest = LegacyBasis, DepotBasis })));
+        public string LegacyBasis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             Version = 1, RequestId, RequestVersion, Desired,
             Stops = Stops.Select(s => new { s.Id, s.StopType, s.SequenceNumber, s.Latitude, s.Longitude, s.LocationConfirmedAt }),
@@ -48,7 +53,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var lots = await db.CargoLots.AsNoTracking().Where(l => l.RequestId == requestId).OrderBy(l => l.Id).ToArrayAsync(token);
         var tripStops = tripId is { } id ? await db.TripStops.AsNoTracking().Where(s => s.TripId == id)
             .OrderBy(s => s.PlannedSequence).ThenBy(s => s.Id).ToArrayAsync(token) : null;
-        return new(requestId, request.RowVersion, request.RequestedDeliveryAt, stops, lots, tripStops);
+        return new(requestId, request.RowVersion, request.RequestedDeliveryAt, stops, lots, tripStops,
+            JsonSerializer.Serialize(new { Depot.Verified, Depot.Latitude, Depot.Longitude, Depot.VerificationSource }));
     }
 
     public async Task<PlanningResult> PreviewRequestAsync(long requestId, DateTimeOffset? start, CancellationToken token)
@@ -60,7 +66,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var plan = await CalculateAsync(manifest, start, token);
         var trip = new Trip { RequestId = requestId, ExecutionStartAt = plan.StartAt,
             ExecutionCompletionAt = plan.CompletionAt, OccupiedUntil = plan.OccupiedUntil,
-            PlanningBasis = plan.Basis, PlanningSnapshot = JsonSerializer.Serialize(plan) };
+            PlanningBasis = plan.Basis, PlanningSnapshot = JsonSerializer.Serialize(plan), PlanningPolicyVersion = plan.PolicyVersion };
         var results = new List<DriverPlanningResult>();
         foreach (var driver in await db.Drivers.AsNoTracking().OrderBy(d => d.Id).ToArrayAsync(token))
             results.Add(await EvaluateAsync(trip, driver, manifest, token, requireDispatch: false));
@@ -84,7 +90,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             try { plan = JsonSerializer.Deserialize<PlanningResult>(trip.PlanningSnapshot); }
             catch (JsonException) { /* Historical/corrupt snapshot is not a valid plan. */ }
         }
-        var current = plan is not null && trip.PlanningBasis == plan.Basis
+        if(plan is not null) plan=plan with {PolicyVersion=trip.PlanningPolicyVersion??1};
+        var current = plan is not null && trip.PlanningPolicyVersion == TripTimeCalculator.PolicyVersion && trip.PlanningBasis == plan.Basis
             && (await LoadAsync(trip.RequestId, tripId, token)).Basis == plan.Basis;
         return new(trip.RowVersion, plan, current, current ? [] : [new("PlanMissingOrStale", "Kế hoạch thiếu hoặc lỗi thời; không tự diễn giải giờ cũ.")]);
     }
@@ -154,6 +161,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         trip.OccupiedUntil = plan.OccupiedUntil;
         trip.PlanningBasis = plan.Basis;
         trip.PlanningSnapshot = JsonSerializer.Serialize(plan);
+        trip.PlanningPolicyVersion = plan.PolicyVersion;
         db.AuditLogs.Add(new AuditLog { ActorAccountId = actorId, ActorType = AuditActorType.Admin,
             Action = "TRIP_PLAN_APPLIED", EntityType = "TRIP", EntityId = tripId,
             Description = "Lưu kế hoạch thực hiện và khoảng chiếm lịch từ bộ tính chung.", CreatedAt = clock.GetUtcNow() });
@@ -172,11 +180,13 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         return result;
     }
 
-    internal async Task<DriverPlanningResult> EvaluateAsync(Trip trip, Driver driver, Manifest manifest, CancellationToken token, bool allowProvider = true, bool requireDispatch = true)
+    internal async Task<DriverPlanningResult> EvaluateAsync(Trip trip, Driver driver, Manifest manifest, CancellationToken token, bool allowProvider = true, bool requireDispatch = true, bool replanAssigned = false)
     {
         var issues = new List<PlanningIssue>();
         var connections = new List<ConnectionCheck>();
+        var warnings = new List<PlanningWarning>();
         var conditions = new List<DriverCondition>();
+        IReadOnlyList<ChainConnectionUpdate> chainUpdates = [];
         void Fail(string code, string message, bool insufficient = false)
         { Add(code, insufficient ? "InsufficientData" : "Failed", message, "Kiểm tra thông tin tại chức năng quản lý tương ứng."); }
         void Add(string code, string outcome, string message, string guidance,
@@ -201,15 +211,20 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             Add("RequestApproval",request.ApprovedAt is not null ? "Passed" : "Failed",request.ApprovedAt is not null ? "Yêu cầu đã được duyệt." : "Yêu cầu chưa được duyệt.","Kiểm tra bước duyệt yêu cầu.");
             var paid=await TripDepositGuard.PaidRequestIds(db).ContainsAsync(trip.RequestId,token);
             Add("ContractDeposit",paid ? "Passed" : "Failed",paid ? "Hợp đồng/cọc đáp ứng điều kiện phân công." : "Chưa có hợp đồng và khoản cọc đáp ứng điều kiện phân công.","Kiểm tra hợp đồng và xác nhận cọc của yêu cầu.");
-            var waiting=trip.Status == TripStatus.WaitingAssignment && trip.CurrentDriverId is null && trip.ActualStartAt is null;
-            Add("TripState",waiting ? "Passed" : "Failed",waiting ? "Chuyến đang chờ phân công và chưa khởi hành." : "Chuyến không còn chờ phân công, đã có tài xế hoặc đã khởi hành.","Mở chi tiết chuyến để kiểm tra trạng thái hiện tại.");
+            var waiting=trip.ActualStartAt is null && (replanAssigned
+                ? trip.Status == TripStatus.Assigned && trip.CurrentDriverId == driver.Id && trip.WorkCompletedAt is null
+                : trip.Status == TripStatus.WaitingAssignment && trip.CurrentDriverId is null);
+            Add("TripState",waiting ? "Passed" : "Failed",replanAssigned
+                ? waiting ? "Chuyến giữ nguyên tài xế đã phân công và chưa khởi hành." : "Chuyến hoặc tài xế hiện tại không còn đủ điều kiện đổi kế hoạch."
+                : waiting ? "Chuyến đang chờ phân công và chưa khởi hành." : "Chuyến không còn chờ phân công, đã có tài xế hoặc đã khởi hành.","Mở chi tiết chuyến để kiểm tra trạng thái hiện tại.");
         }
         EvaluateCapacity(manifest.Lots,vehicle,conditions,issues);
         long? shiftId = null;
         DateTimeOffset? shiftStart = null, shiftEnd = null;
         string? shiftType = null;
         if (trip.ExecutionStartAt is not { } start || trip.ExecutionCompletionAt is not { } completion
-            || trip.OccupiedUntil is not { } occupied || trip.PlanningBasis != manifest.Basis || trip.PlanningSnapshot is null)
+            || trip.OccupiedUntil is not { } occupied || trip.PlanningBasis != manifest.Basis || trip.PlanningSnapshot is null
+            || trip.PlanningPolicyVersion != TripTimeCalculator.PolicyVersion)
         {
             Fail("PlanMissingOrStale", "Kế hoạch chuyến hiện tại thiếu mốc thời gian hoặc không còn khớp dữ liệu yêu cầu; cần xem trước và lưu lại.", true);
             Fail("License", "Chưa kiểm được hạn giấy phép vì chưa có giờ hoàn tất hợp lệ.", true);
@@ -244,10 +259,16 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                     issues.Add(new("Shift",message));conditions.Add(new("Shift","Failed",message,"Kiểm tra lịch làm việc đã công bố; không tự đổi giờ chuyến.",[new("Vượt cuối ca",(decimal)over,0,"giây"),new("Sớm hơn đầu ca",(decimal)early,0,"giây")],[new("Shift",entry.Id,$"Ca #{entry.Id}")],start,completion,entry.StartAt,entry.EndAt,entry.ShiftType?.ToString()));
                 }
             }
-            await EvaluateConnectionsAsync(trip, driver.Id, manifest, start, occupied, issues, conditions, connections, allowProvider, token);
+            await EvaluateConnectionsAsync(trip, driver.Id, manifest, start, occupied, issues, conditions, connections, warnings, shiftStart, shiftEnd, allowProvider, token);
+            if(replanAssigned) chainUpdates=await RecheckOtherChainConnectionsAsync(trip,driver.Id,issues,conditions,warnings,allowProvider,token);
         }
+        var chainBasis = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
+            Source = await ChainBasisAsync(driver.Id, trip.Id, token),
+            Routes = connections.Select(c=>new {c.TripId,c.Direction,c.TimeBasis,c.Mode,c.TravelSeconds,c.FromLatitude,c.FromLongitude,c.ToLatitude,c.ToLongitude}), chainUpdates
+        })));
         return new(driver.Id, driver.DriverCode, driver.FullName, driver.VehicleTypeId, vehicle?.Name,
-            DriverEvaluation.Aggregate(conditions), issues, shiftId, connections, shiftStart, shiftEnd, shiftType,conditions);
+            DriverEvaluation.Aggregate(conditions), issues, shiftId, connections, shiftStart, shiftEnd, shiftType,conditions,
+            chainBasis, warnings, chainUpdates);
     }
 
     private sealed record PreviousWork(Trip Trip, DateTimeOffset At, ActualCompletionEvidence.Basis? Actual,
@@ -255,7 +276,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
 
     private async Task EvaluateConnectionsAsync(Trip trip, long driverId, Manifest manifest,
         DateTimeOffset start, DateTimeOffset occupied, List<PlanningIssue> issues, List<DriverCondition> conditions, List<ConnectionCheck> connections,
-        bool allowProvider, CancellationToken token)
+        List<PlanningWarning> warnings, DateTimeOffset? shiftStart, DateTimeOffset? shiftEnd, bool allowProvider, CancellationToken token, Trip? proposed = null)
     {
         void Fail(string code, string message, bool insufficient = false, Trip? related = null)
         {
@@ -269,8 +290,15 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var previousWork = new List<PreviousWork>();
         foreach (var group in history.GroupBy(a => a.TripId))
         {
-            var other = group.First().Trip;
-            if (other.CompletedAt is not null || other.Status == TripStatus.Completed)
+            var other = proposed?.Id == group.Key ? proposed : group.First().Trip;
+            if (await CompanyWorkUnresolvedAsync(other, token))
+            {
+                Fail("CompanyWorkUnresolved", $"Chuyến {other.TripCode} còn công việc bàn giao công ty hoặc thiếu căn cứ kết thúc. Cần hoàn tất bàn giao/kết thúc công việc; chưa xác định được giờ và địa điểm nối tiếp.", true, other);
+                connections.Add(new(other.Id, "Previous", null, null, "CompanyWorkUnresolved", TripCode: other.TripCode,
+                    TripStatus: other.Status.ToString(), Outcome: "InsufficientData"));
+                continue;
+            }
+            if (other.WorkCompletedAt is not null || other.CompletedAt is not null || other.Status == TripStatus.Completed)
             {
                 var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == other.Id).ToArrayAsync(token);
                 var assignments = await db.TripAssignments.AsNoTracking().Where(a => a.TripId == other.Id).ToArrayAsync(token);
@@ -278,7 +306,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                 var actual = ActualCompletionEvidence.Resolve(other, driverId, assignments, stops, expectedStops, clock.GetUtcNow());
                 // An earlier driver's handover is not the endpoint of a later driver's completion.
                 var ended = group.Where(a => !a.IsCurrent).Select(a => a.EndedAt).Max();
-                var hint = actual?.CompletedAt ?? ended ?? other.CompletedAt ?? stops.Max(s => s.CompletedAt)
+                var hint = actual?.CompletedAt ?? other.WorkCompletedAt ?? ended ?? other.CompletedAt ?? stops.Max(s => s.CompletedAt)
                     ?? other.ActualStartAt ?? group.Max(a => a.StartedAt ?? a.AssignedAt);
                 previousWork.Add(new(other, hint, actual, true, actual is not null,actual is null ? MissingActual(other,stops,expectedStops,assignments,clock.GetUtcNow()) : null));
                 if (actual is not null || other.Status == TripStatus.Completed || !group.Any(a => a.IsCurrent)) continue;
@@ -307,6 +335,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var previous = previousWork.Where(w => w.At <= start || (w.IsActual && !w.IsValid && w.Trip.ActualStartAt <= start))
             .OrderByDescending(w => w.At).ToArray();
         PreviousWork? chosen = previous.FirstOrDefault();
+        if (chosen is { IsValid: true } && shiftStart is { } ss && chosen.At < ss && chosen.Trip.DepotReturnStartedAt is null)
+            chosen = null;
         if (chosen is not null && previous.Count(w => w.At == chosen.At) > 1)
         {
             var tied=previous.Where(w=>w.At==chosen.At).Select(w=>w.Trip).ToArray();
@@ -330,63 +360,42 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                 if (!chosen.IsActual)
                 {
                     var otherManifest = await LoadAsync(chosen.Trip.RequestId, chosen.Trip.Id, token);
-                    if (otherManifest.Basis != chosen.Trip.PlanningBasis || otherManifest.TripStops!.Length < 2)
+                    if (!HistoricalPlanMatches(otherManifest, chosen.Trip) || otherManifest.TripStops!.Length < 2)
                         Fail("OtherPlanStale", $"Kế hoạch chuyến {chosen.Trip.TripCode} ({chosen.Trip.Status}) không khớp căn cứ yêu cầu hiện tại hoặc thiếu điểm; chưa xác định được điểm di chuyển nối tiếp.", true,chosen.Trip);
                     else endpoint = otherManifest.TripStops[^1];
                 }
-                await CheckAsync(chosen.Trip, "Previous", chosen.IsActual ? "ActualCompletion" : "PlannedOccupiedUntil",
+                await DepotConnectionAsync(chosen.Trip, chosen.Trip, "Previous", chosen.IsActual ? "ActualCompletion" : "PlannedOccupiedUntil",
                     chosen.At, start, endpoint is null ? null : new((double)endpoint.Latitude, (double)endpoint.Longitude),
-                    currentStops.FirstOrDefault(), endpoint?.Id);
+                    currentStops.FirstOrDefault(), endpoint?.Id is > 0 ? endpoint.Id : null,
+                    issues, conditions, connections, allowProvider, token);
             }
         }
         if (next is not null)
         {
             var nextManifest = await LoadAsync(next.RequestId, next.Id, token);
             GeoCoordinate? destination = null;
-            if (nextManifest.Basis != next.PlanningBasis || nextManifest.TripStops!.Length < 2)
+            if (!HistoricalPlanMatches(nextManifest, next) || nextManifest.TripStops!.Length < 2)
                 Fail("OtherPlanStale", $"Kế hoạch chuyến {next.TripCode} ({next.Status}) không khớp căn cứ yêu cầu hiện tại hoặc thiếu điểm; chưa xác định được điểm di chuyển nối tiếp.", true,next);
             else destination = new((double)nextManifest.TripStops[0].Latitude, (double)nextManifest.TripStops[0].Longitude);
-            await CheckAsync(next, "Next", "PlannedOccupiedUntil", occupied, next.ExecutionStartAt!.Value,
-                currentStops.LastOrDefault(), destination, manifest.TripStops?.LastOrDefault()?.Id);
+            await DepotConnectionAsync(trip, next, "Next", "PlannedOccupiedUntil", occupied, next.ExecutionStartAt!.Value,
+                currentStops.LastOrDefault(), destination, manifest.TripStops?.LastOrDefault()?.Id,
+                issues, conditions, connections, allowProvider, token);
         }
         if(chosen is null && !conditions.Any(c=>c.Code=="PreviousWorkAmbiguous"))
+        {
+            await DepotConnectionAsync(new Trip(), new Trip { TripCode = "Kho đầu ca" }, "ShiftStart", "DepotShiftStart",
+                shiftStart ?? start, start, Depot.Verified ? new((double)Depot.Latitude!.Value, (double)Depot.Longitude!.Value) : null,
+                currentStops.FirstOrDefault(), null, issues, conditions, connections, allowProvider, token);
             conditions.Add(new("PreviousConnection",conditions.Any(c=>c.Code=="OtherPlanMissing") ? "InsufficientData" : "Passed",
                 conditions.Any(c=>c.Code=="OtherPlanMissing") ? "Chưa xác định được chuyến trước vì thiếu kế hoạch liên quan." : "Không có chuyến trước liên quan được xác định trong lịch sử phân công.","Kiểm tra chuyến liên quan nếu có mục dữ liệu thiếu.",[],[]));
+        }
         if(next is null)
+        {
+            await TerminalReturnAsync(trip, manifest, occupied, shiftEnd, issues, conditions, connections, warnings, allowProvider, token);
             conditions.Add(new("NextConnection",conditions.Any(c=>c.Code=="OtherPlanMissing") ? "InsufficientData" : "Passed",
                 conditions.Any(c=>c.Code=="OtherPlanMissing") ? "Chưa xác định được chuyến sau vì thiếu kế hoạch liên quan." : "Không có chuyến sau liên quan được xác định trong lịch phân công.","Kiểm tra chuyến liên quan nếu có mục dữ liệu thiếu.",[],[]));
-
-        async Task CheckAsync(Trip related, string direction, string basis, DateTimeOffset departure,
-            DateTimeOffset arrival, GeoCoordinate? from, GeoCoordinate? to, long? stopId)
-        {
-            var available = (arrival - departure).TotalSeconds;
-            double? seconds = null;
-            string result="InsufficientData";
-            try
-            {
-                if (from is null || to is null) Fail("ConnectionData", $"Chuyến {related.TripCode}: thiếu điểm có căn cứ để tính di chuyển nối tiếp.", true,related);
-                else
-                {
-                    var route = await ConnectionRouteAsync(from, to, allowProvider, token);
-                    if (!ValidRoute(route, 2)) Fail("ConnectionRoute", $"Chuyến {related.TripCode}: dịch vụ tuyến đường không trả chặng nối tiếp hợp lệ; chưa tính được thời gian cần thiết.", true,related);
-                    else
-                    {
-                        seconds = route.Legs![0].DurationSeconds;
-                        result=seconds>available ? "Failed" : "Passed";
-                        var message=$"{(direction=="Previous" ? "Từ chuyến trước" : "Đến chuyến sau")} {related.TripCode}; {(basis=="ActualCompletion" ? "hoàn tất thực tế" : "hết chiếm lịch kế hoạch")} {Local(departure)}, đến {Local(arrival)}: cần {seconds/60:0.##} phút, có {available/60:0.##} phút"
-                            +(result=="Failed" ? $", thiếu {(seconds-available)/60:0.##} phút." : ": đủ thời gian.");
-                        conditions.Add(new("ConnectionTime",result,message,"Kiểm tra kế hoạch chuyến liên quan; không tự thay giờ đã thống nhất.",
-                            [new("Thời gian di chuyển",(decimal)seconds.Value,(decimal)available,"giây"),new("Thiếu thời gian",(decimal)Math.Max(0,seconds.Value-available),0,"giây")],[Resource(related)],departure,arrival,ReferenceType:basis));
-                        if(result=="Failed")issues.Add(new("ConnectionTime",message));
-                    }
-                }
-            }
-            catch (GeoProviderException ex) { Fail("ConnectionProvider", $"Chuyến {related.TripCode}: {(ex.Failure==GeoFailure.NoRoute ? "không tìm được tuyến nối tiếp" : "dịch vụ tính tuyến chưa cung cấp được kết quả")}; chưa có căn cứ thời gian, hãy đánh giá lại.", true,related); }
-            connections.Add(new(related.Id, direction, seconds, available, basis, departure, stopId,
-                from is null ? null : (decimal)from.Latitude, from is null ? null : (decimal)from.Longitude,
-                related.TripCode,related.Status.ToString(),result,arrival,seconds is null ? null : Math.Max(0,seconds.Value-available),
-                to is null ? null : (decimal)to.Latitude,to is null ? null : (decimal)to.Longitude));
         }
+
     }
     public async Task<IReadOnlyList<TripAssignmentHistory>> HistoryAsync(long tripId, CancellationToken token)
     {

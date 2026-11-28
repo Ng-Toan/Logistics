@@ -9,6 +9,21 @@ namespace Logistics.Admin.Wpf.Tests;
 public sealed class TripPlanningWorkflowTests
 {
     [Fact]
+    public void DepotOvertimeWarningRemainsSeparateAndAppearsInAssignmentConfirmation()=>Sta(async()=>
+    {
+        var api=new TripWorkflowFixtureApi();using var vm=new TripAssignmentViewModel(api,true);await vm.SelectTripAsync(1);
+        var source=vm.Candidates[0].Source;
+        var warning=new PlanningWarning("DepotReturnAfterShift","Chỉ xác nhận sau khi đã trao đổi với tài xế ngoài hệ thống.",
+            TripWorkflowFixtureApi.Start.AddHours(2),TripWorkflowFixtureApi.Start.AddHours(1),3600);
+        vm.SelectedCandidate=new DriverCandidateRow(source with { Warnings=[warning],Connections=[..source.Connections,
+            new(1,"TerminalReturn",600,null,"PlannedOccupiedUntil",TripWorkflowFixtureApi.Start.AddMinutes(80),
+                TripCode:"TRIP-000023",Outcome:"Passed",ArrivalAt:TripWorkflowFixtureApi.Start.AddMinutes(90),Mode:"ToDepot")] });
+        Assert.True(vm.SelectedCandidate.Valid);Assert.True(vm.CanAssign);Assert.Contains(warning.Message,vm.Confirmation);
+        Assert.Contains("60 phút",vm.SelectedCandidate.Warnings);
+        Assert.False(new DriverCandidateRow(source with {ChainBasis=null}).Valid);
+        Assert.False(new DriverCandidateRow(source with {Outcome="Unexpected"}).Valid);
+    });
+    [Fact]
     public void PreviewMustBeSavedThenReadAgainBeforeVersionedAssignment()=>Sta(async()=>
     {
         var api=new TripWorkflowFixtureApi {SavedPlan=false}; using var vm=new TripAssignmentViewModel(api,true);
@@ -94,7 +109,7 @@ public sealed class TripPlanningWorkflowTests
     {
         var api=new TripWorkflowFixtureApi(); using var vm=new TripAssignmentViewModel(api,true);await vm.SelectTripAsync(1);
         vm.SelectedCandidate=vm.Candidates[0];
-        Assert.Contains("13:50",vm.SavedPresentation!.Completion);Assert.Contains("14:50",vm.SavedPresentation.Occupied);
+        Assert.Contains("13:50",vm.SavedPresentation!.Completion);Assert.Contains("14:20",vm.SavedPresentation.Occupied);
         Assert.Contains("14:00",vm.SelectedCandidate.Shift);Assert.Contains("Hoàn tất thực tế",vm.SelectedCandidate.Connections);
         Assert.Contains("120 phút",vm.SelectedCandidate.Connections);Assert.True(vm.CanAssign);
     });

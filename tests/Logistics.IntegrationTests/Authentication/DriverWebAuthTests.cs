@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Configuration;
 
 namespace Logistics.IntegrationTests.Authentication;
 
@@ -81,15 +82,16 @@ public sealed partial class DriverWebAuthTests
         Assert.Single(scripts, s => s.Contains("jquery.min.js"));
         Assert.Single(scripts, s => s.Contains("driver-auth.js"));
         Assert.Equal(hasProfileScript ? 1 : 0, scripts.Count(s => s.Contains("driver-profile.js")));
-        Assert.Equal(path == "/" ? 1 : 0, scripts.Count(s => s.Contains("driver-gps-sharing.js")));
-        if (path == "/")
+        Assert.DoesNotContain(scripts, s => s.Contains("driver-gps-sharing.js"));
+        if (path is "/" or "/Home/Overview")
         {
-            Assert.Contains("data-driver-gps", html);
-            Assert.Contains("Bật chia sẻ vị trí", html);
+            Assert.Contains("data-execution", html);
+            Assert.Single(scripts, s => s.Contains("driver-execution.js"));
+            Assert.Single(scripts, s => s.Contains("driver-execution-gps.js"));
+            Assert.Contains("executionDetail", html);
             Assert.DoesNotContain("id=\"realtimeApp\"", html);
             Assert.DoesNotContain("driver-realtime.js", html);
         }
-        else if (path == "/Home/Overview") Assert.Contains("href=\"/#log17-tools\"", html);
         var styles = Regex.Matches(html, "<link\\b[^>]*href=\"([^\"]+)\"")
             .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value));
         foreach (var asset in scripts.Concat(styles))
@@ -345,13 +347,17 @@ public sealed partial class DriverWebAuthTests
         });
 
     private static WebApplicationFactory<DriverWebMarker> CreateFactory(FakeBackend backend) =>
-        new WebApplicationFactory<DriverWebMarker>().WithWebHostBuilder(builder => builder.UseSetting("ReloadStaticAssetsAtRuntime", "false").ConfigureTestServices(services =>
+        new WebApplicationFactory<DriverWebMarker>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing").UseStaticWebAssets().UseSetting("ReloadStaticAssetsAtRuntime", "false")
+            .ConfigureAppConfiguration((_,config) => { config.Sources.Clear(); config.AddInMemoryCollection(new Dictionary<string,string?> { ["Api:BaseUrl"]="https://localhost:7202/" }); })
+            .ConfigureTestServices(services =>
         {
             services.RemoveAll<DriverAuthApiClient>();
             services.AddTransient(_ => new DriverAuthApiClient(new HttpClient(backend)
             {
                 BaseAddress = new Uri("https://localhost:7202/")
             }));
+            services.RemoveAll<DriverWeb::Logistics.Driver.Web.Services.DriverExecutionClient>();
+            services.AddTransient(_ => new DriverWeb::Logistics.Driver.Web.Services.DriverExecutionClient(new HttpClient(backend) { BaseAddress=new Uri("https://localhost:7202/") }));
         }));
 
     private static HttpClient CreateClient(WebApplicationFactory<DriverWebMarker> factory) => factory.CreateClient(
@@ -398,6 +404,11 @@ public sealed partial class DriverWebAuthTests
             RequestUris.Add(request.RequestUri!);
             var path = request.RequestUri!.AbsolutePath;
             Calls[path] = Calls.GetValueOrDefault(path) + 1;
+            if (path.StartsWith("/api/trip-execution",StringComparison.Ordinal))
+            {
+                Assert.NotNull(request.Headers.Authorization);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new {tripId=31,status="InProgress"})});
+            }
             if (path == TimeoutPath)
                 return Task.FromException<HttpResponseMessage>(new TaskCanceledException(
                     "Synthetic upstream timeout", new TimeoutException()));

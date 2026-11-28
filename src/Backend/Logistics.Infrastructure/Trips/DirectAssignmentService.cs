@@ -15,7 +15,10 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
     public Task<long> AssignAsync(long tripId, long driverId, long actorId, long rowVersion, string basis, CancellationToken cancellationToken)
         => PlanningConcurrency.ExecuteAsync(() => AssignCoreAsync(tripId, driverId, actorId, rowVersion, basis, cancellationToken));
 
-    private async Task<long> AssignCoreAsync(long tripId, long driverId, long actorId, long rowVersion, string basis, CancellationToken cancellationToken)
+    public Task<long> AssignAsync(long tripId,long driverId,long actorId,long rowVersion,string basis,string chainBasis,CancellationToken token)
+        => PlanningConcurrency.ExecuteAsync(()=>AssignCoreAsync(tripId,driverId,actorId,rowVersion,basis,token,chainBasis));
+
+    private async Task<long> AssignCoreAsync(long tripId, long driverId, long actorId, long rowVersion, string basis, CancellationToken cancellationToken, string? chainBasis = null)
     {
         if (tripId <= 0 || driverId <= 0) throw new BadRequestException("Chuyến và tài xế phải hợp lệ.");
         if (!await db.Accounts.AnyAsync(a => a.Id == actorId && a.Role == AccountRole.Admin
@@ -27,6 +30,8 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
         var beforeDriver = await db.Drivers.AsNoTracking().SingleOrDefaultAsync(d => d.Id == driverId, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy tài xế.");
         var preflight = await planning.EvaluateAsync(before, beforeDriver, await planning.LoadAsync(before.RequestId, tripId, cancellationToken), cancellationToken);
+        if (chainBasis is not null && chainBasis != preflight.ChainBasis)
+            throw new ConflictException("Căn cứ hành trình đã thay đổi. Hãy tải lại đánh giá trước khi phân công.");
         if (preflight.Outcome != "Eligible") throw new BadRequestException(string.Join("; ", preflight.Issues.Select(i => i.Message)));
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", cancellationToken);
@@ -45,10 +50,14 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
         if (!await db.Accounts.AsNoTracking().AnyAsync(a => a.Id == actorId && a.Role == AccountRole.Admin && a.Status == AccountStatus.Active && !a.MustChangePassword, cancellationToken))
             throw new ForbiddenException("Tài khoản Admin không còn hoạt động.");
         var evaluation = await planning.EvaluateAsync(trip, driver, await planning.LoadAsync(trip.RequestId, tripId, cancellationToken), cancellationToken, allowProvider: false);
+        if (evaluation.ChainBasis != preflight.ChainBasis)
+            throw new ConflictException("Căn cứ hành trình đã thay đổi. Hãy đánh giá lại.");
         if (evaluation.Outcome != "Eligible") throw new ConflictException(string.Join("; ", evaluation.Issues.Select(i => i.Message)));
         var assignment = new TripAssignment { TripId = tripId, DriverId = driverId, AssignedAt = clock.GetUtcNow(), IsCurrent = true };
+        TripPlanningService.SetConnection(assignment, evaluation);
         db.TripAssignments.Add(assignment);
         await db.SaveChangesAsync(cancellationToken);
+        await planning.UpdateFollowingConnectionAsync(tripId, driverId, evaluation, cancellationToken);
         // The database synchronizes current_driver_id from the inserted assignment.
         await db.Entry(trip).ReloadAsync(cancellationToken);
         trip.Status = TripStatus.Assigned;

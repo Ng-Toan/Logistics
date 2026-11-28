@@ -436,6 +436,9 @@ public sealed class GeoApiTests
             });
             builder.ConfigureTestServices(services =>
             {
+                services.Configure<Logistics.Application.Trips.CompanyHandoverOptions>(o=>{
+                    o.Latitude=10.9m;o.Longitude=106.7m;o.VerificationSource="synthetic depot fixture only";
+                });
                 services.RemoveAll<IEmailSender>();
                 services.AddSingleton<IEmailSender, FakeEmailSender>();
                 // Remove the Npgsql options callback as well as the context/options registrations.
@@ -448,6 +451,7 @@ public sealed class GeoApiTests
                 foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
                     && (service.ImplementationType?.Name == "TemporaryPasswordExpiryWorker"
                         || service.ImplementationType == typeof(Logistics.Api.Realtime.GpsRealtimeOutboxWorker)
+                        || service.ImplementationType?.Name == "GpsRetentionWorker"
                         || service.ImplementationType == typeof(Logistics.Api.Realtime.DirectAssignmentOutboxWorker)
                           || service.ImplementationType == typeof(Logistics.Api.Quotations.QuotationOutboxWorker)
                           || service.ImplementationType == typeof(Logistics.Api.Quotations.ContractEmailWorker))).ToArray())

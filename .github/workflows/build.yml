@@ -38,4 +38,49 @@ jobs:
         run: dotnet build Logistics.sln --configuration Release --no-restore
 
       - name: Run tests
-        run: dotnet test Logistics.sln --configuration Release --no-build --verbosity normal
+        run: dotnet test Logistics.sln --configuration Release --no-build --verbosity normal --logger trx --results-directory TestResults/windows
+
+      - name: Upload Windows test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: TestResults/windows
+          if-no-files-found: warn
+
+  log31-postgresql:
+    name: LOG-31 PostgreSQL regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: log31_test
+          POSTGRES_PASSWORD: log31-test-only
+          POSTGRES_DB: test_log31_execution
+        ports:
+          - "127.0.0.1:55431:5432"
+        options: >-
+          --health-cmd "pg_isready -U log31_test -d test_log31_execution"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      # The runner clears inherited environment/configuration and only enables
+      # LOGISTICS_LOG31_DISPOSABLE in the test child, against the verified fixed endpoint.
+      - name: Run isolated LOG-31 PostgreSQL tests (no skipped regressions)
+        shell: pwsh
+        run: ./tests/Run-Log31Ci.ps1
+      - name: Upload PostgreSQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: log31-postgresql-results
+          path: TestResults/log31
+          if-no-files-found: error
+    # GitHub tears down this job-owned service container on success or failure.

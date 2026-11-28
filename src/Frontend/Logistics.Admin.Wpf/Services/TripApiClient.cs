@@ -18,6 +18,20 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
         => SendAsync<IReadOnlyList<TripSummaryResponse>>(HttpMethod.Get, "api/trips", null, token);
     public Task<TripDetailResponse> GetAsync(long id, CancellationToken token = default)
         => SendAsync<TripDetailResponse>(HttpMethod.Get, $"api/trips/{id}", null, token);
+    public Task<ExecutionProgress> ExecutionAsync(long id, CancellationToken token = default)
+        => SendAsync<ExecutionProgress>(HttpMethod.Get, $"api/trip-execution/{id}", null, token);
+    public Task<Logistics.Contracts.Realtime.TripRealtimeSnapshot> ExecutionGpsAsync(long id, CancellationToken token = default)
+        => SendAsync<Logistics.Contracts.Realtime.TripRealtimeSnapshot>(HttpMethod.Get, $"api/realtime/trips/{id}/snapshot", null, token);
+    public Task<ExecutionProgress> ConfirmHandoverAsync(long id, HandoverInput input, CancellationToken token = default)
+        => SendAsync<ExecutionProgress>(HttpMethod.Post, $"api/trip-execution/{id}/confirm-handover", input, token, true);
+    public async Task<byte[]> ExecutionEvidenceAsync(long id, long file, CancellationToken token = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"api/trip-execution/{id}/evidence/{file}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        using var response = await http.SendAsync(request, token);
+        if (!response.IsSuccessStatusCode) throw new AuthenticationApiException("Không tải được bằng chứng tác nghiệp.", response.StatusCode);
+        return await response.Content.ReadAsByteArrayAsync(token);
+    }
     public Task<TripDetailResponse> CreateAsync(CreateTripRequest input, CancellationToken token = default)
         => SendAsync<TripDetailResponse>(HttpMethod.Post, "api/trips", input, token, true);
     public Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input, CancellationToken token = default)
@@ -29,15 +43,23 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
         => SendAsync<TripPlanningReadResponse>(HttpMethod.Get, $"api/trips/{id}/planning", null, token);
     public Task<PlanningResult> ApplyPlanningAsync(long id, ApplyTripPlanInput input, CancellationToken token = default)
         => SendAsync<PlanningResult>(HttpMethod.Put, $"api/trips/{id}/planning", input, token, true);
+    public Task<AssignedReplanPreview> PreviewAssignedPlanAsync(long id, PlanningInput input, CancellationToken token = default)
+        => SendAsync<AssignedReplanPreview>(HttpMethod.Post, $"api/trips/{id}/assigned-plan-preview", input, token);
+    public Task<PlanningResult> ReplanAssignedAsync(long id, AssignedReplanInput input, CancellationToken token = default)
+        => SendAsync<PlanningResult>(HttpMethod.Put, $"api/trips/{id}/assigned-plan", input, token, true);
     public Task<IReadOnlyList<DriverPlanningResult>> CandidatesAsync(long id, CancellationToken token = default)
         => SendAsync<IReadOnlyList<DriverPlanningResult>>(HttpMethod.Get, $"api/trips/{id}/assignment-candidates", null, token);
     public Task<IReadOnlyList<TripAssignmentHistory>> AssignmentHistoryAsync(long id, CancellationToken token = default)
         => SendAsync<IReadOnlyList<TripAssignmentHistory>>(HttpMethod.Get, $"api/trips/{id}/assignments", null, token);
 
     public async Task AssignAsync(long tripId, long driverId, long rowVersion, string basis, CancellationToken token = default)
+        => await AssignCoreAsync(tripId,driverId,rowVersion,basis,null,token);
+    public async Task AssignAsync(long tripId,long driverId,long rowVersion,string basis,string chainBasis,CancellationToken token=default)
+        => await AssignCoreAsync(tripId,driverId,rowVersion,basis,chainBasis,token);
+    private async Task AssignCoreAsync(long tripId,long driverId,long rowVersion,string basis,string? chainBasis,CancellationToken token)
     {
         var result = await SendAsync<JsonElement>(HttpMethod.Post, $"api/trips/{tripId}/assignments",
-            new { DriverId = driverId, RowVersion = rowVersion, PlanningBasis = basis }, token, true);
+            new { DriverId = driverId, RowVersion = rowVersion, PlanningBasis = basis, ChainBasis=chainBasis }, token, true);
         if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("assignmentId", out var assignment)
             || assignment.ValueKind != JsonValueKind.Number || !assignment.TryGetInt64(out var assignmentId) || assignmentId <= 0
             || !result.TryGetProperty("tripId", out var trip) || trip.ValueKind != JsonValueKind.Number || !trip.TryGetInt64(out var assignedTrip) || assignedTrip != tripId

@@ -5,7 +5,9 @@ public sealed record DriverLocationRequest(
     decimal Latitude,
     decimal Longitude,
     decimal? AccuracyMeters,
-    bool IsSimulated);
+    bool IsSimulated,
+    DateTimeOffset? CapturedAt = null,
+    Guid? SampleId = null);
 
 public sealed record DriverLocationUpdated(
     long LocationId,
@@ -34,4 +36,5 @@ public sealed record TripRealtimeSnapshot(
     long TripId,
     string TripCode,
     string Status,
-    DriverLocationUpdated? LastLocation);
+    DriverLocationUpdated? LastLocation,
+    DateTimeOffset? WorkCompletedAt = null);

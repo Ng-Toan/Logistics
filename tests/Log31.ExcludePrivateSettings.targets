@@ -1,0 +1,11 @@
+<Project>
+  <Target Name="ExcludeLog31PrivateSettings" BeforeTargets="PrepareForBuild;AssignTargetPaths;GetCopyToOutputDirectoryItems">
+    <ItemGroup>
+      <None Remove="**/appsettings*.json;**/mapsettings*.json;**/.env;**/.env.*;**/secrets.json" />
+      <Content Remove="**/appsettings*.json;**/mapsettings*.json;**/.env;**/.env.*;**/secrets.json" />
+    </ItemGroup>
+  </Target>
+  <Target Name="WriteLog31SyntheticGeoSettings" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'Logistics.IntegrationTests'">
+    <WriteLinesToFile File="$(TargetDir)appsettings.Geospatial.json" Lines="{}" Overwrite="true" />
+  </Target>
+</Project>

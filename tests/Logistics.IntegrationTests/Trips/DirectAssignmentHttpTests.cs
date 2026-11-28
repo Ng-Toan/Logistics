@@ -22,7 +22,7 @@ public sealed class DirectAssignmentHttpTests
         }));
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Services.GetRequiredService<Logistics.Application.Authentication.Abstractions.IJwtTokenService>().CreateAccessToken(basis.Admin, false).Token);
-        using var result = await client.PostAsJsonAsync("/api/trips/21/assignments", new { driverId = 7, actorId = 9999, accepted = false, rowVersion = 3, planningBasis = "test-basis" });
+        using var result = await client.PostAsJsonAsync("/api/trips/21/assignments", new { driverId = 7, actorId = 9999, accepted = false, rowVersion = 3, planningBasis = "test-basis", chainBasis="test-chain" });
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
         Assert.Equal((21L, 7L, basis.Admin.Id), service.LastCall);
         var body = await result.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
