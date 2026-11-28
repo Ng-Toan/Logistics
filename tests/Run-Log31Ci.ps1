@@ -25,7 +25,11 @@ try {
     if (!$PackageCache) { $PackageCache = Join-Path $taskProfile 'packages' }
     $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
     $dotnetName = if ($windows) { 'dotnet.exe' } else { 'dotnet' }
-    $dotnet = (Get-Command $dotnetName -CommandType Application).Source
+    $dotnetCommand = Get-Command $dotnetName -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $dotnet = $dotnetCommand.Source
+    if ([string]::IsNullOrWhiteSpace($dotnet) -or !(Test-Path -LiteralPath $dotnet -PathType Leaf)) {
+        throw 'The selected dotnet executable is not an existing file.'
+    }
     $values = @{
         HOME = $taskProfile; USERPROFILE = $taskProfile; DOTNET_CLI_HOME = $taskProfile
         APPDATA = (Join-Path $taskProfile 'AppData/Roaming'); LOCALAPPDATA = (Join-Path $taskProfile 'AppData/Local')
