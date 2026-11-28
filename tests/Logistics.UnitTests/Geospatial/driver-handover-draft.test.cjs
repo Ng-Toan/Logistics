@@ -66,3 +66,13 @@ test('Return buttons use backend flags after ended assignment and lock after unc
     s.p.depotReturn.returnedAt='2026-11-27T01:45:00Z';s.p.depotReturn.canConfirm=false;await s.refresh();
     assert.equal(buttons().find(b=>b.textContent==='Đã về Kho'),undefined);assert.equal(s.writes(),1);
 });
+
+test('Historical return source shows backend refusal and exposes no return action',async()=>{
+    const s=await setup();s.p.canWrite=false;s.p.status='AwaitingReconciliation';s.p.workCompletedAt='2026-11-27T01:00:00Z';s.p.handover=null;
+    const reason='Chuyến cũ này không còn là nguồn bắt đầu về Kho. Hãy tải lại công việc hiện hành.';
+    s.p.depotReturn={address:'Synthetic depot',canStart:false,canConfirm:false,unavailableReason:reason};await s.refresh();
+    const buttons=s.ids.executionDetail.querySelectorAll('button');
+    assert.equal(buttons.find(b=>b.textContent==='Bắt đầu về Kho'),undefined);
+    assert.equal(buttons.find(b=>b.textContent==='Đã về Kho'),undefined);
+    assert.ok(s.ids.executionDetail.querySelectorAll('p').some(p=>p.textContent===reason));assert.equal(s.writes(),0);
+});

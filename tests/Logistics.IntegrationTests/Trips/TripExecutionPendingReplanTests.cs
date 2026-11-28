@@ -17,7 +17,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     public async Task UntouchedPendingRowsSurviveAssignedReplanUpgradeAndActualWorkStillBlocksServiceAndSql()
     {
         const string correction="20261126_090000_LOG_31_allow_untouched_pending_replan.sql";
-        await using var c=new NpgsqlConnection(Connection);await c.OpenAsync();
+        await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",c).ExecuteScalarAsync());
         Assert.Equal("log31_test",await new NpgsqlCommand("SELECT current_user",c).ExecuteScalarAsync());
         async Task Sql(string sql)=>await new NpgsqlCommand(sql,c){CommandTimeout=90}.ExecuteNonQueryAsync();

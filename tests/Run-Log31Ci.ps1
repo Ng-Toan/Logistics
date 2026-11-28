@@ -1,0 +1,104 @@
+param(
+    [string]$ResultsDirectory,
+    [string]$ArtifactsDirectory,
+    # Optional local offline configuration/cache; CI uses a new public-only config/profile.
+    [string]$NuGetConfig,
+    [string]$PackageCache
+)
+$ErrorActionPreference = 'Stop'
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (!$ResultsDirectory) { $ResultsDirectory = Join-Path $repo 'TestResults/log31' }
+if (!$ArtifactsDirectory) { $ArtifactsDirectory = Join-Path $repo '.artifacts/log31-ci' }
+$ResultsDirectory = [IO.Path]::GetFullPath($ResultsDirectory)
+$ArtifactsDirectory = [IO.Path]::GetFullPath($ArtifactsDirectory)
+[void][IO.Directory]::CreateDirectory($ResultsDirectory)
+$temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$taskProfile = Join-Path $temporaryRoot ('log31-ci-' + [Guid]::NewGuid().ToString('N'))
+foreach ($part in @('', 'Temp', 'AppData/Roaming', 'AppData/Local', 'ProgramData')) {
+    [void][IO.Directory]::CreateDirectory((Join-Path $taskProfile $part))
+}
+try {
+    if (!$NuGetConfig) {
+        $NuGetConfig = Join-Path $taskProfile 'NuGet.Config'
+        [IO.File]::WriteAllText($NuGetConfig, '<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>')
+    }
+    if (!$PackageCache) { $PackageCache = Join-Path $taskProfile 'packages' }
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    $dotnetName = if ($windows) { 'dotnet.exe' } else { 'dotnet' }
+    $dotnet = (Get-Command $dotnetName -CommandType Application).Source
+    $values = @{
+        HOME = $taskProfile; USERPROFILE = $taskProfile; DOTNET_CLI_HOME = $taskProfile
+        APPDATA = (Join-Path $taskProfile 'AppData/Roaming'); LOCALAPPDATA = (Join-Path $taskProfile 'AppData/Local')
+        TEMP = (Join-Path $taskProfile 'Temp'); TMP = (Join-Path $taskProfile 'Temp'); TMPDIR = (Join-Path $taskProfile 'Temp')
+        DOTNET_ENVIRONMENT = 'Testing'; ASPNETCORE_ENVIRONMENT = 'Testing'
+        DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'
+        NUGET_PACKAGES = [IO.Path]::GetFullPath($PackageCache); MSBUILDDISABLENODEREUSE = '1'
+    }
+    if ($windows) {
+        $values['SystemRoot'] = 'C:\Windows'; $values['WINDIR'] = 'C:\Windows'; $values['SystemDrive'] = 'C:'
+        $values['COMSPEC'] = 'C:\Windows\System32\cmd.exe'
+        $values['ProgramFiles'] = 'C:\Program Files'; $values['ProgramFiles(x86)'] = 'C:\Program Files (x86)'
+        $values['ProgramW6432'] = 'C:\Program Files'; $values['ProgramData'] = Join-Path $taskProfile 'ProgramData'
+        $values['PATH'] = (Split-Path $dotnet) + ';C:\Windows\System32;C:\Windows'
+    } else {
+        $values['PATH'] = (Split-Path $dotnet) + ':/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+        $values['LANG'] = 'C.UTF-8'
+    }
+    function Quote-NativeArgument([string]$value) {
+        if ($value -notmatch '[\s"]' -and $value.Length -gt 0) { return $value }
+        $quoted = [regex]::Replace($value, '(\\*)"', '$1$1\"')
+        $quoted = [regex]::Replace($quoted, '(\\+)$', '$1$1')
+        return '"' + $quoted + '"'
+    }
+    function Invoke-IsolatedDotnet([string]$name, [string[]]$arguments, [bool]$testOptIn = $false) {
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $dotnet; $start.WorkingDirectory = $repo
+        $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+        $start.EnvironmentVariables.Clear()
+        foreach ($entry in $values.GetEnumerator()) { $start.EnvironmentVariables[$entry.Key] = $entry.Value }
+        if ($testOptIn) { $start.EnvironmentVariables['LOGISTICS_LOG31_DISPOSABLE'] = '1' }
+        if ($PSVersionTable.PSVersion.Major -ge 7) {
+            foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+        } else {
+            $start.Arguments = ($arguments | ForEach-Object { Quote-NativeArgument $_ }) -join ' '
+        }
+        [IO.File]::WriteAllLines((Join-Path $ResultsDirectory ($name + '-argv.txt')), $arguments)
+        $process = [Diagnostics.Process]::Start($start)
+        $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $log = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+        [IO.File]::WriteAllText((Join-Path $ResultsDirectory ($name + '.log')), $log)
+        Write-Output $log
+        if ($process.ExitCode -ne 0) { throw "$name failed with exit code $($process.ExitCode)." }
+    }
+    $project = 'tests/Logistics.IntegrationTests/Logistics.IntegrationTests.csproj'
+    $common = @('--artifacts-path', $ArtifactsDirectory, '--disable-build-servers', '-m:1',
+        '-p:UseSharedCompilation=false', '-p:NuGetAudit=false',
+        ('-p:CustomAfterMicrosoftCommonTargets=' + (Join-Path $PSScriptRoot 'Log31.ExcludePrivateSettings.targets')))
+    Invoke-IsolatedDotnet 'restore' (@('restore', $project, '--configfile', $NuGetConfig) + $common)
+    Invoke-IsolatedDotnet 'build' (@('build', $project, '-c', 'Release', '--no-restore') + $common)
+    # Remove a stale result file from consideration without deleting any previous evidence.
+    $trxName = 'log31-' + [Guid]::NewGuid().ToString('N') + '.trx'
+    Invoke-IsolatedDotnet 'test' (@('test', $project, '-c', 'Release', '--no-build', '--no-restore',
+        '--filter', 'Category=Log31PostgreSql', '--logger', ('trx;LogFileName=' + $trxName),
+        '--results-directory', $ResultsDirectory) + $common) $true
+    [xml]$trx = [IO.File]::ReadAllText((Join-Path $ResultsDirectory $trxName))
+    $results = @($trx.TestRun.Results.UnitTestResult)
+    $expected = 0
+    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Logistics.IntegrationTests/Trips') -Filter 'TripExecution*Tests.cs' -File)) {
+        $expected += [regex]::Matches([IO.File]::ReadAllText($file.FullName), '\[Log31Fact\]').Count
+    }
+    if ($expected -lt 1 -or $results.Count -ne $expected -or @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
+        throw "LOG-31 opt-in did not execute every regression: expected=$expected, results=$($results.Count). Skips are failures in this job."
+    }
+    $summary = "Verified fixed target 127.0.0.1:55431/test_log31_execution as log31_test before schema reset; $expected/$expected Log31Fact passed, none skipped."
+    [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'verified-summary.txt'), $summary)
+    Write-Output $summary
+} finally {
+    # Only the unique profile created by this invocation; never remove a caller's cache/results/artifacts.
+    $resolved = [IO.Path]::GetFullPath($taskProfile)
+    if (!$resolved.StartsWith($temporaryRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($resolved) -notmatch '^log31-ci-[a-f0-9]{32}$') { throw 'Refusing unsafe profile cleanup.' }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}

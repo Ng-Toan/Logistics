@@ -19,7 +19,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     public async Task PendingCompanyHandoverMustNotBeEvaluatedAsFreeAtPlannedCustomerEnd()
     {
         const string cs="Host=127.0.0.1;Port=55431;Database=test_log31_execution;Username=log31_test;Password=log31-test-only";
-        await using var c=new NpgsqlConnection(cs);await c.OpenAsync();
+        await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",c).ExecuteScalarAsync());
         await new NpgsqlCommand("DROP SCHEMA public CASCADE; CREATE SCHEMA public",c).ExecuteNonQueryAsync();
         foreach(var script in new Logistics.Infrastructure.Persistence.Migrations.MigrationCatalog().Scripts) { await using var tx=await c.BeginTransactionAsync(); await new NpgsqlCommand(script.Sql,c,tx){CommandTimeout=90}.ExecuteNonQueryAsync();await tx.CommitAsync(); }

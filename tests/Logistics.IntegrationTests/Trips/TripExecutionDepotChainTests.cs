@@ -19,7 +19,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact]
     public async Task DepotPolicyUpgradeShiftOriginAndManualReturnPreserveWorkEvidence()
     {
-        await using var c=new NpgsqlConnection(Connection);await c.OpenAsync();
+        await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",c).ExecuteScalarAsync());
         Assert.Equal("log31_test",await new NpgsqlCommand("SELECT current_user",c).ExecuteScalarAsync());
         async Task Sql(string sql)=>await new NpgsqlCommand(sql,c){CommandTimeout=90}.ExecuteNonQueryAsync();
@@ -27,7 +27,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         await Sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
         var scripts=new MigrationCatalog().Scripts;
         var upgrade=Assert.Single(scripts,s=>s.Name.Contains("depot_chain_and_buffer_policy"));
-        foreach(var s in scripts.Where(s=>s!=upgrade))await Apply(s.Sql);
+        foreach(var s in scripts.TakeWhile(s=>s!=upgrade))await Apply(s.Sql);
         var seed=await TripExecutionSeed.CreateAsync(c);
         var day=DateTimeOffset.Parse("2030-01-07T06:00:00+07:00").ToUniversalTime();
         var trip=await Id($"INSERT INTO trips(trip_code,request_id,planned_start_at) VALUES ('{seed.Code}-t',{seed.Request},'{day.AddHours(2):O}') RETURNING trip_id");
@@ -40,7 +40,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             cmd.Parameters.AddWithValue("occupied",historic.OccupiedUntil!);cmd.Parameters.AddWithValue("snapshot",JsonSerializer.Serialize(historic));
             await cmd.ExecuteNonQueryAsync();
         }
-        await Apply(upgrade.Sql);
+        foreach(var s in scripts.SkipWhile(s=>s!=upgrade))await Apply(s.Sql);
         await using var db=new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(c).Options);
         var clock=new DepotClock(day);var routes=new DepotRoutes();
         var planning=new TripPlanningService(db,routes,clock,TestDepot);

@@ -19,8 +19,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact]
     public async Task TimeEditInvalidatesEveryPlanFieldAndRequiresNewPlanBeforeAssignment()
     {
-        await using var c = new NpgsqlConnection(Connection);
-        await c.OpenAsync();
+        await using var c = await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution", await new NpgsqlCommand("SELECT current_database()", c).ExecuteScalarAsync());
         Assert.Equal("log31_test", await new NpgsqlCommand("SELECT current_user", c).ExecuteScalarAsync());
         async Task Sql(string sql) => await new NpgsqlCommand(sql, c) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
@@ -34,7 +33,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         var offerVehicle = await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{offered.Seed.Code}-v','Legacy offer fixture',2500,100) RETURNING vehicle_type_id");
         var offerDriver = await Id($"INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at) VALUES ({offered.Seed.DriverAccount},{offerVehicle},'{offered.Seed.Code}-d','Offer driver','0901234567','{offered.Seed.Code}-l','2031-01-01') RETURNING driver_id");
         await Sql($"INSERT INTO assignment_offers(trip_id,driver_id,status,expires_at,schedule_snapshot) VALUES ({offered.Trip},{offerDriver},'REVOKED',CURRENT_TIMESTAMP+INTERVAL '1 hour','{{}}')");
-        foreach (var script in scripts.SkipWhile(s => s != retire).Where(s => s != upgrade)) await Apply(script.Sql);
+        foreach (var script in scripts.SkipWhile(s => s != retire).TakeWhile(s => s != upgrade)) await Apply(script.Sql);
 
         // A genuine pre-upgrade plan: do not disable the policy guard to manufacture policy 1.
         var legacy = await NewTrip();
@@ -50,7 +49,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             cmd.Parameters.AddWithValue("p", JsonSerializer.Serialize(oldPlan));
             await cmd.ExecuteNonQueryAsync();
         }
-        await Apply(upgrade.Sql);
+        foreach (var script in scripts.SkipWhile(s => s != upgrade)) await Apply(script.Sql);
         await using (var guardDb = new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(c).Options))
         {
             var management = new TripManagementService(guardDb, TimeProvider.System);

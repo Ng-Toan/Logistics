@@ -18,7 +18,7 @@ internal sealed class TripExecutionApiFactory(bool planningRoutes = false) : Web
 {
     private static readonly Dictionary<string,string?> Settings=new()
     {
-        ["ConnectionStrings:DefaultConnection"]="Host=127.0.0.1;Port=55431;Database=test_log31_execution;Username=log31_test;Password=log31-test-only",
+        ["ConnectionStrings:DefaultConnection"]=Logistics.IntegrationTests.Support.Log31PostgreSql.ConnectionString,
         ["Jwt:Issuer"]="log31-test",["Jwt:Audience"]="log31-test",
         ["Jwt:SigningKey"]="LOG31-ONLY-SYNTHETIC-TEST-KEY-DO-NOT-DEPLOY-123456789",
         ["Jwt:AccessTokenMinutes"]="15",["Jwt:PasswordChangeTokenMinutes"]="10",["Jwt:RefreshTokenDays"]="7",

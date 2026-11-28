@@ -25,11 +25,52 @@ internal sealed partial class TripExecutionService
             return "Nhiệm vụ đã kết thúc tại Kho sau bàn giao hàng.";
         if (trip.DepotReturnStartedAt is null && !company.Value.Verified) return "Chưa có địa điểm Kho đã xác minh để tính hành trình.";
         if (trip.DepotReturnDriverId is { } owner && owner != driver.Id) return "Không có quyền xác nhận hành trình này.";
+        // A saved return keeps its origin. Only a new return must prove that no later
+        // actual work has moved this Driver away from the recorded endpoint.
+        if (trip.DepotReturnStartedAt is null && await ReturnOriginBlockAsync(trip, driver.Id, ct) is { } originBlock)
+            return originBlock;
         if (await db.TripAssignments.AnyAsync(a => a.DriverId == driver.Id && a.TripId != trip.Id && a.IsCurrent
             && (a.Trip.ActualStartAt != null || (a.ConnectionSourceTripId == trip.Id && a.ConnectionMode == "Direct")), ct))
             return "Đã có nhiệm vụ nối thẳng hoặc công việc khác đang thực hiện. Cần điều phối kiểm tra lại chuỗi.";
         if (await db.Trips.AnyAsync(t => t.Id != trip.Id && t.DepotReturnDriverId == driver.Id
             && t.DepotReturnStartedAt != null && t.DepotReturnedAt == null, ct)) return "Đang có hành trình về Kho khác chưa xác nhận.";
+        return null;
+    }
+
+    private async Task<string?> ReturnOriginBlockAsync(Trip source, long driver, CancellationToken ct)
+    {
+        const string ambiguous = "Không xác định được duy nhất nguồn bắt đầu về Kho do căn cứ thực hiện thiếu hoặc mâu thuẫn. Hãy tải lại công việc hiện hành và liên hệ điều phối.";
+        const string stale = "Chuyến cũ này không còn là nguồn bắt đầu về Kho vì tài xế đã thực hiện công việc khác hoặc các mốc thực tế chồng lấn. Hãy tải lại công việc hiện hành và liên hệ điều phối.";
+        var ids = await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driver && a.TripId != source.Id)
+            .Select(a => a.TripId).Distinct().ToArrayAsync(ct);
+        if (ids.Length == 0) return null;
+        var trips = await db.Trips.AsNoTracking().Where(t => ids.Contains(t.Id)).ToArrayAsync(ct);
+        var assignments = await db.TripAssignments.AsNoTracking().Where(a => ids.Contains(a.TripId)).ToArrayAsync(ct);
+        var stops = await db.TripStops.AsNoTracking().Where(s => ids.Contains(s.TripId)).ToArrayAsync(ct);
+        var requestIds = trips.Select(t => t.RequestId).ToArray();
+        var expected = await db.RequestStops.AsNoTracking().Where(s => requestIds.Contains(s.RequestId)).ToArrayAsync(ct);
+        var resultTrips = await db.StopCargoResults.AsNoTracking().Where(r => ids.Contains(r.TripStop.TripId)
+            && (r.ActualQuantity != null || r.ActualWeightKg != null || r.ResultStatus != StopCargoResultStatus.Pending))
+            .Select(r => r.TripStop.TripId).Distinct().ToArrayAsync(ct);
+        foreach (var other in trips)
+        {
+            var history = assignments.Where(a => a.TripId == other.Id).ToArray();
+            var visits = stops.Where(s => s.TripId == other.Id).ToArray();
+            var actual = history.Any(a => a.DriverId == driver && a.StartedAt != null)
+                || other.ActualStartAt != null || other.WorkCompletedAt != null || other.CompletedAt != null || other.CustomerCompletedAt != null
+                || visits.Any(s => s.Status != TripStopStatus.Pending || s.ArrivedAt != null || s.ServiceStartedAt != null
+                    || s.CompletedAt != null || s.ActualSequence != null) || resultTrips.Contains(other.Id);
+            if (!actual) continue; // An unstarted future assignment is not actual work.
+            if (other.ActualStartAt >= source.WorkCompletedAt && history.Any(a => a.DriverId == driver
+                && a.StartedAt >= a.AssignedAt && a.StartedAt == other.ActualStartAt)) return stale;
+            var evidence = ActualCompletionEvidence.Resolve(other, driver, history, visits,
+                expected.Where(s => s.RequestId == other.RequestId).Select(s => s.Id).ToArray(), clock.GetUtcNow());
+            if (other.ActualStartAt is null || source.ActualStartAt is null || evidence is null) return ambiguous;
+            // Every other actual job must be a proven, non-overlapping predecessor.
+            // IDs, creation order and planned times cannot establish the current origin.
+            if (other.ActualStartAt >= source.ActualStartAt || evidence.CompletedAt > source.ActualStartAt)
+                return stale;
+        }
         return null;
     }
 
@@ -45,7 +86,8 @@ internal sealed partial class TripExecutionService
     {
         var work = await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driver).OrderBy(a => a.Id)
             .Select(a => new { a.Id, a.TripId, a.IsCurrent, a.StartedAt, a.EndedAt, a.ConnectionSourceTripId,
-                a.ConnectionMode, a.Trip.RowVersion }).ToArrayAsync(ct);
+                a.ConnectionMode, a.Trip.RowVersion, a.Trip.ActualStartAt, a.Trip.WorkCompletedAt,
+                a.Trip.CompletedAt, a.Trip.WorkEndSource, a.Trip.WorkEndLatitude, a.Trip.WorkEndLongitude }).ToArrayAsync(ct);
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { id, work,
             company.Value.Latitude, company.Value.Longitude, company.Value.VerificationSource })));
     }

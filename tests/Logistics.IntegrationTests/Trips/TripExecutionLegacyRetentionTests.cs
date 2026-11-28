@@ -10,7 +10,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact]
     public async Task LegacyRetentionRequiresActualEndpointProofAndNeverDeletesUnpublishedReferences()
     {
-        await using var c=new NpgsqlConnection(Connection);await c.OpenAsync();
+        await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",c).ExecuteScalarAsync());
         async Task Sql(string sql)=>await new NpgsqlCommand(sql,c).ExecuteNonQueryAsync();
         async Task<long> Id(string sql)=>Convert.ToInt64(await new NpgsqlCommand(sql,c).ExecuteScalarAsync());

@@ -26,16 +26,18 @@ public sealed class Log31FactAttribute : FactAttribute
     public Log31FactAttribute() { if(Environment.GetEnvironmentVariable("LOGISTICS_LOG31_DISPOSABLE")!="1") Skip="Requires the dedicated LOG-31 disposable PostgreSQL container at port 55431."; }
 }
 
+[Collection(Logistics.IntegrationTests.Support.Log31PostgreSqlCollection.Name)]
+[Trait("Category", "Log31PostgreSql")]
 public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITestOutputHelper output)
 {
-    private const string Connection="Host=127.0.0.1;Port=55431;Database=test_log31_execution;Username=log31_test;Password=log31-test-only";
+    private const string Connection=Logistics.IntegrationTests.Support.Log31PostgreSql.ConnectionString;
     // Synthetic location only; never deploy these coordinates as company data.
     private static IOptions<CompanyHandoverOptions> TestDepot => Options.Create(new CompanyHandoverOptions
         { Latitude=10.9m,Longitude=106.7m,VerificationSource="synthetic depot fixture only" });
     [Log31Fact]
     public async Task FreshCatalogBootstrapsAllExecutionColumnsWithoutFabricatingData()
     {
-        await using var c=new NpgsqlConnection(Connection);await c.OpenAsync();
+        await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",c).ExecuteScalarAsync());
         await new NpgsqlCommand("DROP SCHEMA public CASCADE; CREATE SCHEMA public",c).ExecuteNonQueryAsync();
         foreach(var script in new MigrationCatalog().Scripts)
@@ -46,7 +48,7 @@ public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITes
     [Log31Fact]
     public async Task FreshAndUpgrade_QuantityEvidenceHandoverIdempotencyGpsAndCompletionStayConsistent()
     {
-        await using var connection=new NpgsqlConnection(Connection);await connection.OpenAsync();
+        await using var connection=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",connection).ExecuteScalarAsync());
         // This exact database is disposable, provisioned only by the LOG-31 isolated runner.
         await new NpgsqlCommand("DROP SCHEMA public CASCADE; CREATE SCHEMA public",connection).ExecuteNonQueryAsync();
