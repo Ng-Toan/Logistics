@@ -1,0 +1,5 @@
+.execution-card{border:1px solid #dce3ec;border-radius:12px;padding:18px;margin:14px 0;background:white}
+.execution-card h2,.execution-card h3{font-size:1.15rem}.execution-card label{display:block;margin:10px 0 5px}
+.execution-card input,.execution-card textarea,.execution-card select{max-width:100%;width:100%;padding:9px;border:1px solid #bcc8d8;border-radius:7px}
+.execution-card button{margin:8px 8px 8px 0}.execution-timeline{padding-left:22px}.execution-timeline li{padding:8px}
+.execution-timeline .done{color:#176c4d}.execution-file{display:block;margin:7px 0}.execution-warning{color:#9b4814}

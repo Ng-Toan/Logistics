@@ -18,7 +18,7 @@ internal static class PlanningConcurrency
     private static bool IsConflict(Exception error)
     {
         for (Exception? current = error; current is not null; current = current.InnerException)
-            if (current is PostgresException { SqlState: "55P03" or "40P01" or "40001" or "23505" or "P1301" or "P1302" or "P1082" or "P1282" }) return true;
+            if (current is PostgresException { SqlState: "55P03" or "40P01" or "40001" or "23505" or "P1301" or "P1302" or "P1082" or "P1282" or "P3101" or "P3102" or "P3103" or "P3104" or "P3105" or "P3106" or "P3107" or "P3108" or "P3109" }) return true;
         return false;
     }
 }

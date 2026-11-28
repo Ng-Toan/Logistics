@@ -93,6 +93,14 @@ public sealed class AccountController(DriverAuthApiClient api, DriverSessionStor
     }
 
     [Authorize]
+    [HttpGet("logout")]
+    public IActionResult LogoutGet()
+    {
+        Response.Headers.Allow = "POST";
+        return StatusCode(StatusCodes.Status405MethodNotAllowed);
+    }
+
+    [Authorize]
     [HttpPost("logout")]
     public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {

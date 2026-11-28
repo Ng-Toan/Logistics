@@ -5,6 +5,7 @@ namespace Logistics.Domain.Entities;
 public class GpsLocation
 {
     public long Id { get; set; }
+    public Guid? SampleId { get; set; }
     public long TripId { get; set; }
     public long DriverId { get; set; }
     public decimal Latitude { get; set; }

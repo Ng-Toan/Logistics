@@ -17,11 +17,11 @@ internal sealed class TripWorkflowFixtureApi : ITripApiClient
     public ApplyTripPlanInput? LastPlan;
     public (long Trip,long Driver,long Version,string Basis)? LastAssignment;
     public PlanningResult Plan(long id) => new("Calculated",$"basis-{id}",[],
-        [new(11,"Pickup",100,1200,Start,Start,Start.AddMinutes(20)),new(12,"Delivery",100,1200,Start.AddMinutes(30),Start.AddMinutes(30),Start.AddMinutes(50))],[new(11,12,1000,600)],"fixture",600,2400,3600,
-        Start,Start.AddMinutes(50),Start.AddMinutes(110),Start.AddMinutes(50),0);
+        [new(11,"Pickup",100,1200,Start,Start,Start.AddMinutes(20)),new(12,"Delivery",100,1200,Start.AddMinutes(30),Start.AddMinutes(30),Start.AddMinutes(50))],[new(11,12,1000,600)],"fixture",600,2400,1800,
+        Start,Start.AddMinutes(50),Start.AddMinutes(80),Start.AddMinutes(50),0);
     public TripDetailResponse Detail(long id) => new(new(id,id==1 ? "TRIP-000023" : id==2 ? "TRP-7A2F8C239E764CA8A6DE0123" : $"TRIP-{id:000000}",10+id,$"REQ-{id:000000}",id==2 ? "Khách hàng có mã lịch sử" : "Công ty Vận tải An Bình",
         id switch { 3=>"InProgress",4=>"Paused",5=>"AwaitingReconciliation",6=>"Completed",_=>Assigned && id==1 ? "Assigned" : "WaitingAssignment" },Start,Start.AddHours(3),Version,1,1,
-        SavedPlan && id!=2 ? Start : null,SavedPlan && id!=2 ? Start.AddMinutes(50) : null,SavedPlan && id!=2 ? Start.AddMinutes(110) : null,
+        SavedPlan && id!=2 ? Start : null,SavedPlan && id!=2 ? Start.AddMinutes(50) : null,SavedPlan && id!=2 ? Start.AddMinutes(80) : null,
         Assigned && id==1 ? 42 : null,Assigned && id==1 ? "Nguyễn Minh An" : null),Start,Start.AddMinutes(50),
         [new(1,11,"Pickup",1,"Kho Tân Bình · Cổng số 2","Kho nhận","0901234567",null,null,""),new(2,12,"Delivery",2,"Trung tâm phân phối Thủ Đức","Bên nhận","0901234567",null,null,"")],
         [new(1,"LOT-1","Thùng hàng tổng hợp",10,"kiện",100,3,11,12)],!Assigned || id!=1);
@@ -52,9 +52,9 @@ internal sealed class TripWorkflowFixtureApi : ITripApiClient
         Calls.Add($"candidates:{id}");
         return Task.FromResult<IReadOnlyList<DriverPlanningResult>>([
             new(42,"DRV-000042","Nguyễn Minh An",1,"Xe tải 2,5 tấn",SavedPlan && id!=2 ? "Eligible" : "InsufficientData",SavedPlan && id!=2 ? [] : [new("PlanMissing","Cần lưu kế hoạch hiện hành trước khi kết luận phân công.")],11,
-                [new(9,"Previous",7200,10800,"ActualCompletion",Start.AddHours(-3),90,10.81m,106.69m,"TRIP-000005","Completed","Passed",Start,0)],Start.AddHours(-7),Start.AddHours(1),"Morning",Explanation(SavedPlan && id!=2 ? "Passed" : "InsufficientData","Kế hoạch hiện hành", "Plan")),
-            new(43,"DRV-000043","Trần Quốc Nam",1,"Xe tải 2,5 tấn","Ineligible",[new("VolumeCapacity","Thể tích 12 m³ / tối đa 10 m³: vượt 2 m³.")],null,[],Conditions:Explanation("Failed","Thể tích 12 m³ / tối đa 10 m³: vượt 2 m³.","VolumeCapacity",true)),
-            new(44,"DRV-000044","Lê Hải Bình",2,"Xe tải nhỏ","InsufficientData",[new("ConnectionProvider","Chưa có tuyến nối tiếp hợp lệ để kết luận.")],null,[],Conditions:Explanation("InsufficientData","Dịch vụ tuyến chưa cung cấp kết quả.","Connections"))]);
+                [new(9,"Previous",7200,10800,"ActualCompletion",Start.AddHours(-3),90,10.81m,106.69m,"TRIP-000005","Completed","Passed",Start,0)],Start.AddHours(-7),Start.AddHours(1),"Morning",Explanation(SavedPlan && id!=2 ? "Passed" : "InsufficientData","Kế hoạch hiện hành", "Plan"),ChainBasis:"synthetic-chain"),
+            new(43,"DRV-000043","Trần Quốc Nam",1,"Xe tải 2,5 tấn","Ineligible",[new("VolumeCapacity","Thể tích 12 m³ / tối đa 10 m³: vượt 2 m³.")],null,[],Conditions:Explanation("Failed","Thể tích 12 m³ / tối đa 10 m³: vượt 2 m³.","VolumeCapacity",true),ChainBasis:"synthetic-chain"),
+            new(44,"DRV-000044","Lê Hải Bình",2,"Xe tải nhỏ","InsufficientData",[new("ConnectionProvider","Chưa có tuyến nối tiếp hợp lệ để kết luận.")],null,[],Conditions:Explanation("InsufficientData","Dịch vụ tuyến chưa cung cấp kết quả.","Connections"),ChainBasis:"synthetic-chain")]);
     }
     internal static IReadOnlyList<DriverCondition> Explanation(string outcome,string message,string code,bool mixed=false)
     {

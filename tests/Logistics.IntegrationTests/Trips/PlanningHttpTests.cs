@@ -39,7 +39,7 @@ public sealed class PlanningHttpTests
         Assert.Equal("Calculated",result.Outcome); Assert.Equal(3600,result.HandlingSeconds);
         Assert.All(result.Stops,s=>Assert.Equal(500,s.WeightKg));
         Assert.Equal(start.AddSeconds(3660),result.CompletionAt);
-        Assert.Equal(result.CompletionAt!.Value.AddHours(1),result.OccupiedUntil);
+        Assert.Equal(result.CompletionAt!.Value.AddMinutes(30),result.OccupiedUntil);Assert.Equal(2,result.PolicyVersion);
         using var scope=factory.Services.CreateScope(); var db=scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
         Assert.Empty(db.Trips); Assert.Empty(db.TripAssignments); Assert.Empty(db.AuditLogs);
     }

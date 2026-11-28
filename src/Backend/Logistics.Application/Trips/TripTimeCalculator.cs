@@ -5,7 +5,8 @@ namespace Logistics.Application.Trips;
 // Pure calculation: provider and persistence are deliberately outside this class.
 public static class TripTimeCalculator
 {
-    public const double BufferSeconds = 3600;
+    public const int PolicyVersion = 2;
+    public const double BufferSeconds = 1800;
     public static double? HandlingSeconds(decimal? weightKg) => weightKg switch
     {
         > 0 and < 500 => 1200,

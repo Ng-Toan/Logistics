@@ -28,7 +28,8 @@ public sealed class TripTimeCalculatorTests
         Assert.Equal("Calculated",r.Outcome);
         Assert.Equal(4800,r.HandlingSeconds); Assert.Equal(1500.5,r.TravelSeconds);
         Assert.Equal(Start.AddSeconds(6300.5),r.CompletionAt);
-        Assert.Equal(r.CompletionAt!.Value.AddHours(1),r.OccupiedUntil);
+        Assert.Equal(1800,r.BufferSeconds); Assert.Equal(2,r.PolicyVersion);
+        Assert.Equal(r.CompletionAt!.Value.AddMinutes(30),r.OccupiedUntil);
         Assert.Equal(r.CompletionAt,r.Stops[^1].DepartureAt);
         Assert.Equal(Start.AddSeconds(2400.125),r.Stops[1].ArrivalAt);
         Assert.Contains(r.Issues,i=>i.Code=="NoDesiredDelivery");

@@ -55,10 +55,11 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         {
             var update = await gps.SendAsync(session!.AccessToken,
                 new DriverLocationRequest(request.TripId, request.Latitude, request.Longitude,
-                    request.AccuracyMeters, IsSimulated: false), cancellationToken);
+                    request.AccuracyMeters, IsSimulated: false, request.CapturedAt, request.SampleId), cancellationToken);
             return Json(new { recordedAt = update.RecordedAt });
         }
         catch (HubException error) { return UnprocessableEntity(new { message = error.Message }); }
+        catch (DriverApiException error) { return StatusCode((int)error.StatusCode, new { message = error.SafeMessage }); }
         catch (Exception error) when (error is HttpRequestException or InvalidOperationException)
         { return StatusCode(503, new { message = "Mất kết nối với Backend. Vị trí chưa được xác nhận." }); }
     }
@@ -68,4 +69,5 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         session is { MustChangePassword: false };
 }
 
-public sealed record DriverGpsLocationRequest(long TripId, decimal Latitude, decimal Longitude, decimal? AccuracyMeters);
+public sealed record DriverGpsLocationRequest(long TripId, decimal Latitude, decimal Longitude, decimal? AccuracyMeters,
+    DateTimeOffset? CapturedAt = null, Guid? SampleId = null);

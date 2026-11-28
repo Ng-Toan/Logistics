@@ -13,6 +13,11 @@ public partial class TripDetailWindow : Window
     internal TripDetailWindow(ITripApiClient api,long id,bool isAdmin)
     {
         InitializeComponent(); MaxHeight=Math.Max(480,SystemParameters.WorkArea.Height-24);
+        var execution = new TripExecutionPanel(api, id, isAdmin);
+        ((TabControl)OperationsTab.Parent).Items.Add(new TabItem { Header = "Thực hiện / bằng chứng / kho", Content = execution });
+        if (isAdmin) ((TabControl)OperationsTab.Parent).Items.Add(new TabItem {
+            Header = "Đổi kế hoạch đã phân công", Content = new AssignedTripReplanPanel(api, id) });
+        Closed += (_,_) => execution.Dispose();
         operations=new(api,isAdmin,false); OperationalPanel.DataContext=operations;
         DetailReload.Visibility=Visibility.Visible;
         DetailFeedback.SetBinding(TextBlock.TextProperty,new Binding(nameof(TripAssignmentViewModel.Message)){Source=operations});

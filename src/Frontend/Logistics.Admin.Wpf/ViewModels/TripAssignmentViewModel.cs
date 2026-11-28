@@ -80,7 +80,7 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
         : selected is null ? "Chọn một tài xế để xem điều kiện và xác nhận." : !selected.Valid ? "Phản hồi đánh giá không hợp lệ. Hãy làm mới; chưa thể xác nhận phân công." : !selected.Eligible ? "Tài xế chưa đáp ứng điều kiện nhận chuyến. Xem các điều kiện không đạt và dữ liệu cần bổ sung."
         : "Backend sẽ kiểm lại điều kiện và phiên bản khi phân công.";
     public string Confirmation => $"Chuyến {TripCode}\n{Subtitle}\nTài xế: {selected?.Code} · {selected?.Name}\n" +
-        $"Bắt đầu: {SavedPresentation?.Start}\nHoàn tất thực hiện: {SavedPresentation?.Completion}\nChiếm lịch đến (gồm dự phòng): {SavedPresentation?.Occupied}";
+        $"Bắt đầu: {SavedPresentation?.Start}\nHoàn tất thực hiện: {SavedPresentation?.Completion}\nChiếm lịch đến (gồm dự phòng): {SavedPresentation?.Occupied}\n{selected?.Warnings}";
 
     public async Task SelectTripAsync(long id)
     {
@@ -150,7 +150,7 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
     {
         if (!CanAssign) return Task.CompletedTask;
         var id = tripId; var driver = selected!.DriverId; var version = saved!.RowVersion; var basis = saved.Plan!.Basis;
-        return WriteAsync(() => api.AssignAsync(id, driver, version, basis, load?.Token ?? default), "Backend đã xác nhận phân công; trạng thái và lịch sử đã được đọc lại.");
+        return WriteAsync(() => api.AssignAsync(id, driver, version, basis, selected.Source.ChainBasis ?? "", load?.Token ?? default), "Backend đã xác nhận phân công; trạng thái và lịch sử đã được đọc lại.");
     }
     private async Task WriteAsync(Func<Task> action, string success)
     {

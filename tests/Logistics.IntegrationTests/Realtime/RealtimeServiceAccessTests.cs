@@ -73,7 +73,7 @@ public sealed class RealtimeServiceAccessTests
         var service = scope.ServiceProvider.GetRequiredService<IRealtimeTripService>();
         await service.EnsureCanViewTripAsync(owner.AccountId, tripId, default);
         var error = await Assert.ThrowsAsync<ForbiddenException>(() => service.RecordLocationAsync(driver.AccountId,
-            new(tripId, 10m, 106m, 1m, true), default));
+            new(tripId, 10m, 106m, 1m, false, fixture.Clock.GetUtcNow(), Guid.NewGuid()), default));
         Assert.Equal("Driver không được gửi vị trí cho chuyến này.", error.Message);
         Assert.False(await db.GpsLocations.AnyAsync(g => g.TripId == tripId || g.DriverId == driver.Id || g.DriverId == owner.Id));
         Assert.False(await db.GpsRealtimeOutbox.AnyAsync(o => o.GpsLocation.TripId == tripId ||

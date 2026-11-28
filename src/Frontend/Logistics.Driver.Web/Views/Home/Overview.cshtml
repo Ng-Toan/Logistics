@@ -5,18 +5,19 @@
     <p class="driver-eyebrow">KHÔNG GIAN TÀI XẾ</p>
     <h1>Tổng quan</h1>
     <p class="driver-muted">Công việc được điều phối viên phân công theo ca và kế hoạch chuyến.</p>
-    <div data-driver-assignments>
-        <p data-assignment-feedback role="status">Đang tải công việc được phân công...</p>
-        <ul data-assignment-list class="list-group mb-3"></ul>
-        <button data-assignment-refresh type="button" class="btn btn-outline-secondary">Làm mới công việc</button>
+    <div data-execution>
+        <button type="button" id="executionRefresh" class="btn btn-outline-secondary">Tải lại tiến trình</button>
+        <p id="executionMessage" role="status" aria-live="polite">Đang tải công việc…</p>
+        <label for="executionTrip">Chuyến được giao</label>
+        <select id="executionTrip" class="form-select mb-3"></select>
+        <p id="executionGps" role="status">Chưa chia sẻ GPS.</p>
+        <p class="driver-muted">GPS có thể dừng khi trang ẩn, đóng hoặc khóa màn hình. GPS không tự xác nhận đến điểm.</p>
+        <div id="executionDetail"></div>
     </div>
-    <aside class="driver-gps-entry" aria-label="Vị trí GPS">
-        <div>
-            <span class="driver-gps-entry-label">VỊ TRÍ GPS</span>
-            <p>Mở trang GPS để chia sẻ vị trí của bạn.</p>
-        </div>
-        <a class="btn btn-driver-primary driver-gps-entry-button" asp-controller="Home" asp-action="Index" asp-fragment="log17-tools">Chia sẻ vị trí GPS</a>
-    </aside>
     <form hidden>@Html.AntiForgeryToken()</form>
 </section>
-@section Scripts { <script src="~/js/driver-assignments.js" asp-append-version="true"></script> }
+@section Scripts {
+    <link rel="stylesheet" href="~/css/driver-execution.css" asp-append-version="true" />
+    <script src="~/js/driver-execution-gps.js" asp-append-version="true"></script>
+    <script src="~/js/driver-execution.js" asp-append-version="true"></script>
+}

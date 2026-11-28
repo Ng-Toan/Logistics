@@ -61,6 +61,10 @@ public static class DependencyInjection
         services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
         services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<ITripManagementService, TripManagementService>();
+        services.AddScoped<ITripExecutionService, TripExecutionService>();
+        services.AddSingleton<ExecutionFileStore>();
+        services.AddOptions<ExecutionStorageOptions>().Bind(configuration.GetSection("TripExecutionStorage"));
+        services.AddOptions<CompanyHandoverOptions>().Bind(configuration.GetSection("CompanyHandover"));
         services.AddScoped<TripPlanningService>();
         services.AddScoped<ITripPlanningService>(sp => sp.GetRequiredService<TripPlanningService>());
         services.AddScoped<TemporaryPasswordExpiryService>();

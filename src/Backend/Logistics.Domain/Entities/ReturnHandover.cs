@@ -11,6 +11,11 @@ public class ReturnHandover
     public DateTimeOffset? HandedOverAt { get; set; }
     public DateTimeOffset? ConfirmedAt { get; set; }
     public string? Note { get; set; }
+    public DateTimeOffset? ArrivedAt { get; set; }
+    public string? CompanyAddress { get; set; }
+    public decimal? CompanyLatitude { get; set; }
+    public decimal? CompanyLongitude { get; set; }
+    public string? LocationSource { get; set; }
     public long RowVersion { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 

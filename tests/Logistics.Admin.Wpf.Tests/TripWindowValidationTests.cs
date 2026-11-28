@@ -296,6 +296,27 @@ public sealed class TripWindowValidationTests
     private static void InvokeSave(TripEditorWindow window)
         => typeof(TripEditorWindow).GetMethod("Save_Click",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[new Button(),new RoutedEventArgs()]);
 
+    [Fact]
+    public void EditReloadAfterUnknownOutcomeReopensSaveWithFreshVersion()
+        => OnStaAsync(async () =>
+        {
+            var fresh = Summary("WaitingAssignment") with { RowVersion = 12 };
+            var api = new StubClient { Rows = [fresh], UpdateError = new AuthenticationApiException("Timeout", isTimeout: true) };
+            var window = Editor(api, fresh);
+            async Task Reload() => await (Task)typeof(TripEditorWindow).GetMethod("LoadEditingDetailAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+            await Reload();
+            InvokeSave(window);
+            Assert.True(Field<bool>(window, "_outcomeUnknown"));
+            Assert.False(Field<Button>(window, "SaveButton").IsEnabled);
+            Assert.True(Field<Button>(window, "ReloadDetailButton").IsEnabled);
+            api.Rows = [fresh with { RowVersion = 13 }];
+            await Reload();
+            Assert.False(Field<bool>(window, "_outcomeUnknown"));
+            Assert.True(Field<Button>(window, "SaveButton").IsEnabled);
+            Assert.Equal(13, Field<TripSummaryResponse>(window, "_editing").RowVersion);
+            window.Close();
+        });
+
     private static TripSummaryResponse Summary(string status)
         => new(1, "TRP-TEST", 2, "REQ-TEST", "Khách test", status,
             DateTimeOffset.Now.AddDays(2), DateTimeOffset.Now.AddDays(2).AddHours(2), 1, 1, 1);
@@ -355,7 +376,8 @@ public sealed class TripWindowValidationTests
         public TaskCompletionSource<TripDetailResponse>? PendingDetail { get; init; }
         public Exception? DetailError { get; init; }
         public UpdateTripTimeRequest? Updated { get; private set; }
-        public IReadOnlyList<TripSummaryResponse> Rows { get; init; } = [];
+        public Exception UpdateError { get; init; } = new AuthenticationApiException("Chuyến đã thay đổi.", System.Net.HttpStatusCode.Conflict);
+        public IReadOnlyList<TripSummaryResponse> Rows { get; set; } = [];
         public IReadOnlyList<EligibleTripRequestResponse> Eligible { get; init; } = [];
         private readonly Dictionary<long, TaskCompletionSource<TripCreatePreviewResponse>> _previews = new()
         {
@@ -379,7 +401,7 @@ public sealed class TripWindowValidationTests
         public Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input, CancellationToken token = default)
         {
             Updated = input;
-            return Task.FromException<TripDetailResponse>(new AuthenticationApiException("Chuyến đã thay đổi.", System.Net.HttpStatusCode.Conflict));
+            return Task.FromException<TripDetailResponse>(UpdateError);
         }
     }
 }

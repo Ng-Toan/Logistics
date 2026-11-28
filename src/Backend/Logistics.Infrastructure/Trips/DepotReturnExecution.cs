@@ -1,0 +1,129 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Geospatial;
+using Logistics.Application.Trips;
+using Logistics.Contracts.Trips;
+using Logistics.Domain.Entities;
+using Logistics.Domain.Enums;
+using Logistics.Domain.ValueObjects;
+using Microsoft.EntityFrameworkCore;
+
+namespace Logistics.Infrastructure.Trips;
+
+internal sealed partial class TripExecutionService
+{
+    private async Task<string?> ReturnBlockAsync(Trip trip, Driver? driver, CancellationToken ct)
+    {
+        if (driver is null || driver.EmploymentStatus != DriverEmploymentStatus.Active) return "Không có quyền xác nhận hành trình này.";
+        var assignments = await db.TripAssignments.AsNoTracking().Where(a => a.TripId == trip.Id).ToArrayAsync(ct);
+        var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == trip.Id).ToArrayAsync(ct);
+        var expected = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == trip.RequestId).Select(s => s.Id).ToArrayAsync(ct);
+        if (trip.WorkCompletedAt is null || ActualCompletionEvidence.Resolve(trip, driver.Id, assignments, stops, expected, clock.GetUtcNow()) is null)
+            return "Cần hoàn tất công việc và có đủ căn cứ thực tế trước khi về Kho.";
+        if (trip.WorkEndSource?.StartsWith("Company:", StringComparison.Ordinal) == true)
+            return "Nhiệm vụ đã kết thúc tại Kho sau bàn giao hàng.";
+        if (trip.DepotReturnStartedAt is null && !company.Value.Verified) return "Chưa có địa điểm Kho đã xác minh để tính hành trình.";
+        if (trip.DepotReturnDriverId is { } owner && owner != driver.Id) return "Không có quyền xác nhận hành trình này.";
+        if (await db.TripAssignments.AnyAsync(a => a.DriverId == driver.Id && a.TripId != trip.Id && a.IsCurrent
+            && (a.Trip.ActualStartAt != null || (a.ConnectionSourceTripId == trip.Id && a.ConnectionMode == "Direct")), ct))
+            return "Đã có nhiệm vụ nối thẳng hoặc công việc khác đang thực hiện. Cần điều phối kiểm tra lại chuỗi.";
+        if (await db.Trips.AnyAsync(t => t.Id != trip.Id && t.DepotReturnDriverId == driver.Id
+            && t.DepotReturnStartedAt != null && t.DepotReturnedAt == null, ct)) return "Đang có hành trình về Kho khác chưa xác nhận.";
+        return null;
+    }
+
+    private async Task<ExecutionDepotReturn> DepotReturnViewAsync(Trip trip, Driver? driver, CancellationToken ct)
+    {
+        var reason = await ReturnBlockAsync(trip, driver, ct);
+        return new(CompanyHandoverOptions.Address, trip.DepotReturnStartedAt, trip.DepotReturnEstimatedAt, trip.DepotReturnedAt,
+            reason is null && trip.DepotReturnStartedAt is null,
+            reason is null && trip.DepotReturnStartedAt is not null && trip.DepotReturnedAt is null, reason);
+    }
+
+    private async Task<string> ReturnSourceBasisAsync(long driver, long id, CancellationToken ct)
+    {
+        var work = await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driver).OrderBy(a => a.Id)
+            .Select(a => new { a.Id, a.TripId, a.IsCurrent, a.StartedAt, a.EndedAt, a.ConnectionSourceTripId,
+                a.ConnectionMode, a.Trip.RowVersion }).ToArrayAsync(ct);
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { id, work,
+            company.Value.Latitude, company.Value.Longitude, company.Value.VerificationSource })));
+    }
+
+    private async Task<ExecutionProgress> DepotReturnCommandAsync(long actor, long id, string action, object input, CancellationToken ct)
+    {
+        var account = await ActorAsync(actor, ct);
+        if (account.Role != AccountRole.Driver) throw new ForbiddenException("Chỉ tài xế sở hữu hành trình được xác nhận.");
+        if (input is not ExecutionCommand command || command.CommandId == Guid.Empty || command.RowVersion < 0)
+            throw new BadRequestException("Cần mã thao tác và phiên bản hiện hành.");
+        var before = await AccessAsync(actor, id, false, ct);
+        var driver = await db.Drivers.AsNoTracking().SingleAsync(d => d.AccountId == actor, ct);
+        var path = $"/api/trip-execution/{id}/{action}/";
+        var key = command.CommandId.ToString("N");
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(command)));
+        async Task<bool> Replay()
+        {
+            var old = await db.IdempotencyRequests.AsNoTracking().SingleOrDefaultAsync(i => i.AccountId == actor
+                && i.HttpMethod == IdempotencyHttpMethod.Post && i.RequestPath == path && i.IdempotencyKey == key, ct);
+            if (old is null) return false;
+            if (old.RequestHash != hash || old.ProcessingStatus != IdempotencyProcessingStatus.Completed)
+                throw new ConflictException("Mã thao tác đã dùng với nội dung khác hoặc chưa rõ kết quả.");
+            return true;
+        }
+        if (await Replay()) return await ReadAsync(actor, id, ct);
+        var blocked = await ReturnBlockAsync(before, driver, ct);
+        if (blocked is not null) throw new ConflictException(blocked);
+        if (before.RowVersion != command.RowVersion) throw new ConflictException("Tiến trình đã thay đổi. Tải lại trước khi tiếp tục.");
+        var basis = await ReturnSourceBasisAsync(driver.Id, id, ct);
+        double? seconds = null;
+        if (action == "depot-return-start")
+        {
+            if (before.DepotReturnStartedAt is not null) throw new ConflictException("Hành trình về Kho đã bắt đầu.");
+            if (routing is null || before.WorkEndLatitude is null || before.WorkEndLongitude is null)
+                throw new ConflictException("Chưa đủ căn cứ tính tuyến về Kho.");
+            // Provider runs before opening the write transaction.
+            try
+            {
+                var route = await routing.CalculateAsync([
+                    new GeoCoordinate((double)before.WorkEndLatitude, (double)before.WorkEndLongitude),
+                    new GeoCoordinate((double)company.Value.Latitude!.Value, (double)company.Value.Longitude!.Value)], ct);
+                if (!TripPlanningService.ValidRoute(route, 2)) throw new GeoProviderException(GeoFailure.InvalidResponse);
+                seconds = route.Legs![0].DurationSeconds;
+            }
+            catch (GeoProviderException) { throw new ConflictException("Chưa tính được tuyến về Kho. Hãy tải lại và thử sau."); }
+        }
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockAsync(id, actor, ct);
+        db.ChangeTracker.Clear();
+        if (await Replay()) { await tx.CommitAsync(ct); return await ReadAsync(actor, id, ct); }
+        var trip = await AccessAsync(actor, id, false, ct);
+        driver = await db.Drivers.AsNoTracking().SingleAsync(d => d.AccountId == actor, ct);
+        blocked = await ReturnBlockAsync(trip, driver, ct);
+        if (blocked is not null) throw new ConflictException(blocked);
+        if (trip.RowVersion != command.RowVersion || basis != await ReturnSourceBasisAsync(driver.Id, id, ct))
+            throw new ConflictException("Căn cứ hành trình đã thay đổi. Tải lại trước khi tiếp tục.");
+        var utcTicks = clock.GetUtcNow().UtcTicks;
+        var now = new DateTimeOffset(utcTicks - utcTicks % 10, TimeSpan.Zero);
+        if (action == "depot-return-start")
+        {
+            if (trip.DepotReturnStartedAt is not null || now < trip.WorkCompletedAt) throw new ConflictException("Mốc về Kho không còn hợp lệ.");
+            trip.DepotReturnDriverId = driver.Id; trip.DepotReturnStartedAt = now;
+            trip.DepotReturnRouteSeconds = seconds; trip.DepotReturnEstimatedAt = now.AddSeconds(seconds!.Value);
+            trip.DepotLatitude = company.Value.Latitude; trip.DepotLongitude = company.Value.Longitude;
+            trip.DepotLocationSource = company.Value.VerificationSource;
+        }
+        else
+        {
+            if (trip.DepotReturnStartedAt is null || trip.DepotReturnedAt is not null || now < trip.DepotReturnStartedAt)
+                throw new ConflictException("Cần bắt đầu về Kho trước khi xác nhận đã về; không ghi lặp.");
+            trip.DepotReturnedAt = now;
+        }
+        Audit(actor, account.Role, id, action, new { trip.DepotReturnStartedAt, trip.DepotReturnEstimatedAt, trip.DepotReturnedAt });
+        db.IdempotencyRequests.Add(new() { AccountId = actor, HttpMethod = IdempotencyHttpMethod.Post,
+            RequestPath = path, IdempotencyKey = key, RequestHash = hash, ProcessingStatus = IdempotencyProcessingStatus.Completed,
+            ResponseStatusCode = 200, ResponseBody = JsonDocument.Parse("{\"saved\":true}"), CreatedAt = now, UpdatedAt = now,
+            CompletedAt = now, ExpiresAt = now.AddDays(30) });
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); db.ChangeTracker.Clear();
+        return await ReadAsync(actor, id, ct);
+    }
+}

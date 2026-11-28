@@ -41,4 +41,9 @@ public sealed class RealtimeController(IRealtimeTripService trips, LogisticsDbCo
     [HttpGet("trips/{tripId:long}/snapshot")]
     public Task<TripRealtimeSnapshot> Snapshot(long tripId, CancellationToken cancellationToken) =>
         trips.GetSnapshotAsync(long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), tripId, cancellationToken);
+
+    [HttpPost("location")]
+    [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
+    public Task<DriverLocationUpdated> Location(DriverLocationRequest input, CancellationToken ct) =>
+        trips.RecordLocationAsync(long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id) ? id : 0, input, ct);
 }

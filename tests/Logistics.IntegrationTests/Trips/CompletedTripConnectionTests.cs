@@ -14,6 +14,44 @@ public sealed class CompletedTripConnectionTests
 {
     private static readonly DateTimeOffset Day=DateTimeOffset.Parse("2030-01-07T06:00:00+07:00");
 
+    [Theory][InlineData(180,"Direct",1)][InlineData(200,"ViaDepot",2)]
+    public async Task DepotIsPreferredAndDirectOnlyReplacesTheIntermediateReturn(int minute,string mode,int legs)
+    {
+        using var f=new Fixture();var result=await f.Evaluate(minute);
+        Assert.Equal("Eligible",result.Outcome);
+        var previous=Assert.Single(result.Connections,c=>c.Direction=="Previous");
+        Assert.Equal(mode,previous.Mode);Assert.Equal(legs,previous.Legs!.Count);
+        Assert.Single(result.Connections,c=>c.Direction=="TerminalReturn");
+        Assert.Equal(previous.TravelSeconds,previous.Legs.Sum(l=>l.TravelSeconds));
+    }
+
+    [Theory][InlineData(false,130,"Passed")][InlineData(false,120,"Failed")][InlineData(true,130,"Passed")]
+    public async Task StartedReturnUsesDepotEtaOrActualAndNeverDirect(bool returned,int minute,string outcome)
+    {
+        using var f=new Fixture();f.Routes.TransferSeconds=1800;
+        f.Prior.DepotReturnDriverId=7;f.Prior.DepotReturnStartedAt=Day.AddMinutes(60);
+        f.Prior.DepotReturnEstimatedAt=Day.AddMinutes(100);f.Prior.DepotReturnRouteSeconds=2400;
+        f.Prior.DepotLatitude=10.9m;f.Prior.DepotLongitude=106.7m;f.Prior.DepotLocationSource="synthetic fixture";
+        f.Prior.DepotReturnedAt=returned ? Day.AddMinutes(95) : null;
+        f.Clock.Now=Day.AddMinutes(100);await f.Db.SaveChangesAsync();
+        var connection=Assert.Single((await f.Evaluate(minute)).Connections,c=>c.Direction=="Previous");
+        Assert.Equal(outcome,connection.Outcome);Assert.Equal("FromDepot",connection.Mode);Assert.Equal(10.9m,connection.FromLatitude);
+        Assert.Equal(returned?"ReturnedActual":"ReturningEstimated",connection.TimeBasis);
+        Assert.Equal(Day.AddMinutes(returned?95:100),connection.DepotArrivalAt);
+        if(!returned)Assert.Null(f.Prior.DepotReturnedAt);
+    }
+
+    [Fact]
+    public async Task ReturnOvertimeIsWarningAndDoesNotHideHardConstraints()
+    {
+        using var f=new Fixture();f.Routes.TransferSeconds=600;
+        f.Db.WorkScheduleEntries.Local.Single().EndAt=Day.AddMinutes(230);await f.Db.SaveChangesAsync();
+        var result=await f.Evaluate(180);Assert.Equal("Eligible",result.Outcome);
+        var warning=Assert.Single(result.Warnings!);Assert.Equal("DepotReturnAfterShift",warning.Code);Assert.Equal(2400,warning.ExcessSeconds);
+        f.Db.VehicleTypes.Local.Single().MaximumWeightKg=10;await f.Db.SaveChangesAsync();
+        Assert.Equal("Ineligible",(await f.Evaluate(180)).Outcome);
+    }
+
     [Theory][InlineData(false)][InlineData(true)]
     public async Task MissingVolumeDoesNotMaskDefiniteFailureOrBecomeZero(bool onlyMissing)
     {
@@ -64,7 +102,7 @@ public sealed class CompletedTripConnectionTests
     [Fact]
     public async Task ConnectionCarriesShortfallAndActualBasisWithoutReleasingTravel()
     {
-        using var f=new Fixture();var result=await f.Evaluate(130);var connection=Assert.Single(result.Connections);
+        using var f=new Fixture();var result=await f.Evaluate(130);var connection=Assert.Single(result.Connections,c=>c.Direction=="Previous");
         Assert.Equal("PRIOR-21",connection.TripCode);Assert.Equal("Failed",connection.Outcome);Assert.Equal(3000,connection.ShortfallSeconds);
         Assert.Equal(Day.AddMinutes(130),connection.ArrivalAt);Assert.Contains(result.Conditions!,c=>c.Code=="ConnectionTime" && c.Outcome=="Failed" && c.Message.Contains("thiếu 50 phút"));
     }
@@ -76,14 +114,16 @@ public sealed class CompletedTripConnectionTests
         f.Db.TransportRequests.Local.Single(r=>r.Id==42).RowVersion++;await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(180);Assert.Equal("InsufficientData",result.Outcome);
         var stale=Assert.Single(result.Conditions!,c=>c.Code=="OtherPlanStale");Assert.Equal("PRIOR-21",Assert.Single(stale.Resources).Code);
-        Assert.Contains("không khớp",stale.Message);Assert.Null(Assert.Single(result.Connections).TravelSeconds);
+        Assert.Contains("không khớp",stale.Message);Assert.Null(Assert.Single(result.Connections,c=>c.Direction=="Previous").TravelSeconds);
     }
 
     [Fact]
     public async Task NoRelatedWorkIsExplicitlyCheckedWithoutInventingZeroTravel()
     {
-        using var f=new Fixture();f.Db.TripAssignments.Remove(f.Assignment);await f.Db.SaveChangesAsync();
-        var result=await f.Evaluate(180);Assert.Equal("Eligible",result.Outcome);Assert.Empty(result.Connections);
+        using var f=new Fixture();f.Db.TripAssignments.Remove(f.Assignment);f.Routes.TransferSeconds=600;await f.Db.SaveChangesAsync();
+        var result=await f.Evaluate(180);Assert.Equal("Eligible",result.Outcome);
+        Assert.Equal("DepotShiftStart",Assert.Single(result.Connections,c=>c.Direction=="ShiftStart").TimeBasis);
+        Assert.Equal(600,Assert.Single(result.Connections,c=>c.Direction=="TerminalReturn").TravelSeconds);
         Assert.Contains(result.Conditions!,c=>c.Code=="PreviousConnection" && c.Outcome=="Passed" && c.Message.Contains("Không có chuyến trước"));
         Assert.Contains(result.Conditions!,c=>c.Code=="NextConnection" && c.Outcome=="Passed");
     }
@@ -94,7 +134,7 @@ public sealed class CompletedTripConnectionTests
         using var f=new Fixture();f.AddHistory(22,43,83,84,32,Day.AddHours(1),10.72m);await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(180);Assert.Equal("InsufficientData",result.Outcome);
         var check=Assert.Single(result.Conditions!,c=>c.Code=="PreviousWorkAmbiguous");
-        Assert.Equal(new[]{"PRIOR-21","PRIOR-22"},check.Resources.Select(r=>r.Code).Order().ToArray());Assert.Empty(result.Connections);
+        Assert.Equal(new[]{"PRIOR-21","PRIOR-22"},check.Resources.Select(r=>r.Code).Order().ToArray());Assert.DoesNotContain(result.Connections,c=>c.Direction=="Previous");
     }
 
     [Theory][InlineData(130,"Ineligible")][InlineData(180,"Eligible")]
@@ -103,7 +143,7 @@ public sealed class CompletedTripConnectionTests
         using var fixture=new Fixture();
         var result=await fixture.Evaluate(startMinutes);
         Assert.Equal(outcome,result.Outcome);
-        var connection=Assert.Single(result.Connections);
+        var connection=Assert.Single(result.Connections,c=>c.Direction=="Previous");
         Assert.Equal("ActualCompletion",connection.TimeBasis); Assert.Equal(Day.AddHours(1),connection.DepartureAt);
         Assert.Equal(7200,connection.TravelSeconds); Assert.Equal((startMinutes-60)*60,connection.AvailableSeconds);
         Assert.Equal(82,connection.FromTripStopId); Assert.Equal(10.81m,connection.FromLatitude);
@@ -123,7 +163,7 @@ public sealed class CompletedTripConnectionTests
         f.Endpoint.PlannedSequence=1; f.Db.TripStops.Local.Single(s=>s.Id==81).PlannedSequence=2;
         await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(130);
-        Assert.Equal("Ineligible",result.Outcome); Assert.Equal(82,Assert.Single(result.Connections).FromTripStopId);
+        Assert.Equal("Ineligible",result.Outcome); Assert.Equal(82,Assert.Single(result.Connections,c=>c.Direction=="Previous").FromTripStopId);
     }
 
     [Theory][InlineData(true,"Eligible")][InlineData(false,"InsufficientData")]
@@ -142,7 +182,7 @@ public sealed class CompletedTripConnectionTests
         using var f=new Fixture(); f.Prior.Status=TripStatus.AwaitingReconciliation; f.Routes.TransferSeconds=600;
         await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(100); // 07:40, before planned occupied end 08:00.
-        Assert.Equal("Eligible",result.Outcome); Assert.Equal(2400,Assert.Single(result.Connections).AvailableSeconds);
+        Assert.Equal("Eligible",result.Outcome); Assert.Equal(2400,Assert.Single(result.Connections,c=>c.Direction=="Previous").AvailableSeconds);
     }
 
     [Fact]
@@ -153,7 +193,7 @@ public sealed class CompletedTripConnectionTests
         f.Endpoint.ArrivedAt=Day.AddMinutes(110); f.Routes.TransferSeconds=1800;
         await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(140);
-        Assert.Equal("Ineligible",result.Outcome); Assert.Equal(1200,Assert.Single(result.Connections).AvailableSeconds);
+        Assert.Equal("Ineligible",result.Outcome); Assert.Equal(1200,Assert.Single(result.Connections,c=>c.Direction=="Previous").AvailableSeconds);
     }
 
     [Theory][InlineData("time")][InlineData("arrival")][InlineData("stop")][InlineData("driver")][InlineData("future")]
@@ -182,7 +222,7 @@ public sealed class CompletedTripConnectionTests
     {
         using var f=new Fixture(); f.Routes.Failure=!badLegs; f.Routes.BadLegs=badLegs;
         var result=await f.Evaluate(180);
-        Assert.Equal("InsufficientData",result.Outcome); Assert.Null(Assert.Single(result.Connections).TravelSeconds);
+        Assert.Equal("InsufficientData",result.Outcome); Assert.Null(Assert.Single(result.Connections,c=>c.Direction=="Previous").TravelSeconds);
         Assert.Contains(result.Conditions!,c=>c.Code==(badLegs ? "ConnectionRoute" : "ConnectionProvider") && c.Outcome=="InsufficientData" && c.Resources.Single().Code=="PRIOR-21");
     }
 
@@ -193,7 +233,7 @@ public sealed class CompletedTripConnectionTests
         f.AddHistory(22,43,83,84,32,Day.AddMinutes(80),10.72m);
         await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(130);
-        Assert.Equal("Eligible",result.Outcome); Assert.Equal(22,Assert.Single(result.Connections).TripId);
+        Assert.Equal("Eligible",result.Outcome); Assert.Equal(22,Assert.Single(result.Connections,c=>c.Direction=="Previous").TripId);
         // Older incomplete evidence must not block work that demonstrably occurred later.
         f.Endpoint.ArrivedAt=null; await f.Db.SaveChangesAsync();
         Assert.Equal("Eligible",(await f.Evaluate(130)).Outcome);
@@ -205,8 +245,8 @@ public sealed class CompletedTripConnectionTests
         using var f=new Fixture(); f.Prior.CompletedAt=null; f.Prior.Status=TripStatus.Assigned;
         await f.PreparePriorPlan();
         f.Routes.TransferSeconds=600;
-        Assert.Contains((await f.Evaluate(100)).Issues,i=>i.Code=="Overlap");
-        Assert.Equal("PlannedOccupiedUntil",Assert.Single((await f.Evaluate(130)).Connections).TimeBasis);
+        Assert.Contains((await f.Evaluate(80)).Issues,i=>i.Code=="Overlap");
+        Assert.Equal("PlannedOccupiedUntil",Assert.Single((await f.Evaluate(130)).Connections,c=>c.Direction=="Previous").TimeBasis);
         f.Clock.Now=Day.AddMinutes(125);
         Assert.Contains((await f.Evaluate(180)).Issues,i=>i.Code=="UnfinishedTrip");
     }
@@ -229,8 +269,31 @@ public sealed class CompletedTripConnectionTests
         await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(130); // ends 09:00, occupied to 10:00; next starts 09:20 -> overlap.
         Assert.Contains(result.Issues,i=>i.Code=="Overlap");
-        next.ExecutionStartAt=Day.AddMinutes(245); await f.Db.SaveChangesAsync(); // gap only 5 minutes after 10:00.
+        next.ExecutionStartAt=Day.AddMinutes(215); await f.Db.SaveChangesAsync(); // five minutes after the new 30-minute buffer.
         Assert.Contains((await f.Evaluate(130)).Issues,i=>i.Code=="ConnectionTime");
+    }
+
+    [Theory]
+    [InlineData("coordinates")]
+    [InlineData("pending")]
+    [InlineData("manifest")]
+    public async Task CompanyCompletionEvidenceMustBeCompleteBeforeReleasingDriver(string missing)
+    {
+        using var f=new Fixture();
+        var end=f.Prior.CompletedAt!.Value;
+        f.Prior.CompletedAt=null;f.Prior.WorkCompletedAt=end;f.Prior.CustomerCompletedAt=end;
+        f.Prior.Status=TripStatus.AwaitingReconciliation;f.Prior.WorkEndSource="Company:synthetic test";
+        f.Prior.WorkEndAddress="Fixture company";f.Prior.WorkEndLatitude=missing=="coordinates"?null:10.9m;f.Prior.WorkEndLongitude=106.7m;
+        f.Assignment.IsCurrent=false;f.Assignment.EndedAt=end;
+        f.Db.ReturnHandovers.Add(new ReturnHandover {Id=71,TripId=f.Prior.Id,DriverId=7,
+            Status=missing=="pending"?ReturnHandoverStatus.Pending:ReturnHandoverStatus.HandedOver,
+            ArrivedAt=end.AddMinutes(-1),HandedOverAt=end,CompanyAddress=f.Prior.WorkEndAddress,
+            CompanyLatitude=f.Prior.WorkEndLatitude,CompanyLongitude=f.Prior.WorkEndLongitude,LocationSource="synthetic test"});
+        if(missing=="manifest")f.Db.TripStops.Remove(f.Endpoint);
+        await f.Db.SaveChangesAsync();var result=await f.Evaluate(180);
+        Assert.NotEqual("Eligible",result.Outcome);
+        Assert.Contains(result.Issues,i=>i.Code==(missing=="pending"?"CompanyWorkUnresolved":"ActualCompletionData"));
+        Assert.DoesNotContain(result.Connections,c=>c.TripId==21&&c.TimeBasis=="PlannedOccupiedUntil");
     }
 
     private sealed class Fixture : IDisposable
@@ -253,7 +316,8 @@ public sealed class CompletedTripConnectionTests
             Db.WorkSchedules.Add(new WorkSchedule {Id=90,ScheduleCode="CONNECTION",PeriodStart=new(2030,1,7),PeriodEnd=new(2030,1,13),Status=WorkScheduleStatus.Published});
             Db.WorkScheduleEntries.Add(new WorkScheduleEntry {Id=90,WorkScheduleId=90,DriverId=7,EntryType=ScheduleEntryType.Shift,ShiftType=ShiftType.Morning,StartAt=Day,EndAt=Day.AddHours(8)});
             AddRequest(41,51,52,61,10.70m); AddHistory(21,42,81,82,31,Day.AddHours(1),10.81m);
-            Db.SaveChanges(); Planning=new(Db,Routes,Clock);
+            Db.SaveChanges(); Planning=new(Db,Routes,Clock,Microsoft.Extensions.Options.Options.Create(
+                new Logistics.Application.Trips.CompanyHandoverOptions { Latitude=10.9m,Longitude=106.7m,VerificationSource="synthetic depot fixture only" }));
         }
         public void AddRequest(long id,long pickup,long delivery,long cargo,decimal latitude)
         {

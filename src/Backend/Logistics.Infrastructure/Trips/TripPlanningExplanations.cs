@@ -13,7 +13,8 @@ internal sealed partial class TripPlanningService
     {
         var facts=new List<string>();
         if(trip.ActualStartAt is null)facts.Add("thiếu giờ bắt đầu thực tế");
-        if(trip.CompletedAt is null)facts.Add("thiếu giờ hoàn tất thực tế");
+        if(trip.WorkCompletedAt is not null && trip.WorkEndLatitude is null) facts.Add("địa điểm kết thúc công việc chưa có tọa độ đã xác minh");
+        if(trip.CompletedAt is null && trip.WorkCompletedAt is null)facts.Add("thiếu giờ hoàn tất thực tế");
         if(trip.CompletedAt > now)facts.Add("giờ hoàn tất nằm trong tương lai");
         if(trip.CompletedAt < trip.ActualStartAt)facts.Add("giờ hoàn tất sớm hơn bắt đầu thực tế");
         if(stops.Count==0 || !stops.Select(s=>s.RequestStopId).Order().SequenceEqual(expected.Order()))facts.Add("thiếu hoặc sai tập điểm so với yêu cầu");

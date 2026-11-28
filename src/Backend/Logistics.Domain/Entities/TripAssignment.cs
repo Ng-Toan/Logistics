@@ -13,6 +13,9 @@ public class TripAssignment
     public string? UnassignmentReason { get; set; }
     public bool IsCurrent { get; set; } = true;
     public decimal? ApprovedDistanceKm { get; set; }
+    public long? ConnectionSourceTripId { get; set; }
+    public string? ConnectionMode { get; set; }
+    public string? ChainBasis { get; set; }
 
     public Trip Trip { get; set; } = null!;
     public Driver Driver { get; set; } = null!;

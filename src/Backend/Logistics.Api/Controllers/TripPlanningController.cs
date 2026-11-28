@@ -36,6 +36,17 @@ public sealed class TripPlanningController(ITripPlanningService planning) : Cont
     [HttpGet("api/trips/{tripId:long:min(1)}/assignment-candidates")]
     public Task<IReadOnlyList<DriverPlanningResult>> Candidates(long tripId, CancellationToken token) => planning.CandidatesAsync(tripId, token);
 
+    [HttpPost("api/trips/{tripId:long:min(1)}/assigned-plan-preview")]
+    public Task<AssignedReplanPreview> PreviewAssigned(long tripId, PlanningInput input, CancellationToken token)
+        => planning.PreviewAssignedAsync(tripId, input.StartAt ?? throw new Logistics.Application.Common.Exceptions.BadRequestException("Cần giờ bắt đầu mới."), ActorId(), token);
+
+    [HttpPut("api/trips/{tripId:long:min(1)}/assigned-plan")]
+    public Task<PlanningResult> ReplanAssigned(long tripId, AssignedReplanInput input, CancellationToken token)
+        => planning.ReplanAssignedAsync(tripId, input, ActorId(), token);
+
+    private long ActorId() => long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var id)
+        ? id : throw new Logistics.Application.Common.Exceptions.ForbiddenException("Thiếu tài khoản thao tác.");
+
     [HttpGet("api/trips/{tripId:long:min(1)}/assignments")]
     public Task<IReadOnlyList<TripAssignmentHistory>> History(long tripId, CancellationToken token) => planning.HistoryAsync(tripId, token);
 }
