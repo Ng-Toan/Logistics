@@ -101,7 +101,19 @@ internal sealed partial class TripExecutionService
                 }
                 else await ResultAsync(s, stops, lots, (StopResultInput)input, now, ct);
                 await db.SaveChangesAsync(ct);
-                if (stops.All(Terminal)) t.CustomerCompletedAt = stops.Where(s => s.ArrivedAt != null && !s.SkippedNoCargo).Max(s => s.CompletedAt);
+                if (stops.All(Terminal))
+                {
+                    t.CustomerCompletedAt = stops.Where(s => s.ArrivedAt != null && !s.SkippedNoCargo).Max(s => s.CompletedAt);
+                    // Completing the last actual delivery also completes the Driver's task.
+                    // A failed/zero pickup keeps the explicit finish path; cargo still held
+                    // must go through the existing company handover instead.
+                    if (action == "result" && s.StopType == StopType.Delivery && !s.SkippedNoCargo
+                        && (await RemainingAsync(stops, lots, ct)).Count == 0)
+                    {
+                        SetStopWorkEnd(t, stops);
+                        await CompleteWorkAsync(t, assignment!, now, ct);
+                    }
+                }
             }
             else if (action is "company-arrive" or "handover" or "finish")
             {
@@ -148,17 +160,9 @@ internal sealed partial class TripExecutionService
                     else
                     {
                         if (remaining.Count != 0) throw new ConflictException("Còn hàng đã nhận cần bàn giao công ty trước khi kết thúc.");
-                        var last = stops.Where(s => s.ArrivedAt != null && !s.SkippedNoCargo).OrderByDescending(s => s.ActualSequence).FirstOrDefault()
-                            ?? throw new ConflictException("Thiếu căn cứ điểm thực tế cuối cùng.");
-                        t.WorkEndAddress = last.Address; t.WorkEndLatitude = last.Latitude; t.WorkEndLongitude = last.Longitude;
-                        t.WorkEndSource = "TripStop:" + last.Id;
+                        SetStopWorkEnd(t, stops);
                     }
-                    t.WorkCompletedAt = now; t.Status = TripStatus.AwaitingReconciliation;
-                    await db.SaveChangesAsync(ct);
-                    assignment!.EndedAt = now; assignment.IsCurrent = false;
-                    await db.SaveChangesAsync(ct);
-                    // The assignment trigger clears current_driver_id and increments the Trip version.
-                    await db.Entry(t).ReloadAsync(ct);
+                    await CompleteWorkAsync(t, assignment!, now, ct);
                 }
             }
             else throw new BadRequestException("Thao tác không được hỗ trợ.");
@@ -174,6 +178,23 @@ internal sealed partial class TripExecutionService
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return await ReadAsync(actor, id, ct);
+    }
+
+    private static void SetStopWorkEnd(Trip t, List<TripStop> stops)
+    {
+        var last = stops.Where(s => s.ArrivedAt != null && !s.SkippedNoCargo).OrderByDescending(s => s.ActualSequence).FirstOrDefault()
+            ?? throw new ConflictException("Thiếu căn cứ điểm thực tế cuối cùng.");
+        t.WorkEndAddress = last.Address; t.WorkEndLatitude = last.Latitude; t.WorkEndLongitude = last.Longitude;
+        t.WorkEndSource = "TripStop:" + last.Id;
+    }
+
+    private async Task CompleteWorkAsync(Trip t, TripAssignment assignment, DateTimeOffset now, CancellationToken ct)
+    {
+        t.WorkCompletedAt = now; t.Status = TripStatus.AwaitingReconciliation;
+        await db.SaveChangesAsync(ct);
+        assignment.EndedAt = now; assignment.IsCurrent = false;
+        await db.SaveChangesAsync(ct);
+        await db.Entry(t).ReloadAsync(ct);
     }
 
     private async Task ResultAsync(TripStop s, List<TripStop> stops, List<CargoLot> lots, StopResultInput input, DateTimeOffset now, CancellationToken ct)

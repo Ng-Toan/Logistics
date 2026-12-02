@@ -40,6 +40,19 @@ jobs:
       - name: Run tests
         run: dotnet test Logistics.sln --configuration Release --no-build --verbosity normal --logger trx --results-directory TestResults/windows
 
+      - name: Setup Node for Driver GPS regressions
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run Driver GPS, simulation and completion dialog regressions
+        run: >-
+          node --test
+          tests/Logistics.UnitTests/Geospatial/driver-execution-gps.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-handover-draft.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-gps-simulation.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-simulation-ui.test.cjs
+
       - name: Upload Windows test evidence
         if: always()
         uses: actions/upload-artifact@v4

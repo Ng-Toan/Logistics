@@ -4,11 +4,15 @@ using Logistics.Contracts.Realtime;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
+using Logistics.Application.Trips;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Realtime;
 
-internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider clock) : IRealtimeTripService
+internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider clock,
+    IOptionsMonitor<GpsSimulationOptions>? simulation = null,
+    IOptions<CompanyHandoverOptions>? company = null) : IRealtimeTripService
 {
     public async Task<AccountRole> GetRealtimeRoleAsync(long accountId, CancellationToken cancellationToken)
     {
@@ -47,7 +51,8 @@ internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider cl
     {
         if (request.TripId <= 0 || request.Latitude is < -90 or > 90 || request.Longitude is < -180 or > 180 || request.AccuracyMeters is < 0)
             throw new BadRequestException("Tọa độ hoặc độ chính xác không hợp lệ.");
-        if (request.IsSimulated) throw new BadRequestException("Nguồn mô phỏng không được hỗ trợ trong đợt này.");
+        if (request.IsSimulated && simulation?.CurrentValue.Enabled != true)
+            throw new ForbiddenException("Mô phỏng GPS đang tắt. Hãy tải lại công việc và dùng GPS thiết bị.");
         var now = clock.GetUtcNow();
         if (request.CapturedAt is not { } captured || request.SampleId is null || request.SampleId == Guid.Empty
             || captured < now.AddSeconds(-60) || captured > now)
@@ -57,7 +62,7 @@ internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider cl
         captured = new DateTimeOffset(captured.UtcTicks - captured.UtcTicks % 10, TimeSpan.Zero);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.trips WHERE trip_id={request.TripId} FOR UPDATE", cancellationToken);
-        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.drivers WHERE account_id={accountId} FOR SHARE", cancellationToken);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.drivers WHERE account_id={accountId} FOR UPDATE", cancellationToken);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.accounts WHERE account_id={accountId} FOR SHARE", cancellationToken);
 
         var driver = await db.Drivers.AsNoTracking()
@@ -67,14 +72,9 @@ internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider cl
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new ForbiddenException("Tài khoản không phải Driver đang hoạt động.");
 
-        var assigned = await db.TripAssignments.AsNoTracking()
-            .AnyAsync(a => a.TripId == request.TripId && a.DriverId == driver.Id && a.IsCurrent &&
-                           a.Trip.CurrentDriverId == driver.Id, cancellationToken);
-        if (!assigned) throw new ForbiddenException("Driver không được gửi vị trí cho chuyến này.");
-
-        var trip = await db.Trips.AsNoTracking().SingleAsync(t => t.Id == request.TripId, cancellationToken);
-        if (trip.ActualStartAt is null || trip.WorkCompletedAt != null || trip.Status is not (TripStatus.InProgress or TripStatus.Paused))
-            throw new ForbiddenException("Chỉ gửi GPS sau khởi hành và trước khi kết thúc công việc.");
+        var scope = await DriverGpsScope.ReadAsync(db, accountId, request.TripId, cancellationToken, company?.Value);
+        if (request.IsSimulated && (simulation?.CurrentValue.Enabled != true || request.JourneyBasis != scope.Basis))
+            throw new ForbiddenException("Căn cứ mô phỏng đã thay đổi hoặc tính năng đã tắt. Hãy tải lại công việc.");
         var duplicate = await db.GpsLocations.AsNoTracking().SingleOrDefaultAsync(i => i.DriverId == driver.Id
             && i.TripId == request.TripId && i.SampleId == request.SampleId, cancellationToken);
         if (duplicate is not null) throw new ConflictException("Mẫu GPS đã được nhận; không gửi lặp.");
@@ -111,5 +111,5 @@ internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider cl
 
     private static DriverLocationUpdated ToEvent(GpsLocation location) => new(
         location.Id, location.TripId, location.DriverId, location.Latitude, location.Longitude,
-        location.AccuracyMeters, location.RecordedAt, location.Source == GpsSource.Simulated);
+        location.AccuracyMeters, location.RecordedAt, location.Source == GpsSource.Simulated, location.ReceivedAt);
 }

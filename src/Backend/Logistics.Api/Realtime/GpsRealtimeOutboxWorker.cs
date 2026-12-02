@@ -50,7 +50,7 @@ internal sealed class GpsRealtimeOutboxWorker(
             .SingleAsync(x => x.Id == delivery.GpsLocationId, cancellationToken);
         var update = new DriverLocationUpdated(location.Id, location.TripId, location.DriverId,
             location.Latitude, location.Longitude, location.AccuracyMeters, location.RecordedAt,
-            location.Source == Logistics.Domain.Enums.GpsSource.Simulated);
+            location.Source == Logistics.Domain.Enums.GpsSource.Simulated,location.ReceivedAt);
         try
         {
             await publisher.PublishLocationAsync(update, cancellationToken);

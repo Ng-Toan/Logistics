@@ -77,7 +77,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         await f.CompleteAsync(b);
         var before = await f.Db.Trips.AsNoTracking().OrderBy(t => t.Id).Select(t => new { t.Id, t.WorkCompletedAt, t.WorkEndSource, t.RowVersion }).ToArrayAsync();
         Assert.Null(await f.TrySqlReturnAsync(a)); // Old guard really accepts this write; transaction rolls it back.
-        await f.ApplyAsync(new MigrationCatalog().Scripts.Last());
+        await f.ApplyAsync(new MigrationCatalog().Scripts.Single(s => s.Name.Contains("current_depot_return_source")));
         Assert.Equal(before, await f.Db.Trips.AsNoTracking().OrderBy(t => t.Id).Select(t => new { t.Id, t.WorkCompletedAt, t.WorkEndSource, t.RowVersion }).ToArrayAsync());
         Assert.Equal("P3109", (await f.TrySqlReturnAsync(a))!.SqlState);
         Assert.Null(await f.TrySqlReturnAsync(b));
@@ -274,17 +274,23 @@ public sealed partial class TripExecutionPostgreSqlTests
             new(db, Clock, TestDepot, new ExecutionFileStore(Options.Create(new ExecutionStorageOptions()), new ContractEvidenceInspector()), routes ?? Routes);
         public async Task Sql(string sql) => await new NpgsqlCommand(sql, Connection) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
         public async Task<long> Id(string sql) => Convert.ToInt64(await new NpgsqlCommand(sql, Connection).ExecuteScalarAsync());
-        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false)
+        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false)
         {
             var f = new ReturnSourceFixture { Connection = await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync() };
             Assert.Equal("test_log31_execution", await new NpgsqlCommand("SELECT current_database()", f.Connection).ExecuteScalarAsync());
             Assert.Equal("log31_test", await new NpgsqlCommand("SELECT current_user", f.Connection).ExecuteScalarAsync());
             await f.Sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
-            foreach (var script in new MigrationCatalog().Scripts)
-                if (!beforeForward || !script.Name.Contains("current_depot_return_source")) await f.ApplyAsync(script);
+            foreach (var script in new MigrationCatalog().Scripts.TakeWhile(s => (!beforeForward || !s.Name.Contains("current_depot_return_source"))
+                && (!beforeSimulation || !s.Name.Contains("LOG_32"))))
+                await f.ApplyAsync(script);
             f.Db = new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(f.Connection).Options);
             var date = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).DateTime).AddDays(-2);
             while (date.DayOfWeek == DayOfWeek.Sunday) date = date.AddDays(-1);
+            if (futurePlans)
+            {
+                date = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).DateTime).AddDays(3);
+                while (date.DayOfWeek == DayOfWeek.Sunday) date = date.AddDays(1);
+            }
             f.Day = new DateTimeOffset(date.ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7)).ToUniversalTime();
             f.Clock = new(f.Day);
             var seed = await TripExecutionSeed.CreateAsync(f.Connection);
@@ -346,7 +352,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             var p = await service.ReadAsync(DriverAccount, trip, default);
             return await service.CommandAsync(DriverAccount, trip, action, stop, new ExecutionCommand(p.RowVersion, Guid.NewGuid()), default);
         }
-        public async Task<ExecutionProgress> CompleteAsync(long trip, bool started = false, bool advanceClock = true, LogisticsDbContext? context = null)
+        public async Task<ExecutionProgress> CompleteAsync(long trip, bool started = false, bool advanceClock = true, LogisticsDbContext? context = null, bool finish = true)
         {
             var service = NewService(context ?? Db);
             var p = started ? await service.ReadAsync(DriverAccount, trip, default) : await CommandAsync(trip, "start", context: context);
@@ -360,7 +366,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             p = await service.CommandAsync(DriverAccount, trip, "result", p.Stops[1].Id,
                 new StopResultInput(p.RowVersion, Guid.NewGuid(), [new(p.Stops[1].Cargo[0].Id, 0, 0, "Nothing collected")], true), default);
             Tick();
-            return await CommandAsync(trip, "finish", context: context);
+            return finish ? await CommandAsync(trip, "finish", context: context) : p;
             void Tick() { if (advanceClock) Clock.Now += TimeSpan.FromMinutes(1); }
         }
         public async ValueTask DisposeAsync() { await Db.DisposeAsync(); await Connection.DisposeAsync(); }

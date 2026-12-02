@@ -11,6 +11,33 @@ namespace Logistics.IntegrationTests.Trips;
 
 public sealed class TripExecutionHttpTests
 {
+    [Theory][InlineData("Driver")][InlineData("Staff")]
+    public async Task MonitoringApiNeverGrantsNonAdminListDetailOrEvidence(string role)
+    {
+        using var f=new GeoApiTests.GeoFactory();
+        using var enabled=f.WithWebHostBuilder(b=>b.ConfigureTestServices(s=>s.AddSingleton<Microsoft.Extensions.Options.IOptions<Logistics.Application.Staff.StaffWorkflowOptions>>(
+            Microsoft.Extensions.Options.Options.Create(new Logistics.Application.Staff.StaffWorkflowOptions{Enabled=true}))));
+        using var client=enabled.CreateClient();
+        var account=new Account{Id=82,Role=Enum.Parse<AccountRole>(role),Status=AccountStatus.Active,MustChangePassword=false,Username="monitor-role-fixture"};
+        using(var scope=enabled.Services.CreateScope()){var db=scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();db.Accounts.Add(account);db.SaveChanges();}
+        client.DefaultRequestHeaders.Authorization=new("Bearer",enabled.Services.GetRequiredService<Logistics.Application.Authentication.Abstractions.IJwtTokenService>().CreateAccessToken(account,false).Token);
+        foreach(var path in new[]{"/api/simulation-monitoring","/api/simulation-monitoring/capability","/api/simulation-monitoring/drivers/1","/api/simulation-monitoring/drivers/1/trips/1/evidence/1"})
+            Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync(path)).StatusCode);
+    }
+    [Theory]
+    [InlineData("Admin")]
+    [InlineData("Staff")]
+    public async Task SimulationJourneyIsDriverOnlyEvenWhenCalledDirectly(string role)
+    {
+        using var f=new GeoApiTests.GeoFactory();
+        using var enabled=f.WithWebHostBuilder(b=>b.ConfigureTestServices(s=>s.AddSingleton<Microsoft.Extensions.Options.IOptions<Logistics.Application.Staff.StaffWorkflowOptions>>(
+            Microsoft.Extensions.Options.Options.Create(new Logistics.Application.Staff.StaffWorkflowOptions {Enabled=true}))));
+        using var client=enabled.CreateClient();
+        var account=new Account {Id=72,Role=Enum.Parse<AccountRole>(role),Status=AccountStatus.Active,MustChangePassword=false,Username="simulation-role-fixture"};
+        using(var scope=enabled.Services.CreateScope()){var db=scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();db.Accounts.Add(account);db.SaveChanges();}
+        client.DefaultRequestHeaders.Authorization=new("Bearer",enabled.Services.GetRequiredService<Logistics.Application.Authentication.Abstractions.IJwtTokenService>().CreateAccessToken(account,false).Token);
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/trip-execution/1/gps-journey")).StatusCode);
+    }
     [Theory]
     [InlineData("Driver",false)]
     [InlineData("Staff",false)]

@@ -13,7 +13,9 @@ namespace Logistics.Infrastructure.Trips;
 
 internal sealed partial class TripExecutionService(LogisticsDbContext db, TimeProvider clock,
     IOptions<CompanyHandoverOptions> company, ExecutionFileStore files,
-    Logistics.Application.Geospatial.IRoutingService? routing = null) : ITripExecutionService
+    Logistics.Application.Geospatial.IRoutingService? routing = null,
+    IOptionsMonitor<GpsSimulationOptions>? simulation = null,
+    Microsoft.Extensions.Caching.Memory.IMemoryCache? routeCache = null) : ITripExecutionService
 {
     private async Task<Account> ActorAsync(long id, CancellationToken ct)
     {
@@ -97,14 +99,20 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
             && (a.Trip.ActualStartAt != null || (a.Trip.Status == TripStatus.Assigned
                 && (a.Trip.ExecutionStartAt ?? a.Trip.PlannedStartAt) < (t.ExecutionStartAt ?? t.PlannedStartAt))), ct);
         ExecutionNextConnection? nextConnection = null;
-        if (driver is not null || (await ActorAsync(actor,ct)).Role == AccountRole.Admin)
+        if (driver?.EmploymentStatus == DriverEmploymentStatus.Active || (await ActorAsync(actor,ct)).Role == AccountRole.Admin)
         {
-            var next = await db.TripAssignments.AsNoTracking().Where(a=>a.ConnectionSourceTripId==id && a.IsCurrent)
-                .OrderBy(a=>a.Trip.ExecutionStartAt).ThenBy(a=>a.Id)
-                .Select(a=>new {a.TripId,a.Trip.TripCode,a.ConnectionMode,a.Trip.ExecutionStartAt}).FirstOrDefaultAsync(ct);
+            var nextAssignments = await db.TripAssignments.AsNoTracking().Where(a=>a.ConnectionSourceTripId==id && a.IsCurrent
+                && (driver == null || a.DriverId == driver.Id) && a.Trip.CurrentDriverId == a.DriverId
+                && a.Driver.EmploymentStatus == DriverEmploymentStatus.Active && a.Driver.Account.Status == AccountStatus.Active
+                && !a.Driver.Account.MustChangePassword
+                && a.Trip.Status == TripStatus.Assigned && a.StartedAt == null && a.EndedAt == null)
+                .Select(a=>new {a.Id,a.TripId,a.Trip.TripCode,a.ConnectionMode,a.Trip.ExecutionStartAt}).ToArrayAsync(ct);
+            var next = nextAssignments.Length == 1 ? nextAssignments[0] : null;
             if(next is not null) nextConnection=new(next.TripId,next.TripCode,next.ConnectionMode!,next.ExecutionStartAt,
                 next.ConnectionMode=="Direct" && t.WorkCompletedAt is null && t.CustomerCompletedAt is not null
-                    ? "Công việc chưa kết thúc; cần hoàn tất bàn giao hàng còn giữ và để điều phối kiểm lại ảnh hưởng tới chuyến nối tiếp." : null);
+                    ? "Công việc chưa kết thúc; cần hoàn tất bàn giao hàng còn giữ và để điều phối kiểm lại ảnh hưởng tới chuyến nối tiếp." : null,
+                next.Id, await db.TripStops.AsNoTracking().Where(s => s.TripId == next.TripId && s.StopType == StopType.Pickup)
+                    .OrderBy(s => s.PlannedSequence).Select(s => s.Address).FirstOrDefaultAsync(ct));
         }
         return new(id, t.TripCode, t.Request.Customer.CustomerName, t.Status.ToString(), t.RowVersion,
             t.ExecutionStartAt ?? t.PlannedStartAt, t.ExecutionCompletionAt ?? t.PlannedEndAt, t.ActualStartAt,

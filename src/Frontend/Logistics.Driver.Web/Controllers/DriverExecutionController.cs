@@ -37,6 +37,8 @@ public sealed class DriverExecutionController(DriverExecutionClient api, DriverS
     [HttpGet] public Task<IActionResult> List(CancellationToken ct) => Relay(HttpMethod.Get, "", null, ct);
     [HttpGet("limits")] public Task<IActionResult> Limits(CancellationToken ct) => Relay(HttpMethod.Get, "/limits", null, ct);
     [HttpGet("{trip:long:min(1)}")] public Task<IActionResult> Read(long trip, CancellationToken ct) => Relay(HttpMethod.Get, $"/{trip}", null, ct);
+    [HttpGet("{trip:long:min(1)}/gps-journey")]
+    public Task<IActionResult> GpsJourney(long trip, CancellationToken ct) => Relay(HttpMethod.Get, $"/{trip}/gps-journey", null, ct);
     [HttpPost("{trip:long:min(1)}/{operation:regex(^(start|company-arrive|finish|depot-return-start|depot-return-confirm)$)}")]
     public Task<IActionResult> Command(long trip, string operation, [FromBody] ExecutionCommand input, CancellationToken ct) => Relay(HttpMethod.Post, $"/{trip}/{operation}", input, ct);
     [HttpPost("{trip:long:min(1)}/stops/{stop:long:min(1)}/{operation:regex(^(arrive|service)$)}")]

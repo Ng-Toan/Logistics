@@ -62,9 +62,11 @@ public static class DependencyInjection
         services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<ITripManagementService, TripManagementService>();
         services.AddScoped<ITripExecutionService, TripExecutionService>();
+        services.AddMemoryCache();
         services.AddSingleton<ExecutionFileStore>();
         services.AddOptions<ExecutionStorageOptions>().Bind(configuration.GetSection("TripExecutionStorage"));
         services.AddOptions<CompanyHandoverOptions>().Bind(configuration.GetSection("CompanyHandover"));
+        services.AddOptions<GpsSimulationOptions>().Bind(configuration.GetSection("GpsSimulation"));
         services.AddScoped<TripPlanningService>();
         services.AddScoped<ITripPlanningService>(sp => sp.GetRequiredService<TripPlanningService>());
         services.AddScoped<TemporaryPasswordExpiryService>();
@@ -74,6 +76,7 @@ public static class DependencyInjection
         services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
         services.AddScoped<DevelopmentAdminSeeder>();
         services.AddScoped<IRealtimeTripService, RealtimeTripService>();
+        services.AddScoped<ISimulationMonitoringService, SimulationMonitoringService>();
         services.AddScoped<Logistics.Application.Trips.IDirectAssignmentService, Logistics.Infrastructure.Trips.DirectAssignmentService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IEmailSender, SmtpEmailSender>();

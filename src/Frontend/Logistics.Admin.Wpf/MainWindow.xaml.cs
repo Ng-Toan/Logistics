@@ -34,6 +34,10 @@ namespace Logistics.Admin.Wpf
         private readonly IAuthenticationSession _authenticationSession;
         private Button? _activeMenu;
         private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
+        private bool _simulationEnabled;
+        private readonly CancellationTokenSource _simulationLifetime=new();
+        private readonly DispatcherTimer _simulationCapabilityTimer=new(){Interval=TimeSpan.FromSeconds(15)};
+        private bool _capabilityBusy;
 
         public MainWindow(
             IAuthenticationApiClient authenticationApiClient,
@@ -60,14 +64,40 @@ namespace Logistics.Admin.Wpf
                 Customer_Click(this, new RoutedEventArgs());
             else
                 ShowDashboard();
+            Loaded+=async(_,_)=>{await RefreshSimulationCapability();_simulationCapabilityTimer.Start();};
+            _simulationCapabilityTimer.Tick+=async(_,_)=>await RefreshSimulationCapability();
+            Closed+=(_,_)=>{_simulationCapabilityTimer.Stop();_simulationLifetime.Cancel();};
         }
 
         private bool CanOpen(Button button)
         {
             if (_authenticationSession is null || !_authenticationSession.IsAuthenticated) return false;
+            if(button==SimulationButton)return _simulationEnabled&&_authenticationSession.Role=="Admin";
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
             return !WorkspaceAccess.IsStaff(_authenticationSession)
                 || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
+        }
+        private async Task RefreshSimulationCapability()
+        {
+            if(_capabilityBusy)return;_capabilityBusy=true;
+            try
+            {
+                _simulationEnabled=_authenticationSession.IsAuthenticated&&_authenticationSession.Role=="Admin"
+                    && App.Services.GetService<ISimulationMonitoringClient>() is {} api
+                    && (await api.CapabilityAsync(_simulationLifetime.Token)).Enabled;
+            }
+            catch{_simulationEnabled=false;}
+            finally{_capabilityBusy=false;}
+            if(!_simulationLifetime.IsCancellationRequested)ApplyNavigationFilter();
+        }
+        private async void Simulation_Click(object sender,RoutedEventArgs e)
+        {
+            await RefreshSimulationCapability();if(!CanOpen(SimulationButton))return;
+            ShowPage(()=>{
+                var view=App.Services.GetRequiredService<SimulationMonitoringView>();
+                view.OpenTripRequested+=id=>new TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(),id,true){Owner=this}.Show();
+                return view;
+            },"Giám sát mô phỏng",SimulationButton);
         }
 
         private void StaffSessionEnded(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
@@ -162,6 +192,12 @@ namespace Logistics.Admin.Wpf
 
         private void ApplyNavigationFilter()
         {
+            // Capability refresh must not reveal wrapping footer labels in the 56px rail.
+            if (NavigationScroll.Visibility != Visibility.Visible)
+            {
+                StaffAccountsButton.Visibility = SettingsButton.Visibility = Visibility.Collapsed;
+                return;
+            }
             var query = NormalizeMenuText(NavigationSearch.Text.Trim());
             var isFiltering = query.Length > 0;
             var groups = NavigationItems.Children.OfType<Expander>();

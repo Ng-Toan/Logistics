@@ -6,8 +6,7 @@
     const message = document.getElementById('executionMessage'), gpsLabel = document.getElementById('executionGps');
     const csrf = document.querySelector('input[name="__RequestVerificationToken"]').value;
     let progress = null, activeProgress = null, busy = false, uncertain = false, revision = 0, limits = null;
-    let watch = null, gpsTimer = null, latest = null, lastSent = null, sender = null, gpsGeneration = 0;
-    const near = new Set(), drafts = new Map(), handoverDrafts = new Map();
+    const drafts = new Map(), handoverDrafts = new Map();
     const terminal = s => ['Completed','Partial','Failed'].includes(s.status);
     const time = v => v ? new Date(v).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}) : '—';
     const statuses = {Assigned:'Chờ khởi hành',InProgress:'Đang thực hiện',AwaitingReconciliation:'Chờ đối soát',Completed:'Đã đối soát',Paused:'Tạm dừng'};
@@ -19,7 +18,8 @@
         try {
             const signal=options.signal?AbortSignal.any([controller.signal,options.signal]):controller.signal;
             const response = await fetch('/driver-data/'+path,{cache:'no-store',...options,signal});
-            if (response.redirected || [401,403].includes(response.status)) { stopGps(); throw Object.assign(new Error('Phiên/quyền đã thay đổi. Đăng nhập hoặc tải lại để kiểm tra.'),{status:response.status}); }
+            if(options.signal?.aborted)throw new DOMException('Phiên nguồn đã dừng.','AbortError');
+            if (response.redirected || response.status===401) { throw Object.assign(new Error('Phiên đã thay đổi. Đăng nhập hoặc tải lại để kiểm tra.'),{status:response.status}); }
             const body = await response.json();
             if (!response.ok) throw Object.assign(new Error(body.message || 'Thao tác chưa được xác nhận.'),{status:response.status});
             return body;
@@ -28,17 +28,62 @@
     function actionsDisabled(value) { detail.querySelectorAll('button,input,textarea,select').forEach(n=>n.disabled=value);select.disabled=value||busy;document.getElementById('executionRefresh').disabled=busy; }
     async function mutate(path, data={}) {
         if(busy || uncertain)return;
-        busy=true;actionsDisabled(true);
+        const alreadyCompleted=!!progress.workCompletedAt;
+        stopGps();busy=true;actionsDisabled(true);
+        if(path==='handover'||path==='finish'||path.endsWith('/result'))try{sessionStorage.setItem('log32-pending-completion',String(progress.tripId));}catch{}
         try {
             progress=await request(`execution/${progress.tripId}/${path}`,{method:'POST',headers:{'Content-Type':'application/json','RequestVerificationToken':csrf},
                 body:JSON.stringify({rowVersion:progress.rowVersion,commandId:crypto.randomUUID(),...data})});
             if(progress.status==='InProgress'&&progress.canWrite)activeProgress=progress;
             else if(activeProgress?.tripId===progress.tripId)activeProgress=null;
-            message.textContent='Đã lưu trên backend.';render();syncGps();
+            if(!progress.workCompletedAt)try{sessionStorage.removeItem('log32-pending-completion');}catch{}
+            message.textContent='Đã lưu trên backend.';render();syncGps();announceNext();
         } catch(e) {
             uncertain=!e.status || e.status===409 || e.status>=500;
             message.textContent=e.message+(uncertain?' Tải lại tiến trình để đối chiếu trước khi gửi tiếp.':'');
+            if(uncertain&&!alreadyCompleted)try{
+                const read=await request(`execution/${progress.tripId}`);
+                if(read.workCompletedAt){progress=read;uncertain=false;render();syncGps();announceNext();}
+            }catch{ /* Do not replay an uncertain command or infer a completion. */ }
         } finally {busy=false;actionsDisabled(uncertain);}
+    }
+    const nextDialog=document.getElementById('nextWorkDialog');
+    let nextPrompt=null;
+    function transitionKey(p){return `log32-next:${p.tripId}:${p.workCompletedAt}:${p.nextConnection?.assignmentId}`;}
+    function announceNext(){
+        if(!nextDialog||!progress?.workCompletedAt||!progress.nextConnection)return;
+        const key=transitionKey(progress);try{if(localStorage.getItem(key)==='acknowledged')return;}catch{}
+        nextPrompt={tripId:progress.tripId,next:progress.nextConnection,key};
+        document.getElementById('nextWorkTitle').textContent=`Đã hoàn tất nhiệm vụ chuyến ${progress.tripCode}.`;
+        const n=progress.nextConnection;document.getElementById('nextWorkDescription').textContent=`Bạn có chuyến tiếp theo ${n.tripCode}${n.startAt?' — '+time(n.startAt):''}${n.pickupAddress?' · '+n.pickupAddress:''}.`;
+        document.getElementById('nextWorkError').textContent='';
+        if(!nextDialog.open)nextDialog.showModal();
+    }
+    if(nextDialog){
+        nextDialog.addEventListener('cancel',e=>e.preventDefault());
+        nextDialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();}});
+        document.getElementById('nextWorkContinue').onclick=async()=>{
+            const prompt=nextPrompt,b=document.getElementById('nextWorkContinue');if(!prompt)return;b.disabled=true;
+            try{
+                const current=await request(`execution/${prompt.tripId}`),n=current.nextConnection;
+                if(!current.workCompletedAt||!n||n.tripId!==prompt.next.tripId||n.assignmentId!==prompt.next.assignmentId){
+                    nextDialog.close();nextPrompt=null;await reload();message.textContent='Phân công chuyến tiếp theo đã thay đổi. Đã tải lại công việc hiện hành.';return;
+                }
+                const target=await request(`execution/${n.tripId}`);
+                if(target.workCompletedAt||(!target.canStart&&!target.canWrite)){
+                    nextDialog.close();nextPrompt=null;await reload();message.textContent='Chuyến tiếp theo không còn thuộc công việc được phép. Đã tải lại phân công.';return;
+                }
+                stopGps();try{localStorage.setItem(prompt.key,'acknowledged');sessionStorage.removeItem('log32-pending-completion');}catch{}
+                nextDialog.close();nextPrompt=null;
+                if(![...select.options].some(o=>o.value===String(target.tripId))){const o=node('option',target.tripCode);o.value=target.tripId;select.append(o);}
+                select.value=String(target.tripId);progress=target;uncertain=false;render();syncGps();
+                message.textContent='Đã chuyển chuyến. Hãy kiểm tra phương án nối chuyến và tự xác nhận Khởi hành khi đủ điều kiện.';
+            }catch(e){
+                if([401,403,404].includes(e.status)){nextDialog.close();nextPrompt=null;stopGps();message.textContent=e.message+' Quyền/phân công đã thay đổi; hãy tải lại công việc hoặc đăng nhập lại.';}
+                else document.getElementById('nextWorkError').textContent=e.message+' Bấm chuyển lại để kiểm tra phân công.';
+            }
+            finally{b.disabled=false;}
+        };
     }
     function button(parent,label,fn) {const b=node('button',label,'btn btn-driver-primary');b.type='button';b.onclick=fn;parent.append(b);return b;}
     function field(parent,label,key,value,type='text') {
@@ -162,36 +207,14 @@
     }
     async function reload() {
         if(busy)return; const gen=++revision;stopGps();
-        try{limits=await request('execution/limits');const all=await request('execution');if(gen!==revision)return;const id=select.value;select.replaceChildren();for(const p of all){const o=node('option',`${p.tripCode} · ${statuses[p.status]||p.status}`);o.value=p.tripId;select.append(o);}const active=all.filter(p=>p.canWrite&&p.status==='InProgress');activeProgress=active.length===1?active[0]:null;if(all.some(p=>String(p.tripId)===id))select.value=id;else if(activeProgress)select.value=String(activeProgress.tripId);progress=all.find(p=>String(p.tripId)===select.value)||null;uncertain=false;message.textContent=active.length>1?'Có nhiều công việc đang thực hiện; cần đối chiếu phân công trước khi gửi GPS.':all.length?'Tiến trình đã đồng bộ.':'Chưa có công việc được giao.';render();syncGps();}
+        try{limits=await request('execution/limits');const all=await request('execution');if(gen!==revision)return;let id=select.value;try{id=sessionStorage.getItem('log32-pending-completion')||id;}catch{}select.replaceChildren();for(const p of all){const o=node('option',`${p.tripCode} · ${statuses[p.status]||p.status}`);o.value=p.tripId;select.append(o);}const active=all.filter(p=>p.canWrite&&p.status==='InProgress');activeProgress=active.length===1?active[0]:null;if(all.some(p=>String(p.tripId)===id))select.value=id;else if(activeProgress)select.value=String(activeProgress.tripId);progress=all.find(p=>String(p.tripId)===select.value)||null;uncertain=false;message.textContent=active.length>1?'Có nhiều công việc đang thực hiện; cần đối chiếu phân công trước khi gửi GPS.':all.length?'Tiến trình đã đồng bộ.':'Chưa có công việc được giao.';render();syncGps();announceNext();}
         catch(e){message.textContent=e.message;}
     }
-    function stopGps(){gpsGeneration++;sender?.clear();sender=null;if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;clearInterval(gpsTimer);gpsTimer=null;latest=null;}
-    function syncGps(){
-        if(!activeProgress?.canWrite || activeProgress.status!=='InProgress' || activeProgress.workCompletedAt){stopGps();gpsLabel.textContent='Đã dừng GPS / chưa khởi hành.';return;}
-        if(document.hidden || watch!==null)return;
-        if(!navigator.geolocation){gpsLabel.textContent='Thiết bị không hỗ trợ GPS.';return;}
-        const generation=gpsGeneration,trip=activeProgress.tripId;
-        sender=new LogisticsExecutionGps.LatestSender((sample,signal)=>request('gps/location',{method:'POST',signal,headers:{'Content-Type':'application/json',RequestVerificationToken:csrf},body:JSON.stringify({tripId:trip,latitude:sample.coords.latitude,longitude:sample.coords.longitude,accuracyMeters:sample.coords.accuracy,capturedAt:new Date(sample.timestamp).toISOString(),sampleId:crypto.randomUUID()})}));
-        watch=navigator.geolocation.watchPosition(p=>{
-            if(!activeProgress?.canWrite || document.hidden)return;
-            latest=p;sender?.offer(p);const s=activeProgress.stops.find(s=>!terminal(s));
-            const noCargo=s?.kind==='Delivery'&&s.cargo.every(c=>c.collectedQuantity===0);
-            const target=s&&!noCargo?s:!s&&activeProgress.handover?.arrivedAt==null&&activeProgress.companyLatitude!=null?{id:'company',latitude:activeProgress.companyLatitude,longitude:activeProgress.companyLongitude}:null;
-            const nearKey=target?`log31-near:${trip}:${target.id}`:'';
-            let reminded=near.has(nearKey);try{reminded ||= sessionStorage.getItem(nearKey)==='1';}catch{}
-            if(target && LogisticsExecutionGps.near(p,target,Date.now()) && !reminded){
-                near.add(nearKey);try{sessionStorage.setItem(nearKey,'1');}catch{}message.textContent='Bạn đang gần đến điểm tiếp theo. Hãy tự xác nhận Đã đến khi tới nơi.';
-            }
-        },()=>{latest=null;gpsLabel.textContent='Chưa có GPS mới hoặc quyền vị trí bị từ chối. Bạn vẫn có thể ghi mốc nghiệp vụ.';},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
-        gpsTimer=setInterval(async()=>{
-            if(generation!==gpsGeneration||!sender)return;
-            if(!LogisticsExecutionGps.fresh(latest,Date.now())){gpsLabel.textContent=`Chưa có vị trí mới. Lần gửi thành công cuối: ${time(lastSent)}`;return;}
-            try {const result=await sender.tick();if(result&&generation===gpsGeneration){lastSent=result.recordedAt;gpsLabel.textContent=`GPS ${activeProgress?.tripCode||''} gửi thành công: ${time(lastSent)}`;}}
-            catch(e){if(generation!==gpsGeneration)return;gpsLabel.textContent=e.message;if([401,403].includes(e.status))stopGps();}
-        },1000);
-        gpsLabel.textContent='Đang chờ vị trí và xác nhận gửi GPS đầu tiên…';
-    }
-    select.onchange=async()=>{if(busy)return;const gen=++revision;try{const p=await request(`execution/${select.value}`);if(gen!==revision)return;progress=p;if(activeProgress?.tripId===p.tripId)activeProgress=p;uncertain=false;render();syncGps();}catch(e){message.textContent=e.message;}};
+    const gpsRoot=document.getElementById('executionGpsPanel');
+    const gpsPanel=gpsRoot&&typeof window.LogisticsGpsPanel==='function'?new window.LogisticsGpsPanel(gpsRoot,{request,csrf,notice:text=>{message.textContent=text;}}):null;
+    function stopGps(){gpsPanel?.dispose();}
+    function syncGps(){void gpsPanel?.setProgress(progress);gpsLabel.textContent=progress?.workCompletedAt?'Công việc đã kết thúc; chỉ nguồn về Kho hợp lệ mới được tiếp tục.':'Chọn nguồn vị trí và bấm Chạy/Bật GPS. Mỗi lần tải lại cần chủ động chạy lại.';}
+    select.onchange=async()=>{if(busy)return;stopGps();const gen=++revision;try{const p=await request(`execution/${select.value}`);if(gen!==revision)return;progress=p;if(activeProgress?.tripId===p.tripId)activeProgress=p;uncertain=false;render();syncGps();announceNext();}catch(e){message.textContent=e.message;}};
     document.getElementById('executionRefresh').onclick=reload;
     document.addEventListener('visibilitychange',()=>{if(document.hidden){stopGps();gpsLabel.textContent='Trang đang ẩn; GPS có thể dừng.';}else reload();});
     window.addEventListener('pagehide',stopGps);
