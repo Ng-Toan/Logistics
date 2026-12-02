@@ -21,7 +21,15 @@ public sealed record ExecutionProgress(long TripId, string TripCode, string Cust
     ExecutionHandover? Handover, string CompanyAddress, decimal? CompanyLatitude, decimal? CompanyLongitude,
     string? LocationSource, bool CanStart, bool CanWrite, DateTimeOffset? LastGpsAt,
     ExecutionDepotReturn? DepotReturn = null, ExecutionNextConnection? NextConnection = null);
-public sealed record ExecutionNextConnection(long TripId, string TripCode, string Mode, DateTimeOffset? StartAt, string? Issue);
+public sealed record ExecutionNextConnection(long TripId, string TripCode, string Mode, DateTimeOffset? StartAt, string? Issue,
+    long AssignmentId = 0, string? PickupAddress = null);
 public sealed record ExecutionDepotReturn(string Address, DateTimeOffset? StartedAt, DateTimeOffset? EstimatedAt,
-    DateTimeOffset? ReturnedAt, bool CanStart, bool CanConfirm, string? UnavailableReason);
+    DateTimeOffset? ReturnedAt, bool CanStart, bool CanConfirm, string? UnavailableReason,
+    decimal? Latitude = null, decimal? Longitude = null);
 public sealed record ExecutionLimits(int MaxFiles = 10, long MaxFileBytes = 5_000_000, long MaxTotalBytes = 10_000_000);
+public sealed record GpsJourney(bool Enabled, bool CanSend, string? BlockedReason, string? Basis = null,
+    GpsJourneySegment? Segment = null);
+public sealed record GpsJourneyPoint(decimal Latitude, decimal Longitude);
+public sealed record GpsJourneySegment(string Key, string Kind, string From, string To, double DurationSeconds,
+    double DistanceMeters, string RouteBasis, bool AtDestination, IReadOnlyList<GpsJourneyPoint> Geometry,
+    string? RouteFingerprint = null);

@@ -16,7 +16,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         async Task<long> Id(string sql)=>Convert.ToInt64(await new NpgsqlCommand(sql,c).ExecuteScalarAsync());
         await Sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
         var scripts=new MigrationCatalog().Scripts;
-        foreach(var script in scripts.Where(s=>!s.Name.Contains("LOG_31")))await Sql(script.Sql);
+        foreach(var script in scripts.TakeWhile(s=>!s.Name.Contains("LOG_31")))await Sql(script.Sql);
         var seed=await TripExecutionSeed.CreateAsync(c);
         var vehicle=await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Fixture',1000,100) RETURNING vehicle_type_id");
         var driver=await Id($"INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at) VALUES ({seed.DriverAccount},{vehicle},'{seed.Code}-d','Legacy fixture','0901234567','{seed.Code}-l','2031-01-01') RETURNING driver_id");
@@ -45,7 +45,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         }
         var valid=await Legacy(seed.Request,true);
         var second=await TripExecutionSeed.CreateAsync(c);var invalid=await Legacy(second.Request,false);
-        foreach(var script in scripts.Where(s=>s.Name.Contains("LOG_31")))await Sql(script.Sql);
+        foreach(var script in scripts.SkipWhile(s=>!s.Name.Contains("LOG_31")))await Sql(script.Sql);
         Assert.Equal(true,await new NpgsqlCommand($"SELECT public.has_actual_completion_log30({valid.Trip},{driver})",c).ExecuteScalarAsync());
         Assert.Equal(false,await new NpgsqlCommand($"SELECT public.has_actual_completion_log30({invalid.Trip},{driver})",c).ExecuteScalarAsync());
         await Sql($"INSERT INTO gps_realtime_outbox(gps_location_id,created_at,next_attempt_at) VALUES ({valid.Gps},CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");

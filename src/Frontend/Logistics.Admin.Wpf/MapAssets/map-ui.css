@@ -25,3 +25,5 @@
 .warehouse.selected{outline:3px solid #60a5fa;outline-offset:2px}.warehouse:hover{outline:2px solid #93c5fd;outline-offset:1px}
 .warehouse.selected:hover{outline:3px solid #60a5fa;outline-offset:2px}
 .logistics-arrow,.route-arrow{pointer-events:none!important}.route-arrow svg{width:20px;height:20px;fill:none;stroke:#1e40af;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 1px white)}
+/* Read-only monitoring never exposes the location editor control. */
+.map-pin[hidden]{display:none!important}

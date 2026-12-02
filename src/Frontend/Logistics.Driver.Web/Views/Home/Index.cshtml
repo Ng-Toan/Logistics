@@ -44,38 +44,5 @@
         </div>
     </section>
 
-    <section class="driver-panel driver-gps-panel" id="log17-tools" data-driver-gps aria-labelledby="gps-title">
-        <div class="driver-gps-heading">
-            <span class="driver-realtime-icon" aria-hidden="true">⌖</span>
-            <div>
-                <p class="driver-section-kicker">VỊ TRÍ GPS</p>
-                <h2 id="gps-title">Chia sẻ vị trí</h2>
-                <p>Chọn chuyến đang được phân công, rồi bật vị trí trên thiết bị để chia sẻ với điều phối.</p>
-            </div>
-        </div>
-        <div class="driver-gps-controls">
-            <div class="driver-gps-trip">
-                <label for="gpsTripSelect">Chuyến đang phân công</label>
-                <div class="driver-gps-trip-row">
-                    <select id="gpsTripSelect" class="form-select" disabled aria-describedby="gpsTripMessage"></select>
-                    <button id="gpsReloadTrips" class="btn driver-gps-reload" type="button">Tải lại chuyến</button>
-                </div>
-                <p id="gpsTripMessage" class="driver-gps-note" role="status">Đang tải chuyến…</p>
-            </div>
-            <div class="driver-gps-actions">
-                <button id="gpsStart" class="btn driver-gps-start" type="button" disabled>Bật chia sẻ vị trí</button>
-                <button id="gpsStop" class="btn driver-gps-stop" type="button" disabled>Tắt chia sẻ</button>
-            </div>
-        </div>
-        <div class="driver-gps-feedback" aria-live="polite">
-            <p id="gpsStatus" role="status">Chưa bật chia sẻ vị trí.</p>
-            <p id="gpsLastSent">Chưa gửi vị trí nào.</p>
-        </div>
-        <p class="driver-gps-note">Giữ trang này mở khi chia sẻ. Khi rời trang hoặc khóa màn hình, vị trí sẽ ngừng cập nhật.</p>
-        <form id="gpsAntiforgery" hidden>@Html.AntiForgeryToken()</form>
-    </section>
+    <p class="driver-muted">Chia sẻ vị trí và mô phỏng GPS tại <a href="/Home/Overview">Tổng quan công việc</a> để theo đúng tiến trình chuyến.</p>
 </div>
-
-@section Scripts {
-    <script src="~/js/driver-gps-sharing.js" asp-append-version="true"></script>
-}

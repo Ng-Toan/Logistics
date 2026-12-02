@@ -12,12 +12,23 @@
         <select id="executionTrip" class="form-select mb-3"></select>
         <p id="executionGps" role="status">Chưa chia sẻ GPS.</p>
         <p class="driver-muted">GPS có thể dừng khi trang ẩn, đóng hoặc khóa màn hình. GPS không tự xác nhận đến điểm.</p>
-        <div id="executionDetail"></div>
+        <div class="execution-layout">
+            <div id="executionDetail"></div>
+            <aside id="executionGpsPanel" class="execution-card simulation-panel" aria-label="Nguồn vị trí GPS"></aside>
+        </div>
+        <dialog id="nextWorkDialog" aria-labelledby="nextWorkTitle" closedby="none">
+            <h2 id="nextWorkTitle">Đã hoàn tất nhiệm vụ</h2>
+            <p id="nextWorkDescription"></p>
+            <p id="nextWorkError" role="status"></p>
+            <button id="nextWorkContinue" type="button" class="btn btn-driver-primary">Chuyển sang chuyến tiếp theo</button>
+        </dialog>
     </div>
     <form hidden>@Html.AntiForgeryToken()</form>
 </section>
 @section Scripts {
     <link rel="stylesheet" href="~/css/driver-execution.css" asp-append-version="true" />
     <script src="~/js/driver-execution-gps.js" asp-append-version="true"></script>
+    <script src="~/js/driver-gps-simulation.js" asp-append-version="true"></script>
+    <script src="~/js/driver-gps-panel.js" asp-append-version="true"></script>
     <script src="~/js/driver-execution.js" asp-append-version="true"></script>
 }

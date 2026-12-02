@@ -79,7 +79,8 @@ internal sealed partial class TripExecutionService
         var reason = await ReturnBlockAsync(trip, driver, ct);
         return new(CompanyHandoverOptions.Address, trip.DepotReturnStartedAt, trip.DepotReturnEstimatedAt, trip.DepotReturnedAt,
             reason is null && trip.DepotReturnStartedAt is null,
-            reason is null && trip.DepotReturnStartedAt is not null && trip.DepotReturnedAt is null, reason);
+            reason is null && trip.DepotReturnStartedAt is not null && trip.DepotReturnedAt is null, reason,
+            trip.DepotLatitude, trip.DepotLongitude);
     }
 
     private async Task<string> ReturnSourceBasisAsync(long driver, long id, CancellationToken ct)

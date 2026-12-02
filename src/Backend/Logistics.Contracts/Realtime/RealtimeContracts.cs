@@ -7,7 +7,8 @@ public sealed record DriverLocationRequest(
     decimal? AccuracyMeters,
     bool IsSimulated,
     DateTimeOffset? CapturedAt = null,
-    Guid? SampleId = null);
+    Guid? SampleId = null,
+    string? JourneyBasis = null);
 
 public sealed record DriverLocationUpdated(
     long LocationId,
@@ -17,7 +18,8 @@ public sealed record DriverLocationUpdated(
     decimal Longitude,
     decimal? AccuracyMeters,
     DateTimeOffset RecordedAt,
-    bool IsSimulated);
+    bool IsSimulated,
+    DateTimeOffset? ReceivedAt = null);
 
 public sealed record TripStatusUpdated(
     long TripId,

@@ -15,6 +15,9 @@ public sealed class TripExecutionController(ITripExecutionService service) : Con
     [HttpGet] public Task<IReadOnlyList<ExecutionProgress>> List(CancellationToken ct) => service.ListAsync(Actor, ct);
     [HttpGet("limits")] public ExecutionLimits Limits() => new();
     [HttpGet("{trip:long:min(1)}")] public Task<ExecutionProgress> Read(long trip, CancellationToken ct) => service.ReadAsync(Actor, trip, ct);
+    [HttpGet("{trip:long:min(1)}/gps-journey")]
+    [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
+    public Task<GpsJourney> GpsJourney(long trip, CancellationToken ct) => service.ReadGpsJourneyAsync(Actor, trip, ct);
     [HttpPost("{trip:long:min(1)}/{operation:regex(^(start|company-arrive|finish|depot-return-start|depot-return-confirm)$)}")]
     [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
     public Task<ExecutionProgress> Command(long trip, string operation, ExecutionCommand input, CancellationToken ct)

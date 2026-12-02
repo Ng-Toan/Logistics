@@ -53,7 +53,7 @@ public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITes
         // This exact database is disposable, provisioned only by the LOG-31 isolated runner.
         await new NpgsqlCommand("DROP SCHEMA public CASCADE; CREATE SCHEMA public",connection).ExecuteNonQueryAsync();
         var catalog=new MigrationCatalog();
-        foreach(var script in catalog.Scripts.Where(s=>!s.Name.Contains("LOG_31"))) await Apply(script);
+        foreach(var script in catalog.Scripts.TakeWhile(s=>!s.Name.Contains("LOG_31"))) await Apply(script);
         var seeded=await TripExecutionSeed.CreateAsync(connection);
         await new NpgsqlCommand($"UPDATE request_stops SET sequence_number=3 WHERE request_id={seeded.Request} AND stop_type='DELIVERY'",connection).ExecuteNonQueryAsync();
         var extraPickup=Convert.ToInt64(await new NpgsqlCommand($"INSERT INTO request_stops(request_id,stop_type,sequence_number,contact_name,contact_phone,address,latitude,longitude,location_confirmed_at) VALUES ({seeded.Request},'PICKUP',2,'Other source','0901234567','Other source address',10.01,106.01,CURRENT_TIMESTAMP) RETURNING request_stop_id",connection).ExecuteScalarAsync());
@@ -65,7 +65,7 @@ public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITes
         var planned=DateTimeOffset.Parse("2030-01-07T07:00:00+07:00").ToUniversalTime();
         var tripId=Convert.ToInt64(await new NpgsqlCommand($"INSERT INTO trips(trip_code,request_id,planned_start_at,planned_end_at) VALUES ('L31-TRIP',{seeded.Request},'{planned:O}','{planned.AddHours(3):O}') RETURNING trip_id",connection).ExecuteScalarAsync());
         await new NpgsqlCommand($"INSERT INTO trip_stops(trip_id,request_stop_id,stop_type,planned_sequence,address,latitude,longitude) SELECT {tripId},request_stop_id,stop_type,sequence_number,address,latitude,longitude FROM request_stops WHERE request_id={seeded.Request}",connection).ExecuteNonQueryAsync();
-        foreach(var script in catalog.Scripts.Where(s=>s.Name.Contains("LOG_31"))) await Apply(script);
+        foreach(var script in catalog.Scripts.SkipWhile(s=>!s.Name.Contains("LOG_31"))) await Apply(script);
         var legacy=await db.Trips.AsNoTracking().SingleAsync(t=>t.Id==tripId);
         Assert.Null(legacy.WorkCompletedAt);Assert.Equal(planned,legacy.PlannedStartAt);
         var vehicle=Convert.ToInt64(await new NpgsqlCommand("INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('L31-V','Test',1000,100) RETURNING vehicle_type_id",connection).ExecuteScalarAsync());
@@ -136,7 +136,7 @@ public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITes
         Assert.False(await db.GpsLocations.AnyAsync());Assert.False(await db.GpsRealtimeOutbox.AnyAsync());
         await Assert.ThrowsAsync<BadRequestException>(()=>gps.RecordLocationAsync(seeded.DriverAccount,new(tripId,10,106,10,false),default));
         await Assert.ThrowsAsync<BadRequestException>(()=>gps.RecordLocationAsync(seeded.DriverAccount,new(tripId,10,106,10,false,DateTimeOffset.UtcNow.AddMinutes(1),Guid.NewGuid()),default));
-        await Assert.ThrowsAsync<BadRequestException>(()=>gps.RecordLocationAsync(seeded.DriverAccount,new(tripId,10,106,10,true,DateTimeOffset.UtcNow,Guid.NewGuid()),default));
+        await Assert.ThrowsAsync<ForbiddenException>(()=>gps.RecordLocationAsync(seeded.DriverAccount,new(tripId,10,106,10,true,DateTimeOffset.UtcNow,Guid.NewGuid()),default));
         await Assert.ThrowsAsync<BadRequestException>(()=>gps.RecordLocationAsync(seeded.DriverAccount,new(tripId,10,106,10,false,DateTimeOffset.UtcNow.AddMinutes(-2),Guid.NewGuid()),default));
         await new NpgsqlCommand($"UPDATE accounts SET status='LOCKED' WHERE account_id={seeded.DriverAccount}",connection).ExecuteNonQueryAsync();
         await Assert.ThrowsAsync<ForbiddenException>(()=>gps.RecordLocationAsync(seeded.DriverAccount,new(tripId,10,106,10,false,DateTimeOffset.UtcNow,Guid.NewGuid()),default));db.ChangeTracker.Clear();
@@ -224,7 +224,8 @@ public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITes
             await service.UploadAsync(seeded.DriverAccount,fullTrip,stop.Id,"full.png","image/png",png,default);
             full=await service.CommandAsync(seeded.DriverAccount,fullTrip,"result",stop.Id,new StopResultInput(full.RowVersion,Guid.NewGuid(),[new(stop.Cargo.Single().Id,100,100,null)]),default);
         }
-        full=await service.CommandAsync(seeded.DriverAccount,fullTrip,"finish",null,new ExecutionCommand(full.RowVersion,Guid.NewGuid()),default);
+        Assert.Equal(full.Stops.Last().CompletedAt,full.WorkCompletedAt); // LOG-32: final delivery commits task completion atomically.
+        await Assert.ThrowsAsync<ForbiddenException>(()=>service.CommandAsync(seeded.DriverAccount,fullTrip,"finish",null,new ExecutionCommand(full.RowVersion,Guid.NewGuid()),default));
         Assert.Null(full.Handover);Assert.NotNull(full.WorkCompletedAt);Assert.False(full.CanWrite);
         Assert.All(full.Stops,s=>Assert.Equal("Completed",s.Status));
         Assert.Equal("TripStop:"+full.Stops.Last().Id,(await db.Trips.AsNoTracking().SingleAsync(x=>x.Id==fullTrip)).WorkEndSource);

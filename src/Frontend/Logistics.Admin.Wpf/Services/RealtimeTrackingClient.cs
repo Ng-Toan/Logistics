@@ -11,6 +11,7 @@ public sealed class RealtimeTrackingClient : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private long? _tripId;
     private bool _disposed;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,byte> _monitoringTrips=new();
 
     public event Action<string>? ConnectionChanged;
     public event Action<TripRealtimeSnapshot>? SnapshotReceived;
@@ -38,6 +39,7 @@ public sealed class RealtimeTrackingClient : IAsyncDisposable
         {
             ConnectionChanged?.Invoke("Đã kết nối lại");
             if (_tripId is long tripId) await JoinCoreAsync(tripId);
+            foreach(var id in _monitoringTrips.Keys.ToArray()) await _connection.InvokeAsync<TripRealtimeSnapshot>("JoinTrip",id,_lifetime.Token);
         };
         _connection.Closed += async _ =>
         {
@@ -50,6 +52,7 @@ public sealed class RealtimeTrackingClient : IAsyncDisposable
                     await _connection.StartAsync(_lifetime.Token);
                     ConnectionChanged?.Invoke("Đã kết nối lại");
                     if (_tripId is long tripId) await JoinCoreAsync(tripId);
+                    foreach(var id in _monitoringTrips.Keys.ToArray()) await _connection.InvokeAsync<TripRealtimeSnapshot>("JoinTrip",id,_lifetime.Token);
                 }
                 catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { break; }
                 catch { /* Keep retrying while the authenticated session is active. */ }
@@ -84,6 +87,13 @@ public sealed class RealtimeTrackingClient : IAsyncDisposable
         if (_tripId is long tripId && _connection.State == HubConnectionState.Connected)
             await _connection.InvokeAsync("LeaveTrip", tripId, _lifetime.Token);
         _tripId = null;
+    }
+    public async Task MonitorTripsAsync(IEnumerable<long> ids,CancellationToken ct)
+    {
+        if(_connection.State==HubConnectionState.Disconnected)await _connection.StartAsync(ct);
+        var desired=ids.ToHashSet();
+        foreach(var id in _monitoringTrips.Keys.Except(desired).ToArray()) {await _connection.InvokeAsync("LeaveTrip",id,ct);_monitoringTrips.TryRemove(id,out _);}
+        foreach(var id in desired.Except(_monitoringTrips.Keys).ToArray()){await _connection.InvokeAsync<TripRealtimeSnapshot>("JoinTrip",id,ct);_monitoringTrips.TryAdd(id,0);}
     }
 
     private async Task JoinCoreAsync(long tripId)

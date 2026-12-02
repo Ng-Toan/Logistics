@@ -53,9 +53,10 @@ public sealed partial class TripExecutionPostgreSqlTests
                 p=await service.CommandAsync(seed.DriverAccount,trip,"result",stop,
                     new StopResultInput(p.RowVersion,Guid.NewGuid(),[new(lot,quantity,quantity,"fixture partial receipt/delivery")]),default);
             }
-            Assert.NotNull(p.CustomerCompletedAt);Assert.Null(p.WorkCompletedAt);
+            Assert.NotNull(p.CustomerCompletedAt);
             if(delivered==6)
             {
+                Assert.Null(p.WorkCompletedAt);
                 await Assert.ThrowsAsync<ConflictException>(()=>Cmd("finish"));db.ChangeTracker.Clear();
                 p=await Cmd("company-arrive");Assert.Null(p.WorkCompletedAt);Assert.False(p.DepotReturn!.CanStart);
                 await Evidence("RETURN_HANDOVER",p.Handover!.Id);
@@ -68,7 +69,8 @@ public sealed partial class TripExecutionPostgreSqlTests
             }
             else
             {
-                p=await Cmd("finish");Assert.Null(p.Handover);Assert.True(p.DepotReturn!.CanStart);
+                Assert.Equal(p.Stops.Single(s=>s.Id==delivery).CompletedAt,p.WorkCompletedAt);
+                Assert.Null(p.Handover);Assert.True(p.DepotReturn!.CanStart);
                 Assert.Equal("TripStop:"+delivery,(await db.Trips.AsNoTracking().SingleAsync(t=>t.Id==trip)).WorkEndSource);
             }
             Assert.NotNull(p.WorkCompletedAt);Assert.False(p.CanWrite);

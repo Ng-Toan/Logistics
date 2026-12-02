@@ -56,6 +56,10 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<AuthenticatedHttpHandler>();
             services.AddSingleton<IConfiguration>(configuration);
             services.AddSingleton<RealtimeTrackingClient>();
+            services.AddHttpClient<ISimulationMonitoringClient, SimulationMonitoringClient>(client => {client.BaseAddress=baseAddress;client.Timeout=TimeSpan.FromSeconds(30);})
+                .AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<SimulationMonitoringView>(sp=>new(sp.GetRequiredService<ISimulationMonitoringClient>(),sp.GetRequiredService<IAuthenticationSession>(),
+                sp.GetRequiredService<MapTileOptions>(),()=>new RealtimeTrackingClient(sp.GetRequiredService<IAuthenticationSession>(),sp.GetRequiredService<AuthenticationRefreshCoordinator>(),configuration)));
             services.AddSingleton<IUserPreferences, RegistryUserPreferences>();
             services.AddHttpClient<IGeoApiClient, GeoApiClient>(client =>
             {

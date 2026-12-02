@@ -6,9 +6,15 @@ public interface ITripExecutionService
 {
     Task<IReadOnlyList<ExecutionProgress>> ListAsync(long actor, CancellationToken ct);
     Task<ExecutionProgress> ReadAsync(long actor, long trip, CancellationToken ct);
+    Task<GpsJourney> ReadGpsJourneyAsync(long actor, long trip, CancellationToken ct);
     Task<ExecutionProgress> CommandAsync(long actor, long trip, string action, long? stop, object input, CancellationToken ct);
     Task<ExecutionFile> UploadAsync(long actor, long trip, long? stop, string name, string mime, byte[] bytes, CancellationToken ct);
     Task<(byte[] Bytes, ExecutionFile File)> DownloadAsync(long actor, long trip, long file, CancellationToken ct);
+}
+
+public sealed class GpsSimulationOptions
+{
+    public bool Enabled { get; set; }
 }
 
 public sealed class CompanyHandoverOptions

@@ -5,6 +5,31 @@
   let previewId = null, routeRevision = -1, focusRevision = -1, popupRevision = -1, draftController;
   const points = new Map(), controllers = new Map();
   let requestMode = false;
+  let simulationMode=false,simulationFit=-1,simulationSelected=null;
+  const simulationLayers=new Map();
+  const renderSimulation=state=>{
+    simulationMode=true;pickEnabled=false;pin.hidden=true;hint.hidden=true;
+    const items=(state.Points||[]).filter(valid),ids=new Set(items.map(p=>p.Id));
+    for(const [id,layer]of simulationLayers)if(!ids.has(id)){map.removeLayer(layer);simulationLayers.delete(id);}
+    for(const p of items){
+      let layer=simulationLayers.get(p.Id);
+      if(!layer){layer=L.circleMarker([p.Latitude,p.Longitude],{radius:9,weight:3}).addTo(map);
+        layer.on('click',()=>send({type:'point-selected',id:p.Id}));simulationLayers.set(p.Id,layer);}
+      layer.setLatLng([p.Latitude,p.Longitude]);layer.setStyle({color:p.Selected?'#5b21b6':p.Kind==='Driver'?'#7c3aed':p.Kind==='Pickup'?'#047857':'#b45309',fillColor:p.Area==='Vị trí cũ'?'#fde68a':p.Selected?'#c4b5fd':'#fff',fillOpacity:1,radius:p.Selected?12:9});
+      const text=document.createElement('span');text.textContent=p.Label+' · '+(p.Address||'')+' · '+(p.Area||'');layer.unbindTooltip();layer.bindTooltip(text);
+    }
+    if(state.RouteRevision!==routeRevision){
+      if(routeLine)map.removeLayer(routeLine);if(routeOutline)map.removeLayer(routeOutline);routeLine=routeOutline=null;
+      const coordinates=state.Geometry?.Coordinates;
+      if(Array.isArray(coordinates)&&coordinates.length>=2&&coordinates.every(c=>Array.isArray(c)&&c.length===2&&Number.isFinite(c[0])&&Number.isFinite(c[1])&&Math.abs(c[0])<=180&&Math.abs(c[1])<=90))
+        routeLine=L.polyline(coordinates.map(c=>[c[1],c[0]]),{color:'#7c3aed',weight:5,interactive:false}).addTo(map);
+      routeRevision=state.RouteRevision;
+    }
+    if(state.FitRevision!==simulationFit){const drivers=items.filter(p=>p.Kind==='Driver');if(drivers.length)map.fitBounds(L.latLngBounds(drivers.map(p=>[p.Latitude,p.Longitude])),{padding:[35,35],maxZoom:15,animate:false});simulationFit=state.FitRevision;}
+    const selected=simulationLayers.get(state.FocusId);
+    simulationSelected=selected?selected.getLatLng():null;
+    if(selected&&(state.Follow||focusRevision!==state.FocusRevision)){map.panTo(selected.getLatLng(),{animate:false});focusRevision=state.FocusRevision;}
+  };
   let visuals, routeCoordinates = [];
   const send = message => window.chrome.webview.postMessage(message);
   const action = (verb, fields = {}) => {
@@ -122,6 +147,7 @@
     return L.divIcon({html:node, className:'logistics-warehouse', iconSize:[64,32], iconAnchor:p.Kind === 'Pickup' ? [64,16] : [0,16]});
   };
   const render = state => {
+    if(state.SimulationMode){if(map)renderSimulation(state);return;}
     if (!map) return;
     requestMode = state.RequestMode === true;
     pickEnabled = state.PickEnabled === true;
@@ -225,6 +251,7 @@
         resizeFrame = window.requestAnimationFrame(() => {
           resizeFrame = 0;
           map.invalidateSize({pan:false, animate:false, debounceMoveend:true});
+          if(simulationMode&&simulationSelected)map.panTo(simulationSelected,{animate:false});
         });
       });
       observer.observe(map.getContainer());
@@ -233,7 +260,7 @@
         if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
       }, {once:true});
     }
-    map.on('dragstart', () => { ignoreClickUntil = Infinity; });
+    map.on('dragstart', () => { ignoreClickUntil = Infinity;if(simulationMode)send({type:'simulation-pan'}); });
     map.on('dragend zoomend', () => { ignoreClickUntil = Date.now() + 250; });
     map.on('click', e => {
       if (!pickEnabled || Date.now() < ignoreClickUntil) return;
