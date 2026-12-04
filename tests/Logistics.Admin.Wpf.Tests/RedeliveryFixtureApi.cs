@@ -27,6 +27,10 @@ internal sealed class RedeliveryFixtureApi : ITripApiClient
     internal Func<CancellationToken,Task<ExecutionProgress>>? ReadExecution;
     internal Func<CreateTripRequest,CancellationToken,Task<TripDetailResponse>>? TripCreate;
     internal Func<CancellationToken,Task<IReadOnlyList<TripSummaryResponse>>>? Trips;
+    internal Func<CancellationToken,Task<RedeliverySaved>>? ReadRecord;
+    internal Func<CancellationToken,Task<IReadOnlyList<EligibleTripRequestResponse>>>? ReadEligible;
+    internal Func<long,CancellationToken,Task<TripCreatePreviewResponse>>? ReadPreview;
+    internal int RecordReads,EligibleReads,PreviewReads,TripListReads;
     internal TripSummaryResponse Trip=>new(30,"TRIP-000030",Saved.RequestId,Saved.RequestCode,"An Bình","WaitingAssignment",TripWorkflowFixtureApi.Start,TripWorkflowFixtureApi.Start.AddHours(1),1,1,1);
     internal TripCompletionCheck Check=>new(30,7,"Partial","Fixture hiện tại",TripWorkflowFixtureApi.Start,null,null,[]);
     public Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)
@@ -43,7 +47,8 @@ internal sealed class RedeliveryFixtureApi : ITripApiClient
         foreach(var line in input.Items) {var i=Sources.FindIndex(s=>s.ItemId==line.SourceItemId);var s=Sources[i];Sources[i]=s with{ReservedQuantity=s.ReservedQuantity+line.Quantity,ReservedWeightKg=s.ReservedWeightKg+line.WeightKg,Children=[..s.Children,new(Saved.RequestId,Saved.RequestCode,Saved.Status,null,line.Quantity,line.WeightKg)]};}
         return Task.FromResult(Saved);
     }
-    public Task<RedeliverySaved> GetRequestForRedeliveryAsync(long id,CancellationToken token=default)=>Task.FromResult(Saved);
+    public Task<RedeliverySaved> GetRequestForRedeliveryAsync(long id,CancellationToken token=default)
+    {RecordReads++;return ReadRecord?.Invoke(token)??Task.FromResult(Saved);}
     public Task<RedeliverySaved> ReadyRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)=>Task.FromResult(Saved=Saved with{Status="ReadyForDispatch",RowVersion=Saved.RowVersion+1});
     public Task<RedeliverySaved> CancelRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)
     {
@@ -53,9 +58,12 @@ internal sealed class RedeliveryFixtureApi : ITripApiClient
     public Task<RedeliverySaved> ResizeRedeliveryAsync(long id,ResizeRedelivery input,CancellationToken token=default)=>Task.FromResult(Saved=Saved with{Items=input.Items,RowVersion=Saved.RowVersion+1});
     public Task MeasureSourceAsync(long id,WarehouseWeightMeasurement input,CancellationToken token=default)
     {var i=Sources.FindIndex(s=>s.ItemId==id);Sources[i]=Sources[i] with{WeightKg=input.WeightKg,RowVersion=Sources[i].RowVersion+1};return Task.CompletedTask;}
-    public Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token=default)=>Trips?.Invoke(token)??Task.FromResult<IReadOnlyList<TripSummaryResponse>>(HasTrip?[Trip]:[]);
-    public Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token=default)=>Task.FromResult<IReadOnlyList<EligibleTripRequestResponse>>([new(Saved.RequestId,Saved.RequestCode,"An Bình",null,null,40,1.5m)]);
-    public Task<TripCreatePreviewResponse> PreviewAsync(long id,CancellationToken token=default)=>Task.FromResult(new TripCreatePreviewResponse(id,Saved.RequestCode,"An Bình",null,null,40,1.5m,[],[]));
+    public Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token=default)
+    {TripListReads++;return Trips?.Invoke(token)??Task.FromResult<IReadOnlyList<TripSummaryResponse>>(HasTrip?[Trip]:[]);}
+    public Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token=default)
+    {EligibleReads++;return ReadEligible?.Invoke(token)??Task.FromResult<IReadOnlyList<EligibleTripRequestResponse>>([new(Saved.RequestId,Saved.RequestCode,"An Bình",null,null,40,1.5m)]);}
+    public Task<TripCreatePreviewResponse> PreviewAsync(long id,CancellationToken token=default)
+    {PreviewReads++;return ReadPreview?.Invoke(id,token)??Task.FromResult(new TripCreatePreviewResponse(id,Saved.RequestCode,"An Bình",null,null,40,1.5m,[],[]));}
     public Task<TripDetailResponse> GetAsync(long id,CancellationToken token=default)=>HasTrip&&id==30?Task.FromResult(new TripDetailResponse(Trip,null,null,[],[],true)):new TripWorkflowFixtureApi().GetAsync(id,token);
     public Task<TripDetailResponse> CreateAsync(CreateTripRequest input,CancellationToken token=default)
     {TripCreates++;LastTripWriteToken=token;if(TripCreate!=null)return TripCreate(input,token);HasTrip=true;return Task.FromResult(new TripDetailResponse(Trip,null,null,[],[],true));}
