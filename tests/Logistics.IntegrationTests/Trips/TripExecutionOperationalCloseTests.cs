@@ -255,7 +255,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact]public async Task Log33UpgradeKeepsDamagedArchiveAndRequiresSeparateMeasuredWeight()
     {
         await using var f=await ReturnSourceFixture.CreateAsync(beforeOperations:true);await f.Db.DisposeAsync();
-        f.Db=new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(Connection).ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCustomizer,LegacyHandoverModel>().Options);
+        f.Db=new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(Connection).AddInterceptors(f.LegacyProgress).ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCustomizer,LegacyHandoverModel>().Options);
         f.Db.SavingChanges+=(_,_)=>{foreach(var entry in f.Db.ChangeTracker.Entries<Logistics.Domain.Entities.ReturnHandoverItem>().Where(e=>e.State==EntityState.Added))entry.Property("HistoricalCondition").CurrentValue="DAMAGED";};
         var trip=await f.AssignAsync(f.Day.AddHours(2));f.Clock.Now=f.Day.AddHours(2);var p=await Partial(f,trip,6,10,5);
         await f.Service.CommandAsync(f.Admin,trip,"confirm-handover",null,new HandoverInput(p.RowVersion,Guid.NewGuid(),p.Handover!.Items),default);

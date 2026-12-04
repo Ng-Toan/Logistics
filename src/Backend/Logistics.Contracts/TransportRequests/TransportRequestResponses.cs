@@ -10,6 +10,7 @@ public sealed record TransportRequestSummaryResponse(
     public DateTimeOffset? ApprovedAt { get; init; }
     public DateTimeOffset? RejectedAt { get; init; }
     public string? RejectionReason { get; init; }
+    public RequestFulfillment? Fulfillment { get; init; }
 }
 
 public sealed record TransportRequestDetailResponse(

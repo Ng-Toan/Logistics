@@ -11,6 +11,7 @@ public sealed partial class TransportRequestDetailViewModel : BaseViewModel
     private readonly ITripApiClient? _tripClient;
     private readonly IAuthenticationSession? _session;
     public System.Windows.Visibility AdminVisibility => WorkspaceAccess.IsStaff(_session) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+    public bool CanOpenTrips=>!WorkspaceAccess.IsStaff(_session);
     private string _tripProgress = "";
     public string TripProgress { get => _tripProgress; private set => SetProperty(ref _tripProgress, value); }
 
@@ -136,7 +137,8 @@ public sealed partial class TransportRequestDetailViewModel : BaseViewModel
             _dataCurrent=true;Review?.ReadSucceeded(id,reviewRevision);
 
             Detail = detail;
-            if (_tripClient is not null && WorkspaceAccess.IsStaff(_session))
+            if(detail.Request.Fulfillment is {} fulfillment)TripProgress=FulfillmentPresentation.Label(fulfillment);
+            else if (_tripClient is not null && WorkspaceAccess.IsStaff(_session))
             {
                 TripProgress = "Đang tải tiến độ chuyến…";
                 try

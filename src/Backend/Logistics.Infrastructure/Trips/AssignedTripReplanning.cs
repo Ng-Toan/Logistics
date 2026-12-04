@@ -50,6 +50,9 @@ internal sealed partial class TripPlanningService
         SetPlan(trip, plan);
         var driver = await db.Drivers.AsNoTracking().SingleAsync(d => d.Id == assignment.DriverId, token);
         var evaluation = await EvaluateAsync(trip, driver, manifest, token, replanAssigned: true);
+        if(!await db.Trips.AsNoTracking().AnyAsync(t=>t.Id==tripId&&t.RowVersion==trip.RowVersion&&t.Status==TripStatus.Assigned
+            &&t.CurrentDriverId==assignment.DriverId&&t.ActualStartAt==null&&t.WorkCompletedAt==null,token))
+            throw new ConflictException("Chuyến đã thay đổi hoặc đã khởi hành trong lúc đánh giá; tải lại trước khi đổi kế hoạch.");
         var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { Plan = plan, assignment.Id, trip.RowVersion, evaluation.ChainBasis })));
         return new(trip.RowVersion, assignment.Id, plan, evaluation, fingerprint);
     }
@@ -76,6 +79,7 @@ internal sealed partial class TripPlanningService
         if (preview.Plan.Outcome != "Calculated" || preview.Driver.Outcome != "Eligible")
             throw new BadRequestException(string.Join("; ", preview.Plan.Issues.Concat(preview.Driver.Issues).Select(i => i.Message)));
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await Logistics.Infrastructure.TransportRequests.RequestFulfillmentService.LockTripAsync(db,id,ct);
         await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.trips WHERE trip_id={id} FOR UPDATE", ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.drivers WHERE driver_id={preview.Driver.DriverId} FOR UPDATE", ct);

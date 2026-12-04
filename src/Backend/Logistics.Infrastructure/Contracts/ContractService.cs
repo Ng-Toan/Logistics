@@ -12,6 +12,7 @@ using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Logistics.Infrastructure.TransportRequests;
 
 namespace Logistics.Infrastructure.Contracts;
 
@@ -25,15 +26,26 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
     private static string State(ContractStatus status)=>status switch {ContractStatus.PendingConfirmation=>"PENDING_CONFIRMATION",ContractStatus.RevisionRequested=>"REVISION_REQUESTED",ContractStatus.ExpiredUnpaidDeposit=>"EXPIRED_UNPAID_DEPOSIT",_=>status.ToString().ToUpperInvariant()};
     private async Task<ContractSummary> Summary(Contract c,CancellationToken ct)
     {
-        var request=await db.TransportRequests.AsNoTracking().Include(r=>r.Customer).SingleAsync(r=>r.Id==c.RequestId,ct);
-        var quote=await db.Quotations.AsNoTracking().SingleAsync(q=>q.Id==c.QuotationId,ct);
-        var selected=await db.CurrentContractRecords.AsNoTracking().AnyAsync(p=>p.ContractId==c.Id,ct);
-        return new(c.Id,c.ContractNumber,c.RequestId,request.RequestCode,c.QuotationId,quote.QuotationNumber,request.Customer.CustomerName,
-            c.VersionNumber,State(c.Status),c.TotalAmount,c.DepositAmount,c.RemainingAmount,c.RowVersion,selected,c.AcceptedAt,c.SentAt,c.DepositDueAt) { InternalReview = InternalReviewRules.Summary(c) };
+        return (await Summaries([c],ct)).Single();
+    }
+    private async Task<IReadOnlyList<ContractSummary>> Summaries(Contract[] contracts,CancellationToken ct)
+    {
+        if(contracts.Length==0)return [];
+        var ids=contracts.Select(c=>c.Id).ToArray();
+        var labels=await db.Contracts.AsNoTracking().Where(c=>ids.Contains(c.Id)).Select(c=>new{c.Id,RequestCode=c.Request.RequestCode,Customer=c.Request.Customer.CustomerName,Quotation=c.Quotation.QuotationNumber,Selected=db.CurrentContractRecords.Any(x=>x.ContractId==c.Id)}).ToDictionaryAsync(c=>c.Id,ct);
+        var paid=await db.PaymentTransactions.AsNoTracking().Where(p=>ids.Contains(p.ContractId)&&p.Status==PaymentStatus.Success&&p.AmountComparisonStatus==AmountComparisonStatus.Exact&&p.ExpectedAmount==p.PaidAmount&&p.PaidAt!=null&&p.ProviderReference!=null&&p.ProviderReference!="")
+            .GroupBy(p=>p.ContractId).Select(g=>new{Id=g.Key,Amount=g.Sum(p=>p.PaidAmount??0)}).ToDictionaryAsync(p=>p.Id,p=>p.Amount,ct);
+        var progress=await RequestFulfillmentService.LoadAsync(db,contracts.Select(c=>c.RequestId).Distinct().ToArray(),actorContext,ct);
+        return contracts.Select(c=>{
+            var label=labels[c.Id];return new ContractSummary(c.Id,c.ContractNumber,c.RequestId,label.RequestCode,c.QuotationId,label.Quotation,label.Customer,
+                c.VersionNumber,State(c.Status),c.TotalAmount,c.DepositAmount,c.RemainingAmount,c.RowVersion,label.Selected,c.AcceptedAt,c.SentAt,c.DepositDueAt)
+                {InternalReview=InternalReviewRules.Summary(c),Fulfillment=progress.GetValueOrDefault(c.RequestId),ValidPaidAmount=paid.GetValueOrDefault(c.Id)};
+        }).ToArray();
     }
     public async Task<ContractPage> ListAsync(string? search, int page, CancellationToken ct, string? status = null)
     {
         if(page<1 || page>1_000_000 || search?.Length>250)throw new BadRequestException("Phân trang/từ khóa không hợp lệ.");
+        await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(db,ct);
         var query=ScopedContracts();var text=search?.Trim();
         if(!string.IsNullOrEmpty(text))query=query.Where(c=>c.ContractNumber.Contains(text)||c.Request.RequestCode.Contains(text)||c.Request.Customer.CustomerName.Contains(text));
         if (!string.IsNullOrWhiteSpace(status))
@@ -45,10 +57,11 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
             query = query.Where(c => c.Status == state);
         }
         var count=await query.CountAsync(ct);var rows=await query.OrderByDescending(c=>c.Id).Skip((page-1)*25).Take(25).ToArrayAsync(ct);
-        List<ContractSummary> items=[];foreach(var c in rows)items.Add(await Summary(c,ct));return new(items,count,page,25);
+        return new(await Summaries(rows,ct),count,page,25);
     }
     public async Task<ContractDetail> ReadAsync(long id,CancellationToken ct)
     {
+        await using var readSnapshot=await RequestFulfillmentService.ReadSnapshotAsync(db,ct);
         var c=await ScopedContracts().SingleOrDefaultAsync(c=>c.Id==id,ct)??throw new NotFoundException("Không tìm thấy hợp đồng.");
         var snap=await db.ContractSnapshotRecords.AsNoTracking().SingleOrDefaultAsync(s=>s.ContractId==id,ct);
         ContractDocumentSnapshot? document=null;

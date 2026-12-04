@@ -9,6 +9,7 @@ using Logistics.Infrastructure.Contracts;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmentService;
 
 namespace Logistics.Infrastructure.Trips;
 
@@ -30,6 +31,8 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
     {
         await using var tx=await db.Database.BeginTransactionAsync(ct);db.ChangeTracker.Clear();await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'",ct);await Admin(actor,ct);
         var source=await db.ReturnHandoverItems.Include(i=>i.ReturnHandover).SingleOrDefaultAsync(i=>i.Id==item,ct)??throw new NotFoundException("Không tìm thấy dòng Kho.");
+        var requestId=await db.CargoLots.Where(c=>c.Id==source.CargoLotId).Select(c=>c.RequestId).SingleAsync(ct);
+        await Fulfillment.LockAsync(db,requestId,ct);
         await db.CargoLots.FromSqlInterpolated($"SELECT * FROM cargo_lots WHERE cargo_lot_id={source.CargoLotId} FOR UPDATE").ToListAsync(ct);
         var path=$"warehouse-measure/{item}";var replay=await Replay(actor,path,input.CommandId,input,ct);
         if(replay==null){
@@ -39,6 +42,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
             if(reserved>input.WeightKg)throw new ConflictException("Kg cân ít hơn kg đã giữ; cần đối chiếu trước khi bổ sung.");
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO warehouse_source_measurements(return_handover_item_id,weight_kg,basis,measured_by_account_id,measured_at) VALUES ({item},{input.WeightKg},{input.Basis.Trim()},{actor},{clock.GetUtcNow()})",ct);
             SaveCommand(actor,path,input.CommandId,input,item,"WAREHOUSE_SOURCE_MEASURED");await db.SaveChangesAsync(ct);
+            await Fulfillment.SyncAsync(db,requestId,actor,"Bổ sung căn cứ cân Kho",ct);
         }
         await tx.CommitAsync(ct);
     }
@@ -76,6 +80,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
     private async Task<TripCompletionCheck> CompleteCore(long id,ExecutionCommand input,long actor,CancellationToken ct)
     {
         await using var tx=await db.Database.BeginTransactionAsync(ct);db.ChangeTracker.Clear();await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'",ct);await Admin(actor,ct);
+        await Fulfillment.LockTripAsync(db,id,ct);
         var t=(await db.Trips.FromSqlInterpolated($"SELECT * FROM trips WHERE trip_id={id} FOR UPDATE").ToListAsync(ct)).SingleOrDefault()??throw new NotFoundException("Không tìm thấy chuyến.");
         var replay=await Replay(actor,$"trip-close/{id}",input.CommandId,input,ct);
         if(replay==null){
@@ -85,6 +90,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE trips SET status='COMPLETED',completed_at={clock.GetUtcNow()},completed_by_account_id={actor} WHERE trip_id={id}",ct);
             db.Entry(t).State=EntityState.Detached;
             SaveCommand(actor,$"trip-close/{id}",input.CommandId,input,id,"TRIP_OPERATIONALLY_COMPLETED");await db.SaveChangesAsync(ct);
+            await Fulfillment.SyncTripAsync(db,id,actor,"Admin hoàn tất vận hành",ct);
         }
         await tx.CommitAsync(ct);return await CheckAsync(id,ct);
     }
@@ -115,6 +121,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
         if(!Logistics.Contracts.TransportRequests.VietnamContactPhone.IsValid(input.PickupContactPhone))throw new ValidationException(new Dictionary<string,string[]>{{nameof(input.PickupContactPhone),[Logistics.Contracts.TransportRequests.VietnamContactPhone.Message]}});
         await using var tx=await db.Database.BeginTransactionAsync(ct);db.ChangeTracker.Clear();await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'",ct);await Admin(actor,ct);
         // All creators lock the same parent before locking its cargo sources in stable order.
+        await Fulfillment.LockAsync(db,input.ParentRequestId,ct);
         var parent=(await db.TransportRequests.FromSqlInterpolated($"SELECT * FROM transport_requests WHERE request_id={input.ParentRequestId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault()??throw new NotFoundException("Không tìm thấy yêu cầu nguồn.");
         var previous=await Replay(actor,"redelivery-create",input.CommandId,input,ct);
         if(previous is {} previousId){await tx.CommitAsync(ct);return await Saved(previousId,ct);}
@@ -140,7 +147,9 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
             foreach(var (line,source,lot) in group)db.CargoLots.Add(new CargoLot{RequestId=request.Id,PickupStopId=pickup.Id,DeliveryStopId=delivery.Id,OriginCargoLotId=lot.Id,SupplementSource=SupplementSource.WarehouseReturn,CargoCode=lot.CargoCode,CargoName=lot.CargoName,Unit=lot.Unit,Quantity=line.Quantity,WeightKg=line.WeightKg,VolumeM3=line.VolumeM3});
         }
         request.TotalWeightKg=input.Items.Sum(i=>i.WeightKg);request.TotalVolumeM3=input.Items.Sum(i=>i.VolumeM3??0);
-        await db.SaveChangesAsync(ct);SaveCommand(actor,"redelivery-create",input.CommandId,input,request.Id,"REDELIVERY_CREATED");await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return await Saved(request.Id,ct);
+        await db.SaveChangesAsync(ct);SaveCommand(actor,"redelivery-create",input.CommandId,input,request.Id,"REDELIVERY_CREATED");await db.SaveChangesAsync(ct);
+        await Fulfillment.SyncAsync(db,input.ParentRequestId,actor,"Tạo hồ sơ giao bổ sung",ct);
+        await tx.CommitAsync(ct);return await Saved(request.Id,ct);
     }
     public Task<RedeliverySaved> ReadyAsync(long id,RedeliveryAction input,long actor,CancellationToken ct)=>Guard(()=>Change(id,input,actor,false,ct));
     public Task<RedeliverySaved> CancelAsync(long id,RedeliveryAction input,long actor,CancellationToken ct)=>Guard(()=>Change(id,input,actor,true,ct));
@@ -148,6 +157,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
     private async Task<RedeliverySaved> ResizeCore(long id,ResizeRedelivery input,long actor,CancellationToken ct)
     {
         await using var tx=await db.Database.BeginTransactionAsync(ct);db.ChangeTracker.Clear();await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'",ct);await Admin(actor,ct);
+        await Fulfillment.LockAsync(db,id,ct);
         var r=(await db.TransportRequests.FromSqlInterpolated($"SELECT * FROM transport_requests WHERE request_id={id} FOR UPDATE").ToListAsync(ct)).SingleOrDefault()??throw new NotFoundException("Không tìm thấy hồ sơ.");
         var path=$"redelivery/{id}/resize";var replay=await Replay(actor,path,input.CommandId,input,ct);
         if(replay==null){
@@ -162,12 +172,14 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
                 lot.Quantity=line.Quantity;lot.WeightKg=line.WeightKg;lot.VolumeM3=line.VolumeM3;
             }
             r.TotalWeightKg=lots.Sum(c=>c.WeightKg);r.TotalVolumeM3=lots.Sum(c=>c.VolumeM3??0);db.Entry(r).Property(x=>x.TotalWeightKg).IsModified=true;SaveCommand(actor,path,input.CommandId,input,id,"REDELIVERY_RESIZED");await db.SaveChangesAsync(ct);
+            await Fulfillment.SyncAsync(db,id,actor,"Sửa lượng nháp bổ sung",ct);
         }
         await tx.CommitAsync(ct);return await Saved(id,ct);
     }
     private async Task<RedeliverySaved> Change(long id,RedeliveryAction input,long actor,bool cancel,CancellationToken ct)
     {
         await using var tx=await db.Database.BeginTransactionAsync(ct);db.ChangeTracker.Clear();await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'",ct);await Admin(actor,ct);
+        await Fulfillment.LockAsync(db,id,ct);
         var r=(await db.TransportRequests.FromSqlInterpolated($"SELECT * FROM transport_requests WHERE request_id={id} FOR UPDATE").ToListAsync(ct)).SingleOrDefault()??throw new NotFoundException("Không tìm thấy hồ sơ.");
         var path=$"redelivery/{id}/{(cancel?"cancel":"ready")}";var replay=await Replay(actor,path,input.CommandId,input,ct);
         if(replay==null){
@@ -186,6 +198,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
                 r.Status=TransportRequestStatus.ReadyForDispatch;r.ApprovedAt=clock.GetUtcNow();r.ApprovedByAccountId=actor;await db.SaveChangesAsync(ct);await new TripDepositGuard(db).EnsureEligibleAsync(id,ct);
             }
             SaveCommand(actor,path,input.CommandId,input,id,cancel?"REDELIVERY_CANCELLED":"REDELIVERY_READY");await db.SaveChangesAsync(ct);
+            await Fulfillment.SyncAsync(db,id,actor,cancel?"Hủy bổ sung hợp lệ":"Sẵn sàng giao bổ sung",ct);
         }
         await tx.CommitAsync(ct);return await Saved(id,ct);
     }
