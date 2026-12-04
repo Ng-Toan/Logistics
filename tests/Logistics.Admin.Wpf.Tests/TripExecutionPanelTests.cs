@@ -93,7 +93,7 @@ public sealed class TripExecutionPanelTests
         public int Reads,Confirms;public HandoverInput? Input;
         private static ExecutionProgress Progress(bool confirmed=false)=>new(31,"TRIP-000031","Fixture","AwaitingReconciliation",3,null,null,
             DateTimeOffset.UtcNow.AddHours(-2),DateTimeOffset.UtcNow.AddHours(-1),DateTimeOffset.UtcNow,[],
-            new(1,confirmed?"Confirmed":"HandedOver","Synthetic company",10,106,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,confirmed?DateTimeOffset.UtcNow:null,[new(1,20,0,"undelivered","Intact")],[]),"Synthetic company",10,106,"fixture",false,false,null);
+            new(1,confirmed?"Confirmed":"HandedOver","Synthetic company",10,106,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,confirmed?DateTimeOffset.UtcNow:null,[new(1,20,0,"undelivered")],[]),"Synthetic company",10,106,"fixture",false,false,null);
         public Task<ExecutionProgress> ExecutionAsync(long id,CancellationToken token=default){Reads++;return Task.FromResult(DepotView ? Progress() with {
             DepartedAt=DateTimeOffset.Parse("2026-11-27T08:00:00+07:00"),CustomerCompletedAt=DateTimeOffset.Parse("2026-11-27T08:40:00+07:00"),WorkCompletedAt=DateTimeOffset.Parse("2026-11-27T08:50:00+07:00"),
             Handover=null,DepotReturn=ReturnBlock is not null ? new("Synthetic depot",null,null,null,false,false,ReturnBlock) : new("502 Đ. Tô Ngọc Vân, Tam Bình, Hồ Chí Minh, Việt Nam.",

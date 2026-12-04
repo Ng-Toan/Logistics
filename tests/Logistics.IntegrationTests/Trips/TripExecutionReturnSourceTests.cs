@@ -274,14 +274,18 @@ public sealed partial class TripExecutionPostgreSqlTests
             new(db, Clock, TestDepot, new ExecutionFileStore(Options.Create(new ExecutionStorageOptions()), new ContractEvidenceInspector()), routes ?? Routes);
         public async Task Sql(string sql) => await new NpgsqlCommand(sql, Connection) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
         public async Task<long> Id(string sql) => Convert.ToInt64(await new NpgsqlCommand(sql, Connection).ExecuteScalarAsync());
-        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false)
+        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false,bool beforeOperations=false, bool beforeRemainder=false, bool precisionDatabase=false,bool beforeWarehouseBalance=false)
         {
-            var f = new ReturnSourceFixture { Connection = await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync() };
+            var f = new ReturnSourceFixture { Connection = precisionDatabase
+                ? await Logistics.IntegrationTests.Support.DepotPrecisionPostgreSql.OpenVerifiedAsync()
+                : await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync() };
             Assert.Equal("test_log31_execution", await new NpgsqlCommand("SELECT current_database()", f.Connection).ExecuteScalarAsync());
             Assert.Equal("log31_test", await new NpgsqlCommand("SELECT current_user", f.Connection).ExecuteScalarAsync());
             await f.Sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
             foreach (var script in new MigrationCatalog().Scripts.TakeWhile(s => (!beforeForward || !s.Name.Contains("current_depot_return_source"))
-                && (!beforeSimulation || !s.Name.Contains("LOG_32"))))
+                && (!beforeSimulation || !s.Name.Contains("LOG_32")) && (!beforeOperations || !s.Name.Contains("LOG_33"))
+                && (!beforeRemainder || !s.Name.Contains("cargo_remainder_consistency"))
+                && (!beforeWarehouseBalance || !s.Name.Contains("warehouse_reservation_balance"))))
                 await f.ApplyAsync(script);
             f.Db = new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(f.Connection).Options);
             var date = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).DateTime).AddDays(-2);
@@ -302,9 +306,11 @@ public sealed partial class TripExecutionPostgreSqlTests
             await f.Sql($"INSERT INTO work_schedule_entries(work_schedule_id,driver_id,entry_type,shift_type,start_at,end_at) VALUES ({f.Schedule},{f.Driver},'SHIFT','MORNING','{date:yyyy-MM-dd}T06:00:00+07','{date:yyyy-MM-dd}T14:00:00+07')");
             return f;
         }
-        public async Task<long> AssignAsync(DateTimeOffset start)
+        public async Task<long> AssignAsync(DateTimeOffset start, bool twoLots = false)
         {
             var seed = await TripExecutionSeed.CreateAsync(Connection);
+            if (twoLots)
+                await Sql($"INSERT INTO cargo_lots(request_id,pickup_stop_id,delivery_stop_id,cargo_code,cargo_name,quantity,unit,weight_kg,volume_m3) SELECT request_id,pickup_stop_id,delivery_stop_id,cargo_code||'-2',cargo_name,quantity,unit,weight_kg,volume_m3 FROM cargo_lots WHERE request_id={seed.Request}");
             var trip = await Id($"INSERT INTO trips(trip_code,request_id,planned_start_at) VALUES ('{seed.Code}-t',{seed.Request},'{start:O}') RETURNING trip_id");
             await Sql($"INSERT INTO trip_stops(trip_id,request_stop_id,stop_type,planned_sequence,address,latitude,longitude) SELECT {trip},request_stop_id,stop_type,sequence_number,address,latitude,longitude FROM request_stops WHERE request_id={seed.Request}");
             Db.ChangeTracker.Clear();

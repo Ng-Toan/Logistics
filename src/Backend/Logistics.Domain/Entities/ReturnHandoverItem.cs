@@ -8,7 +8,7 @@ public class ReturnHandoverItem
     public long ReturnHandoverId { get; set; }
     public long CargoLotId { get; set; }
     public decimal Quantity { get; set; }
-    public ReturnItemCondition Condition { get; set; }
+    public decimal? WeightKg { get; set; }
     public string Reason { get; set; } = string.Empty;
     public string? Note { get; set; }
 

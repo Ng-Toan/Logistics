@@ -276,6 +276,16 @@ internal sealed class SqlSchemaReference
             result.Tables[index.Groups[3].Value].Indexes.Add(new Index(index.Groups[2].Value,columns,index.Groups[1].Success,
                 index.Groups[5].Success ? NormalizeWhitespace(index.Groups[5].Value.Trim()) : null,new bool[columns.Length]));
         }
+        var operations=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261202_160000_LOG_33_operational_close_and_redelivery.sql"));
+        Assert.Contains("RENAME COLUMN condition TO legacy_condition",operations);
+        Assert.Contains("ALTER COLUMN legacy_condition DROP NOT NULL",operations);
+        // Archival classification and the SQL-owned completion actor/measurement ledger are not EF write-model properties.
+        // Fresh/upgrade PostgreSQL regressions check those preserved columns and their guards directly.
+        var handoverItems=result.Tables["return_handover_items"];
+        handoverItems.Columns.Remove("condition");handoverItems.Checks.Remove("return_handover_items_condition_check");
+        var weight=Regex.Match(operations,@"ADD COLUMN weight_kg (numeric\(\d+,\d+\)) CHECK\(([^)]+)\)");Assert.True(weight.Success);
+        handoverItems.Columns.Add("weight_kg",new Column(weight.Groups[1].Value,true,null));
+        handoverItems.Checks.Add("return_handover_items_weight_kg_check",NormalizeWhitespace(weight.Groups[2].Value));
         return result;
     }
 

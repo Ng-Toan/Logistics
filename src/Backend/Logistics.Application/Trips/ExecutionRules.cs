@@ -4,6 +4,11 @@ namespace Logistics.Application.Trips;
 
 public static class ExecutionRules
 {
+    public static bool IsConsistentRemainder(decimal quantity, decimal weightKg)
+        => quantity == 0 && weightKg == 0 || quantity > 0 && weightKg > 0;
+
+    public static string RemainderIssue(string lotCode, decimal quantity, decimal weightKg)
+        => $"Lô {lotCode}: còn {quantity} đơn vị và {weightKg} kg. Kiểm tra lại số lượng và kg thực tế: phần còn giữ phải cùng dương hoặc cùng bằng 0.";
     public static string? ValidateActual(CargoActual row, decimal expectedQuantity, decimal expectedWeight,
         decimal availableQuantity, decimal availableWeight)
     {

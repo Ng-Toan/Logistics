@@ -11,6 +11,7 @@ namespace Logistics.Admin.Wpf.Views.Trips;
 public partial class TripEditorWindow : Window
 {
     private readonly ITripApiClient _api;
+    private readonly long? _initialRequestId;
     private readonly long? _editingId;
     private TripSummaryResponse? _editing;
     private TripCreatePreviewResponse? _preview;
@@ -19,10 +20,37 @@ public partial class TripEditorWindow : Window
     private bool _detailReady;
     private int _previewVersion;
     private bool _outcomeUnknown;
+    private CancellationTokenSource? _lifetime=new();
+    private readonly CancellationToken _token;
+    private bool _closed,_saveSucceeded,_writing;
+    private Window? _subscribedOwner;
+    internal bool OwnerIsClosing { get; private set; }
+    private int _loadVersion;
+    private long? _submittedRequestId;
+    internal TripSummaryResponse? ResultTrip { get; private set; }
+    internal bool CreationOutcomeUnknown=>_editingId is null&&_outcomeUnknown;
+    internal Func<Window,string,bool> ConfirmCreate { get; set; }=(owner,text)=>MessageBox.Show(owner,text,"Xác nhận tạo chuyến",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
 
-    internal TripEditorWindow(ITripApiClient api, TripSummaryResponse? editing)
+    internal TripEditorWindow(ITripApiClient api,TripSummaryResponse? editing):this(api,editing,null){}
+    internal TripEditorWindow(ITripApiClient api, TripSummaryResponse? editing,long? initialRequestId)
     {
+        _token=_lifetime!.Token;
+        _initialRequestId=initialRequestId;
         InitializeComponent();
+        PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;Close();}};
+        Loaded+=(_,_)=>
+        {
+            if(_subscribedOwner!=null||Owner==null)return;
+            _subscribedOwner=Owner;_subscribedOwner.Closing+=Owner_Closing;
+        };
+        Closed+=(_,_)=>
+        {
+            _closed=true;_previewVersion++;_loadVersion++;
+            if(_writing&&!_saveSucceeded)_outcomeUnknown=true;
+            if(_subscribedOwner!=null){_subscribedOwner.Closing-=Owner_Closing;_subscribedOwner=null;}
+            var stopped=_lifetime;_lifetime=null;
+            if(stopped!=null)try{stopped.Cancel();}finally{stopped.Dispose();}
+        };
         MaxHeight = Math.Max(570,SystemParameters.WorkArea.Height-24);
         Loaded += (_, _) =>
         {
@@ -53,24 +81,30 @@ public partial class TripEditorWindow : Window
             Loaded += async (_, _) => await LoadEditingDetailAsync();
         }
     }
+    private void Owner_Closing(object? sender,System.ComponentModel.CancelEventArgs e)
+    {if(e.Cancel||_closed)return;OwnerIsClosing=true;Close();}
 
     private async Task LoadEligibleAsync()
     {
+        if(_closed)return;var version=++_loadVersion;var token=_token;
         try
         {
             _loading = true;
-            var requests = await _api.EligibleRequestsAsync();
+            var requests = await _api.EligibleRequestsAsync(token);
+            if(_closed||token.IsCancellationRequested||version!=_loadVersion)return;
+            if(_initialRequestId is {} initial)requests=requests.Where(r=>r.Id==initial).ToArray();
             RequestPicker.ItemsSource = requests.Select(r => new RequestOption(r)).ToArray();
             if (requests.Count == 0)
                 PreviewText.Text = "Hiện chưa có yêu cầu đủ điều kiện để tạo chuyến.";
         }
-        catch (Exception ex) { ShowError(TripErrorMessage.From(ex)); }
-        finally { _loading = false; }
+        catch (Exception ex) { if(!_closed&&version==_loadVersion)ShowError(TripErrorMessage.From(ex)); }
+        finally { if(!_closed&&version==_loadVersion){_loading=false;if(_initialRequestId is {} selected)RequestPicker.SelectedItem=RequestPicker.Items.OfType<RequestOption>().FirstOrDefault(r=>r.Source.Id==selected);} }
     }
 
     private async void RequestPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading) return;
+        if (_loading||_closed||_saving||_outcomeUnknown||_saveSucceeded) return;
+        var token=_token;
         var version = ++_previewVersion;
         _preview = null;
         CustomerContactConfirmed.IsChecked = false;
@@ -90,8 +124,8 @@ public partial class TripEditorWindow : Window
         StartHour.Text = StartMinute.Text = EndHour.Text = EndMinute.Text = "";
         try
         {
-            var preview = await _api.PreviewAsync(option.Source.Id);
-            if (version != _previewVersion || !ReferenceEquals(RequestPicker.SelectedItem, option)) return;
+            var preview = await _api.PreviewAsync(option.Source.Id,token);
+            if (_closed||token.IsCancellationRequested||version != _previewVersion || !ReferenceEquals(RequestPicker.SelectedItem, option)) return;
             _preview = preview;
             SaveButton.IsEnabled = !_saving;
             PreviewText.Text = FormatPreview(_preview);
@@ -108,20 +142,22 @@ public partial class TripEditorWindow : Window
         }
         catch (Exception ex)
         {
-            if (version == _previewVersion && ReferenceEquals(RequestPicker.SelectedItem, option)) ShowError(TripErrorMessage.From(ex));
+            if (!_closed&&version == _previewVersion && ReferenceEquals(RequestPicker.SelectedItem, option)) ShowError(TripErrorMessage.From(ex));
         }
     }
 
     private async Task LoadEditingDetailAsync()
     {
-        if (_editingId is not { } id || _loading || _saving) return;
+        if (_closed||_editingId is not { } id || _loading || _saving) return;
+        var version=++_loadVersion;var token=_token;
         _detailReady = false;
         _loading = true;
         SaveButton.IsEnabled = ReloadDetailButton.IsEnabled = false;
         ErrorText.Visibility = Visibility.Collapsed;
         try
         {
-            var detail = await _api.GetAsync(id);
+            var detail = await _api.GetAsync(id,token);
+            if(_closed||token.IsCancellationRequested||version!=_loadVersion)return;
             _editing = detail.Trip;
             _outcomeUnknown = false;
             _detailReady = detail.CanEditPlannedTime && detail.Trip.Status == "WaitingAssignment";
@@ -134,79 +170,97 @@ public partial class TripEditorWindow : Window
                 $"Điểm dừng: {detail.Stops.Count}, lô hàng: {detail.CargoLots.Count}.";
             if (!_detailReady) ShowError("Chuyến không còn đủ điều kiện sửa giờ trước phân công. Hãy đóng và tải lại danh sách.");
         }
-        catch (Exception ex) { ShowError(TripErrorMessage.From(ex)); }
+        catch (Exception ex) { if(!_closed&&version==_loadVersion)ShowError(TripErrorMessage.From(ex)); }
         finally
         {
-            _loading = false;
-            ReloadDetailButton.IsEnabled = true;
-            SaveButton.IsEnabled = _detailReady;
+            if(!_closed&&version==_loadVersion){_loading=false;ReloadDetailButton.IsEnabled=true;SaveButton.IsEnabled=_detailReady;}
         }
     }
 
-    private async void ReloadDetail_Click(object sender, RoutedEventArgs e) => await LoadEditingDetailAsync();
+    private async void ReloadDetail_Click(object sender, RoutedEventArgs e)
+    {if(_editingId is null)await VerifyCreationAsync();else await LoadEditingDetailAsync();}
 
-    private async void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender,RoutedEventArgs e)
     {
-        if (_loading || _saving || _outcomeUnknown || (_editingId is not null && !_detailReady)) return;
-        if (_editingId is null && _preview is null)
-        {
-            ShowError("Hãy chọn một yêu cầu đủ điều kiện.");
-            return;
-        }
-        if (!TryReadTime(StartDate, StartHour, StartMinute, out var start)
-            || !TryReadTime(EndDate, EndHour, EndMinute, out var end)
-            || start <= DateTimeOffset.UtcNow || end <= start)
-        {
-            ShowError("Chọn ngày và giờ hợp lệ: giờ 00–23, phút 00–59; bắt đầu ở tương lai và kết thúc sau bắt đầu.");
-            return;
-        }
+        if(_closed||_loading||_saving||_saveSucceeded||_outcomeUnknown||(_editingId!=null&&!_detailReady))return;
+        if(_editingId==null&&_preview==null){ShowError("Hãy chọn một yêu cầu đủ điều kiện.");return;}
+        if(!TryReadTime(StartDate,StartHour,StartMinute,out var start)||!TryReadTime(EndDate,EndHour,EndMinute,out var end)||start<=DateTimeOffset.UtcNow||end<=start)
+        {ShowError("Chọn ngày và giờ hợp lệ: giờ 00–23, phút 00–59; bắt đầu ở tương lai và kết thúc sau bắt đầu.");return;}
+        var token=_token;
+        _saving=true;SaveButton.IsEnabled=false;RequestPicker.IsEnabled=ReloadDetailButton.IsEnabled=false;
         try
         {
-            _saving = true;
-            SaveButton.IsEnabled = false;
-            RequestPicker.IsEnabled = ReloadDetailButton.IsEnabled = false;
-            if (_editingId is null)
+            TripDetailResponse response;
+            if(_editingId==null)
             {
-                if (MessageBox.Show(this,
-                    $"Tạo chuyến cho yêu cầu {_preview!.RequestCode}?\n" +
-                    $"Dự kiến: {start.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm} – {end.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\n" +
-                    "Chuyến sẽ ở trạng thái Chờ phân công.",
-                    "Xác nhận tạo chuyến", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                    return;
-                await _api.CreateAsync(new CreateTripRequest(_preview.RequestId,
-                    start, end, CustomerContactConfirmed.IsChecked == true, ContactNote.Text));
+                var preview=_preview!;
+                if(!ConfirmCreate(this,$"Tạo chuyến cho yêu cầu {preview.RequestCode}?\nDự kiến: {start.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm} – {end.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\nChuyến sẽ ở trạng thái Chờ phân công.")||_closed)return;
+                _submittedRequestId=preview.RequestId;
+                _writing=true;
+                response=await _api.CreateAsync(new(preview.RequestId,start,end,CustomerContactConfirmed.IsChecked==true,ContactNote.Text),token);
             }
-            else
-                await _api.UpdateTimeAsync(_editing!.Id,
-                    new UpdateTripTimeRequest(start, end, _editing.RowVersion));
-            DialogResult = true;
+            else{_writing=true;response=await _api.UpdateTimeAsync(_editing!.Id,new(start,end,_editing.RowVersion),token);}
+            // Record the authoritative write result before any UI work (including Close handlers).
+            ResultTrip=response.Trip;_saveSucceeded=true;_outcomeUnknown=false;
         }
-        catch (AuthenticationApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        catch(AuthenticationApiException ex) when(ex.StatusCode==HttpStatusCode.Conflict&&!ex.OutcomeUnknown)
         {
-            _detailReady = false;
-            if (_editingId is null) _preview = null;
-            ShowError(TripErrorMessage.From(ex) + (_editingId is null
-                ? " Chọn lại yêu cầu để tải dữ liệu mới trước khi thử lại."
+            if(_closed)return;
+            _detailReady=false;
+            if(_editingId==null){_preview=null;EnableCreationReadback();}
+            ShowError(TripErrorMessage.From(ex)+(_editingId==null
+                ? " Kiểm tra chuyến theo yêu cầu trước khi chọn lại yêu cầu để thử tiếp."
                 : " Dữ liệu nhập được giữ lại. Nhấn Tải lại chi tiết để đọc bản mới (giờ đang nhập sẽ được thay thế), kiểm tra rồi lưu lại."));
         }
-        catch (AuthenticationApiException ex) when (ex.OutcomeUnknown || ex.IsTimeout)
+        catch(Exception ex)
         {
-            _outcomeUnknown = true; _detailReady = false;
-            if (_editingId is null) _preview = null;
-            ShowError(TripErrorMessage.From(ex) + (_editingId is null
-                ? " Đóng cửa sổ và làm mới danh sách để kiểm tra chuyến đã được tạo hay chưa trước khi tạo lại."
-                : " Nhấn Tải lại chi tiết để kiểm tra kết quả ghi và xem xét lại trước khi lưu tiếp."));
+            // A known 4xx refusal is safe to correct. Missing responses and transport errors remain unknown.
+            var unknown=ex is not AuthenticationApiException error||error.OutcomeUnknown||error.IsTimeout||error.StatusCode==null||((int?)error.StatusCode>=500);
+            if(unknown){_outcomeUnknown=true;_detailReady=false;}
+            if(_closed)return;
+            if(unknown&&_editingId==null){_preview=null;EnableCreationReadback();}
+            ShowError(TripErrorMessage.From(ex)+(unknown?(_editingId==null
+                ? $" Chưa rõ kết quả tạo chuyến cho yêu cầu #{_submittedRequestId}. Kiểm tra danh sách theo yêu cầu; không gửi Tạo chuyến lần nữa."
+                : " Nhấn Tải lại chi tiết để kiểm tra kết quả ghi trước khi lưu tiếp."):" Dữ liệu nhập được giữ lại để điều chỉnh."));
         }
-        catch (Exception ex) { ShowError(TripErrorMessage.From(ex)); }
         finally
         {
-            _saving = false;
-            RequestPicker.IsEnabled = !_outcomeUnknown;
-            ReloadDetailButton.IsEnabled = true;
-            SaveButton.IsEnabled = !_outcomeUnknown && (_editingId is null ? _preview is not null : _detailReady);
+            _saving=false;_writing=false;
+            if(!_closed)
+            {
+                RequestPicker.IsEnabled=!_outcomeUnknown&&!_saveSucceeded;
+                ReloadDetailButton.IsEnabled=true;
+                SaveButton.IsEnabled=!_outcomeUnknown&&!_saveSucceeded&&(_editingId==null?_preview!=null:_detailReady);
+            }
         }
+        if(_saveSucceeded&&!_closed)CloseWithResult();
     }
-
+    private void EnableCreationReadback()
+    {ReloadDetailButton.Content="Kiểm tra chuyến theo yêu cầu";ReloadDetailButton.Visibility=Visibility.Visible;}
+    private async Task VerifyCreationAsync()
+    {
+        if(_closed||_saving||_loading||_submittedRequestId is not {} requestId)return;
+        var token=_token;_loading=true;ReloadDetailButton.IsEnabled=false;
+        try
+        {
+            var matches=(await _api.ListAsync(token)).Where(t=>t.RequestId==requestId).ToArray();
+            if(_closed||token.IsCancellationRequested)return;
+            if(matches.Length==1){ResultTrip=matches[0];_outcomeUnknown=false;CloseWithResult();}
+            else ShowError(matches.Length==0
+                ? $"Chưa thấy chuyến cho yêu cầu #{requestId}. Chưa thể kết luận lần ghi đã thất bại. Tiếp tục đọc lại danh sách; không tự tạo lại."
+                : "Có nhiều chuyến cho cùng yêu cầu. Cần kiểm tra dữ liệu; không tạo thêm.");
+        }
+        catch(Exception ex){if(!_closed)ShowError(TripErrorMessage.From(ex)+" Chưa xác minh được kết quả tạo chuyến. Không gửi lại.");}
+        finally{if(!_closed){_loading=false;ReloadDetailButton.IsEnabled=true;}}
+    }
+    private void CloseWithResult()
+    {
+        // One result mechanism works for both modal and modeless hosts; DialogResult is never set on Show().
+        try{Close();if(!_closed)ShowError($"Chuyến {ResultTrip?.TripCode} đã được xác nhận trên hệ thống. Đóng cửa sổ và tải lại danh sách để tiếp tục; không tạo lại.");}
+        catch(Exception)
+        {if(!_closed)ShowError($"Chuyến {ResultTrip?.TripCode} đã được xác nhận trên hệ thống. Đóng cửa sổ và tải lại danh sách để tiếp tục; không tạo lại.");}
+    }
+    private void Cancel_Click(object sender,RoutedEventArgs e)=>Close();
     private static void SetTime(ComboBox hour, ComboBox minute, DateTimeOffset value)
     {
         hour.Text = value.Hour.ToString("00", CultureInfo.InvariantCulture);

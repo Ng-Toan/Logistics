@@ -18,7 +18,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact]
     public async Task PendingCompanyHandoverMustNotBeEvaluatedAsFreeAtPlannedCustomerEnd()
     {
-        const string cs="Host=127.0.0.1;Port=55431;Database=test_log31_execution;Username=log31_test;Password=log31-test-only";
+        var cs=Connection;
         await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         Assert.Equal("test_log31_execution",await new NpgsqlCommand("SELECT current_database()",c).ExecuteScalarAsync());
         await new NpgsqlCommand("DROP SCHEMA public CASCADE; CREATE SCHEMA public",c).ExecuteNonQueryAsync();
@@ -133,7 +133,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         db.ChangeTracker.Clear();
         var execution=NewExecution(db);
         var progress=await execution.ReadAsync(a.DriverAccount,first,default);
-        progress=await execution.CommandAsync(a.DriverAccount,first,"handover",null,new HandoverInput(progress.RowVersion,Guid.NewGuid(),[new(lot,50,0,"remainder","Intact")]),default);
+        progress=await execution.CommandAsync(a.DriverAccount,first,"handover",null,new HandoverInput(progress.RowVersion,Guid.NewGuid(),[new(lot,50,0,"remainder")]),default);
         Assert.Equal("HandedOver",progress.Handover!.Status);Assert.Null(progress.Handover.ConfirmedAt);
         var ready=await planning.PreviewAssignedAsync(second,change.StartAt,a.Admin,default);
         Assert.Equal("Eligible",ready.Driver.Outcome);

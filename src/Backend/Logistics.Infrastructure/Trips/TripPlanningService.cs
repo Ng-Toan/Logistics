@@ -209,7 +209,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         {
             Add("RequestStatus",request.Status == TransportRequestStatus.ReadyForDispatch ? "Passed" : "Failed",request.Status == TransportRequestStatus.ReadyForDispatch ? "Yêu cầu sẵn sàng điều phối." : "Yêu cầu chưa sẵn sàng điều phối.","Kiểm tra yêu cầu vận chuyển.");
             Add("RequestApproval",request.ApprovedAt is not null ? "Passed" : "Failed",request.ApprovedAt is not null ? "Yêu cầu đã được duyệt." : "Yêu cầu chưa được duyệt.","Kiểm tra bước duyệt yêu cầu.");
-            var paid=await TripDepositGuard.PaidRequestIds(db).ContainsAsync(trip.RequestId,token);
+            var paid=await TripDepositGuard.HasPaidRootAsync(db,trip.RequestId,token);
+            if(request.RequestType==TransportRequestType.Redelivery){var source=await TripManagementService.WarehouseManifestReadyAsync(db,request.Id,token);Add("WarehouseSource",source?"Passed":"Failed",source?"Nguồn Kho và lượng/kg giữ chỗ hợp lệ.":"Nguồn Kho, điểm giao hoặc lượng/kg giữ chỗ không còn hợp lệ.","Kiểm tra hồ sơ Quản lý giao bổ sung.");}
             Add("ContractDeposit",paid ? "Passed" : "Failed",paid ? "Hợp đồng/cọc đáp ứng điều kiện phân công." : "Chưa có hợp đồng và khoản cọc đáp ứng điều kiện phân công.","Kiểm tra hợp đồng và xác nhận cọc của yêu cầu.");
             var waiting=trip.ActualStartAt is null && (replanAssigned
                 ? trip.Status == TripStatus.Assigned && trip.CurrentDriverId == driver.Id && trip.WorkCompletedAt is null

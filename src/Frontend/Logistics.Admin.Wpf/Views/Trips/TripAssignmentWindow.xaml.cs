@@ -16,7 +16,7 @@ public partial class TripAssignmentWindow : Window
     private async void EditTime(ITripApiClient api)
     {
         if(!Model.CanEditTime || Model.Detail is null)return;
-        new TripEditorWindow(api,Model.Detail.Trip){Owner=this}.ShowDialog();
-        await Model.ReloadAsync();
+        var editor=new TripEditorWindow(api,Model.Detail.Trip){Owner=this};editor.ShowDialog();
+        if(IsLoaded&&!editor.OwnerIsClosing)await Model.ReloadAsync();
     }
 }

@@ -22,11 +22,12 @@
    </WrapPanel>
   </StackPanel>
   <Border Grid.Row="1" Background="White" CornerRadius="8" BorderBrush="#E4E8F0" BorderThickness="1" Padding="14" Margin="0,0,0,12">
-   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="210"/></Grid.ColumnDefinitions>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="210"/><ColumnDefinition Width="210"/></Grid.ColumnDefinitions>
     <StackPanel Margin="0,0,14,0"><TextBlock Text="Tìm mã chuyến, mã yêu cầu hoặc khách hàng" Foreground="#64748B" Margin="0,0,0,6"/><controls:FluentSearchBox x:Name="SearchBox" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Style="{DynamicResource {x:Type ui:TextBox}}" PlaceholderText="Tìm chuyến…" Height="36" ClearButtonEnabled="True"/></StackPanel>
     <StackPanel Grid.Column="1"><TextBlock Text="Trạng thái" Foreground="#64748B" Margin="0,0,0,6"/><ComboBox x:Name="StatusFilter" SelectedValuePath="Tag" SelectedValue="{Binding Status, Mode=TwoWay}" Style="{StaticResource WorkspaceChoiceFilter}">
      <ComboBoxItem Content="Tất cả trạng thái" Tag=""/><ComboBoxItem Content="Chờ phân công" Tag="WaitingAssignment"/><ComboBoxItem Content="Đã phân công" Tag="Assigned"/><ComboBoxItem Content="Đang thực hiện" Tag="InProgress"/><ComboBoxItem Content="Tạm dừng" Tag="Paused"/><ComboBoxItem Content="Chờ đối soát" Tag="AwaitingReconciliation"/><ComboBoxItem Content="Đã hoàn thành" Tag="Completed"/>
     </ComboBox></StackPanel>
+    <StackPanel Grid.Column="2" Margin="10,0,0,0"><TextBlock Text="Kết quả giao hàng" Foreground="#64748B" Margin="0,0,0,6"/><ComboBox SelectedValuePath="Tag" SelectedValue="{Binding Outcome, Mode=TwoWay}" Style="{StaticResource WorkspaceChoiceFilter}"><ComboBoxItem Content="Tất cả kết quả" Tag=""/><ComboBoxItem Content="Giao đủ" Tag="Full"/><ComboBoxItem Content="Giao một phần" Tag="Partial"/><ComboBoxItem Content="Không giao được" Tag="None"/><ComboBoxItem Content="Chưa xác định" Tag="Unknown"/></ComboBox></StackPanel>
    </Grid>
   </Border>
   <StackPanel Grid.Row="2" Margin="0,0,0,10">
@@ -43,8 +44,9 @@
       <DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="140" ElementStyle="{StaticResource SingleLine}"/>
       <DataGridTemplateColumn Header="Thực hiện dự kiến" Width="220"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Margin="0,7" ToolTip="{Binding Legacy}"><TextBlock Text="{Binding Start}" Style="{StaticResource SingleLine}"/><TextBlock Text="{Binding Completion}" Foreground="#64748B" Margin="0,5,0,0" Style="{StaticResource SingleLine}"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
       <DataGridTextColumn Header="Chiếm lịch đến (có dự phòng)" Binding="{Binding Occupied}" Width="195" ElementStyle="{StaticResource SingleLine}"/>
-      <DataGridTextColumn Header="Tài xế hiện tại" Binding="{Binding Driver}" Width="145" ElementStyle="{StaticResource SingleLine}"/>
+      <DataGridTextColumn Header="Tài xế / đã thực hiện" Binding="{Binding Driver}" Width="170" ElementStyle="{StaticResource SingleLine}"/>
       <DataGridTextColumn Header="Trạng thái" Binding="{Binding Status}" Width="145" ElementStyle="{StaticResource SingleLine}"/>
+      <DataGridTextColumn Header="Kết quả giao hàng" Binding="{Binding DeliveryOutcome}" Width="155" ElementStyle="{StaticResource SingleLine}"/>
      </DataGrid.Columns>
     </DataGrid>
     <TextBlock Text="{Binding EmptyText}" TextWrapping="Wrap" MaxWidth="430" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#64748B" Margin="24" Visibility="{Binding IsEmpty, Converter={StaticResource VisibleIf}}"/>

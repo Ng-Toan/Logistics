@@ -70,6 +70,7 @@ internal sealed partial class TripExecutionService
         }
         else if (action == "confirm-handover")
         {
+            await RemainingAsync(stops, lots, ct);
             if (h is null || h.Status != ReturnHandoverStatus.HandedOver || t.WorkCompletedAt == null)
                 throw new ConflictException("Chưa có bàn giao công ty chờ xác nhận.");
             var rows = (input as HandoverInput)?.Items ?? throw new BadRequestException("Thiếu lượng kho thực nhận.");
@@ -146,10 +147,8 @@ internal sealed partial class TripExecutionService
                             throw new BadRequestException("Bàn giao cần ít nhất một ảnh bằng chứng.");
                         foreach (var r in rows)
                         {
-                            if (!Enum.TryParse<ReturnItemCondition>(r.Condition, out var condition) || !Enum.IsDefined(condition))
-                                throw new BadRequestException("Cần chọn tình trạng hàng bàn giao theo danh mục hiện có.");
                             db.ReturnHandoverItems.Add(new() { ReturnHandoverId = h.Id,
-                                CargoLotId = r.CargoLotId, Quantity = r.Quantity, Condition = condition, Reason = r.Reason!.Trim() });
+                                CargoLotId = r.CargoLotId, Quantity = r.Quantity, WeightKg = remaining.Single(x=>x.CargoLotId==r.CargoLotId).WeightKg, Reason = r.Reason!.Trim() });
                         }
                         await db.SaveChangesAsync(ct);
                         h.Status = ReturnHandoverStatus.HandedOver; h.HandedOverAt = now;
@@ -205,7 +204,8 @@ internal sealed partial class TripExecutionService
             throw new BadRequestException("Phải ghi kết quả đúng từng lô của điểm.");
         var pickupIds = stops.Where(p => p.StopType == StopType.Pickup).Select(p => p.Id).ToArray();
         var pickups = await db.StopCargoResults.Where(r => pickupIds.Contains(r.TripStopId)).ToListAsync(ct);
-        var noCargo = s.StopType == StopType.Delivery && relevant.All(l => pickups.SingleOrDefault(r => r.CargoLotId == l.Id)?.ActualQuantity == 0);
+        var noCargo = s.StopType == StopType.Delivery && relevant.All(l =>
+            pickups.SingleOrDefault(r => r.CargoLotId == l.Id) is { ActualQuantity: 0, ActualWeightKg: 0 });
         if (input.NoCargo && !noCargo) throw new BadRequestException("Vẫn còn hàng cần giao; không được bỏ qua đến điểm.");
         if (!input.NoCargo && (s.Status != TripStopStatus.InService || s.ArrivedAt == null || s.ServiceStartedAt == null))
             throw new ConflictException("Cần ghi Đã đến và Bắt đầu bốc/dỡ trước kết quả.");
@@ -221,6 +221,8 @@ internal sealed partial class TripExecutionService
                 row = row with { Reason = "Không có hàng để giao. Kết quả lấy: " + pickup?.Id + " · " + pickup?.Note };
             var message = ExecutionRules.ValidateActual(row, l.Quantity, l.WeightKg, maxQ, maxW);
             if (message != null) throw new BadRequestException($"{l.CargoCode}: {message}");
+            if (s.StopType == StopType.Delivery && !ExecutionRules.IsConsistentRemainder(maxQ - row.Quantity, maxW - row.WeightKg))
+                throw new BadRequestException(ExecutionRules.RemainderIssue(l.CargoCode, maxQ - row.Quantity, maxW - row.WeightKg));
             if (input.NoCargo && (row.Quantity != 0 || row.WeightKg != 0)) throw new BadRequestException("Không có hàng chỉ ghi lượng 0.");
             var isFull = row.Quantity == l.Quantity && row.WeightKg == l.WeightKg;
             full &= isFull; any |= row.Quantity > 0;
@@ -244,8 +246,11 @@ internal sealed partial class TripExecutionService
     {
         var ids = stops.Select(s => s.Id).ToArray();
         var results = await db.StopCargoResults.Where(r => ids.Contains(r.TripStopId)).ToListAsync(ct);
-        return lots.Select(l => new CargoActual(l.Id,
+        var remaining = lots.Select(l => new CargoActual(l.Id,
             results.Where(r => r.CargoLotId == l.Id).Sum(r => stops.Single(s => s.Id == r.TripStopId).StopType == StopType.Pickup ? r.ActualQuantity ?? 0 : -(r.ActualQuantity ?? 0)),
-            results.Where(r => r.CargoLotId == l.Id).Sum(r => stops.Single(s => s.Id == r.TripStopId).StopType == StopType.Pickup ? r.ActualWeightKg ?? 0 : -(r.ActualWeightKg ?? 0)), null)).Where(r => r.Quantity > 0).ToList();
+            results.Where(r => r.CargoLotId == l.Id).Sum(r => stops.Single(s => s.Id == r.TripStopId).StopType == StopType.Pickup ? r.ActualWeightKg ?? 0 : -(r.ActualWeightKg ?? 0)), null)).ToList();
+        foreach (var row in remaining.Where(r => !ExecutionRules.IsConsistentRemainder(r.Quantity, r.WeightKg)))
+            throw new ConflictException(ExecutionRules.RemainderIssue(lots.Single(l => l.Id == row.CargoLotId).CargoCode, row.Quantity, row.WeightKg));
+        return remaining.Where(r => r.Quantity > 0).ToList();
     }
 }

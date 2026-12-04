@@ -90,7 +90,7 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
         if (h is not null) handover = new(h.Id, h.Status.ToString(), h.CompanyAddress ?? "Hồ sơ lịch sử chưa ghi nhận địa điểm", h.CompanyLatitude, h.CompanyLongitude,
             h.ArrivedAt, h.HandedOverAt, h.ConfirmedAt,
             (await db.ReturnHandoverItems.Where(i => i.ReturnHandoverId == h.Id).ToListAsync(ct))
-                .Select(i => new CargoActual(i.CargoLotId, i.Quantity, 0, i.Reason, i.Condition.ToString())).ToArray(),
+                .Select(i => new CargoActual(i.CargoLotId, i.Quantity, i.WeightKg??0, i.Reason)).ToArray(),
             attachments.Where(a => a.EntityType == AttachmentEntityType.ReturnHandover && a.EntityId == h.Id).Select(FileDto).ToArray(), h.CompanyAddress is null);
         var driver = await db.Drivers.AsNoTracking().SingleOrDefaultAsync(d => d.AccountId == actor, ct);
         var current = driver is not null && t.CurrentDriverId == driver.Id && driver.EmploymentStatus == DriverEmploymentStatus.Active;
@@ -121,7 +121,9 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
             company.Value.Verified ? company.Value.VerificationSource : null,
             current && !competing && t.Status == TripStatus.Assigned, current && t.WorkCompletedAt == null,
             await db.GpsLocations.Where(g => g.TripId == id).MaxAsync(g => (DateTimeOffset?)g.ReceivedAt, ct),
-            await DepotReturnViewAsync(t, driver, ct), nextConnection);
+            await DepotReturnViewAsync(t, driver, ct), nextConnection,
+            lots.Count==0||lots.Any(l=>!results.Any(r=>r.CargoLotId==l.Id&&r.ActualQuantity!=null&&r.ActualWeightKg!=null&&stops.Any(s=>s.Id==r.TripStopId&&s.StopType==StopType.Delivery)))?"Unknown":
+            lots.All(l=>Actual(l,StopType.Delivery,false)==l.Quantity&&Actual(l,StopType.Delivery,true)==l.WeightKg)?"Full":lots.Any(l=>Actual(l,StopType.Delivery,false)>0||Actual(l,StopType.Delivery,true)>0)?"Partial":"None");
     }
     private void Audit(long actor, AccountRole role, long trip, string action, object? detail = null) => db.AuditLogs.Add(new()
     { ActorAccountId = actor, ActorType = role == AccountRole.Admin ? AuditActorType.Admin : AuditActorType.Driver,

@@ -26,9 +26,9 @@ public sealed class TripDepositGuard(LogisticsDbContext db) : ITripDepositGuard
             while (next is { } ancestorId && seen.Add(ancestorId))
             {
                 var ancestor = await db.TransportRequests.AsNoTracking().Where(r => r.Id == ancestorId)
-                    .Select(r => new { r.ParentRequestId, r.RequestType, r.CustomerId, r.DeletedAt })
+                    .Select(r => new { r.ParentRequestId, r.RequestType, r.CustomerId, r.DeletedAt, r.Status })
                     .SingleOrDefaultAsync(ct) ?? throw new ContractUnavailableException("Chuỗi yêu cầu nguồn không hợp lệ.");
-                if (ancestor.DeletedAt is not null || ancestor.CustomerId != request.CustomerId)
+                if (ancestor.DeletedAt is not null || ancestor.Status == TransportRequestStatus.Cancelled || ancestor.CustomerId != request.CustomerId)
                     throw new ContractUnavailableException("Chuỗi yêu cầu khác khách hàng.");
                 if (ancestor.RequestType == TransportRequestType.Normal && ancestor.ParentRequestId is null)
                 { rootId = ancestorId; next = null; break; }
@@ -61,4 +61,17 @@ public sealed class TripDepositGuard(LogisticsDbContext db) : ITripDepositGuard
                 && p.ProviderReference != null && p.ProviderReference != ""
                 && p.AmountComparisonStatus == AmountComparisonStatus.Exact)
         select current.RequestId;
+
+    internal static async Task<bool> HasPaidRootAsync(LogisticsDbContext db,long requestId,CancellationToken ct)
+    {
+        var seen=new HashSet<long>();long? next=requestId;long? customer=null;
+        while(next is {} id&&seen.Add(id)){
+            var r=await db.TransportRequests.AsNoTracking().SingleOrDefaultAsync(r=>r.Id==id,ct);
+            if(r==null||r.DeletedAt!=null||r.Status==TransportRequestStatus.Cancelled||customer!=null&&r.CustomerId!=customer)return false;
+            customer??=r.CustomerId;
+            if(r.RequestType==TransportRequestType.Normal&&r.ParentRequestId==null)return await PaidRequestIds(db).ContainsAsync(r.Id,ct);
+            if(r.RequestType!=TransportRequestType.Redelivery)return false;next=r.ParentRequestId;
+        }
+        return false;
+    }
 }

@@ -1,7 +1,7 @@
 namespace Logistics.Contracts.Trips;
 
 public sealed record ExecutionCommand(long RowVersion, Guid CommandId);
-public sealed record CargoActual(long CargoLotId, decimal Quantity, decimal WeightKg, string? Reason, string? Condition = null);
+public sealed record CargoActual(long CargoLotId, decimal Quantity, decimal WeightKg, string? Reason);
 public sealed record StopResultInput(long RowVersion, Guid CommandId, IReadOnlyList<CargoActual> Items, bool NoCargo = false);
 public sealed record HandoverInput(long RowVersion, Guid CommandId, IReadOnlyList<CargoActual> Items);
 public sealed record ExecutionFile(long Id, string Name, string ContentType, long Size, string Hash);
@@ -20,7 +20,7 @@ public sealed record ExecutionProgress(long TripId, string TripCode, string Cust
     DateTimeOffset? CustomerCompletedAt, DateTimeOffset? WorkCompletedAt, IReadOnlyList<ExecutionStop> Stops,
     ExecutionHandover? Handover, string CompanyAddress, decimal? CompanyLatitude, decimal? CompanyLongitude,
     string? LocationSource, bool CanStart, bool CanWrite, DateTimeOffset? LastGpsAt,
-    ExecutionDepotReturn? DepotReturn = null, ExecutionNextConnection? NextConnection = null);
+    ExecutionDepotReturn? DepotReturn = null, ExecutionNextConnection? NextConnection = null,string DeliveryOutcome = "Unknown");
 public sealed record ExecutionNextConnection(long TripId, string TripCode, string Mode, DateTimeOffset? StartAt, string? Issue,
     long AssignmentId = 0, string? PickupAddress = null);
 public sealed record ExecutionDepotReturn(string Address, DateTimeOffset? StartedAt, DateTimeOffset? EstimatedAt,

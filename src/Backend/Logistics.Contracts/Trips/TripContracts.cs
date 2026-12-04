@@ -17,7 +17,8 @@ public sealed record TripSummaryResponse(long Id, string TripCode, long RequestI
     DateTimeOffset PlannedStartAt, DateTimeOffset PlannedEndAt,
     long RowVersion, int PickupCount, int DeliveryCount,
     DateTimeOffset? ExecutionStartAt = null, DateTimeOffset? ExecutionCompletionAt = null,
-    DateTimeOffset? OccupiedUntil = null, long? CurrentDriverId = null, string? CurrentDriverName = null);
+    DateTimeOffset? OccupiedUntil = null, long? CurrentDriverId = null, string? CurrentDriverName = null,
+    string DeliveryOutcome="Unknown",string? PerformedDriverName=null,DateTimeOffset? WorkCompletedAt=null,bool HasAssignmentHistory=false);
 
 public sealed record TripStopResponse(long Id, long RequestStopId, string StopType,
     int SequenceNumber, string Address, string ContactName,

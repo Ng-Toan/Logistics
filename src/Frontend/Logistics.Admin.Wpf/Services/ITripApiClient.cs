@@ -4,6 +4,15 @@ namespace Logistics.Admin.Wpf.Services;
 
 public interface ITripApiClient
 {
+    Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<TripCompletionCheck> CompleteAsync(long id,ExecutionCommand input,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<IReadOnlyList<WarehouseSource>> WarehouseSourcesAsync(CancellationToken token=default)=>throw new NotSupportedException();
+    Task<RedeliverySaved> GetRequestForRedeliveryAsync(long id,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<RedeliverySaved> CreateRedeliveryAsync(CreateRedelivery input,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<RedeliverySaved> ReadyRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<RedeliverySaved> CancelRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<RedeliverySaved> ResizeRedeliveryAsync(long id,ResizeRedelivery input,CancellationToken token=default)=>throw new NotSupportedException();
+    Task MeasureSourceAsync(long id,WarehouseWeightMeasurement input,CancellationToken token=default)=>throw new NotSupportedException();
     Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token = default);
     Task<TripCreatePreviewResponse> PreviewAsync(long requestId, CancellationToken token = default);
     Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token = default);

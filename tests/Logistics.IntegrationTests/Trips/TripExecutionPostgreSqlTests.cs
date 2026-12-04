@@ -30,7 +30,7 @@ public sealed class Log31FactAttribute : FactAttribute
 [Trait("Category", "Log31PostgreSql")]
 public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITestOutputHelper output)
 {
-    private const string Connection=Logistics.IntegrationTests.Support.Log31PostgreSql.ConnectionString;
+    private static string Connection=>Logistics.IntegrationTests.Support.Log31PostgreSql.ConnectionString;
     // Synthetic location only; never deploy these coordinates as company data.
     private static IOptions<CompanyHandoverOptions> TestDepot => Options.Create(new CompanyHandoverOptions
         { Latitude=10.9m,Longitude=106.7m,VerificationSource="synthetic depot fixture only" });
@@ -153,7 +153,7 @@ public sealed partial class TripExecutionPostgreSqlTests(Xunit.Abstractions.ITes
         await gps.RecordLocationAsync(seeded.DriverAccount,sample with {SampleId=Guid.NewGuid(),CapturedAt=gpsClock.Now},default);
         p=await Cmd("company-arrive",null);
         await service.UploadAsync(seeded.DriverAccount,tripId,null,"handover.png","image/png",png,default);
-        var handover=new HandoverInput(p.RowVersion,Guid.NewGuid(),[new(lot,20,0,"undelivered","Intact")]);
+        var handover=new HandoverInput(p.RowVersion,Guid.NewGuid(),[new(lot,20,0,"undelivered")]);
         p=await service.CommandAsync(seeded.DriverAccount,tripId,"handover",null,handover,default);
         Assert.NotNull(p.WorkCompletedAt);Assert.Equal("AwaitingReconciliation",p.Status);Assert.False(p.CanWrite);
         Assert.Equal("HandedOver",p.Handover!.Status);Assert.Null(p.Handover.ConfirmedAt);

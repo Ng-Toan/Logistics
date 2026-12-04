@@ -61,7 +61,7 @@ public sealed partial class TripExecutionPostgreSqlTests
                 p=await Cmd("company-arrive");Assert.Null(p.WorkCompletedAt);Assert.False(p.DepotReturn!.CanStart);
                 await Evidence("RETURN_HANDOVER",p.Handover!.Id);
                 p=await service.CommandAsync(seed.DriverAccount,trip,"handover",null,
-                    new HandoverInput(p.RowVersion,Guid.NewGuid(),[new(lot,2,0,"two held bags","Intact")]),default);
+                    new HandoverInput(p.RowVersion,Guid.NewGuid(),[new(lot,2,0,"two held bags")]),default);
                 Assert.Equal(2,p.Handover!.Items.Single().Quantity);Assert.Null(p.Handover.ConfirmedAt);
                 var completed=await db.Trips.AsNoTracking().SingleAsync(t=>t.Id==trip);
                 Assert.StartsWith("Company:",completed.WorkEndSource);Assert.Equal(10.9m,completed.WorkEndLatitude);
