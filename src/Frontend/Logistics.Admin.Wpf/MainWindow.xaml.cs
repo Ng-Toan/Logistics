@@ -73,6 +73,7 @@ namespace Logistics.Admin.Wpf
         {
             if (_authenticationSession is null || !_authenticationSession.IsAuthenticated) return false;
             if(button==SimulationButton)return _simulationEnabled&&_authenticationSession.Role=="Admin";
+            if(button==RedeliveryButton)return _authenticationSession.Role=="Admin";
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
             return !WorkspaceAccess.IsStaff(_authenticationSession)
                 || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
@@ -90,6 +91,8 @@ namespace Logistics.Admin.Wpf
             finally{_capabilityBusy=false;}
             if(!_simulationLifetime.IsCancellationRequested)ApplyNavigationFilter();
         }
+        private void Redelivery_Click(object sender,RoutedEventArgs e)
+        {if(_authenticationSession.Role=="Admin")ShowPage(()=>new RedeliveryView(App.Services.GetRequiredService<ITripApiClient>()),"Quản lý giao bổ sung",RedeliveryButton);}
         private async void Simulation_Click(object sender,RoutedEventArgs e)
         {
             await RefreshSimulationCapability();if(!CanOpen(SimulationButton))return;

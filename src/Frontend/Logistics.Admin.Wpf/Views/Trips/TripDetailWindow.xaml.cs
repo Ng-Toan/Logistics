@@ -14,6 +14,12 @@ public partial class TripDetailWindow : Window
     {
         InitializeComponent(); MaxHeight=Math.Max(480,SystemParameters.WorkArea.Height-24);
         var execution = new TripExecutionPanel(api, id, isAdmin);
+        if(isAdmin)
+        {
+            var completion=new TripCompletionPanel(api,id);
+            ((TabControl)OperationsTab.Parent).Items.Add(new TabItem{Header="Kiểm tra kết quả / hoàn tất",Content=completion});
+            Closed+=(_,_)=>completion.Dispose();
+        }
         ((TabControl)OperationsTab.Parent).Items.Add(new TabItem { Header = "Thực hiện / bằng chứng / kho", Content = execution });
         if (isAdmin) ((TabControl)OperationsTab.Parent).Items.Add(new TabItem {
             Header = "Đổi kế hoạch đã phân công", Content = new AssignedTripReplanPanel(api, id) });
@@ -51,6 +57,7 @@ public partial class TripDetailWindow : Window
                 "AwaitingReconciliation" => "Chờ đối soát",
                 _ => detail.Trip.Status
             };
+            DeliveryOutcome=TripOutcome.Label(detail.Trip.DeliveryOutcome); DriverName=new TripListRow(detail.Trip).Driver;
             PlannedStart = Format(detail.Trip.PlannedStartAt);
             PlannedEnd = Format(detail.Trip.PlannedEndAt);
             ExecutionStart = detail.Trip.ExecutionStartAt is null ? "Chưa có kế hoạch tính toán" : TripPresentation.Time(detail.Trip.ExecutionStartAt);
@@ -75,6 +82,8 @@ public partial class TripDetailWindow : Window
         public string RequestCode { get; }
         public string CustomerName { get; }
         public string Status { get; }
+        public string DeliveryOutcome { get; }
+        public string DriverName { get; }
         public string PlannedStart { get; }
         public string PlannedEnd { get; }
         public string ExecutionStart { get; }

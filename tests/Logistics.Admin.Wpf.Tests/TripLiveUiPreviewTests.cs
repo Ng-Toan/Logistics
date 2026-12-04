@@ -98,6 +98,13 @@ public sealed class TripLiveUiPreviewTests
             var detail=new TripDetailWindow(fixture,1,true){Owner=main,Width=1050,Height=740};detail.Show();
             await Ready(()=>detail.DataContext is not null);await Capture(detail,"14-detail");
             ((TabItem)detail.FindName("OperationsTab")).IsSelected=true;await Capture(detail,"15-detail-plan-history");detail.Close();
+            var closeDetail=new TripDetailWindow(fixture,5,true){Owner=main,Width=1080,Height=740};closeDetail.Show();
+            var tabs=(TabControl)((TabItem)closeDetail.FindName("OperationsTab")).Parent;
+            tabs.Items.OfType<TabItem>().Single(t=>t.Content is TripCompletionPanel).IsSelected=true;
+            await Task.Delay(200);await Capture(closeDetail,"LOG33-trip-completion");closeDetail.Close();
+            var redelivery=new RedeliveryView(fixture);var sourceWindow=new Window{Title="LOG-33 · Quản lý giao bổ sung · Fixture",Owner=main,Width=1280,Height=800,Content=redelivery};sourceWindow.Show();await Task.Delay(200);
+            var sourceGrid=RedeliveryWorkflowTests.All<DataGrid>(redelivery).Single();sourceGrid.SelectedIndex=0;
+            await Capture(sourceWindow,"LOG33-redelivery");sourceWindow.Close();
             var legacy=new TripDetailWindow(fixture,2,true){Owner=main,Width=1050,Height=740};legacy.Show();
             await Ready(()=>legacy.DataContext is not null);await Capture(legacy,"16-legacy");legacy.Close();main.Close();
         },90);

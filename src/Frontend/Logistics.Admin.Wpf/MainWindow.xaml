@@ -134,6 +134,7 @@
                                 <Button x:Name="TrackingButton" Content="Theo dõi trực tiếp" Tag="Location24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Tracking_Click"/>
+                                <Button x:Name="RedeliveryButton" Content="Quản lý giao bổ sung" Tag="Box24" Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2" Click="Redelivery_Click"/>
                                 <Button x:Name="SimulationButton" Content="Giám sát mô phỏng" Tag="Location24" Visibility="Collapsed"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2" Click="Simulation_Click"/>
                                 <Button x:Name="IncidentButton" Content="Sự cố &amp; giao lại" Tag="Warning24"

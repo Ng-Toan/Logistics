@@ -150,8 +150,17 @@ internal sealed partial class TripExecutionService
         if (action == "depot-return-start")
         {
             if (trip.DepotReturnStartedAt is not null || now < trip.WorkCompletedAt) throw new ConflictException("Mốc về Kho không còn hợp lệ.");
+            var duration = seconds!.Value;
+            if (duration >= (DateTimeOffset.MaxValue - now).TotalSeconds)
+                throw new ConflictException("Thời lượng tuyến về Kho vượt giới hạn thời gian có thể lưu. Cần tính lại tuyến.");
+            // Npgsql truncates timestamp ticks to microseconds, while make_interval rounds
+            // fractional seconds. Compute with the constraint's exact expression and double
+            // parameter so the persisted duration and ETA agree after the Npgsql round-trip.
+            var estimated = await db.Database.SqlQuery<DateTime>(
+                $"SELECT {now}::timestamptz + make_interval(secs => {duration}::double precision) AS \"Value\"")
+                .SingleAsync(ct);
             trip.DepotReturnDriverId = driver.Id; trip.DepotReturnStartedAt = now;
-            trip.DepotReturnRouteSeconds = seconds; trip.DepotReturnEstimatedAt = now.AddSeconds(seconds!.Value);
+            trip.DepotReturnRouteSeconds = duration; trip.DepotReturnEstimatedAt = new DateTimeOffset(estimated);
             trip.DepotLatitude = company.Value.Latitude; trip.DepotLongitude = company.Value.Longitude;
             trip.DepotLocationSource = company.Value.VerificationSource;
         }

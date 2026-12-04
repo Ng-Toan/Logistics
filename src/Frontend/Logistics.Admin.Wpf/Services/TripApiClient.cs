@@ -9,6 +9,15 @@ namespace Logistics.Admin.Wpf.Services;
 internal sealed class TripApiClient(HttpClient http, IAuthenticationSession session) : ITripApiClient, IDirectAssignmentApiClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    public Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)=>SendAsync<TripCompletionCheck>(HttpMethod.Get,$"api/trip-operations/{id}/check",null,token);
+    public Task<TripCompletionCheck> CompleteAsync(long id,ExecutionCommand input,CancellationToken token=default)=>SendAsync<TripCompletionCheck>(HttpMethod.Post,$"api/trip-operations/{id}/complete",input,token,true);
+    public Task<IReadOnlyList<WarehouseSource>> WarehouseSourcesAsync(CancellationToken token=default)=>SendAsync<IReadOnlyList<WarehouseSource>>(HttpMethod.Get,"api/trip-operations/warehouse-sources",null,token);
+    public Task<RedeliverySaved> GetRequestForRedeliveryAsync(long id,CancellationToken token=default)=>SendAsync<RedeliverySaved>(HttpMethod.Get,$"api/trip-operations/redeliveries/{id}",null,token);
+    public Task<RedeliverySaved> CreateRedeliveryAsync(CreateRedelivery input,CancellationToken token=default)=>SendAsync<RedeliverySaved>(HttpMethod.Post,"api/trip-operations/redeliveries",input,token,true);
+    public Task<RedeliverySaved> ReadyRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)=>SendAsync<RedeliverySaved>(HttpMethod.Post,$"api/trip-operations/redeliveries/{id}/ready",input,token,true);
+    public Task<RedeliverySaved> CancelRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)=>SendAsync<RedeliverySaved>(HttpMethod.Post,$"api/trip-operations/redeliveries/{id}/cancel",input,token,true);
+    public Task<RedeliverySaved> ResizeRedeliveryAsync(long id,ResizeRedelivery input,CancellationToken token=default)=>SendAsync<RedeliverySaved>(HttpMethod.Put,$"api/trip-operations/redeliveries/{id}",input,token,true);
+    public async Task MeasureSourceAsync(long id,WarehouseWeightMeasurement input,CancellationToken token=default)=>_ = await SendAsync<JsonElement>(HttpMethod.Post,$"api/trip-operations/warehouse-sources/{id}/measure",input,token,true);
 
     public Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token = default)
         => SendAsync<IReadOnlyList<EligibleTripRequestResponse>>(HttpMethod.Get, "api/trips/eligible-requests", null, token);
@@ -81,16 +90,19 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
             if (!response.IsSuccessStatusCode)
             {
                 var message = $"Thao tác chuyến thất bại (HTTP {(int)response.StatusCode}).";
+                IReadOnlyDictionary<string,string[]>? errors=null;
                 if ((int)response.StatusCode < 500) try
                 {
                     using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
                     if (json.RootElement.TryGetProperty("detail", out var detail)
                         && detail.ValueKind == JsonValueKind.String)
                         message = TripErrorMessage.Safe(detail.GetString(), message);
+                    if(json.RootElement.TryGetProperty("errors",out var fields)&&fields.ValueKind==JsonValueKind.Object)
+                        errors=fields.Deserialize<Dictionary<string,string[]>>(JsonOptions);
                 }
                 catch (JsonException) { }
                 if ((int)response.StatusCode >= 500) message = "Máy chủ chưa hoàn tất phản hồi. Vui lòng tải lại để kiểm tra kết quả.";
-                throw new AuthenticationApiException(message, response.StatusCode) { OutcomeUnknown = writing && (int)response.StatusCode >= 500 };
+                throw new AuthenticationApiException(message, response.StatusCode) { ValidationErrors=errors, OutcomeUnknown = writing && (int)response.StatusCode >= 500 };
             }
             return await response.Content.ReadFromJsonAsync<T>(JsonOptions, token)
                 ?? throw new AuthenticationApiException("API trả về dữ liệu chuyến không hợp lệ.") { OutcomeUnknown = writing };

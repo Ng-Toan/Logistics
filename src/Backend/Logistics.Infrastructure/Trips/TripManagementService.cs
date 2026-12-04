@@ -18,10 +18,9 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 {
     public async Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token)
     {
-        var paidRequests = TripDepositGuard.PaidRequestIds(db);
+        var paidRequests = await PaidDispatchRequestsAsync(token);
         return await db.TransportRequests.AsNoTracking()
-            .Where(r => r.RequestType == TransportRequestType.Normal
-                && r.ParentRequestId == null
+            .Where(r => (r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null || r.RequestType == TransportRequestType.Redelivery && r.ParentRequestId != null)
                 && r.Status == TransportRequestStatus.ReadyForDispatch
                 && r.ApprovedAt != null && r.DeletedAt == null
                 && paidRequests.Contains(r.Id)
@@ -35,11 +34,10 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     public async Task<TripCreatePreviewResponse> PreviewAsync(long requestId, CancellationToken token)
     {
-        var paidRequests = TripDepositGuard.PaidRequestIds(db);
+        var paidRequests = await PaidDispatchRequestsAsync(token);
         var request = await db.TransportRequests.AsNoTracking().Include(r => r.Customer)
             .SingleOrDefaultAsync(r => r.Id == requestId && r.DeletedAt == null
-                && r.RequestType == TransportRequestType.Normal
-                && r.ParentRequestId == null
+                && (r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null || r.RequestType == TransportRequestType.Redelivery && r.ParentRequestId != null)
                 && r.Status == TransportRequestStatus.ReadyForDispatch
                 && r.ApprovedAt != null && paidRequests.Contains(r.Id), token)
             ?? throw new NotFoundException("Yêu cầu không còn đủ điều kiện tạo chuyến.");
@@ -62,16 +60,21 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     public async Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token)
     {
-        return await ScopedTrips().OrderByDescending(t => t.CreatedAt)
+        var rows = await ScopedTrips().OrderByDescending(t => t.CreatedAt)
             .ThenByDescending(t => t.Id)
-            .Select(t => new TripSummaryResponse(t.Id, t.TripCode, t.RequestId, t.Request.RequestCode,
+            .Select(t => new { t.ActualStartAt, t.WorkCompletedAt, Summary = new TripSummaryResponse(t.Id, t.TripCode, t.RequestId, t.Request.RequestCode,
                 t.Request.Customer.CustomerName, t.Status.ToString(), t.PlannedStartAt,
                 t.PlannedEndAt ?? t.PlannedStartAt, t.RowVersion,
                 db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Pickup),
                 db.TripStops.Count(s => s.TripId == t.Id && s.StopType == StopType.Delivery),
                 t.ExecutionStartAt, t.ExecutionCompletionAt, t.OccupiedUntil,
-                t.CurrentDriverId, t.CurrentDriver == null ? null : t.CurrentDriver.FullName))
+                t.CurrentDriverId, t.CurrentDriver == null ? null : t.CurrentDriver.FullName) })
             .ToListAsync(token);
+        if (actor.IsStaff() || rows.Count == 0) return rows.Select(r => r.Summary).ToArray();
+        var facts = await TripSummaryFacts.LoadAsync(db, rows.Select(r => r.Summary.Id).ToArray(),
+            rows.Select(r => r.Summary.RequestId).Distinct().ToArray(), token);
+        return rows.Select(r => ApplyFacts(r.Summary, r.WorkCompletedAt,
+            facts(r.Summary.Id, r.Summary.RequestId, r.ActualStartAt, r.WorkCompletedAt))).ToArray();
     }
 
     public async Task<TripDetailResponse> GetAsync(long id, CancellationToken token)
@@ -92,8 +95,8 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             && !await db.AssignmentOffers.AnyAsync(o => o.TripId == id, token)
             && !await db.TripAssignments.AnyAsync(a => a.TripId == id, token);
         return new TripDetailResponse(
-            Summary(trip, trip.Request.RequestCode, trip.Request.Customer.CustomerName,
-                stops.Count(s => s.StopType == StopType.Pickup), stops.Count(s => s.StopType == StopType.Delivery)),
+            await EnrichAsync(Summary(trip, trip.Request.RequestCode, trip.Request.Customer.CustomerName,
+                stops.Count(s => s.StopType == StopType.Pickup), stops.Count(s => s.StopType == StopType.Delivery)), token),
             trip.Request.RequestedPickupAt, trip.Request.RequestedDeliveryAt,
             stops.Select(s => new TripStopResponse(s.Id, s.RequestStopId, s.StopType.ToString(),
                 s.PlannedSequence, s.Address, s.RequestStop.ContactName,
@@ -118,8 +121,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
                 $"SELECT * FROM public.transport_requests WHERE request_id={input.RequestId} FOR UPDATE")
                 .ToListAsync(token)).SingleOrDefault()
                 ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
-            if (request.RequestType != TransportRequestType.Normal
-                || request.ParentRequestId is not null
+            if ((request.RequestType == TransportRequestType.Normal ? request.ParentRequestId is not null : request.RequestType != TransportRequestType.Redelivery || request.ParentRequestId is null)
                 || request.Status != TransportRequestStatus.ReadyForDispatch
                 || request.ApprovedAt is null || request.DeletedAt is not null)
                 throw new ConflictException("Yêu cầu không còn đủ điều kiện tạo chuyến. Hãy tải lại.");
@@ -128,7 +130,15 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             var stops = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == request.Id)
                 .OrderBy(s => s.SequenceNumber).ThenBy(s => s.Id).ToListAsync(token);
             var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == request.Id).ToListAsync(token);
-            ValidateManifest(stops, lots);
+            ValidateManifest(stops, lots, request.RequestType);
+            if(request.RequestType==TransportRequestType.Redelivery)
+            {
+                foreach(var origin in lots.Select(c=>c.OriginCargoLotId!.Value).Distinct().Order())
+                    await db.CargoLots.FromSqlInterpolated($"SELECT * FROM public.cargo_lots WHERE cargo_lot_id={origin} FOR UPDATE").AsNoTracking().ToListAsync(token);
+                if(!await WarehouseManifestReadyAsync(db,request.Id,token))
+                    throw new ConflictException("Nguồn Kho hoặc số dư lượng/kg không nhất quán. Cần đối chiếu hồ sơ giao bổ sung trước khi tạo chuyến.");
+            }
+            await new TripDepositGuard(db).EnsureEligibleAsync(request.Id, token);
             var oldTimePassed =
                 request.RequestedPickupAt is { } pickup && pickup <= clock.GetUtcNow()
                 || request.RequestedDeliveryAt is { } delivery && delivery <= clock.GetUtcNow();
@@ -262,7 +272,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             throw new BadRequestException("Giờ bắt đầu phải ở tương lai và giờ kết thúc phải sau giờ bắt đầu.");
     }
 
-    private static void ValidateManifest(IReadOnlyList<RequestStop> stops, IReadOnlyList<CargoLot> lots)
+    private static void ValidateManifest(IReadOnlyList<RequestStop> stops, IReadOnlyList<CargoLot> lots, TransportRequestType requestType)
     {
         if (stops.Count < 2 || !stops.Any(s => s.StopType == StopType.Pickup)
             || !stops.Any(s => s.StopType == StopType.Delivery) || lots.Count == 0
@@ -272,7 +282,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         if (stops.Select(s => s.SequenceNumber).Distinct().Count() != stops.Count
             || stops.Where(s => s.StopType == StopType.Pickup).Max(s => s.SequenceNumber)
                 >= stops.Where(s => s.StopType == StopType.Delivery).Min(s => s.SequenceNumber)
-            || lots.Any(l => l.OriginCargoLotId is not null || l.SupplementSource is not null
+            || lots.Any(l => (requestType == TransportRequestType.Normal ? l.OriginCargoLotId is not null || l.SupplementSource is not null : l.OriginCargoLotId is null || l.SupplementSource != SupplementSource.WarehouseReturn)
                 || l.Quantity <= 0 || l.WeightKg <= 0
                 || !ids.Contains(l.PickupStopId) || !ids.Contains(l.DeliveryStopId)
                 || stops.Single(s => s.Id == l.PickupStopId).StopType != StopType.Pickup
@@ -280,6 +290,31 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             throw new BadRequestException("Thứ tự điểm hoặc liên kết lô hàng không hợp lệ.");
     }
 
+    private async Task<TripSummaryResponse> EnrichAsync(TripSummaryResponse summary, CancellationToken ct)
+    {
+        var times = await db.Trips.Where(t => t.Id == summary.Id)
+            .Select(t => new { t.ActualStartAt, t.WorkCompletedAt }).SingleAsync(ct);
+        var facts = await TripSummaryFacts.LoadAsync(db, [summary.Id], [summary.RequestId], ct);
+        return ApplyFacts(summary, times.WorkCompletedAt,
+            facts(summary.Id, summary.RequestId, times.ActualStartAt, times.WorkCompletedAt));
+    }
+
+    private static TripSummaryResponse ApplyFacts(TripSummaryResponse summary, DateTimeOffset? completed, TripSummaryFacts.Facts facts)
+        => summary with { DeliveryOutcome = facts.Outcome, PerformedDriverName = facts.PerformedDriverName,
+            WorkCompletedAt = completed, HasAssignmentHistory = facts.HasAssignmentHistory };
+
+    private async Task<long[]> PaidDispatchRequestsAsync(CancellationToken ct)
+    {
+        var paid=(await TripDepositGuard.PaidRequestIds(db).ToArrayAsync(ct)).ToHashSet();
+        var requests=await db.TransportRequests.AsNoTracking().Where(r=>r.DeletedAt==null&&r.Status!=TransportRequestStatus.Cancelled).Select(r=>new{r.Id,r.ParentRequestId,r.CustomerId,r.RequestType}).ToListAsync(ct);
+        var byId=requests.ToDictionary(r=>r.Id);var eligible=new List<long>();
+        foreach(var request in requests){var current=request;var seen=new HashSet<long>();while(current.RequestType==TransportRequestType.Redelivery&&current.ParentRequestId is {} parent&&seen.Add(current.Id)&&byId.TryGetValue(parent,out var ancestor)&&ancestor.CustomerId==request.CustomerId)current=ancestor;
+            if(current.RequestType==TransportRequestType.Normal&&current.ParentRequestId==null&&paid.Contains(current.Id)
+                &&(request.RequestType==TransportRequestType.Normal||await WarehouseManifestReadyAsync(db,request.Id,ct)))eligible.Add(request.Id);}
+        return eligible.ToArray();
+    }
+    internal static Task<bool> WarehouseManifestReadyAsync(LogisticsDbContext context,long request,CancellationToken ct)=>
+        context.Database.SqlQuery<bool>($"SELECT public.log33_warehouse_manifest_ready({request}) AS \"Value\"").SingleAsync(ct);
     private static TripSummaryResponse Summary(Trip t, string code, string customer,
         int pickups, int deliveries, string? driverName = null) => new(t.Id, t.TripCode, t.RequestId, code,
         customer, t.Status.ToString(), t.PlannedStartAt,

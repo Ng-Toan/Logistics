@@ -30,6 +30,7 @@ internal sealed class TripExecutionApiFactory(bool planningRoutes = false) : Web
     };
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        using(var verified=Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync().GetAwaiter().GetResult()){}
         builder.ConfigureHostConfiguration(c=>c.AddInMemoryCollection(Settings));
         return base.CreateHost(builder);
     }

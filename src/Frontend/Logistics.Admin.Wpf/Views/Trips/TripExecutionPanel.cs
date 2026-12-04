@@ -19,12 +19,21 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,8,0,8) };
     private readonly DispatcherTimer age = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly TextBlock gps = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? lifetime;
+    private int generation;
+    private bool disposed,writePending;
     private bool busy, uncertain;
     private DateTimeOffset? lastGps;
     private bool workEnded;
     private bool gpsReading;
-    public void Dispose() { age.Stop(); lifetime.Cancel(); lifetime.Dispose(); }
+    private bool Current(int epoch,CancellationToken token)=>!disposed&&lifetime!=null&&epoch==generation&&!token.IsCancellationRequested;
+    private void Stop()
+    {
+        age.Stop();var stopped=lifetime;lifetime=null;generation++;busy=false;gpsReading=false;
+        if(writePending)uncertain=true;
+        if(stopped!=null)try{stopped.Cancel();}finally{stopped.Dispose();}
+    }
+    public void Dispose() { if(disposed)return;disposed=true;Stop(); }
     public TripExecutionPanel(ITripApiClient api, long tripId, bool isAdmin, Func<bool>? confirmWarehouse = null)
     {
         this.api = api; this.tripId = tripId; this.isAdmin = isAdmin;
@@ -34,22 +43,25 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         reload.Click += async (_,_) => await ReloadAsync(); body.Children.Add(reload); body.Children.Add(message); body.Children.Add(gps);
         age.Tick += async (_,_) =>
         {
+            if(lifetime==null||disposed)return;
+            var epoch=generation;var token=lifetime.Token;
             GpsLabel();
-            if (!isAdmin || workEnded || gpsReading || lifetime.IsCancellationRequested) return;
+            if (!isAdmin || workEnded || gpsReading) return;
             gpsReading = true;
             try
             {
-                var snapshot = await api.ExecutionGpsAsync(tripId,lifetime.Token);
+                var snapshot = await api.ExecutionGpsAsync(tripId,token);
+                if(!Current(epoch,token))return;
                 if (snapshot.LastLocation is { } location && (lastGps is null || location.RecordedAt >= lastGps)) lastGps = location.RecordedAt;
                 if (snapshot.WorkCompletedAt is not null) workEnded = true;
                 GpsLabel();
             }
             catch (OperationCanceledException) { }
-            catch { gps.Text = "Chưa tải được vị trí mới; lần cập nhật cuối " + Time(lastGps); }
-            finally { gpsReading = false; }
+            catch { if(Current(epoch,token))gps.Text = "Chưa tải được vị trí mới; lần cập nhật cuối " + Time(lastGps); }
+            finally { if(Current(epoch,token))gpsReading = false; }
         };
-        Loaded += async (_,_) => { age.Start(); await ReloadAsync(); };
-        Unloaded += (_,_) => age.Stop();
+        Loaded += async (_,_) => { if(disposed||lifetime!=null)return;lifetime=new();generation++;age.Start();await ReloadAsync(); };
+        Unloaded += (_,_) => Stop();
     }
     private static string Time(DateTimeOffset? t) => t?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss") ?? "—";
     private void Text(string value, bool heading = false) => body.Children.Add(new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap,
@@ -59,35 +71,41 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
             ? "Vị trí đã cũ · lần cập nhật cuối " + Time(lastGps) : "GPS cập nhật " + Time(lastGps);
     private async Task ReloadAsync()
     {
-        if (busy) return; busy = true; message.Text = "Đang tải kết quả…";
-        try { var p = await api.ExecutionAsync(tripId, lifetime.Token); uncertain = false; Render(p); message.Text = "Đã tải kết quả từ backend."; }
-        catch (Exception ex) { message.Text = TripErrorMessage.From(ex); }
-        finally { busy = false; }
+        if (busy||lifetime==null||disposed) return;
+        var epoch=generation;var token=lifetime.Token;busy=true;message.Text="Đang tải kết quả…";
+        try { var p=await api.ExecutionAsync(tripId,token);if(!Current(epoch,token))return;if(!writePending)uncertain=false;Render(p);message.Text="Đã tải kết quả từ backend."; }
+        catch (Exception ex) { if(Current(epoch,token))message.Text=TripErrorMessage.From(ex); }
+        finally { if(Current(epoch,token))busy=false; }
     }
     private void Evidence(IReadOnlyList<ExecutionFile> files)
     {
         foreach (var file in files)
         {
+            var epoch=generation;var token=lifetime!.Token;
             var button = new Button { Content = "Xem ảnh · " + file.Name, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,4,0,4) };
             button.Click += async (_,_) =>
             {
+                if(!Current(epoch,token))return;
                 button.IsEnabled = false;
                 try
                 {
-                    var bytes = await api.ExecutionEvidenceAsync(tripId, file.Id, lifetime.Token);
+                    var bytes = await api.ExecutionEvidenceAsync(tripId,file.Id,token);
+                    if(!Current(epoch,token))return;
                     using var stream = new MemoryStream(bytes);
                     var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze();
                     new Window { Owner = Window.GetWindow(this), Title = file.Name, Width = 850, Height = 700,
                         Content = new ScrollViewer { Content = new Image { Source = bitmap, Stretch = System.Windows.Media.Stretch.Uniform } } }.Show();
                 }
-                catch (Exception ex) { message.Text = TripErrorMessage.From(ex); }
-                finally { button.IsEnabled = true; }
+                catch (Exception ex) { if(Current(epoch,token))message.Text=TripErrorMessage.From(ex); }
+                finally { if(Current(epoch,token))button.IsEnabled=true; }
             };
             body.Children.Add(button);
         }
     }
     private void Render(ExecutionProgress p)
     {
+        if(lifetime==null||disposed)return;
+        var epoch=generation;var token=lifetime.Token;
         while (body.Children.Count > 3) body.Children.RemoveAt(3);
         lastGps = p.LastGpsAt; workEnded = p.WorkCompletedAt != null; GpsLabel();
         Text($"Khởi hành: {Time(p.DepartedAt)} · Xong điểm khách: {Time(p.CustomerCompletedAt)} · Kết thúc công việc: {Time(p.WorkCompletedAt)}");
@@ -119,8 +137,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         foreach (var row in h.Items)
         {
             var lot = p.Stops.SelectMany(s => s.Cargo).FirstOrDefault(c => c.Id == row.CargoLotId);
-            var condition = row.Condition switch { "Intact" => "Nguyên vẹn", "Damaged" => "Hư hỏng", "MissingParts" => "Thiếu bộ phận", _ => row.Condition };
-            Text($"{lot?.Name ?? row.CargoLotId.ToString()} · tài xế bàn giao {row.Quantity} {lot?.Unit}. Tình trạng: {condition}. {row.Reason}");
+            Text($"{lot?.Name ?? row.CargoLotId.ToString()} · tài xế bàn giao {row.Quantity} {lot?.Unit}. {row.Reason}");
             if (isAdmin && h.Status == "HandedOver" && !h.IsLegacy)
             {
                 Text("Số lượng kho thực nhận:"); var q = new TextBox { MaxWidth = 250, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 180 };
@@ -131,7 +148,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         var confirm = new Button { Content = "Xác nhận lượng kho thực nhận", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,12,0,12) };
         confirm.Click += async (_,_) =>
         {
-            if (busy || uncertain) return;
+            if (!Current(epoch,token)||busy||uncertain||writePending) return;
             var items = new List<CargoActual>();
             foreach (var (row,q) in quantities)
             {
@@ -139,11 +156,12 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
                 { message.Text = "Cần kiểm đếm đúng lượng bàn giao. Chênh lệch được đối soát ngoài hệ thống trước khi xác nhận."; return; }
                 items.Add(row with { Quantity = amount });
             }
-            if (!confirmWarehouse()) return;
+            if (!confirmWarehouse()||!Current(epoch,token)) return;
             busy = true; confirm.IsEnabled = false;
-            try { Render(await api.ConfirmHandoverAsync(tripId, new(p.RowVersion, Guid.NewGuid(), items), lifetime.Token)); message.Text = "Đã xác nhận kho. Lượng này mới được dùng làm nguồn bổ sung."; }
-            catch (Exception ex) { uncertain = true; message.Text = TripErrorMessage.From(ex) + " Tải lại trạng thái trước khi thao tác tiếp."; }
-            finally { busy = false; if (!uncertain) confirm.IsEnabled = true; }
+            writePending=true;
+            try { var saved=await api.ConfirmHandoverAsync(tripId,new(p.RowVersion,Guid.NewGuid(),items),token);if(!Current(epoch,token))return;Render(saved);message.Text="Đã xác nhận kho. Lượng này mới được dùng làm nguồn bổ sung."; }
+            catch (Exception ex) { if(Current(epoch,token)){uncertain=true;message.Text=TripErrorMessage.From(ex)+" Tải lại trạng thái trước khi thao tác tiếp.";} }
+            finally { writePending=false;if(Current(epoch,token)){busy=false;if(!uncertain)confirm.IsEnabled=true;} }
         };
         body.Children.Add(confirm);
     }

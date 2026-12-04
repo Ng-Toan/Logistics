@@ -6,6 +6,14 @@ namespace Logistics.Admin.Wpf.Tests;
 // Synthetic API responses for workflow/visual tests. No routing or eligibility rules live in WPF.
 internal sealed class TripWorkflowFixtureApi : ITripApiClient
 {
+    public Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)=>Task.FromResult(new TripCompletionCheck(id,Version,"Partial","Nguyễn Minh An",Start.AddHours(1),null,null,[]));
+    public Task<ExecutionProgress> ExecutionAsync(long id,CancellationToken token=default)=>Task.FromResult(new ExecutionProgress(id,"TRIP-000023","Công ty An Bình","AwaitingReconciliation",Version,Start,Start.AddHours(1),Start,Start.AddMinutes(50),Start.AddHours(1),[
+        new(11,"Pickup","Partial","Điểm lấy Tân Bình","Liên hệ lấy","0901234567",10.7m,106.6m,Start,Start,Start.AddMinutes(20),false,[new(1,"LOT-01","Thùng hàng","thùng",100,100,80,80,60,60,80,80,"Nguồn chỉ có 80 thùng")],[new(1,"Ảnh lấy hàng.png","image/png",100,"fixture")]),
+        new(12,"Delivery","Partial","Điểm giao Quận 7","Liên hệ giao","0901234567",10.7m,106.7m,Start.AddMinutes(30),Start.AddMinutes(30),Start.AddMinutes(50),false,[new(1,"LOT-01","Thùng hàng","thùng",100,100,80,80,60,60,60,60,"Bàn giao 20 thùng còn lại về công ty")],[new(2,"Ảnh giao hàng.png","image/png",100,"fixture")])],
+        new(1,"Confirmed","Kho công ty",10.9m,106.7m,Start.AddMinutes(55),Start.AddHours(1),Start.AddHours(2),[new(1,20,20,"Giao bổ sung theo yêu cầu")],[new(3,"Ảnh bàn giao Kho.png","image/png",100,"fixture")]),"Kho công ty",10.9m,106.7m,"Fixture",false,false,null,DeliveryOutcome:"Partial"));
+    public Task<IReadOnlyList<WarehouseSource>> WarehouseSourcesAsync(CancellationToken token=default)=>Task.FromResult<IReadOnlyList<WarehouseSource>>([
+        new(1,2,1,"TRIP-000023",11,"REQ-000011","Công ty An Bình","LOT-01","Thùng hàng", "thùng",20,20,5,5,"Confirmed","Điểm giao Quận 7",[new(21,"REQ-000021","Draft",null,5,5)],11,"REQ-000011",31,"HD-FIXTURE-000031"),
+        new(2,3,2,"TRIP-000024",12,"REQ-000012","Công ty Minh Anh","LOT-02","Bao hàng","bao",10,50,0,0,"HandedOver","Điểm giao Thủ Đức",[])]);
     internal static readonly DateTimeOffset Start=DateTimeOffset.Parse("2030-01-07T13:00:00+07:00");
     public long Version=7;
     public bool SavedPlan=true, CurrentPlan=true, Assigned;

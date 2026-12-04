@@ -15,6 +15,7 @@ public sealed class TripListViewModel : BaseViewModel, IDisposable
     private int generation;
     private bool busy, loaded, disposed;
     private string search = "", status = "", feedback = "Đang tải chuyến…";
+    private string outcome="";
     private TripListRow? selected;
     public TripListViewModel(ITripApiClient api, bool isAdmin)
     {
@@ -37,18 +38,20 @@ public sealed class TripListViewModel : BaseViewModel, IDisposable
     public string EmptyText => Trips.Count == 0 ? "Chưa có chuyến. Tạo chuyến từ yêu cầu đã sẵn sàng điều phối." : "Không có chuyến khớp tìm kiếm hoặc bộ lọc.";
     public string Search { get => search; set { if (SetProperty(ref search, value ?? "")) RefreshFilter(); } }
     public string Status { get => status; set { if (SetProperty(ref status, value ?? "")) RefreshFilter(); } }
+    public string Outcome { get=>outcome;set{if(SetProperty(ref outcome,value??""))RefreshFilter();} }
     public TripListRow? Selected { get => selected; set { if (SetProperty(ref selected, value)) OnPropertyChanged(string.Empty); } }
-    private bool Matches(object value) => value is TripListRow row && (status.Length == 0 || row.Source.Status == status)
+    private bool Matches(object value) => value is TripListRow row && (status.Length == 0 || row.Source.Status == status) && (outcome.Length==0||row.Source.DeliveryOutcome==outcome)
         && new[] { row.TripCode, row.RequestCode, row.CustomerName }.Any(s => s.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase));
     private void RefreshFilter() { View.Refresh(); OnPropertyChanged(string.Empty); }
     public async Task ReloadAsync()
     {
         if (disposed) return;
-        request?.Cancel(); request?.Dispose(); request = new();
+        CancelLoading(); request = new();
+        var token=request.Token;
         var current = ++generation; busy = true; loaded = false; selected = null; Trips.Clear(); feedback = "Đang tải chuyến…"; Notify();
         try
         {
-            var rows = await api.ListAsync(request.Token);
+            var rows = await api.ListAsync(token);
             if (disposed || generation != current) return;
             foreach (var item in rows) Trips.Add(new(item));
             loaded = true; feedback = "Danh sách chuyến · giờ Việt Nam (UTC+7)";
@@ -58,8 +61,8 @@ public sealed class TripListViewModel : BaseViewModel, IDisposable
         finally { if (!disposed && generation == current) { busy = false; RefreshFilter(); Notify(); } }
     }
     private void Notify() { OnPropertyChanged(string.Empty); ReloadCommand.NotifyCanExecuteChanged(); }
-    public void CancelLoading() { generation++; request?.Cancel(); busy = false; }
-    public void Dispose() { disposed = true; CancelLoading(); request?.Dispose(); }
+    public void CancelLoading() { generation++;var stopped=request;request=null;busy=false;if(stopped!=null)try{stopped.Cancel();}finally{stopped.Dispose();} }
+    public void Dispose() { if(disposed)return;disposed=true;CancelLoading(); }
 }
 
 public sealed record TripListRow(TripSummaryResponse Source)
@@ -67,10 +70,11 @@ public sealed record TripListRow(TripSummaryResponse Source)
     public string TripCode => Source.TripCode;
     public string RequestCode => Source.RequestCode;
     public string CustomerName => Source.CustomerName;
-    public string Driver => Source.CurrentDriverName ?? "Chưa phân công";
+    public string Driver => Source.CurrentDriverName ?? Source.PerformedDriverName ?? (Source.WorkCompletedAt!=null||Source.Status is "Completed" or "AwaitingReconciliation" ? "Chưa xác định người thực hiện" : Source.HasAssignmentHistory?"Chưa có phân công hiện tại":"Chưa phân công");
     public string Start => Source.ExecutionStartAt is null ? "Chưa có kế hoạch tính toán" : "Bắt đầu  " + TripPresentation.Time(Source.ExecutionStartAt);
     public string Completion => Source.ExecutionCompletionAt is null ? "" : "Hoàn tất  " + TripPresentation.Time(Source.ExecutionCompletionAt);
     public string Occupied => Source.OccupiedUntil is null ? "—" : TripPresentation.Time(Source.OccupiedUntil);
     public string Status => TripPresentation.Status(Source.Status);
+    public string DeliveryOutcome => TripOutcome.Label(Source.DeliveryOutcome);
     public string Legacy => $"Giờ legacy: {TripPresentation.Time(Source.PlannedStartAt)} → {TripPresentation.Time(Source.PlannedEndAt)}";
 }

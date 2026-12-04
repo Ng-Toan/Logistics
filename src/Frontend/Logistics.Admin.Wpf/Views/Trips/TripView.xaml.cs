@@ -12,6 +12,8 @@ public partial class TripView : UserControl
 {
     private readonly ITripApiClient api;
     internal TripListViewModel Model { get; }
+    private bool editorOpen;
+    internal Func<Logistics.Contracts.Trips.TripSummaryResponse?,TripEditorWindow>? EditorFactory { get; set; }
     public TripView() : this(App.Services.GetRequiredService<ITripApiClient>(),
         string.Equals(App.Services.GetRequiredService<IAuthenticationSession>().Role,"Admin",StringComparison.OrdinalIgnoreCase)) { }
     internal TripView(ITripApiClient api) : this(api,true) { }
@@ -23,14 +25,25 @@ public partial class TripView : UserControl
     private async void Create_Click(object sender,RoutedEventArgs e)
     {
         if(!Model.CanCreate)return;
-        new TripEditorWindow(api,null){Owner=Window.GetWindow(this)}.ShowDialog();
-        await Model.ReloadAsync();
+        await EditTripAsync(null);
     }
     private async void Edit_Click(object sender,RoutedEventArgs e)
     {
         if(!Model.CanEdit)return;
-        new TripEditorWindow(api,Model.Selected!.Source){Owner=Window.GetWindow(this)}.ShowDialog();
-        await Model.ReloadAsync();
+        await EditTripAsync(Model.Selected!.Source);
+    }
+    private async Task EditTripAsync(Logistics.Contracts.Trips.TripSummaryResponse? editing)
+    {
+        if(editorOpen)return;editorOpen=true;
+        try
+        {
+            var editor=EditorFactory?.Invoke(editing)??new TripEditorWindow(api,editing);
+            editor.Owner=Window.GetWindow(this);editor.ShowDialog();
+            if(!IsLoaded||editor.OwnerIsClosing)return;
+            await Model.ReloadAsync();
+            if(editor.ResultTrip is {} saved&&IsLoaded)Model.Selected=Model.Trips.FirstOrDefault(t=>t.Source.Id==saved.Id);
+        }
+        finally{editorOpen=false;}
     }
     private async void Assign_Click(object sender,RoutedEventArgs e)
     {

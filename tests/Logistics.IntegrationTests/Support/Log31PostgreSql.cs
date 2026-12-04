@@ -6,10 +6,15 @@ namespace Logistics.IntegrationTests.Support;
 // Never accept an application connection string or fall back to IConfiguration.
 internal static class Log31PostgreSql
 {
-    internal const string ConnectionString = "Host=127.0.0.1;Port=55431;Database=test_log31_execution;Username=log31_test;Password=log31-test-only";
+    internal static string ConnectionString => Environment.GetEnvironmentVariable("LOGISTICS_DEPOT_PRECISION_NATIVE")=="1"
+        ? "Host=127.0.0.1;Port=55433;Database=test_log31_execution;Username=log31_test;Password=log31-test-only;Pooling=false"
+        : "Host=127.0.0.1;Port=55431;Database=test_log31_execution;Username=log31_test;Password=log31-test-only";
 
     internal static async Task<NpgsqlConnection> OpenVerifiedAsync()
     {
+        // Native tests still verify database, user, port AND the task-owned cluster directory before any write.
+        if(Environment.GetEnvironmentVariable("LOGISTICS_DEPOT_PRECISION_NATIVE")=="1")
+            return await DepotPrecisionPostgreSql.OpenVerifiedAsync();
         if (Environment.GetEnvironmentVariable("LOGISTICS_LOG31_DISPOSABLE") != "1")
             throw new InvalidOperationException("LOG-31 disposable tests require explicit opt-in.");
         var settings = new NpgsqlConnectionStringBuilder(ConnectionString);

@@ -153,7 +153,7 @@
             <DockPanel>
                 <Button DockPanel.Dock="Right" x:Name="SaveButton" Content="Tạo chuyến"
                         Click="Save_Click" Style="{StaticResource PrimaryButton}" MinWidth="124" Margin="10,0,0,0"/>
-                <Button DockPanel.Dock="Right" Content="Hủy" IsCancel="True" Padding="22,11"
+                <Button DockPanel.Dock="Right" Content="Hủy" Click="Cancel_Click" Padding="22,11"
                         Background="White" Foreground="#334155" BorderBrush="#CBD5E1" Cursor="Hand"/>
                 <StackPanel>
                     <TextBlock x:Name="FooterHint" Text="Chuyến mới sẽ ở trạng thái Chờ phân công" Foreground="#64748B" FontSize="12"/>

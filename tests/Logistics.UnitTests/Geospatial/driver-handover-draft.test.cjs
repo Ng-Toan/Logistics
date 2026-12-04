@@ -23,13 +23,21 @@ async function setup() {
     const fields=()=>ids.executionDetail.querySelectorAll('input,textarea,select');
     const quantity=()=>fields().find(x=>x.tag==='input'&&x.type==='number');
     const reason=()=>fields().find(x=>x.tag==='textarea'),condition=()=>fields().find(x=>x.tag==='select');
-    const fill=()=>{quantity().value='50';quantity().oninput();reason().value='Counted at company';reason().oninput();condition().value='Intact';condition().onchange();};
+    const fill=()=>{quantity().value='50';quantity().oninput();reason().value='Counted at company';reason().oninput();};
     const submit=()=>ids.executionDetail.querySelectorAll('button').find(x=>x.textContent==='Xác nhận bàn giao và kết thúc công việc')?.onclick();
     return {ids,p,all,cargo,fill,submit,quantity,reason,condition,refresh:()=>ids.executionRefresh.onclick(),writes:()=>writes,timeout:()=>{loseResponse=true;}};
 }
+test('historical one-sided remainder shows reconciliation instead of finish or handover',async()=>{
+    const s=await setup();
+    s.cargo.deliveredQuantity=s.cargo.collectedQuantity;
+    await s.refresh();
+    const detail=s.ids.executionDetail;
+    assert.match(detail.querySelectorAll('p').map(p=>p.textContent).join(' '),/Lô C1: số lượng và kg còn giữ không nhất quán/);
+    assert.equal(detail.querySelectorAll('button').some(b=>/không còn hàng|Xác nhận bàn giao/.test(b.textContent)),false);
+});
 for(const timeout of [false,true])test(`Pending draft survives ${timeout?'timeout':'503'} and backend reload`,async()=>{
     const s=await setup();s.fill();if(timeout)s.timeout();await s.submit();await s.submit();assert.equal(s.writes(),1);
-    await s.refresh();assert.equal(s.quantity().value,'50');assert.equal(s.reason().value,'Counted at company');assert.equal(s.condition().value,'Intact');assert.equal(s.writes(),1);
+    await s.refresh();assert.equal(s.quantity().value,'50');assert.equal(s.reason().value,'Counted at company');assert.equal(s.condition(),undefined);assert.equal(s.writes(),1);
 });
 test('Lost response after backend commit displays saved values without editable replay',async()=>{
     const s=await setup();s.fill();await s.submit();s.p.handover.status='HandedOver';s.p.handover.items=[{cargoLotId:1,quantity:50,condition:'Intact',reason:'backend saved'}];s.p.status='AwaitingReconciliation';s.p.canWrite=false;s.p.workCompletedAt='2026-11-25T01:00:00Z';
@@ -48,7 +56,7 @@ test('Stop result draft is preserved independently of handover draft',async()=>{
 });
 test('Changed handover location evidence does not silently restore the old draft',async()=>{
     const s=await setup();s.fill();s.p.handover.address='Changed backend evidence';await s.refresh();
-    assert.equal(s.quantity().value,'');assert.equal(s.condition().value,'');
+    assert.equal(s.quantity().value,'');assert.equal(s.condition(),undefined);
     assert.match(s.ids.executionDetail.querySelectorAll('p').map(x=>x.textContent).join(' '),/đã thay đổi/);
     await s.submit();assert.equal(s.writes(),0);
 });

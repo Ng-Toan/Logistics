@@ -61,6 +61,7 @@ public static class DependencyInjection
         services.AddScoped<IWorkScheduleReadService, WorkScheduleReadService>();
         services.AddScoped<IWorkScheduleWriteService, WorkScheduleWriteService>();
         services.AddScoped<ITripManagementService, TripManagementService>();
+        services.AddScoped<ITripOperationsService, TripOperationsService>();
         services.AddScoped<ITripExecutionService, TripExecutionService>();
         services.AddMemoryCache();
         services.AddSingleton<ExecutionFileStore>();

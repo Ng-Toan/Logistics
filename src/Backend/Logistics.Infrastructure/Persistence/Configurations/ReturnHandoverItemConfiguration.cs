@@ -12,7 +12,7 @@ internal sealed class ReturnHandoverItemConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("return_handover_items", table =>
         {
-            table.HasCheckConstraint("return_handover_items_condition_check", "((condition)::text = ANY ((ARRAY['INTACT'::character varying, 'DAMAGED'::character varying, 'MISSING_PARTS'::character varying])::text[]))");
+            table.HasCheckConstraint("return_handover_items_weight_kg_check","weight_kg>0");
             table.HasCheckConstraint("return_handover_items_quantity_check", "(quantity > (0)::numeric)");
             table.HasCheckConstraint("return_handover_items_reason_check", "(length(TRIM(BOTH FROM reason)) > 0)");
         });
@@ -34,10 +34,7 @@ internal sealed class ReturnHandoverItemConfiguration : IEntityTypeConfiguration
             .HasColumnName("quantity")
             .HasPrecision(14, 3);
 
-        builder.Property(e => e.Condition)
-            .HasColumnName("condition")
-            .HasMaxLength(20)
-            .HasConversion(new UpperSnakeCaseEnumConverter<ReturnItemCondition>());
+        builder.Property(e=>e.WeightKg).HasColumnName("weight_kg").HasPrecision(14,3);
 
         builder.Property(e => e.Reason)
             .HasColumnName("reason")

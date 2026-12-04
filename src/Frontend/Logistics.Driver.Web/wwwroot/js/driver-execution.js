@@ -9,7 +9,7 @@
     const drafts = new Map(), handoverDrafts = new Map();
     const terminal = s => ['Completed','Partial','Failed'].includes(s.status);
     const time = v => v ? new Date(v).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}) : '—';
-    const statuses = {Assigned:'Chờ khởi hành',InProgress:'Đang thực hiện',AwaitingReconciliation:'Chờ đối soát',Completed:'Đã đối soát',Paused:'Tạm dừng'};
+    const statuses = {Assigned:'Chờ khởi hành',InProgress:'Đang thực hiện',AwaitingReconciliation:'Chờ đối soát',Completed:'Đã hoàn thành',Paused:'Tạm dừng'};
     const stopStatuses={Completed:'Đã xử lý đủ',Partial:'Xử lý một phần',Failed:'Không lấy/giao được'};
     const handoverStatuses={Pending:'Đã đến nơi bàn giao',HandedOver:'Tài xế đã bàn giao',Confirmed:'Kho đã xác nhận'};
     const node = (tag, text, cls) => { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; };
@@ -119,7 +119,7 @@
         for(const s of p.stops){
             const card=node('section',undefined,'execution-card');card.append(node('h3',`${s.kind==='Pickup'?'Điểm lấy':'Điểm giao'} · ${s.address}`),node('p',`${s.contactName} · ${s.contactPhone}`));
             const can=p.canWrite && p.status==='InProgress' && next?.id===s.id;
-            const empty=s.kind==='Delivery' && s.cargo.every(c=>c.collectedQuantity===0);
+            const empty=s.kind==='Delivery' && s.cargo.every(c=>c.collectedQuantity===0 && c.collectedWeightKg===0);
             const rows=[];
             for(const c of s.cargo){
                 card.append(node('p',`${c.name} (${c.code}) · Kế hoạch ${c.expectedQuantity} ${c.unit} / ${c.expectedWeightKg} kg · Đã lấy ${c.collectedQuantity}, đã giao ${c.deliveredQuantity}, chưa lấy ${c.expectedQuantity-c.collectedQuantity}, còn giữ ${c.collectedQuantity-c.deliveredQuantity}`));
@@ -145,13 +145,18 @@
                 }
             }detail.append(card);
         }
+        detail.append(node('p','Kết quả giao hàng: '+({Full:'Giao đủ',Partial:'Giao một phần',None:'Không giao được',Unknown:'Chưa xác định'}[p.deliveryOutcome]||'Chưa xác định')));
         const lots=new Map();for(const s of p.stops)for(const c of s.cargo)lots.set(c.id,c);
-        const remaining=[...lots.values()].filter(c=>c.collectedQuantity>c.deliveredQuantity);
+        const inconsistent=[...lots.values()].filter(c=>c.deliveredQuantity>c.collectedQuantity || c.deliveredWeightKg>c.collectedWeightKg
+            || (c.collectedQuantity===c.deliveredQuantity)!==(c.collectedWeightKg===c.deliveredWeightKg));
+        for(const c of inconsistent)detail.append(node('p',`Lô ${c.code}: số lượng và kg còn giữ không nhất quán. Cần đối chiếu với Admin.`));
+        const remaining=[...lots.values()].filter(c=>c.collectedQuantity>c.deliveredQuantity && c.collectedWeightKg>c.deliveredWeightKg);
         if(!next && p.canWrite && p.status==='InProgress'){
             const company=node('section',undefined,'execution-card');company.append(node('h3','Kết thúc công việc'),node('p',p.companyAddress));
             if(remaining.length && ((p.handover?p.handover.latitude:p.companyLatitude)==null || (p.handover?p.handover.longitude:p.companyLongitude)==null))
                 company.append(node('p','Chưa có tọa độ công ty đã xác minh. Có thể ghi nhận bàn giao, nhưng chưa đủ căn cứ kiểm di chuyển nối tiếp; liên hệ Admin để kiểm tra cấu hình địa điểm.'));
-            if(!remaining.length)button(company,'Kết thúc công việc — không còn hàng',()=>mutate('finish'));
+            if(inconsistent.length)company.append(node('p','Chưa thể kết thúc hoặc bàn giao cho đến khi đối chiếu số liệu.'));
+            else if(!remaining.length)button(company,'Kết thúc công việc — không còn hàng',()=>mutate('finish'));
             else if(!p.handover)button(company,'Đã đến nơi bàn giao công ty',()=>mutate('company-arrive'));
             else if(p.handover.isLegacy)company.append(node('p','Bàn giao lịch sử thiếu căn cứ địa điểm. Cần đối soát với Admin trước khi tiếp tục.'));
             else if(p.handover.status==='Pending'){
@@ -161,29 +166,25 @@
                         c.expectedWeightKg,c.collectedWeightKg,c.deliveredWeightKg,
                         p.handover.arrivedAt,p.handover.address,p.handover.latitude,p.handover.longitude]);
                     const saved=handoverDrafts.get(key), matches=!saved || saved.basis===basis;
-                    if(!matches)company.append(node('p',`Căn cứ ${c.name} đã thay đổi. Kiểm đếm lại trước khi nhập mới. Nháp trước: ${saved.quantity}, ${saved.reason}, ${saved.condition}.`));
+                    if(!matches)company.append(node('p',`Căn cứ ${c.name} đã thay đổi. Kiểm đếm lại trước khi nhập mới. Nháp trước: ${saved.quantity}, ${saved.reason}.`));
                     company.append(node('p',`${c.name}: còn giữ ${c.collectedQuantity-c.deliveredQuantity} ${c.unit}`));
                     const q=field(company,'Lượng bàn giao',key,matches?saved?.quantity:'','number'),r=field(company,'Lý do/ghi chú bàn giao',key,matches?saved?.reason:'','textarea');
                     q.min='0';q.step='0.001';
-                    const label=node('label','Tình trạng hàng'),condition=node('select');
-                    for(const [value,text]of[['','Chọn tình trạng'],['Intact','Nguyên vẹn'],['Damaged','Hư hỏng'],['MissingParts','Thiếu bộ phận']]){const o=node('option',text);o.value=value;condition.append(o);}
-                    condition.value=matches?saved?.condition??'':'';
-                    const save=()=>handoverDrafts.set(key,{basis,quantity:q.value,reason:r.value,condition:condition.value});
-                    q.oninput=r.oninput=condition.onchange=save;
-                    label.append(condition);company.append(label);rows.push({c,q,r,condition,save});
+                    const save=()=>handoverDrafts.set(key,{basis,quantity:q.value,reason:r.value});
+                    q.oninput=r.oninput=save;rows.push({c,q,r,save});
                 }
                 files(company,p.handover.evidence);upload(company,null,p.handover.evidence);
                 button(company,'Xác nhận bàn giao và kết thúc công việc',()=>{
                     rows.forEach(r=>r.save());
-                    if(rows.some(r=>r.q.value===''||!r.condition.value)){message.textContent='Cần kiểm đếm, nhập lượng bàn giao và chọn tình trạng hàng.';return;}
-                    return mutate('handover',{items:rows.map(r=>({cargoLotId:r.c.id,quantity:Number(r.q.value),weightKg:0,reason:r.r.value,condition:r.condition.value}))});
+                    if(rows.some(r=>r.q.value==='')){message.textContent='Cần kiểm đếm và nhập lượng bàn giao.';return;}
+                    return mutate('handover',{items:rows.map(r=>({cargoLotId:r.c.id,quantity:Number(r.q.value),weightKg:0,reason:r.r.value}))});
                 });
             }detail.append(company);
         }
         if(p.handover){
             detail.append(node('p',`Bàn giao: ${handoverStatuses[p.handover.status]||p.handover.status} · ${time(p.handover.handedOverAt)} · Kho xác nhận: ${time(p.handover.confirmedAt)}`));
             if(p.handover.status!=='Pending'||!p.canWrite||p.workCompletedAt){
-                for(const item of p.handover.items||[])detail.append(node('p',`Lô ${item.cargoLotId}: đã bàn giao ${item.quantity} · ${item.condition||''} · ${item.reason||''}`));
+                for(const item of p.handover.items||[])detail.append(node('p',`Lô ${item.cargoLotId}: đã bàn giao ${item.quantity} · ${item.reason||''}`));
                 for(const key of handoverDrafts.keys())if(key.startsWith(`${p.tripId}:`))handoverDrafts.delete(key);
             }
         }

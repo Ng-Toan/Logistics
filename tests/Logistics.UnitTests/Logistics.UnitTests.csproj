@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><None Include="..\..\database\migrations\20261202_160000_LOG_33_operational_close_and_redelivery.sql" Link="Schema/20261202_160000_LOG_33_operational_close_and_redelivery.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><None Include="../../database/migrations/20261125_210000_LOG_31_driver_trip_execution.sql" Link="Schema/20261125_210000_LOG_31_driver_trip_execution.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 
   <PropertyGroup>
