@@ -28,6 +28,8 @@ public sealed record ContractSummary(long Id, string Number, long RequestId, str
     decimal Remaining, long RowVersion, bool IsCurrent, DateTimeOffset? CompletedSigningAt, DateTimeOffset? SentAt, DateTimeOffset? DepositDueAt)
 {
     public Logistics.Contracts.Staff.InternalReviewInfo? InternalReview { get; init; }
+    public Logistics.Contracts.TransportRequests.RequestFulfillment? Fulfillment { get; init; }
+    public decimal ValidPaidAmount { get; init; }
 }
 public sealed record ContractDetail(ContractSummary Contract, ContractSnapshotData? Snapshot, ContractTermsInput? Terms,
     IReadOnlyList<ContractFileInfo> Files, string Resolution, ContractEmailStatus? Delivery);

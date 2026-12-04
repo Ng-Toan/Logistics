@@ -6,6 +6,7 @@ using Logistics.Contracts.Trips;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmentService;
 
 namespace Logistics.Infrastructure.Trips;
 
@@ -31,6 +32,7 @@ internal sealed partial class TripExecutionService
         if (commandId == Guid.Empty || version < 0) throw new BadRequestException("Cần mã thao tác và phiên bản hiện hành.");
         await AccessAsync(actor, id, false, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await Fulfillment.LockTripAsync(db,id,ct);
         await LockAsync(id, actor, ct);
         db.ChangeTracker.Clear();
         var path = $"/api/trip-execution/{id}/{action}/{stopId}";
@@ -57,6 +59,8 @@ internal sealed partial class TripExecutionService
         var h = await db.ReturnHandovers.SingleOrDefaultAsync(h => h.TripId == id && h.CompanyAddress != null, ct);
         if (action == "start")
         {
+            if(!await db.TransportRequests.AnyAsync(r=>r.Id==t.RequestId&&r.Status==TransportRequestStatus.ReadyForDispatch&&r.DeletedAt==null,ct))
+                throw new ConflictException("Hồ sơ của chuyến chưa sẵn sàng điều phối hoặc đã thay đổi; cần tải lại trước khi khởi hành.");
             if (await db.TripAssignments.AnyAsync(a => a.DriverId == assignment!.DriverId && a.TripId != id
                 && a.Trip.DepotReturnStartedAt != null && a.Trip.DepotReturnedAt == null, ct))
                 throw new ConflictException("Cần xác nhận đã về Kho trước khi khởi hành nhiệm vụ tiếp theo.");
@@ -174,7 +178,9 @@ internal sealed partial class TripExecutionService
             HttpMethod = IdempotencyHttpMethod.Post, RequestHash = hash, ProcessingStatus = IdempotencyProcessingStatus.Completed,
             ResponseStatusCode = 200, ResponseBody = JsonDocument.Parse("{\"saved\":true}"),
             CreatedAt = now, UpdatedAt = now, CompletedAt = now, ExpiresAt = now.AddDays(30) });
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        await db.SaveChangesAsync(ct);
+        await Fulfillment.SyncTripAsync(db,id,actor,"Tác nghiệp: "+action,ct);
+        await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return await ReadAsync(actor, id, ct);
     }

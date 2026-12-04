@@ -250,6 +250,8 @@ public sealed class TransportRequestListItem(
     TransportRequestSummaryResponse response)
 {
     public string RequestType => response.RequestType;
+    public string RequestKind=>RequestType=="Redelivery"?"Hồ sơ giao bổ sung":"Yêu cầu gốc";
+    public string FulfillmentText=>FulfillmentPresentation.Label(response.Fulfillment);
     public long Id => response.Id;
 
     public string RequestCode => response.RequestCode;

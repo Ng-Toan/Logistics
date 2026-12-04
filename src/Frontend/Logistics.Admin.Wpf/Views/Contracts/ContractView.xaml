@@ -8,6 +8,7 @@
                 <ResourceDictionary Source="../Requests/RequestStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <local:ContractStatusConverter x:Key="StatusText" />
+            <vm:FulfillmentProgressConverter x:Key="FulfillmentText" />
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -69,7 +70,13 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Tiến độ thực hiện" Binding="{Binding Fulfillment, Converter={StaticResource FulfillmentText}}" Width="220" ElementStyle="{StaticResource CellText}" />
                     <DataGridTextColumn Header="Phiên bản" Binding="{Binding Version}" Width="90" ElementStyle="{StaticResource CenterText}" />
+                    <DataGridTemplateColumn Header="Bản hiện hành" Width="100"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+                        <TextBlock><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource CenterText}"><Setter Property="Text" Value="Bản cũ"/><Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCurrent}" Value="True"><Setter Property="Text" Value="Hiện hành"/></DataTrigger>
+                        </Style.Triggers></Style></TextBlock.Style></TextBlock>
+                    </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                     <DataGridTextColumn Header="Tổng tiền (VND)" Binding="{Binding Total, StringFormat=N0}" Width="150" MinWidth="125" ElementStyle="{StaticResource NumberText}" />
                 </DataGrid.Columns>
             </DataGrid>

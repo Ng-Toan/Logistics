@@ -1,0 +1,103 @@
+BÀN GIAO — tiến độ yêu cầu và hợp đồng — 04/12/2026
+
+Branch: refactor/Update-payment-and-contract
+HEAD: c52fef7744d51e82f19c2cc70fc3feb300c007b1
+Working tree ban đầu sạch; giữ các bản LOG-33 đã có trên HEAD. Không stage/commit/push/PR/merge.
+Mã migration LOG-33 do người dùng xác nhận trong phiên này.
+
+1. Kết quả
+
+- Một NORMAL gốc, nhiều hồ sơ/chuyến thực hiện. Mỗi request vẫn tối đa một chuyến.
+- Khởi hành mới chuyển request tương ứng/gốc sang IN_PROGRESS trong cùng transaction; tạo chuyến/phân công không tự chuyển.
+- Chỉ COMPLETED khi đủ lượng và kg của từng lô gốc qua toàn chuỗi, có căn cứ hợp lệ và các chuyến liên quan được Admin hoàn tất vận hành.
+- Không tăng nghĩa vụ khi tạo lô con, không tính giữ chỗ/lấy hàng/bàn giao Kho là khách đã nhận, không bù lô này sang lô khác.
+- Phân loại phần chưa giao không cộng trùng; nhánh có nguồn Kho tiếp tục truy đúng nguồn khi chưa lấy tiếp. Liên kết điểm lấy/giao lệch được báo cần đối chiếu theo predicate LOG-33 hiện có.
+- Canceled chưa thực hiện hợp lệ không chặn chỉ vì còn lịch sử; lịch sử đã thực hiện bất thường không tự bị loại.
+- GET không ghi. Lịch sử không đủ căn cứ không tự được hoàn thành/backfill; có API Admin đối chiếu với phiên bản/basis/reason/CommandId.
+- Giữ Completed/Partial của từng chuyến; chuyến con Full tính theo manifest riêng. Báo giá/hợp đồng, nội dung/PDF ký, cọc và các số Total/Deposit/Remaining giữ nguyên.
+- Không triển khai Quản lý thanh toán, FINAL_PAYMENT, ghi tiền thủ công, link VNPAY phần còn lại hoặc tự CLOSED.
+
+Backend/API:
+  DTO RequestFulfillment; interface IRequestFulfillmentService; implementation RequestFulfillmentService.
+  ReadAsync, ReadManyAsync (bulk, tối đa 100 ID), ReadForUpdateAsync (caller giữ transaction, trả NORMAL gốc sau khóa chuỗi/hợp đồng), ReconcileAsync.
+  GET /api/transport-requests/{id}/fulfillment — Admin/Staff đúng phạm vi.
+  POST /api/transport-requests/{id}/fulfillment/reconcile — Admin, không nhận trạng thái đích.
+  Progress cũng có trong summary yêu cầu/hợp đồng và detail chuyến. Staff không nhận link/chi tiết ngoài phạm vi.
+
+UI:
+  Danh sách yêu cầu có loại hồ sơ và tiến độ gốc; bộ lọc trạng thái hiện có được giữ.
+  Chi tiết yêu cầu/chuyến có nghĩa vụ gốc, thực giao, phần còn lại theo lô và liên kết hồ sơ/chuyến đúng ID.
+  Hợp đồng có cột tiến độ tách trạng thái pháp lý, cột bản hiện hành; chi tiết có cùng tiến độ gốc và tiền đã thu từ giao dịch hợp lệ. Bản cũ giữ trạng thái riêng.
+
+2. File chính và khóa
+
+Mới:
+  database/migrations/20261204_100000_LOG_33_service_fulfillment.sql
+  src/Backend/Logistics.Contracts/TransportRequests/RequestFulfillment.cs
+  src/Backend/Logistics.Application/TransportRequests/IRequestFulfillmentService.cs
+  src/Backend/Logistics.Infrastructure/TransportRequests/RequestFulfillmentService.cs
+  src/Backend/Logistics.Api/Controllers/RequestFulfillmentController.cs
+  src/Frontend/Logistics.Admin.Wpf/ViewModels/FulfillmentPresentation.cs
+  src/Frontend/Logistics.Admin.Wpf/Views/Requests/FulfillmentPanel.cs
+  tests/Logistics.IntegrationTests/Trips/TripExecutionFulfillmentTests.cs
+  tests/Logistics.Admin.Wpf.Tests/FulfillmentWorkflowTests.cs
+
+Điểm nối đã sửa: TripExecutionCommands, TripOperationsService, TripManagementService, DirectAssignmentService, TripPlanningService/AssignedTripReplanning; TransportRequestReadService; ContractService; DTO summary/detail; view/viewmodel yêu cầu, chuyến, hợp đồng.
+Khóa NORMAL trước, rồi request trong chuỗi theo ID, sau đó các khóa trip/driver/source cũ. Các đường lập kế hoạch/phân công/đổi giờ dùng cùng thứ tự. ReadForUpdate khóa thêm hợp đồng hiện hành, không commit transaction của bên gọi.
+Audit trạng thái/idempotency cùng transaction nghiệp vụ; lỗi rollback cả hai. Không sửa DepotReturnExecution hay các bản sửa CTS/modal đã có.
+
+3. Migration, lịch sử và kế hoạch
+
+Migration mới chỉ thêm function/trigger, không đổi cột nên không có mapping EF mới; không sửa các migration trước.
+Tổng hợp theo nhóm bằng SQL recursive/set-based, kiểm chuỗi/lô, chứng cứ lượng/kg và predicate nguồn Kho. Guard chặn Completed giả/quay về bước chuẩn bị; đợt này không có đường tự đóng hồ sơ.
+Migration không tự ghi trạng thái lịch sử hoặc tạo người duyệt/thời điểm hoàn tất giả. API reconcile đọc lại dưới khóa; thiếu căn cứ/nguồn lệch phải đối chiếu. Nhãn cũ Completed không tự mở điều kiện thu.
+Fixture cũ dừng catalog trước feature có adapter test-only mô phỏng caller cũ cho các lệnh progress chưa tồn tại; adapter tắt ngay khi áp migration feature. Không có nhánh bỏ qua guard/migration trong code sản phẩm.
+
+Lỗi hồi quy đã tự sửa: tăng request.row_version vì tiến độ làm plan/GPS bị coi stale. Audit trạng thái nay ghi versionBefore/versionAfter; kiểm plan chỉ chuẩn hóa một chuỗi delta chỉ-trạng-thái liên tục có provenance, sau khởi hành. Vẫn hash toàn bộ manifest, giữ row_version thật và giữ nguyên PlanningBasis/PlanningSnapshot đã lưu. Chỉnh dữ liệu thật hoặc revision không giải thích được vẫn bị chặn. Đồng thời sửa kiểm lại phiên bản sau preflight đổi kế hoạch để start thắng trả Conflict, không thành BadRequest do status đổi giữa các lần đọc.
+
+Triển khai bản API/WPF và migration đồng bộ. Agent CHƯA chạy migration vào DB ứng dụng. Dùng runner chính thức trên bản build/publish mới với DefaultConnection và Migrations:ExpectedDatabase đã xác minh:
+  dotnet Logistics.Api.dll --database-command status --Migrations:ExpectedDatabase=<TEN_DB_DA_XAC_MINH>
+  dotnet Logistics.Api.dll --database-command migrate --Migrations:ExpectedDatabase=<TEN_DB_DA_XAC_MINH>
+  dotnet Logistics.Api.dll --database-command status --Migrations:ExpectedDatabase=<TEN_DB_DA_XAC_MINH>
+Không bootstrap DB có dữ liệu hoặc sửa journal/migration cũ để né preflight.
+
+4. Lệnh thực chạy và bằng chứng
+
+Đã đọc database/AGENTS.md, xác minh config cô lập trước build/test. Runner xóa env kế thừa, dùng Testing và profile/temp tổng hợp ngoài repo, --no-restore, cache package cố định, target tests/Log31.ExcludePrivateSettings.targets. Output test chỉ có appsettings.Geospatial.json tổng hợp (4 byte), không copy settings riêng.
+PostgreSQL native disposable: 127.0.0.1:55433, test_log31_execution/log31_test; guard kiểm thêm data_directory đúng .artifacts/log33-depot-pg-90a33b6e53194705b89e3b0417b76933/data trước reset/ghi. Không dùng DB ứng dụng.
+
+Từ repo đã chạy:
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Build
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Integration
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Fulfillment
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Compatibility
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Wpf
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Unit
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 Architecture
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 NativeTrip
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 NativeRedelivery
+  & ./.artifacts/request-fulfillment-20261204/Run-Isolated.ps1 JavaScript
+
+Build: dotnet build Logistics.sln -c Release --no-restore cùng target cô lập/NuGetPackageRoot: PASS, 0 warning/0 error.
+Integration: dotnet test Logistics.IntegrationTests -c Release --no-build --no-restore --filter Category=Log31PostgreSql: 62/62 PASS, không skip. Có đủ 6 regression precision về Kho PASS.
+Fulfillment: filter FullyQualifiedName~TripExecutionPostgreSqlTests.Fulfillment: 12/12 PASS. Chạy lại trên migration/batch interface cuối sau lượt đầy đủ, gồm liên kết điểm giao lệch, hai truy vấn cho bulk read và Staff không đọc lẫn phạm vi.
+Compatibility: 9/9 PASS sau sửa plan/version và race. Nhóm này cũng PASS lại trong lượt Integration đầy đủ.
+WPF: 497 PASS / 4 opt-in SKIP / 0 FAIL, tổng 501. Bao gồm 7 case mới; kiểm cửa sổ thật trong STA, điều hướng đúng ID, refresh, không cộng thành 13, hai phiên bản hợp đồng giữ ACTIVE/SUPERSEDED và cùng tiến độ gốc.
+NativeTrip: 1/1 PASS; NativeRedelivery: 1/1 PASS (hai opt-in liên quan chạy riêng). Hai opt-in map/simulation ngoài phạm vi không chạy.
+Unit: 723 PASS / 1 SKIP (Photon live) / 0 FAIL. Architecture: 2/2 PASS. JavaScript driver: 34/34 PASS, không sửa JS.
+Đo số truy vấn: trang yêu cầu size 1/100 cùng 3 reader queries; public bulk-read 2 reader queries cho hai hồ sơ; trip-list giữ 4 queries ở 1/12 chuyến. Contract list đã bỏ foreach Summary và lấy labels/payment/progress theo nhóm. Không có nghiệm thu tải/performance trên dữ liệu vận hành.
+
+Lượt lỗi đã tự xử lý và chạy lại:
+- Fulfillment đầu 10/11: fixture thử hủy nhánh chưa lấy, gặp guard P1010 hiện hành. Giữ guard, đổi test về kỳ vọng bị chặn; không mở rộng nhánh đó. Ca hủy hợp lệ từ Kho kiểm riêng và không xóa nghĩa vụ.
+- Integration đầu 56/62: 5 ca GPS/giám sát stale plan và 1 race đổi kế hoạch/khởi hành. Đã sửa nguyên nhân tích hợp ở trên; Compatibility 9/9 rồi Integration 62/62.
+Bằng chứng lưu .artifacts/request-fulfillment-20261204/*-argv.txt, *.log, isolated-*.trx; Integration-before-plan-compatibility.trx giữ lượt thất bại trước fix.
+
+5. Kiểm tay và bàn giao thành viên 2
+
+Trên DB local/fixture cô lập đã migrate: tạo/phân công chưa khởi hành vẫn Ready; khởi hành thành InProgress. Gốc 10 giao 7/Kho 3: Admin đóng chuyến 01 vẫn Partial và gốc còn 3. Chuyến 02 manifest 3 giao đủ nhưng chưa Admin đóng thì gốc chưa Completed; Admin đóng mới Completed. Thử lần 02 thiếu tiếp/lần 03 đủ, nhiều lô, kg thiếu, hủy/sửa nháp; không tăng nghĩa vụ hoặc mất lịch sử.
+Mở danh sách/chi tiết hợp đồng, refresh: cùng tiến độ gốc, trạng thái pháp lý/PDF/tiền kế hoạch không đổi; bản hiện hành và bản cũ phân biệt rõ. Không có nút ghi tiền/final payment mới.
+Hướng dẫn tích hợp chi tiết: review/REQUEST_FULFILLMENT_INTEGRATION_2026-12-04.txt. Bên thanh toán phải gọi ReadForUpdateAsync trong transaction ghi của mình, lấy NORMAL/current contract, kiểm lại điều kiện và các giao dịch/pending gateway; không dùng một DTO GET cũ hoặc status Completed đơn lẻ để ghi thu. ReadManyAsync dùng cho danh sách để tránh N+1, distinct root khi hiển thị khoản phải thu.
+
+Chưa xác minh deployment/đồng bộ lịch sử trên DB ứng dụng, WPF nối backend vận hành hoặc nghiệm thu module thanh toán (ngoài scope). Native đã chạy dùng WPF thật + API fixture; API/HTTP/PostgreSQL kiểm riêng bằng fixture điều khiển, không phải backend vận hành.
+Không đọc User Secrets/.env/credential môi trường, không bật Include Error Detail/sensitive logging, không thay DB hay tạo chuyến thử trong dữ liệu vận hành. PostgreSQL disposable được dừng khi kết thúc.
+git diff --check và git diff --cached --check: PASS ở lượt bàn giao; index không có file staged. Giữ diff để review, không stage/commit/push.

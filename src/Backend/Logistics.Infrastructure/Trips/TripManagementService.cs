@@ -11,6 +11,7 @@ using Logistics.Infrastructure.Contracts;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmentService;
 
 namespace Logistics.Infrastructure.Trips;
 
@@ -82,11 +83,12 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         var trip = await ScopedTrips().Include(t => t.CurrentDriver).Include(t => t.Request)
             .ThenInclude(r => r.Customer).SingleOrDefaultAsync(t => t.Id == id, token)
             ?? throw new NotFoundException("Không tìm thấy chuyến.");
+        var fulfillment=(await Fulfillment.LoadAsync(db,[trip.RequestId],actor,token))[trip.RequestId];
         if (actor.IsStaff())
             return new TripDetailResponse(Summary(trip, trip.Request.RequestCode, trip.Request.Customer.CustomerName,
                 await db.TripStops.CountAsync(s => s.TripId == id && s.StopType == StopType.Pickup, token),
                 await db.TripStops.CountAsync(s => s.TripId == id && s.StopType == StopType.Delivery, token)),
-                trip.Request.RequestedPickupAt, trip.Request.RequestedDeliveryAt, [], [], false);
+                trip.Request.RequestedPickupAt, trip.Request.RequestedDeliveryAt, [], [], false){Fulfillment=fulfillment};
         var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == id)
             .Include(s => s.RequestStop).OrderBy(s => s.PlannedSequence).ToListAsync(token);
         var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == trip.RequestId)
@@ -104,7 +106,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
                 s.RequestStop.WindowEndAt, s.RequestStop.Note)).ToArray(),
             lots.Select(c => new TripCargoResponse(c.Id, c.CargoCode, c.CargoName,
                 c.Quantity, c.Unit, c.WeightKg, c.VolumeM3, c.PickupStopId,
-                c.DeliveryStopId)).ToArray(), canEdit);
+                c.DeliveryStopId)).ToArray(), canEdit){Fulfillment=fulfillment};
     }
 
     public async Task<TripDetailResponse> CreateAsync(CreateTripRequest input, long actorId, CancellationToken token)
@@ -117,6 +119,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         try
         {
             await EnsureAdminAsync(actorId, token);
+            await Fulfillment.LockAsync(db,input.RequestId,token);
             var request = (await db.TransportRequests.FromSqlInterpolated(
                 $"SELECT * FROM public.transport_requests WHERE request_id={input.RequestId} FOR UPDATE")
                 .ToListAsync(token)).SingleOrDefault()
@@ -178,6 +181,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
             });
             await db.SaveChangesAsync(token);
             createdId = trip.Id;
+            await Fulfillment.SyncAsync(db,request.Id,actorId,"Tạo chuyến; chưa khởi hành",token);
             await transaction.CommitAsync(token);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg
@@ -202,6 +206,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         try
         {
             await EnsureAdminAsync(actorId, token);
+            await Fulfillment.LockTripAsync(db,id,token);
             var trip = (await db.Trips.FromSqlInterpolated(
                 $"SELECT * FROM public.trips WHERE trip_id={id} FOR UPDATE")
                 .ToListAsync(token)).SingleOrDefault()

@@ -1,0 +1,91 @@
+LOG-33 — xử lý cạnh tranh khi đối chiếu tiến độ (04/12/2026)
+
+Branch: refactor/Update-payment-and-contract
+HEAD: c52fef7744d51e82f19c2cc70fc3feb300c007b1
+Giữ nguyên working tree LOG-33 đã có; không stage, commit, push, PR hoặc merge.
+
+Nguyên nhân và thay đổi
+- LockAsync giữ lock_timeout=5s nhưng chỉ chuyển P1240 sang ConflictException.
+  PostgreSQL hết thời gian chờ khóa trả 55P03, trước đây thoát thành HTTP 500.
+- RequestFulfillmentService.cs: nhận diện chính xác 55P03/40P01/40001 qua chuỗi
+  InnerException, theo mẫu của các command service hiện có. Dùng tại LockAsync,
+  SyncAsync, ReadForUpdateAsync và toàn bộ transaction ReconcileAsync (kể cả
+  SaveChanges/commit). Không chuyển lại ConflictException đã được helper xử lý.
+- Giữ P1240 và validation/version/basis/idempotency; lỗi DB ngoài ba mã cạnh tranh
+  không bị gom thành 409. Không đổi GlobalExceptionHandler hoặc timeout/khóa.
+- Thông báo 409 tiếng Việt yêu cầu tải lại tiến độ, kiểm tra kết quả trước khi
+  xác nhận lại; không tự retry hoặc sinh CommandId mới, không lộ SQL/stack.
+- ReconcileCoreAsync sở hữu transaction bằng await using: rollback/dispose hoàn
+  tất khi thoát lỗi, trước khi lớp ngoài chuyển lỗi ghi thành ConflictException.
+- IRequestFulfillmentService.cs bổ sung hợp đồng sử dụng ReadForUpdateAsync:
+  caller sở hữu transaction, bắt buộc rollback/dispose khi thất bại trước khi
+  truy vấn/ghi tiếp. Không âm thầm rollback transaction của caller tại helper.
+- Regression chính thức mới: tests/Logistics.IntegrationTests/Trips/
+  TripExecutionFulfillmentConcurrencyTests.cs. Không phụ thuộc probe .artifacts.
+
+Các consumer đã rà
+- POST RequestFulfillmentController.Reconcile -> ReconcileAsync.
+- LockAsync/LockTripAsync/SyncAsync/SyncTripAsync: tạo chuyến, điều chỉnh giờ,
+  lập kế hoạch, phân công/replan, tác nghiệp và hồ sơ giao bổ sung. Caller hiện
+  có quản lý transaction bằng await using; lỗi thoát ra để rollback/dispose.
+- ReadForUpdateAsync: chưa có consumer ghi thanh toán trong production; chỉ có
+  interface và fixture gọi. Đã kiểm cả khóa hợp đồng sau khóa chuỗi yêu cầu.
+- Không thay phép tính hàng, trạng thái hoàn tất/hợp đồng, thanh toán hay CLOSED.
+  Không thêm/sửa migration trong lượt này.
+
+Cấu hình cô lập đã kiểm trước khi chạy
+- Đã đọc database/AGENTS.md, test target và fixture PostgreSQL/API trực tiếp.
+- Runner bỏ toàn bộ environment kế thừa, Testing, cấu hình API tổng hợp trong bộ
+  nhớ, không seeder/worker/email, không auto-migrate DB ứng dụng; build --no-restore
+  với tests/Log31.ExcludePrivateSettings.targets, không đọc secrets/.env cá nhân.
+- Profile/temp ngoài repo:
+  C:/Users/Lenovo/AppData/Local/Temp/vscode-agent-codex-sandbox-IuepaD/
+  fulfillment-concurrency-profile-20261204
+- PostgreSQL 18 disposable: 127.0.0.1:55433, test_log31_execution, log31_test.
+  Fixture xác minh database/user/port/data_directory trước mọi thay đổi schema.
+  Cluster: .artifacts/log33-depot-pg-90a33b6e53194705b89e3b0417b76933/data.
+- pg_ctl start thất bại do restricted token/bind trên Windows; đã chạy trực tiếp
+  postgres.exe -D <cluster trên> -h 127.0.0.1 -p 55433 bằng cửa sổ ẩn và xác minh
+  fixture thành công. Không nới bảo vệ storage hoặc xác minh DB của test.
+
+Lệnh thực chạy và kết quả hiện tại
+1. git status --short; git branch --show-current; git rev-parse HEAD.
+2. & '.artifacts/fulfillment-concurrency-20261204/Run-Isolated.ps1' -Step Build
+   Chạy hai lần trong quá trình hoàn thiện; đều PASS. Bản cuối build Release toàn
+   Logistics.sln: 0 warnings, 0 errors, 18.11 giây.
+3. Cùng runner -Step Fulfillment: 16 PASS / 0 FAIL / 0 SKIP (~71 giây).
+   dotnet test tests/Logistics.IntegrationTests/Logistics.IntegrationTests.csproj
+   -c Release --no-build --no-restore
+   --filter FullyQualifiedName~TripExecutionPostgreSqlTests.Fulfillment
+4. Cùng runner -Step Compatibility: 9 PASS / 0 FAIL / 0 SKIP (~42 giây).
+   Filter: FullyQualifiedName~Log32|FullyQualifiedName~MonitoringGroupsThreeDrivers|
+   FullyQualifiedName~UntouchedPendingRows|FullyQualifiedName~FulfillmentStartIsAtomic
+   (Có một ca khởi hành trùng nhóm Fulfillment; không coi 25 lượt là 25 ca riêng.)
+5. git diff --check và git diff --cached --check: PASS.
+Log, TRX và argv đầy đủ: .artifacts/fulfillment-concurrency-20261204/.
+
+Kết quả regression trọng yếu
+- Transaction khác giữ khóa yêu cầu trong suốt request HTTP: nhận 409, thông báo
+  yêu cầu tải lại; status/row_version/tổng audit/idempotency không đổi.
+- Giải phóng khóa -> GET lại căn cứ -> xác nhận cùng CommandId: 200; thêm đúng
+  một audit và một idempotency. Replay cùng nội dung: 200, không thêm bản ghi.
+- PostgreSQL trigger gây 55P03/40P01/40001 tại bước ghi audit qua EF: 409,
+  rollback mọi ghi, không idempotency dở; gỡ trigger rồi cùng command thành công
+  và replay không trùng. 23514 tại cùng vị trí vẫn là 500 (không che lỗi DB).
+- ReadForUpdateAsync gặp khóa hợp đồng: ConflictException chứa 55P03; caller
+  rollback/dispose, rồi dùng lại context trong transaction mới thành công.
+- Sai quyền: 403; CommandId/basis/reason không hợp lệ: 400; version/basis cũ:
+  409; chuỗi gốc không hợp lệ P1240: 409; không ghi audit/idempotency dở.
+- 12 ca Fulfillment cũ chạy lại đều đạt; hồi quy simulation/GPS, replan và
+  khởi hành/version/replay đạt theo bộ Compatibility, không dùng kết quả review cũ.
+
+Giới hạn và kiểm lại local
+- Timeout là tranh chấp khóa thật giữa hai transaction qua HTTP. 40P01/40001
+  được phát sinh có kiểm soát bằng PostgreSQL ERRCODE tại bước ghi; không khẳng
+  định đã tái hiện lịch deadlock tự nhiên hoặc serialization tại commit thực tế.
+- Không chạy lại toàn bộ integration/unit/WPF/native vì không sửa các module đó;
+  đã build toàn solution và chạy hai nhóm PostgreSQL liên quan đến helper.
+- Trên môi trường local/test: đọc tiến độ, xác nhận đối chiếu; nếu nhận 409,
+  tải lại và kiểm tra kết quả trước khi xác nhận lại. Không tự gửi lặp thao tác
+  ghi hoặc tạo CommandId mới để né tranh chấp. Không giữ khóa thử trên DB vận hành.
+- Không thay đổi DB ứng dụng, không tạo dữ liệu/chuyến thử trong dữ liệu vận hành.

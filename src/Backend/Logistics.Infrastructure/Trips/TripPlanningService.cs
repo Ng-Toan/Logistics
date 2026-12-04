@@ -53,9 +53,32 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var lots = await db.CargoLots.AsNoTracking().Where(l => l.RequestId == requestId).OrderBy(l => l.Id).ToArrayAsync(token);
         var tripStops = tripId is { } id ? await db.TripStops.AsNoTracking().Where(s => s.TripId == id)
             .OrderBy(s => s.PlannedSequence).ThenBy(s => s.Id).ToArrayAsync(token) : null;
-        return new(requestId, request.RowVersion, request.RequestedDeliveryAt, stops, lots, tripStops,
+        var planningVersion=request.RowVersion;
+        if(tripId is {} plannedTrip&&db.Database.IsNpgsql())
+            planningVersion=await StatusOnlyPlanningVersionAsync(requestId,plannedTrip,request.RowVersion,token);
+        return new(requestId, planningVersion, request.RequestedDeliveryAt, stops, lots, tripStops,
             JsonSerializer.Serialize(new { Depot.Verified, Depot.Latitude, Depot.Longitude, Depot.VerificationSource }));
     }
+
+    // Keep the stored plan/hash intact. Only a contiguous, audited chain of status-only
+    // request updates after departure may reuse its original revision. All actual manifest
+    // fields are still fingerprinted; any unaccounted request revision keeps the plan stale.
+    private Task<long> StatusOnlyPlanningVersionAsync(long request,long trip,long current,CancellationToken ct)=>
+        db.Database.SqlQuery<long>($"""
+            WITH events AS (
+             SELECT CASE WHEN jsonb_typeof(metadata->'versionBefore')='number' AND metadata->>'versionBefore' ~ '^[0-9]+$' AND length(metadata->>'versionBefore')<=19
+               THEN CASE WHEN (metadata->>'versionBefore')::numeric<=9223372036854775807 THEN (metadata->>'versionBefore')::bigint END END AS b,
+              CASE WHEN jsonb_typeof(metadata->'versionAfter')='number' AND metadata->>'versionAfter' ~ '^[0-9]+$' AND length(metadata->>'versionAfter')<=19
+               THEN CASE WHEN (metadata->>'versionAfter')::numeric<=9223372036854775807 THEN (metadata->>'versionAfter')::bigint END END AS a
+             FROM public.audit_logs WHERE entity_type='TRANSPORT_REQUEST' AND entity_id={request}
+              AND action='REQUEST_FULFILLMENT_STATUS' AND actor_type IN('ADMIN','DRIVER') AND actor_account_id IS NOT NULL
+              AND metadata->>'from' IN('READY_FOR_DISPATCH','IN_PROGRESS','COMPLETED','CLOSED')
+              AND metadata->>'to' IN('IN_PROGRESS','COMPLETED','CLOSED')
+              AND EXISTS(SELECT 1 FROM public.trips WHERE trip_id={trip} AND actual_start_at IS NOT NULL)
+            ) SELECT CASE WHEN count(*)>0 AND count(DISTINCT b)=count(*) AND min(b)::numeric+count(*)={current}
+              AND max(a)={current} AND bool_and(b IS NOT NULL AND a IS NOT NULL AND a::numeric=b::numeric+1)
+             THEN min(b) ELSE {current} END AS "Value" FROM events
+            """).SingleAsync(ct);
 
     public async Task<PlanningResult> PreviewRequestAsync(long requestId, DateTimeOffset? start, CancellationToken token)
         => await CalculateAsync(await LoadAsync(requestId, null, token), start, token);
@@ -147,6 +170,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         if (plan.Outcome != "Calculated" || plan.StartAt <= clock.GetUtcNow()) throw new BadRequestException("Kế hoạch chưa đủ căn cứ hoặc giờ bắt đầu đã qua.");
         if (plan.Basis != input.Basis) throw new ConflictException("Căn cứ kế hoạch đã thay đổi. Hãy xem trước lại.");
         await using var tx = await db.Database.BeginTransactionAsync(token);
+        await Logistics.Infrastructure.TransportRequests.RequestFulfillmentService.LockAsync(db,before.RequestId,token);
         var trip = (await db.Trips.FromSqlInterpolated($"SELECT * FROM public.trips WHERE trip_id={tripId} FOR UPDATE").ToListAsync(token)).Single();
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={trip.RequestId} FOR UPDATE", token);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.accounts WHERE account_id={actorId} FOR SHARE", token);

@@ -18,6 +18,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
     {
         if (query.Page < 1 || query.PageSize is < 1 or > 100)
             throw new BadRequestException("Phân trang không hợp lệ.");
+        await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(dbContext,cancellationToken);
         var source = dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking();
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
@@ -39,12 +40,14 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
                 Pickups = r.Stops.Count(s => s.StopType == StopType.Pickup),
                 Deliveries = r.Stops.Count(s => s.StopType == StopType.Delivery), Lots = r.CargoLots.Count()
             }).ToListAsync(cancellationToken);
-        return new(rows.Select(r => Summary(r.Request, r.CustomerName, r.Pickups, r.Deliveries, r.Lots)).ToArray(),
+        var progress=await RequestFulfillmentService.LoadAsync(dbContext,rows.Select(r=>r.Request.Id).ToArray(),actor,cancellationToken);
+        return new(rows.Select(r => Summary(r.Request, r.CustomerName, r.Pickups, r.Deliveries, r.Lots,progress.GetValueOrDefault(r.Request.Id))).ToArray(),
             total, query.Page, query.PageSize);
     }
     public async Task<IReadOnlyList<TransportRequestSummaryResponse>> GetListAsync(
         CancellationToken cancellationToken = default)
     {
+        await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(dbContext,cancellationToken);
         var rows = await dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking()
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
             .Select(r => new
@@ -54,22 +57,25 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
                 Deliveries = r.Stops.Count(s => s.StopType == StopType.Delivery),
                 Lots = r.CargoLots.Count()
             }).ToListAsync(cancellationToken);
+        var progress=await RequestFulfillmentService.LoadAsync(dbContext,rows.Select(r=>r.Request.Id).ToArray(),actor,cancellationToken);
         return rows.Select(r => Summary(r.Request, r.CustomerName,
-            r.Pickups, r.Deliveries, r.Lots)).ToArray();
+            r.Pickups, r.Deliveries, r.Lots,progress.GetValueOrDefault(r.Request.Id))).ToArray();
     }
 
     public async Task<TransportRequestDetailResponse> GetByIdAsync(
         long id, CancellationToken cancellationToken = default)
     {
         // A single SQL statement reads the aggregate from one database snapshot.
+        await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(dbContext,cancellationToken);
         var request = await dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking().AsSingleQuery()
             .Include(r => r.Customer).Include(r => r.Stops).Include(r => r.CargoLots)
             .SingleOrDefaultAsync(r => r.Id == id, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
+        var progress=(await RequestFulfillmentService.LoadAsync(dbContext,[id],actor,cancellationToken))[id];
         return new(
             Summary(request, request.Customer.CustomerName,
                 request.Stops.Count(s => s.StopType == StopType.Pickup),
-                request.Stops.Count(s => s.StopType == StopType.Delivery), request.CargoLots.Count),
+                request.Stops.Count(s => s.StopType == StopType.Delivery), request.CargoLots.Count,progress),
             request.Customer.Email, request.Customer.IsActive,
             request.Customer.EmailVerifiedAt.HasValue, request.ParentRequestId,
             request.Stops.Count == 0 ? "NotEvaluated" : request.GeographicStatus.ToString(), request.GeographicOverrideReason,
@@ -86,9 +92,9 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
     }
 
     private static TransportRequestSummaryResponse Summary(TransportRequest r,
-        string customerName, int pickups, int deliveries, int lots) => new(
+        string customerName, int pickups, int deliveries, int lots,RequestFulfillment? progress=null) => new(
         r.Id, r.RequestCode, r.CustomerId, customerName, r.Status.ToString(),
         r.SourceType.ToString(), r.RequestType.ToString(), r.TotalWeightKg,
         r.TotalVolumeM3, pickups, deliveries, lots, r.RowVersion, r.CreatedAt, r.UpdatedAt)
-        { ApprovedAt = r.ApprovedAt, RejectedAt = r.RejectedAt, RejectionReason = r.RejectionReason };
+        { ApprovedAt = r.ApprovedAt, RejectedAt = r.RejectedAt, RejectionReason = r.RejectionReason,Fulfillment=progress };
 }

@@ -32,7 +32,10 @@ public sealed record TripCargoResponse(long Id, string CargoCode, string CargoNa
 public sealed record TripDetailResponse(TripSummaryResponse Trip,
     DateTimeOffset? RequestedPickupAt, DateTimeOffset? RequestedDeliveryAt,
     IReadOnlyList<TripStopResponse> Stops, IReadOnlyList<TripCargoResponse> CargoLots,
-    bool CanEditPlannedTime = false);
+    bool CanEditPlannedTime = false)
+{
+    public Logistics.Contracts.TransportRequests.RequestFulfillment? Fulfillment { get; init; }
+}
 
 public sealed record TripCreatePreviewResponse(long RequestId, string RequestCode,
     string CustomerName, DateTimeOffset? RequestedPickupAt,

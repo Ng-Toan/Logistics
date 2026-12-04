@@ -13,6 +13,7 @@ public partial class TripDetailWindow : Window
     internal TripDetailWindow(ITripApiClient api,long id,bool isAdmin)
     {
         InitializeComponent(); MaxHeight=Math.Max(480,SystemParameters.WorkArea.Height-24);
+        AddFulfillmentTab(isAdmin);
         var execution = new TripExecutionPanel(api, id, isAdmin);
         if(isAdmin)
         {
@@ -35,15 +36,23 @@ public partial class TripDetailWindow : Window
     internal TripDetailWindow(TripDetailResponse detail)
     {
         InitializeComponent();
+        AddFulfillmentTab(false);
         OperationsTab.Visibility=Visibility.Collapsed;
         DataContext = new DetailViewModel(detail);
     }
     private async void Reload_Click(object sender,RoutedEventArgs e) {if(operations is not null)await operations.ReloadAsync();}
+    private void AddFulfillmentTab(bool admin)
+    {
+        var panel=new Requests.FulfillmentPanel{AllowTripNavigation=admin};
+        panel.SetBinding(Requests.FulfillmentPanel.ProgressProperty,new Binding(nameof(DetailViewModel.Fulfillment)));
+        ((TabControl)OperationsTab.Parent).Items.Add(new TabItem{Header="Hồ sơ dịch vụ gốc",Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
+    }
 
     public sealed class DetailViewModel
     {
         public DetailViewModel(TripDetailResponse detail)
         {
+            Fulfillment=detail.Fulfillment;
             TripCode = detail.Trip.TripCode;
             RequestCode = detail.Trip.RequestCode;
             CustomerName = detail.Trip.CustomerName;
@@ -79,6 +88,7 @@ public partial class TripDetailWindow : Window
         }
 
         public string TripCode { get; }
+        public Logistics.Contracts.TransportRequests.RequestFulfillment? Fulfillment { get; }
         public string RequestCode { get; }
         public string CustomerName { get; }
         public string Status { get; }

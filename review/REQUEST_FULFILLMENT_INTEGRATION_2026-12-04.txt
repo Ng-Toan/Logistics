@@ -1,0 +1,101 @@
+LOG-33 — Đồng bộ tiến độ dịch vụ và điểm nối Quản lý thanh toán
+Branch triển khai: refactor/Update-payment-and-contract
+Quyết định nghiệp vụ: docs/decisions/2026-12-03-payment-management-and-request-completion.md
+
+1. Một hồ sơ gốc
+
+NORMAL gốc là nghĩa vụ ban đầu. REDELIVERY là lần tổ chức thực hiện tiếp, không phải dịch vụ/hợp đồng/khoản cọc mới.
+Mỗi request_id vẫn tối đa một chuyến. ParentRequestId và OriginCargoLotId được truy riêng, kiểm cùng khách, đơn vị, nguồn và vòng lặp.
+Số lượng/kg đã giao là tổng kết quả giao khách hợp lệ của từng lô và hậu duệ. Manifest lô con, giữ chỗ, lấy hàng và bàn giao Kho không được tính là khách đã nhận.
+Không cộng manifest con vào nghĩa vụ gốc; không bù lô thiếu bằng lô khác; không đổi số thực nhận thiếu thành kế hoạch mới.
+
+Ví dụ: gốc 10, chuyến 01 giao 7, Kho 3. Admin hoàn tất chuyến 01:
+- Trip 01 vẫn COMPLETED / Partial.
+- Gốc IN_PROGRESS, nghĩa vụ 10, thực giao 7, còn 3.
+- Hồ sơ/chuyến 02 cho 3 không làm nghĩa vụ thành 13. Chuyến 02 giao 3 là Full theo chính manifest 3 của chuyến đó.
+- Chỉ sau khi đủ hàng toàn chuỗi và các chuyến liên quan được Admin hoàn tất hợp lệ thì gốc COMPLETED.
+- Chuyến 02 thiếu tiếp, chuyến 03 bù đủ: kết quả lịch sử chuyến 01/02 không bị đổi thành Full.
+
+2. Cơ chế và dữ liệu dùng chung
+
+Interface: Logistics.Application.TransportRequests.IRequestFulfillmentService
+Implementation: Logistics.Infrastructure.TransportRequests.RequestFulfillmentService
+DTO: Logistics.Contracts.TransportRequests.RequestFulfillment
+SQL: public.log33_fulfillment(bigint[]) — đọc theo nhóm root/family/lô, cùng một statement snapshot.
+
+ReadAsync(requestId): kiểm phạm vi đọc, trả tiến độ của bản ghi đang xem và toàn NORMAL gốc.
+ReadManyAsync(requestIds): tối đa 100 ID duy nhất, kiểm phạm vi một lần và tổng hợp theo nhóm; dùng cho danh sách module thanh toán, không foreach ReadAsync theo từng dòng.
+Dictionary giữ key của request đang xem. Danh sách thanh toán chọn NORMAL hoặc distinct rootRequestId, không tạo một dòng phải thu cho từng hồ sơ bổ sung.
+ReadForUpdateAsync(requestId): chỉ dùng trong transaction ghi do caller sở hữu; khóa gốc, các request trong chuỗi, hợp đồng hiện hành; đọc lại và trả NORMAL gốc kể cả đầu vào là hồ sơ bổ sung. Không tự commit, không ghi tiền.
+ReconcileAsync: Admin đối chiếu lịch sử với phiên bản + basis + CommandId + lý do; không nhận trạng thái đích từ client.
+
+Các field API dùng camelCase:
+- requestId, requestStatus, requestRowVersion: bản ghi đang xem.
+- rootRequestId, rootRequestCode, rootStatus, rootRowVersion: NORMAL gốc.
+- scopeStarted/rootStarted; scopeObligationsComplete/rootObligationsComplete; scopeTripsCompleted/rootTripsCompleted: tách nhánh và toàn chuỗi.
+- rootLines/scopeLines: nghĩa vụ, thực giao lũy kế, còn lại theo lô và kg, không cộng số lượng khác đơn vị thành một tổng giả.
+- executions: hồ sơ, chuyến, trạng thái vận hành, kết quả riêng của từng lần thực hiện; giữ cả lịch sử hủy.
+- issues: căn cứ không hợp lệ/thiếu, cần đối chiếu.
+- completionBlockers, collectionBlockers: các mã chặn tương ứng.
+- transportCompleted: đủ chứng cứ vận chuyển; không suy từ nhãn Completed cũ.
+- needsStatusReconciliation: nhãn lưu chưa khớp chứng cứ; GET không tự sửa.
+- currentContractId/currentContractRowVersion/currentContractActive: bản hợp đồng hiện hành của gốc.
+- basis/evaluatedAt: fingerprint và thời điểm đọc. Basis bao gồm phiên bản/căn cứ chuỗi và hợp đồng, không có giá trị khóa hoặc quyền ghi tiền.
+- canAssessFinalCollection: đủ nền tảng vận chuyển và hợp đồng để module sau xem xét; KHÔNG phải xác nhận đã nhận tiền hoặc quyền bỏ qua kiểm tra thanh toán.
+
+requestStatus/rootStatus và trạng thái trong executions dùng mã DB viết hoa (READY_FOR_DISPATCH, IN_PROGRESS, COMPLETED...). Status của TransportRequestSummaryResponse hiện có vẫn giữ convention hiện hành. UI có mapper riêng, không dùng trạng thái một nhánh thay cho gốc.
+
+Bucket phần chưa giao là các phần không cộng trùng: chưa lấy, trên xe, Kho, đang tổ chức bổ sung. Nhánh lấy từ Kho và hậu duệ chưa lấy tiếp vẫn truy đúng nguồn Kho. Trước khi có kết quả lấy của một nhánh đã tổ chức, phần chờ lấy thuộc bucket đang tổ chức; khi có kết quả thực tế thì phân lại theo nguồn và phần thực nhận.
+AtWarehouseQuantity/OrganizedQuantity KHÔNG phải số có thể giữ chỗ/dispatch. Màn nguồn Kho và các guard phân bổ hiện hành vẫn quyết định Available và quyền tạo/sửa nguồn.
+
+3. Điểm ghi và khóa
+
+- Khởi hành: trip/assignment và trạng thái request tương ứng/gốc trong cùng transaction.
+- Admin hoàn tất chuyến: tính lại chuỗi, cập nhật trạng thái cần thiết trong cùng transaction.
+- Tạo/sửa/hủy bổ sung, sẵn sàng và xác nhận/bổ sung căn cứ Kho: tính lại từ dữ liệu đã lưu trong transaction.
+- Thứ tự mới: NORMAL gốc → các request trong chuỗi theo ID → các khóa trip/driver/source hiện có. Lập kế hoạch/phân công/đổi giờ cũng lấy khóa gốc trước các khóa cũ để tránh đảo thứ tự với khởi hành/hoàn tất.
+- Replay được kiểm trước ghi lại, không lặp audit hoặc chuyển trạng thái.
+- GET danh sách/chi tiết không ghi. Các lần đọc nhiều statement dùng snapshot chỉ đọc khi không ở sẵn transaction của command.
+- Staff chỉ đọc phạm vi hiện có; chi tiết/link ngoài phạm vi bị loại, gốc ngoài phạm vi được che. Driver không được gọi API tiến độ này.
+
+READY_FOR_DISPATCH vẫn là chưa khởi hành. Tạo chuyến/phân công không tự chuyển IN_PROGRESS.
+COMPLETED của request đòi đủ lượng VÀ kg theo từng lô, đủ chứng cứ, các chuyến liên quan hoàn tất vận hành. Hủy chưa thực hiện hợp lệ không cản chỉ vì còn lịch sử; hủy có lịch sử tác nghiệp bất thường phải đối chiếu.
+Không chuyển CLOSED, không ghi FINAL_PAYMENT. Guard hiện tại từ chối tự đóng; khi thành viên 2 triển khai ghi thanh toán/đóng hồ sơ phải bổ sung migration tiến có điều kiện thanh toán được kiểm soát.
+
+4. Kế hoạch và GPS
+
+Trạng thái tiến độ làm tăng row_version thật của request. Saved plan trước đó vẫn có revision của manifest lúc lập kế hoạch.
+Audit REQUEST_FULFILLMENT_STATUS ghi versionBefore/versionAfter. Khi chuyến đã khởi hành, kiểm kế hoạch chỉ chuẩn hóa revision khi có một chuỗi delta trạng thái liên tục, không thiếu bước, cùng đúng request/actor và khớp revision hiện hành.
+Mọi trường manifest/địa điểm/lô/giờ mong muốn/depot vẫn được hash. Revision khác không giải thích được vẫn làm plan stale. Không bỏ row_version, không viết lại PlanningBasis/PlanningSnapshot và không bỏ kiểm tra GPS.
+Đường đóng hồ sơ tương lai phải bảo toàn provenance của cập nhật chỉ-trạng-thái nếu còn cần plan cho hành trình về Kho; không sửa hash/snapshot giả để ép hợp lệ.
+
+5. Điểm nối cho thành viên 2
+
+Trong transaction ghi thanh toán của chính module đó:
+  a) Xác minh Admin/quyền, idempotency và đầu vào theo luồng thanh toán.
+  b) Gọi IRequestFulfillmentService.ReadForUpdateAsync(requestId, ct).
+  c) Dùng RequestId/RootRequestId và CurrentContractId của kết quả; KHÔNG tạo khoản thu riêng theo request bổ sung đầu vào.
+  d) Kiểm lại canAssessFinalCollection, collectionBlockers, trạng thái/phiên bản hợp đồng và chứng cứ còn hiện hành.
+  e) Kiểm/khóa khoản phải thu, các giao dịch hợp lệ và giao dịch VNPAY chưa rõ kết quả theo thiết kế module thanh toán. Kiểm cạnh tranh/callback đến trễ và chống ghi nhận thành công trùng.
+  f) Tự tính số còn phải thu từ hợp đồng gốc và các giao dịch hợp lệ trong cùng transaction, rồi mới ghi theo chính sách được chốt.
+
+Không dùng DTO lấy từ GET trước đó làm bằng chứng cho phép thu. Không dùng basis thay cho khóa và đọc lại. Không xem Deposit/Remaining kế hoạch trên hợp đồng là tiền đã thu.
+ContractSummary.ValidPaidAmount chỉ tổng hợp giao dịch SUCCESS, EXACT, ExpectedAmount=PaidAmount, có PaidAt và ProviderReference; không tạo/cập nhật giao dịch. Tổng tiền, cọc và remaining của hợp đồng giữ nguyên.
+Luồng cọc VNPAY, nội dung/PDF đã ký, trạng thái hợp đồng/báo giá và duyệt nội bộ không đổi.
+Progress trên phiên bản hợp đồng cũ vẫn là tiến độ chung của gốc, không làm phiên bản đó thành hiện hành. Khi ghi tiền phải dùng/kiểm CurrentContractId và phiên bản đã khóa; không dùng ID của bản cũ đang được mở để tạo khoản thu riêng.
+
+6. API và lịch sử
+
+GET /api/transport-requests/{id}/fulfillment — Admin/Staff trong phạm vi.
+POST /api/transport-requests/{id}/fulfillment/reconcile — Admin.
+Body: { rowVersion, commandId, basis, reason }. rowVersion là requestRowVersion của bản ghi ở URL, không nhầm với rootRowVersion của một bản ghi khác.
+HTTP 409 khi căn cứ/phiên bản cũ hoặc issues chưa đủ điều kiện đồng bộ; 403/404 theo quyền/phạm vi. HTTP 200 không đồng nghĩa đã Completed: phải kiểm cờ và trạng thái trả về. Không có căn cứ khởi hành thì không tự đoán về Ready/Completed; nhãn cũ có thể còn nguyên và vẫn cần đối chiếu. Dùng cùng CommandId để replay sau khi xác minh response mất; không coi request bị hủy ở client là rollback đã chắc chắn.
+Tiến độ cũng nằm trong fulfillment của summary yêu cầu, summary hợp đồng và detail chuyến; các consumer đọc cùng cơ chế.
+
+Migration mới: database/migrations/20261204_100000_LOG_33_service_fulfillment.sql (mã LOG-33 do người dùng xác nhận).
+Migration chỉ thêm function/trigger, không backfill trạng thái hoặc tạo giả người duyệt/thời điểm/lịch sử. Không sửa migration đã có.
+Hồ sơ cũ Completed thiếu chứng cứ vẫn có thể giữ nhãn cũ nhưng transportCompleted/canAssessFinalCollection không tự đúng. UI hiển thị cần đối chiếu; Admin phải đọc lại căn cứ và gọi reconcile khi đủ chứng cứ. Thiếu/sai nguồn không được tự cân chỉnh dữ liệu để ép Completed.
+Lịch sử thiếu provenance kế hoạch không được tự chữa bằng cách ghi đè saved plan; revision không giải thích được vẫn bị chặn.
+Nhánh bổ sung phần chưa lấy được phản ánh trong nghĩa vụ nhưng không được mở thêm UI/service/phương thức hủy mới trong task này; giữ guard hiện hành của nhánh đó.
+
+Triển khai API/WPF và migration đồng bộ. Dùng runner chính thức (cấu hình DefaultConnection và Migrations:ExpectedDatabase đã xác minh), chạy --database-command status rồi migrate rồi status trên bản build/publish mới. Không dùng bootstrap lên DB có dữ liệu để né journal, không sửa migration cũ. Agent không thực hiện các lệnh này lên DB ứng dụng.

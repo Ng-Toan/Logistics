@@ -72,6 +72,9 @@
                    Margin="0,0,0,12"/>
 
         <TabControl Grid.Row="2">
+            <TabItem Header="Tiến độ dịch vụ gốc">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><local:FulfillmentPanel Progress="{Binding Detail.Request.Fulfillment}" AllowTripNavigation="{Binding CanOpenTrips}" /></ScrollViewer>
+            </TabItem>
             <TabItem Header="Thông tin chung">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="16">

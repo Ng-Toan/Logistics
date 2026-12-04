@@ -124,6 +124,8 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   :Detail is null?"Chưa lưu hợp đồng.":$"{Detail.Contract.Number} · {Detail.Contract.Status} · {(Detail.Contract.IsCurrent?"Bản hiện hành":"Không phải bản hiện hành")} · "
    +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản DRAFT hiện hành mới được sửa.");
  public bool IsStaff=>WorkspaceAccess.IsStaff(session);
+ public bool CanOpenTrips=>!IsStaff;
+ public string ReceivedSummary=>Detail is null?"":$"Đã thu theo giao dịch thành công hợp lệ: {Detail.Contract.ValidPaidAmount:N0} VND. Tiền cọc/phần còn lại trên hợp đồng là nghĩa vụ theo hợp đồng, không phải số đã thu.";
  public System.Windows.Visibility AdminVisibility=>IsStaff?System.Windows.Visibility.Collapsed:System.Windows.Visibility.Visible;
  public System.Windows.Visibility ReviewVisibility=>session?.StaffWorkflowEnabled==true&&Detail is not null?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
  public bool CanSubmitReview=>session?.StaffWorkflowEnabled==true&&CanEdit&&Detail?.Contract.InternalReview?.Status is "NOT_SUBMITTED" or "RETURNED";

@@ -12,10 +12,11 @@ public partial class ContractView : UserControl
     private readonly ContractListViewModel _model;
     private bool _opening;
 
-    public ContractView()
+    public ContractView():this(App.Services.GetRequiredService<ContractListViewModel>()){}
+    public ContractView(ContractListViewModel model)
     {
         InitializeComponent();
-        _model = App.Services.GetRequiredService<ContractListViewModel>();
+        _model = model;
         DataContext = _model;
         Loaded += async (_, _) => await _model.LoadAsync();
     }

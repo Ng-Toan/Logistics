@@ -4,6 +4,7 @@ using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmentService;
 
 namespace Logistics.Infrastructure.Trips;
 
@@ -34,6 +35,7 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
             throw new ConflictException("Căn cứ hành trình đã thay đổi. Hãy tải lại đánh giá trước khi phân công.");
         if (preflight.Outcome != "Eligible") throw new BadRequestException(string.Join("; ", preflight.Issues.Select(i => i.Message)));
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await Fulfillment.LockAsync(db,before.RequestId,cancellationToken);
         await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", cancellationToken);
         var trip = (await db.Trips.FromSqlInterpolated($"SELECT * FROM public.trips WHERE trip_id = {tripId} FOR UPDATE")
             .ToListAsync(cancellationToken)).SingleOrDefault() ?? throw new NotFoundException("Không tìm thấy chuyến.");
