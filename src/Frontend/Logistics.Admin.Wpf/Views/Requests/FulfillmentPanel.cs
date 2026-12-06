@@ -37,7 +37,7 @@ public sealed class FulfillmentPanel:UserControl
         }
         if(ShowProgress)Text($"Trạng thái hồ sơ đang xem: {FulfillmentPresentation.Status(p.RequestStatus)} · Trạng thái yêu cầu gốc: {FulfillmentPresentation.Status(p.RootStatus)}");
         foreach(var issue in p.Issues)Text(FulfillmentPresentation.Issue(issue));
-        if(p.NeedsStatusReconciliation)Text("Trạng thái lưu chưa khớp chứng cứ hiện có; cần Admin đối chiếu tiến độ. Không tự xác nhận đã hoàn thành.");
+        if(p.NeedsStatusReconciliation)Text(FulfillmentPresentation.HistoryWarning(p));
         Text("Nghĩa vụ gốc và thực giao lũy kế",true);Text("Các lần giao bổ sung thực hiện cùng nghĩa vụ gốc; không cộng thêm vào lượng ban đầu.");
         var grid=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,MinHeight=75,MaxHeight=270,Margin=new(0,0,0,12),ItemsSource=p.RootLines.Select(l=>new Line(l)).ToArray()};
         if(TryFindResource("WorkspaceDataGrid") is Style gridStyle)grid.Style=gridStyle;

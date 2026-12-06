@@ -19,18 +19,44 @@ using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
 
 // Build and publish both package configuration and datasets beside the API assembly.
+// A separate maintenance binary can reuse the running backend's configuration directory
+// without overwriting its locked assemblies or copying/printing configuration values.
+var configurationRoot=AppContext.BaseDirectory;
+if(args.Contains("--fulfillment-local-upgrade"))
+{
+    var rootArgument=Array.IndexOf(args,"--maintenance-config-root");
+    if(rootArgument>=0&&rootArgument+1<args.Length)configurationRoot=Path.GetFullPath(args[rootArgument+1]);
+}
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,
-    ContentRootPath = AppContext.BaseDirectory
+    ContentRootPath = configurationRoot
 });
 // Hosting's Information-level request-start log includes raw query strings. Public
 // quotation links carry bearer secrets; keep request diagnostics at Warning rather
 // than logging those tokens. Does not change LOG-20 token/email behavior.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+if(builder.Configuration.GetValue<bool>("maintenance-verify-reads"))builder.Logging.ClearProviders();
 
 // The standalone entry point uses this API's exact configuration stack (including User Secrets),
 // but never builds/starts the HTTP host, seeder or hosted services.
+if (builder.Configuration["fulfillment-local-upgrade"] is not null&&!builder.Configuration.GetValue<bool>("maintenance-verify-reads"))
+{
+    Console.WriteLine($"Maintenance environment: {builder.Environment.EnvironmentName}; configuration directory: {builder.Environment.ContentRootPath}");
+    var effectiveConnectionProvider=((IConfigurationRoot)builder.Configuration).Providers.Reverse().FirstOrDefault(p=>p.TryGet("ConnectionStrings:DefaultConnection",out _));
+    Console.WriteLine($"Connection provider type: {effectiveConnectionProvider?.GetType().Name??"unavailable"}");
+    if(builder.Configuration["database-command"] is not null || builder.Configuration["fulfillment-maintenance"] is not null)
+    {Console.Error.WriteLine("Chạy local upgrade riêng, không ghép với lệnh migration/maintenance khác.");Environment.ExitCode=2;return;}
+    Environment.ExitCode=await Logistics.Infrastructure.TransportRequests.FulfillmentLocalUpgradeCommands.ExecuteAsync(builder.Configuration);
+    return;
+}
+if (builder.Configuration["fulfillment-maintenance"] is not null)
+{
+    if(builder.Configuration["database-command"] is not null)
+    {Console.Error.WriteLine("Chạy migration và maintenance bằng hai lệnh riêng.");Environment.ExitCode=2;return;}
+    Environment.ExitCode=await Logistics.Infrastructure.TransportRequests.FulfillmentMaintenanceCommands.ExecuteAsync(builder.Configuration,Console.Out,Console.Error);
+    return;
+}
 if (builder.Configuration["database-command"] is not null)
 {
     Environment.ExitCode = MigrationCommands.Execute(builder.Configuration, Console.Out, Console.Error);
@@ -74,6 +100,7 @@ builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => pol
     .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 builder.Services.AddInfrastructure(builder.Configuration, validateSmtpOnStart: !builder.Environment.IsDevelopment());
+Logistics.Infrastructure.AiAssistant.AiAssistantRegistration.AddAiAssistant(builder.Services, builder.Configuration);
 builder.Services.AddSingleton<Logistics.Application.Quotations.IQuotationPayloadProtector, Logistics.Api.Quotations.QuotationPayloadProtector>();
 builder.Services.AddHostedService<Logistics.Api.Quotations.QuotationOutboxWorker>();
 builder.Services.AddSingleton<Logistics.Application.Contracts.IContractEmailProtector, Logistics.Api.Quotations.ContractEmailProtector>();
@@ -203,6 +230,12 @@ builder.Services.AddProblemDetails(options =>
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 var app = builder.Build();
+
+if(app.Configuration.GetValue<bool>("maintenance-verify-reads"))
+{
+    Environment.ExitCode=await Logistics.Api.FulfillmentReadVerification.ExecuteAsync(app.Services,app.Configuration);
+    await app.DisposeAsync();return;
+}
 
 // Explicit local configuration check may create a Development directory, but
 // exits before migrations, initialization, seeders, workers and the HTTP host.

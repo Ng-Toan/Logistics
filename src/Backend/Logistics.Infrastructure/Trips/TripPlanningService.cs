@@ -31,7 +31,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         return route;
     }
     internal sealed record Manifest(long RequestId, long RequestVersion, DateTimeOffset? Desired,
-        RequestStop[] Stops, CargoLot[] Lots, TripStop[]? TripStops, string? DepotBasis = null)
+        RequestStop[] Stops, CargoLot[] Lots, TripStop[]? TripStops, string? DepotBasis = null, DateTimeOffset? OriginalStartAt = null)
     {
         public string Basis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             { PolicyVersion = TripTimeCalculator.PolicyVersion, Manifest = LegacyBasis, DepotBasis })));
@@ -57,7 +57,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         if(tripId is {} plannedTrip&&db.Database.IsNpgsql())
             planningVersion=await StatusOnlyPlanningVersionAsync(requestId,plannedTrip,request.RowVersion,token);
         return new(requestId, planningVersion, request.RequestedDeliveryAt, stops, lots, tripStops,
-            JsonSerializer.Serialize(new { Depot.Verified, Depot.Latitude, Depot.Longitude, Depot.VerificationSource }));
+            JsonSerializer.Serialize(new { Depot.Verified, Depot.Latitude, Depot.Longitude, Depot.VerificationSource }), request.RequestedPickupAt);
     }
 
     // Keep the stored plan/hash intact. Only a contiguous, audited chain of status-only

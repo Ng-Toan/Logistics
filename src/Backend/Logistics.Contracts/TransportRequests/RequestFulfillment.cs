@@ -13,6 +13,8 @@ public sealed record RequestFulfillment
     public bool RootStarted { get; init; }
     public bool ScopeDispatched { get; init; }
     public bool RootDispatched { get; init; }
+    public string? ExpectedStatus { get; init; }
+    public string? RootExpectedStatus { get; init; }
     public bool ScopeObligationsComplete { get; init; }
     public bool ScopeTripsCompleted { get; init; }
     public bool RootObligationsComplete { get; init; }
@@ -27,16 +29,18 @@ public sealed record RequestFulfillment
     public IReadOnlyList<FulfillmentLine> ScopeLines { get; init; } = [];
     public IReadOnlyList<FulfillmentExecution> Executions { get; init; } = [];
     public bool TransportCompleted => Issues.Count == 0 && RootStarted && RootObligationsComplete && RootTripsCompleted;
-    public bool NeedsStatusReconciliation => RootStatus=="COMPLETED"&&!TransportCompleted
+    public bool NeedsStatusReconciliation => RootExpectedStatus!=null&&RootStatus!=RootExpectedStatus
+        || RootStatus=="COMPLETED"&&!TransportCompleted
         || (RootStatus is "READY_FOR_DISPATCH" or "DISPATCHED")&&RootStarted
         || RootStatus=="READY_FOR_DISPATCH"&&!RootStarted&&RootDispatched
         || RootStatus=="DISPATCHED"&&!RootStarted&&!RootDispatched
         || RootStatus=="IN_PROGRESS"&&(!RootStarted||TransportCompleted);
     // Business progress and data warnings are separate. Keep ProgressCode for existing consumers.
-    public string ExecutionProgressCode => RootRequestId is null ? "Unknown"
-        : TransportCompleted ? "Completed"
-        : RootStarted ? Issues.Count==0&&RootLines.Any(l=>l.RemainingQuantity>0||l.RemainingWeightKg>0) ? "OutstandingCargo" : "InProgress"
-        : RootDispatched ? "Dispatched" : Issues.Count==0&&!NeedsStatusReconciliation ? "NotStarted" : "Unknown";
+    public string ExecutionProgressCode => RootRequestId is null||NeedsStatusReconciliation ? "Unknown"
+        : RootStatus is "COMPLETED" or "CLOSED" && TransportCompleted ? "Completed"
+        : RootStatus=="IN_PROGRESS"&&RootStarted ? Issues.Count==0&&RootLines.Any(l=>l.RemainingQuantity>0||l.RemainingWeightKg>0) ? "OutstandingCargo" : "InProgress"
+        : RootStatus=="DISPATCHED"&&RootDispatched ? "Dispatched"
+        : RootStatus=="READY_FOR_DISPATCH"&&!RootStarted&&!RootDispatched&&Issues.Count==0 ? "NotStarted" : "Unknown";
     public IReadOnlyList<string> CompletionBlockers => Issues.Concat(!RootStarted?["TransportNotStarted"]:Array.Empty<string>())
         .Concat(!RootObligationsComplete?["OutstandingCargo"]:Array.Empty<string>())
         .Concat(!RootTripsCompleted?["PendingOperationalCompletion"]:Array.Empty<string>()).ToArray();

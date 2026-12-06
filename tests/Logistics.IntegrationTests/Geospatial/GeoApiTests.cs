@@ -375,7 +375,8 @@ public sealed class GeoApiTests
         Assert.Equal(10.9071092, factory.Providers.LastCoordinates![1].Latitude);
     }
 
-    internal sealed class GeoFactory(bool replaceArea = true, bool realBoundary = false, bool usePhoton = false) : WebApplicationFactory<Program>
+    internal sealed class GeoFactory(bool replaceArea = true, bool realBoundary = false, bool usePhoton = false,
+        Action<IServiceCollection>? configureExtra = null) : WebApplicationFactory<Program>
     {
         // Supply the same test-only settings before minimal hosting and after Sources.Clear().
         private static readonly Dictionary<string, string?> TestConfiguration = new()
@@ -472,6 +473,7 @@ public sealed class GeoApiTests
                     services.RemoveAll<IServiceAreaValidator>();
                     services.AddSingleton<IServiceAreaValidator>(Providers);
                 }
+                configureExtra?.Invoke(services);
             });
         }
     }

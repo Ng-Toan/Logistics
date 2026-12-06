@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" Version="1.0.0" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="dbup-postgresql" Version="7.0.1" />
     <ProjectReference Include="..\Logistics.Application\Logistics.Application.csproj" />

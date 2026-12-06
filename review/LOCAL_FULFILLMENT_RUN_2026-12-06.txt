@@ -1,0 +1,55 @@
+LOCAL LOG-33 rollout — NOT COMPLETE
+
+ADDENDUM: after the user started Docker, the live DB upgrade succeeded. Five
+requests were updated, one family was blocked; see LOCAL_FULFILLMENT_RESULTS_2026-12-06.txt.
+The failed connection history below describes the earlier attempts only.
+
+Workspace: D:/C#/Project/Logistics
+Branch: feature/LOG-36-admin-ai-assistant
+HEAD: dc708dd9edf9ac78aa75341a90965abcdefae97a
+User explicitly authorized live local backup, restore verification, preview/apply,
+and selected existing Admin username "admin" for audit.
+
+Launcher now uses the API's IConfiguration directly through
+--fulfillment-local-upgrade; no host/port/database/DB username/password prompts.
+The separately built Release command can use the running backend's configuration
+directory without overwriting its Debug assemblies. No HTTP host/worker/seeder
+is started for the maintenance command. Configuration and secrets are not dumped.
+No manual reads of User Secrets/.env/credential files were performed.
+
+Actual attempts in this turn:
+- Release solution build: succeeded, 0 warnings/0 errors.
+- API-only final build (Build-target-diagnostics-fixed): succeeded, 0 warnings/errors.
+- Local launcher with normal dotnet launch profile and Debug config directory:
+  Development environment, JsonConfigurationProvider, loopback endpoint
+  localhost:5433 / LogisticsDB. OpenAsync failed: ConnectionRefused.
+- Connection failed before identity query, Admin lookup, pg_dump, CREATE DATABASE,
+  migration or request apply. No DB changes were made by these attempts.
+- The PostgreSQL Windows service was running. A listener existed at port 5432;
+  the procedure did NOT substitute that port or assume it was the intended DB.
+- Requested use of the real Windows profile for the standard .NET configuration
+  loader was REJECTED by automatic approval review: it could read real User Secrets/
+  credentials, conflicting with the user's earlier explicit prohibition.
+  The rejected command did not execute. No alternative bypass was attempted.
+- The user subsequently MANUALLY APPROVED that exact command. It was executed
+  exactly in D:/C#/Project/Logistics with the approved APPDATA/USERPROFILE values.
+  The normal .NET loader still resolved localhost:5433 / LogisticsDB, and the
+  connection again failed with SocketError:ConnectionRefused before any DB query.
+  That approval issue is resolved; the current blocker is endpoint availability/
+  reproducing the actual running backend context, not missing permission to apply.
+
+Current actual outcomes:
+- Requests changed by this rollout: none (database connection not established).
+- Evidence-based B/C classification of live requests: not available yet.
+- Backup/restore verification: not run on the live DB.
+- API/WPF after conversion: not verified; there has been no conversion to verify.
+- This report does NOT claim the earlier fixture tests establish local success.
+
+Pending: restore/verify the backend's normal working DB connection. The configured
+5433 endpoint refuses connections. No host/port or credential substitutions have
+been attempted. The user has been asked to confirm the normally launched backend
+can actually refresh request data, without sharing any secrets. After correct
+connection, retain the implemented mandatory
+backup + real restore + journal/invariant validation + preview + locked/audited B
+apply + read-back/replay workflow; report each actual request before/after and each
+blocked reason. No stage/commit/push/merge. Git diff checks passed.

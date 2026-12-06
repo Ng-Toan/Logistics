@@ -1,5 +1,15 @@
 # Running repository tests
 
+LOG-36 AI assistant configuration, private PostgreSQL fixture, MCP protocol tests and WPF smoke steps are documented in the [AI assistant handoff](AI_ASSISTANT_LOG36.md). It uses a separate loopback cluster on port 55436 and only runs when `LOGISTICS_LOG36_DISPOSABLE=1`; no real Gemini key is needed for automated tests.
+
+The follow-up includes authenticated MVC POST validation, persisted conversation cards and their upgrade/backfill tests, plus native WPF conversation rendering and interaction tests with synthetic data. See the same handoff for current results and screenshots.
+
+The [LOG-36 optimization handoff](reviews/LOG36_OPTIMIZATION_20261205.md) covers attempt-level telemetry, lookup/draft purposes, waiting turns, no-progress regressions, the workflow migration and measured before/after results. Historical review probes now assert corrected behavior; baseline evidence is retained separately.
+
+The [LOG-36 conversational intent follow-up](reviews/LOG36_INTENT_20261205.md) covers Vietnamese clause/negation handling, proposal context, natural clarification replies without a classification model call, measured call counts and regression results.
+
+The LOG-36 fixture uses a PostgreSQL session advisory lock around migration status, bootstrap/upgrade, full AI-column verification and the Admin seed, including across test processes. `LOGISTICS_LOG36_DATABASE_NAME` selects an already-created, owned `log36_ai_*` database (default `log36_ai_managed_tests`); only the database name is configurable, never a real connection string. Run the AI group with normal test parallelism. Existing unjournaled/partially created schemas fail explicitly; use a new test database instead of resetting or replaying unjournaled SQL.
+
 Run from the repository root on Windows (the solution includes real WPF test assemblies):
 
 ```powershell

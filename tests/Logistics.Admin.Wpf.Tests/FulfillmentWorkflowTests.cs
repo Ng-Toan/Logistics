@@ -64,9 +64,16 @@ public sealed class FulfillmentWorkflowTests
             var editor=new ContractEditorViewModel(api);await editor.LoadAsync(1);Assert.Contains("0 VND",editor.ReceivedSummary);Assert.Equal(30,editor.Detail!.Contract.Deposit);Assert.Equal(70,editor.Detail.Contract.Remaining);
             api.Value=api.Value with{Contract=api.Value.Contract with{ValidPaidAmount=80}};await editor.LoadAsync(1);
             Assert.Contains("Còn phải thu theo thực thu: 20 VND",editor.ReceivedSummary);
+            api.Value=api.Value with{Contract=api.Value.Contract with{Fulfillment=Partial() with{RequestId=1,RootStatus="READY_FOR_DISPATCH",RootObligationsComplete=true,RootTripsCompleted=true,CurrentContractId=1,CurrentContractActive=true}}};
+            await vm.LoadAsync();await editor.LoadAsync(1);
+            Assert.All(vm.Items,c=>Assert.Equal("Chưa xác định được tiến độ",converter.Convert(c.Fulfillment!,typeof(string),null!,CultureInfo.InvariantCulture)));
+            Assert.All(vm.Items,c=>Assert.False(c.CanAssessFinalCollection));
+            var warning=FulfillmentPresentation.Warning(editor.Detail!.Contract.Fulfillment);
+            Assert.Contains("nâng cấp dữ liệu theo lô",warning);Assert.DoesNotContain("cần Admin đối chiếu",warning);
             api.Value=api.Value with{Contract=api.Value.Contract with{Fulfillment=Partial() with{RequestId=1,RootStatus="COMPLETED",RootObligationsComplete=true,RootTripsCompleted=true,CurrentContractId=1,CurrentContractActive=true}}};
             await vm.LoadAsync();Assert.Equal("ACTIVE",vm.Items.Single(c=>c.IsCurrent).Status);Assert.Equal("SUPERSEDED",vm.Items.Single(c=>!c.IsCurrent).Status);
             Assert.All(vm.Items,c=>Assert.Equal("Đã hoàn thành vận chuyển",converter.Convert(c.Fulfillment!,typeof(string),null!,CultureInfo.InvariantCulture)));
+            Assert.All(vm.Items,c=>Assert.Empty(FulfillmentPresentation.Warning(c.Fulfillment)));
             Assert.True(vm.Items.Single(c=>c.IsCurrent).CanAssessFinalCollection);Assert.False(vm.Items.Single(c=>!c.IsCurrent).CanAssessFinalCollection);
             Assert.Equal(0,api.Writes);
         }

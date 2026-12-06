@@ -21,6 +21,16 @@ public partial class TransportRequestEditorWindow : Window
     private bool _savedSuccessfully;
     private readonly Func<bool>? _confirmDiscard;
     private readonly TransportRequestImportResult? _import;
+    private CreateTransportRequestDraftRequest? _proposalInput;
+    public CreateTransportRequestDraftRequest? EditedProposal { get; private set; }
+
+    public TransportRequestEditorWindow(CreateTransportRequestDraftRequest proposal) : this()
+    {
+        _proposalInput = proposal;
+        Title = "Xem và sửa đề xuất AI · chưa tạo yêu cầu";
+        SaveDraftButton.Content = "Cập nhật đề xuất";
+        SubmitRequestButton.Visibility = Visibility.Collapsed;
+    }
 
     public TransportRequestEditorWindow(long? requestId = null, TransportRequestImportResult? import = null)
         : this(App.Services.GetRequiredService<TransportRequestEditorViewModel>(),requestId, import: import) { }
@@ -62,7 +72,8 @@ public partial class TransportRequestEditorWindow : Window
 
         try
         {
-            if (_import is null) await _viewModel.InitializeAsync(_requestId, cancellation.Token);
+            if (_proposalInput is not null) await _viewModel.InitializeProposalAsync(_proposalInput, cancellation.Token);
+            else if (_import is null) await _viewModel.InitializeAsync(_requestId, cancellation.Token);
             else if (!await _viewModel.InitializeFromExcelAsync(_import, cancellation.Token) && !cancellation.IsCancellationRequested)
             {
                 MessageBox.Show(this, _viewModel.StatusMessage, "Không mở được dữ liệu Excel", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -191,7 +202,15 @@ public partial class TransportRequestEditorWindow : Window
             { MessageBox.Show(this,"Vui lòng sửa ô dữ liệu đang nhập trước khi tiếp tục.","Dữ liệu đang sửa"); return false; }
         return true;
     }
-    private void Save_Click(object sender,RoutedEventArgs e) { if(CommitPendingEdits()) _viewModel.SaveCommand.Execute(null); }
+    private void Save_Click(object sender,RoutedEventArgs e)
+    {
+        if (!CommitPendingEdits()) return;
+        if (_proposalInput is null) { _viewModel.SaveCommand.Execute(null); return; }
+        EditedProposal = _viewModel.CaptureProposal();
+        if (EditedProposal is null) return;
+        _savedSuccessfully = true;
+        DialogResult = true;
+    }
     private void Submit_Click(object sender,RoutedEventArgs e) { if(CommitPendingEdits()) _viewModel.SubmitCommand.Execute(null); }
     private void Field_LostFocus(object sender,RoutedEventArgs e)
     {

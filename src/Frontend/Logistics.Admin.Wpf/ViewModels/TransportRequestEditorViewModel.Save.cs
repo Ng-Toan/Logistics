@@ -154,7 +154,7 @@ public sealed partial class TransportRequestEditorViewModel
         }
     }
 
-    private TransportRequestDraftInput? BuildDraftInput()
+    private TransportRequestDraftInput? BuildDraftInput(bool allowIncompleteProposal = false)
     {
         var customer = Customers.FirstOrDefault(
             item => item.Id == SelectedCustomerId);
@@ -169,12 +169,12 @@ public sealed partial class TransportRequestEditorViewModel
         var pickupAt = ReadOptionalTime(
             RequestedPickupText,
             "Giờ lấy dự kiến",
-            _loadedDetail?.RequestedPickupAt ?? _excelImport?.RequestedPickupAt,"RequestedPickupAt");
+            _loadedDetail?.RequestedPickupAt ?? _excelImport?.RequestedPickupAt ?? _proposalSource?.RequestedPickupAt,"RequestedPickupAt");
 
         var deliveryAt = ReadOptionalTime(
             RequestedDeliveryText,
             "Giờ giao dự kiến",
-            _loadedDetail?.RequestedDeliveryAt ?? _excelImport?.RequestedDeliveryAt,"RequestedDeliveryAt");
+            _loadedDetail?.RequestedDeliveryAt ?? _excelImport?.RequestedDeliveryAt ?? _proposalSource?.RequestedDeliveryAt,"RequestedDeliveryAt");
 
         var stopInputs = new List<RequestStopInput>();
 
@@ -315,7 +315,7 @@ public sealed partial class TransportRequestEditorViewModel
         }
         catch(OverflowException) { AddValidationMessage("Lô hàng: tổng vượt phạm vi số cho phép.","CargoLots"); }
 
-        return ValidationMessages.Count == 0 ? request : null;
+        return allowIncompleteProposal || ValidationMessages.Count == 0 ? request : null;
     }
 
     private decimal? ReadDecimal(
@@ -337,6 +337,7 @@ public sealed partial class TransportRequestEditorViewModel
 
         if (!ExactDecimalInput.TryParse(value, scale, out var number))
         {
+            if (_proposalCapture) _proposalParseFailed = true;
             AddValidationMessage(
                 $"{label}: nhập số hợp lệ, dùng dấu chấm cho phần " +
                 $"thập phân (tối đa {scale} chữ số) và không dùng dấu phân cách hàng nghìn.",path);
@@ -374,6 +375,7 @@ public sealed partial class TransportRequestEditorViewModel
                 DateTimeStyles.None,
                 out var time))
         {
+            if (_proposalCapture) _proposalParseFailed = true;
             AddValidationMessage(
                 $"{label}: vui lòng chọn đủ ngày (dd/MM/yyyy), giờ và phút (HH:mm), hoặc xóa toàn bộ để bỏ trống.",path);
 
@@ -388,6 +390,7 @@ public sealed partial class TransportRequestEditorViewModel
         }
         catch (ArgumentOutOfRangeException)
         {
+            if (_proposalCapture) _proposalParseFailed = true;
             AddValidationMessage($"{label}: thời điểm vượt phạm vi xử lý múi giờ.",path);
             return null;
         }

@@ -1,0 +1,185 @@
+<UserControl x:Class="Logistics.Admin.Wpf.Views.AiAssistant.AiAssistantPanel"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:vm="clr-namespace:Logistics.Admin.Wpf.ViewModels" xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls"
+ MinWidth="330" Background="#F7F9FD" FontFamily="Segoe UI" FontSize="14" Foreground="#19283F"
+ Loaded="Panel_Loaded" Unloaded="Panel_Unloaded">
+ <UserControl.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/Logistics.Admin.Wpf;component/Resources/FluentWorkspace.xaml"/></ResourceDictionary.MergedDictionaries>
+   <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+   <Style TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}"/>
+   <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="8,4"/>
+   </Style>
+   <Style x:Key="AiPrimary" TargetType="Button" BasedOn="{StaticResource WorkspacePrimaryButton}">
+    <Setter Property="Background" Value="#5365DA"/><Setter Property="BorderBrush" Value="#5365DA"/>
+    <Setter Property="Padding" Value="12,7"/>
+   </Style>
+   <DataTemplate DataType="{x:Type vm:AiMessageItem}">
+    <Grid x:Name="MessageRow" Margin="0,0,0,17">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Border x:Name="AiAvatar" Width="27" Height="27" CornerRadius="9" Background="#ECECFF" VerticalAlignment="Top" Margin="0,1,8,0">
+      <TextBlock Text="✦" Foreground="#6861CC" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <Border x:Name="Bubble" Grid.Column="1" Background="White" BorderBrush="#E4E9F3" BorderThickness="1" CornerRadius="0,13,13,13" Padding="12,9" HorizontalAlignment="Stretch">
+      <StackPanel>
+       <TextBlock Text="{Binding Author}" FontSize="11" FontWeight="SemiBold" Foreground="#697891" Margin="0,0,0,5"/>
+       <controls:SafeChatMarkdown x:Name="Markdown" Text="{Binding Text}"/>
+       <TextBlock x:Name="PlainText" Text="{Binding Text}" TextWrapping="Wrap" LineHeight="22" Visibility="Collapsed"/>
+       <TextBlock Text="{Binding DeliveryLabel}" FontSize="11" Foreground="#68779C" Margin="0,4,0,0"/>
+      </StackPanel>
+     </Border>
+     <Border x:Name="UserAvatar" Grid.Column="2" Width="27" Height="27" CornerRadius="9" Background="#DCE8FB" VerticalAlignment="Top" Margin="8,1,0,0" Visibility="Collapsed">
+      <TextBlock Text="B" Foreground="#31568A" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+    </Grid>
+    <DataTemplate.Triggers>
+     <DataTrigger Binding="{Binding IsAdmin}" Value="True">
+      <Setter TargetName="AiAvatar" Property="Visibility" Value="Collapsed"/><Setter TargetName="UserAvatar" Property="Visibility" Value="Visible"/>
+      <Setter TargetName="MessageRow" Property="Margin" Value="29,0,0,17"/>
+      <Setter TargetName="Bubble" Property="Background" Value="#EAF0FF"/><Setter TargetName="Bubble" Property="BorderBrush" Value="#DDE5FC"/>
+      <Setter TargetName="Bubble" Property="CornerRadius" Value="13,0,13,13"/><Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right"/>
+      <Setter TargetName="Markdown" Property="Visibility" Value="Collapsed"/><Setter TargetName="PlainText" Property="Visibility" Value="Visible"/>
+     </DataTrigger>
+    </DataTemplate.Triggers>
+   </DataTemplate>
+   <DataTemplate DataType="{x:Type vm:AiTurnInfoItem}">
+    <Expander Header="Chi tiết lượt xử lý" IsExpanded="False" Margin="35,0,0,12" FontSize="11" Foreground="#74819A">
+     <TextBox Text="{Binding Text,Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Margin="0,6,0,0"/>
+    </Expander>
+   </DataTemplate>
+   <DataTemplate DataType="{x:Type vm:AiProgressItem}">
+    <StackPanel Margin="35,0,0,15" Orientation="Horizontal">
+     <ProgressBar IsIndeterminate="True" Width="23" Height="3" Foreground="#766ED3" Background="#E6E4F6" VerticalAlignment="Center" Margin="0,0,9,0"/>
+     <TextBlock Text="{Binding Text}" Foreground="#7983A1" FontSize="12" TextWrapping="Wrap"/>
+    </StackPanel>
+   </DataTemplate>
+   <DataTemplate DataType="{x:Type vm:AiErrorItem}">
+    <Border Background="#FFF8F2" BorderBrush="#F1DFCD" BorderThickness="1" CornerRadius="10" Padding="11" Margin="31,0,0,15">
+     <StackPanel>
+      <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="#8D552C" FontSize="12.5"/>
+      <Button Content="{Binding ActionLabel}" Command="{Binding Action}" Style="{StaticResource QuietButton}" Foreground="#87512D"
+       HorizontalAlignment="Left" Margin="-6,4,0,0" FontSize="12"/>
+     </StackPanel>
+    </Border>
+   </DataTemplate>
+   <DataTemplate DataType="{x:Type vm:AiInteractionItem}">
+    <Border Margin="9,0,0,17" Background="White" BorderBrush="#DEE3F4" BorderThickness="1" CornerRadius="13">
+     <StackPanel DataContext="{Binding Card}">
+      <Border Background="#F0F2FC" CornerRadius="12,12,0,0" Padding="12,9">
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#39487C" Margin="0,0,8,0"/>
+        <Border Grid.Column="1" Background="#E2E6F6" Padding="6,2" CornerRadius="5" VerticalAlignment="Top">
+         <TextBlock Text="{Binding StatusLabel}" FontSize="10.5" Foreground="#687398"/>
+        </Border>
+       </Grid>
+      </Border>
+      <StackPanel Margin="12,10,12,12">
+       <StackPanel x:Name="CustomerCard" Visibility="Collapsed">
+        <TextBlock Text="{Binding CustomerPrompt}" TextWrapping="Wrap" Foreground="#667692" FontSize="12.5" Margin="0,0,0,9"/>
+        <ItemsControl ItemsSource="{Binding Customers}"><ItemsControl.ItemTemplate><DataTemplate>
+         <Button Command="{Binding Select}" HorizontalContentAlignment="Stretch" Margin="0,0,0,7" Padding="9,7">
+          <StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="#72809B" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel>
+         </Button>
+        </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+       </StackPanel>
+       <StackPanel x:Name="LocationCard" Visibility="Collapsed">
+        <TextBlock Text="{Binding LocationText}" TextWrapping="Wrap" LineHeight="21" FontSize="12.5" Margin="0,0,0,9"/>
+        <Button Content="Chọn trên bản đồ" Command="{Binding PickLocation}" HorizontalAlignment="Left" Padding="11,6"/>
+       </StackPanel>
+       <StackPanel x:Name="PlanCard" Visibility="Collapsed">
+        <TextBlock Text="Kết quả tính từ backend · chưa sửa hồ sơ, chưa đặt lịch" FontSize="11.5" Foreground="#737F9C" TextWrapping="Wrap" Margin="0,0,0,8"/>
+        <TextBlock Text="{Binding PlanText}" TextWrapping="Wrap" FontSize="12.5" LineHeight="21"/>
+       </StackPanel>
+       <StackPanel x:Name="DraftCard" Visibility="Collapsed">
+        <TextBlock Text="{Binding ProposalSummary}" TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,0,0,8"/>
+        <Expander x:Name="DraftDetailsExpander" Header="{Binding DetailHeading}" IsExpanded="True" Margin="0,0,0,8">
+         <TextBlock Text="{Binding ProposalDetails}" TextWrapping="Wrap" FontSize="12.5" LineHeight="21" Margin="0,8,0,3"/>
+        </Expander>
+        <StackPanel x:Name="PendingDraft" Visibility="{Binding IsPending,Converter={StaticResource BoolVisibility}}">
+         <Button Content="Xác nhận tạo nháp" Command="{Binding Confirm}" Style="{StaticResource AiPrimary}" Margin="0,0,0,5"/>
+         <WrapPanel>
+          <Button Content="Yêu cầu chỉnh sửa" Command="{Binding RequestChanges}" Style="{StaticResource QuietButton}" FontSize="12"/>
+          <Button Content="Để sau" Command="{Binding Defer}" Style="{StaticResource QuietButton}" FontSize="12"/>
+         </WrapPanel>
+         <Button Content="Sửa trong biểu mẫu" Command="{Binding Edit}" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" Foreground="#7885A0" FontSize="11.5"/>
+        </StackPanel>
+        <Button Content="Xem lại đề xuất" Command="{Binding Resume}" Visibility="{Binding IsDeferred,Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left"/>
+        <Button Content="Mở yêu cầu" Command="{Binding OpenRequest}" Style="{StaticResource AiPrimary}" Visibility="{Binding HasResult,Converter={StaticResource BoolVisibility}}"/>
+       </StackPanel>
+       <TextBlock x:Name="StaleCard" Text="Nội dung đã thay đổi. Thẻ này chỉ lưu lại lịch sử và không còn dùng để xác nhận." Visibility="Collapsed" Foreground="#8992A7" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,0"/>
+      </StackPanel>
+     </StackPanel>
+    </Border>
+    <DataTemplate.Triggers>
+     <DataTrigger Binding="{Binding Card.Kind}" Value="CustomerChoice"><Setter TargetName="CustomerCard" Property="Visibility" Value="Visible"/></DataTrigger>
+     <DataTrigger Binding="{Binding Card.Kind}" Value="LocationConfirmation"><Setter TargetName="LocationCard" Property="Visibility" Value="Visible"/></DataTrigger>
+     <DataTrigger Binding="{Binding Card.Kind}" Value="TransportPlan"><Setter TargetName="PlanCard" Property="Visibility" Value="Visible"/></DataTrigger>
+     <DataTrigger Binding="{Binding Card.Kind}" Value="DraftConfirmation"><Setter TargetName="DraftCard" Property="Visibility" Value="Visible"/></DataTrigger>
+     <DataTrigger Binding="{Binding Card.Status}" Value="Invalidated"><Setter TargetName="StaleCard" Property="Visibility" Value="Visible"/><Setter TargetName="PendingDraft" Property="Visibility" Value="Collapsed"/></DataTrigger>
+     <DataTrigger Binding="{Binding Card.HasResult}" Value="True"><Setter TargetName="DraftDetailsExpander" Property="IsExpanded" Value="False"/></DataTrigger>
+    </DataTemplate.Triggers>
+   </DataTemplate>
+  </ResourceDictionary>
+ </UserControl.Resources>
+ <Border BorderBrush="{DynamicResource WorkspaceBorderBrush}" BorderThickness="1,0,0,0">
+  <Grid>
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Border Background="White" BorderBrush="#E5EAF3" BorderThickness="0,0,0,1" Padding="16,14">
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Border Width="35" Height="35" CornerRadius="12" Margin="0,0,10,0">
+      <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#7371DF" Offset="0"/><GradientStop Color="#4787DE" Offset="1"/></LinearGradientBrush></Border.Background>
+      <TextBlock Text="✦" Foreground="White" FontSize="23" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Trợ lý Logistics" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="{Binding Heading}" Foreground="#7B87A0" FontSize="11.5" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel>
+     <Button Grid.Column="2" Content="＋" Click="New_Click" Style="{StaticResource QuietButton}" FontSize="19" ToolTip="Cuộc trao đổi mới"/>
+     <Button Grid.Column="3" Content="×" Click="Close_Click" Style="{StaticResource QuietButton}" FontSize="21" ToolTip="Đóng trợ lý"/>
+    </Grid>
+   </Border>
+   <Expander Grid.Row="1" Header="{Binding HistoryHeading}" Margin="17,9,17,6" FontSize="11.5" Foreground="#71809B" MaxHeight="205">
+    <StackPanel>
+    <ListBox ItemsSource="{Binding Conversations}" SelectedItem="{Binding SelectedConversation,Mode=TwoWay}" BorderThickness="0" Background="Transparent" MaxHeight="126" Margin="0,7,0,3" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+     <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontSize="12" Padding="4,7"/></DataTemplate></ListBox.ItemTemplate>
+    </ListBox>
+    <Button Content="Xem thêm" Click="MoreHistory_Click" HorizontalAlignment="Left" Style="{StaticResource QuietButton}"
+            Visibility="{Binding HasMoreHistory,Converter={StaticResource BoolVisibility}}"/>
+    </StackPanel>
+   </Expander>
+   <Grid Grid.Row="2">
+    <ScrollViewer x:Name="TranscriptScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="Transcript_ScrollChanged" Padding="13,14,15,10" Focusable="False">
+     <StackPanel>
+      <StackPanel Margin="16,30,16,20" Visibility="{Binding IsEmpty,Converter={StaticResource BoolVisibility}}">
+       <TextBlock Text="Chào bạn." FontSize="24" FontWeight="SemiBold" Foreground="#334265"/>
+       <TextBlock Text="Mình là trợ lý Logistics." FontSize="20" FontWeight="SemiBold" Foreground="#6862BF" Margin="0,3,0,14"/>
+       <TextBlock Text="{Binding WelcomeDescription}" TextWrapping="Wrap" LineHeight="22" FontSize="12.5" Foreground="#7C88A0" Margin="0,0,0,18"/>
+       <ItemsControl ItemsSource="{Binding Suggestions}"><ItemsControl.ItemTemplate><DataTemplate>
+        <Button Content="{Binding}" Click="Suggestion_Click" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,7" FontSize="12" Foreground="#536286"/>
+       </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+       <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#8A93A9" FontSize="11.5" Margin="0,7"/>
+      </StackPanel>
+      <ItemsControl x:Name="ConversationItems" ItemsSource="{Binding Timeline}"/>
+     </StackPanel>
+    </ScrollViewer>
+    <Button x:Name="NewMessagesButton" Content="↓ Tin nhắn mới" Click="Newest_Click" Visibility="Collapsed" Style="{StaticResource AiPrimary}"
+     HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="11,5" FontSize="12"/>
+   </Grid>
+   <Border Grid.Row="3" Background="#F7F9FD" Padding="14,7,14,11">
+    <StackPanel>
+     <Border BorderBrush="#DDE3EF" BorderThickness="1" CornerRadius="15" Background="White" Padding="10,6,7,6">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBox x:Name="Composer" Text="{Binding Input,UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap"
+        MinLines="2" MaxLines="6" MinHeight="44" MaxHeight="144" VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent"
+        Padding="2,5" MaxLength="8000" FontSize="13.5" PreviewKeyDown="Composer_PreviewKeyDown" AutomationProperties.Name="Nhắn trợ lý Logistics"/>
+       <TextBlock Text="Nhắn với trợ lý Logistics…" Foreground="#9AA4B8" IsHitTestVisible="False" Margin="4,5,0,0" VerticalAlignment="Top">
+        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Input}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+       </TextBlock>
+       <Button x:Name="SendButton" Grid.Column="1" Content="{Binding SendLabel}" Click="Send_Click" IsEnabled="{Binding CanSend}" Style="{StaticResource AiPrimary}"
+        Width="36" Height="36" FontSize="20" VerticalAlignment="Bottom" Margin="7,0,0,2" Padding="0" ToolTip="Enter để gửi · Shift+Enter xuống dòng"/>
+      </Grid>
+     </Border>
+     <TextBlock Text="{Binding InputHint}" FontSize="10.5" Foreground="#929CB1" HorizontalAlignment="Right" Margin="0,6,3,0"/>
+    </StackPanel>
+   </Border>
+  </Grid>
+ </Border>
+</UserControl>

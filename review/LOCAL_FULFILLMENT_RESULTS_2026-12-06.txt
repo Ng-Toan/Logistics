@@ -1,0 +1,161 @@
+LOG-33 — KẾT QUẢ CHUYỂN ĐỔI TRÊN DATABASE LOCAL THẬT
+Ngày 2026-12-06; branch feature/LOG-36-admin-ai-assistant
+HEAD giữ nguyên dc708dd9edf9ac78aa75341a90965abcdefae97a.
+
+1. Đích, quyền và backup
+
+Người dùng đã cấp quyền chạy trực tiếp quy trình và chỉ định Admin "admin".
+Đã dùng loader cấu hình chuẩn của backend trong bộ nhớ, không đọc thủ công/xuất
+User Secrets, .env, mật khẩu, token hoặc connection string.
+
+Đích đã xác minh: localhost:5433 -> Docker PostgreSQL 18.6, server port 5432,
+database LogisticsDB, database OID 16384, user logistics, serverAddress 172.18.0.3,
+serverStarted 2026-12-06T14:38:34.021437Z. Không dùng PostgreSQL Windows ở port 5432.
+Admin đã kiểm trong DB: account_id=1, username=admin, ACTIVE/ADMIN/đã đổi mật khẩu.
+
+Thư mục backup/kết quả ngoài Git:
+D:/C#/Project/Logistics-Backups/log33-20261206-214008-e20920e4
+Backup: database-before.dump (PostgreSQL custom), 1,589,758 bytes.
+SHA256: 8EBA8C80D00221F895B35B38B1CDA32F038BE09E34DBDC9F24DC7802C1F688B2
+Đã tính lại hash sau chuyển đổi: khớp nguyên bản.
+Có RESTORE-INSTRUCTIONS.txt. Backup gồm database; file đính kèm nằm ngoài DB và
+cluster globals/roles không thuộc database dump này. Không chia sẻ dump vào chat/Git.
+
+Đã phục hồi archive thật bằng pg_restore --exit-on-error vào DB mới riêng:
+log33_restore_e40b3a5a83c54e8c8031a07158774061.
+Trước khi chuyển đổi DB chính, đối chiếu trên bản phục hồi: toàn bộ trạng thái/
+version yêu cầu, nguyên journal và checksum lượng/kg, kết quả tác nghiệp, chuyến,
+phân công, hợp đồng, tiền khớp. Diễn tập preview/apply trên bản phục hồi đạt.
+Giữ lại database phục hồi và file backup; không ghi đè/xóa database đang dùng.
+
+2. Migration và preview thực tế
+
+Catalog đã ở Managed, Pending=[] ngay trước lượt chuyển đổi. Không áp thêm
+migration nào trong lượt này; journal-before.json = journal-after.json nguyên vẹn.
+Migration 20261206_175907_LOG_33_fulfillment_maintenance.sql đã tồn tại trong lịch sử
+hợp lệ của DB khi quy trình kiểm tra. Không sửa lịch sử migration AI hoặc PR68.
+
+Preview family trước: A=12, B=5, C=1. Preview không đổi status/version/audit.
+Preview sau apply: A=17, B=0, C=1. Mỗi family được xử lý một lần.
+Một family C gồm yêu cầu gốc REQ000016 và hồ sơ bổ sung REQ-000022.
+
+3. BẢNG TRƯỚC/SAU TỪ DATABASE THẬT
+
+Mã hồ sơ    | Trước                | Sau                  | RowVersion
+REQ000003   | PENDING_REVIEW       | PENDING_REVIEW       | 6 -> 6
+REQ000004   | REJECTED             | REJECTED             | 7 -> 7
+REQ000005   | APPROVED             | APPROVED             | 4 -> 4
+REQ000006   | DRAFT                | DRAFT                | 3 -> 3
+REQ000007   | PENDING_REVIEW       | PENDING_REVIEW       | 3 -> 3
+REQ000008   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4
+REQ000009   | PENDING_REVIEW       | PENDING_REVIEW       | 4 -> 4
+REQ000010   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4
+REQ000011   | APPROVED             | APPROVED             | 4 -> 4
+REQ000012   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4
+REQ000013   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4
+REQ000014   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4
+REQ000015   | READY_FOR_DISPATCH   | IN_PROGRESS          | 4 -> 5
+REQ000016   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4 (BỊ CHẶN)
+REQ000017   | READY_FOR_DISPATCH   | IN_PROGRESS          | 4 -> 5
+REQ000018   | READY_FOR_DISPATCH   | COMPLETED            | 4 -> 5
+REQ000019   | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 4 -> 4
+REQ000020   | READY_FOR_DISPATCH   | COMPLETED            | 4 -> 5
+REQ000021   | READY_FOR_DISPATCH   | COMPLETED            | 4 -> 5
+REQ-000022  | READY_FOR_DISPATCH   | READY_FOR_DISPATCH   | 5 -> 5 (BỊ CHẶN CÙNG FAMILY)
+REQ000023   | DRAFT                | DRAFT                | 2 -> 2
+
+Năm thay đổi đã Applied trong transaction/khóa/basis/version guard hiện có:
+- REQ000015 và REQ000017: đã bắt đầu, chưa đủ điều kiện hoàn tất toàn bộ nghĩa vụ/
+  tác nghiệp, chuyển Đang thực hiện.
+- REQ000018, REQ000020, REQ000021: đủ nghĩa vụ gốc và căn cứ hoàn tất tác nghiệp,
+  chuyển Đã hoàn thành. Không chuyển CLOSED, không ghi nhận tiền.
+- Các hồ sơ còn lại đã đúng hoặc không thuộc trạng thái vận chuyển cần chuyển;
+  không tăng version/audit của chúng.
+
+4. HỒ SƠ BỊ CHẶN VÀ LÝ DO CỤ THỂ
+
+REQ000016 / REQ-000022: QuantityWeightEvidenceNeedsReview.
+Bộ tính nghĩa vụ hiện hành đọc lô gốc ID 22:
+  Nghĩa vụ gốc:           10 đơn vị / 1500 kg
+  Đã giao lũy kế:          8 đơn vị /  902 kg
+  Còn nghĩa vụ:            2 đơn vị /  598 kg
+  Phần chưa lấy:           2 đơn vị /  300 kg
+  Phần tính còn trên xe:   0 đơn vị /  298 kg
+  Kho / đang tổ chức:      0 đơn vị /    0 kg
+
+Phần tính còn trên xe có 0 đơn vị nhưng 298 kg: số dư một chiều, không thỏa kiểm
+nhất quán lượng/kg. Đây là số liệu tính từ chứng cứ lưu, không phải xác nhận kiểm kê
+thực tế. Vì vậy family không đủ căn cứ tự chuyển trạng thái hoặc mở thu tiền.
+TRIP-000003 của root là COMPLETED/Partial và TRIP-000009 của supplement là
+COMPLETED/Full, nhưng các nhãn chuyến đó không thay được kiểm tra nghĩa vụ gốc.
+Preview còn ghi MissingLifecycleEvidence cho 16/22 vì helper không đưa trạng thái
+đích khi family có Issues; không diễn giải mã này thành kết luận tài xế chưa bắt đầu:
+cả hai chuyến đều có started=true, operationallyCompleted=true trong bằng chứng đọc.
+
+Đã giữ nguyên cả hai hồ sơ, số lượng/kg, đo lường, bàn giao, chứng từ và tiền.
+Cần đối chiếu chứng cứ lấy/giao/bàn giao của lô 22 theo workflow hợp lệ; không tự suy
+kg theo tỷ lệ, không sửa dữ liệu hoặc tăng lượng thực giao để ép hoàn thành.
+
+5. Audit, replay và bảo toàn dữ liệu
+
+Audit REQUEST_FULFILLMENT_UPGRADED có đúng 5 entry cho 15/17/18/20/21, actorId=1,
+planId=d7400a21-193d-4a9e-adc0-9318c4f7cc80, reason
+và vector trạng thái trước/sau. Audit phát sinh trong cùng transaction với chuyển đổi.
+Thời điểm commit khoảng 21:41:04–21:41:06 +07 ngày 06/12/2026.
+Replay cùng plan: 5 AlreadyApplied, 12 Unchanged, 1 Blocked; status/version/audit
+không tăng lại. Không có Failed, Conflict hoặc Forbidden trong lần apply này.
+
+Fingerprint trước/sau không đổi cho cả 10 bảng:
+cargo_lots, stop_cargo_results, return_handovers, return_handover_items,
+payment_transactions, payment_adjustments, trips, trip_assignments,
+contracts, current_contracts.
+Chỉ các trạng thái/row_version đã nêu và audit tương ứng được ghi. Không tạo chuyến,
+không chỉnh lượng/kg/tiền, không chỉnh trạng thái pháp lý hợp đồng.
+
+6. Đối chiếu API và WPF — PHÂN BIỆT CHÍNH XÁC PHẠM VI
+
+Đã chạy production read services của API, DI/config backend thật, trên LogisticsDB
+thật sau chuyển đổi. Dùng transaction REPEATABLE READ + READ ONLY, không HTTP host,
+workers hoặc seeder. Đối chiếu 19 yêu cầu đang hiển thị list/detail và 14 hợp đồng
+list/detail với cùng fulfillment; status/version/audit không đổi trong lúc đọc.
+
+CON-000009 / REQ000015 -> IN_PROGRESS / InProgress, warning=false.
+CON-000011 / REQ000017 -> IN_PROGRESS / InProgress, warning=false.
+CON-000012 / REQ000018 -> COMPLETED / Completed, warning=false.
+CON-000014 / REQ000020 -> COMPLETED / Completed, warning=false.
+CON-000015 / REQ000021 -> COMPLETED / Completed, warning=false.
+CON-000010 / REQ000016 -> READY_FOR_DISPATCH / Unknown, warning=true,
+                        QuantityWeightEvidenceNeedsReview, cổng thu tiền=false.
+Các hợp đồng trên giữ ACTIVE. Completed không đồng nghĩa đã thu đủ tiền/CLOSED;
+cổng đánh giá thu tiền của hợp đồng hiện hành đủ căn cứ không phải xác nhận đã thu.
+
+Giới hạn còn lại: chưa kiểm HTTP/JWT của tiến trình backend đang phục vụ hoặc màn
+hình WPF vận hành sau refresh. Computer Use list_apps không có Logistics/WPF;
+Get-Process cũng không có API/WPF tại thời điểm kiểm. Người dùng đã được yêu cầu mở
+lại ứng dụng/đăng nhập bình thường để đối chiếu tiếp. Không giả lập login, không đọc
+token/mật khẩu và không lấy test fixture cũ làm bằng chứng UI vận hành.
+
+7. Lệnh thực chạy / bằng chứng
+
+Đã chạy đúng lệnh loader cấu hình đã được duyệt (APPDATA/USERPROFILE về profile
+Windows của người dùng; không đọc thủ công các file bí mật):
+dotnet run --project src/Backend/Logistics.Api/Logistics.Api.csproj --configuration Release --no-build --no-restore -- --fulfillment-local-upgrade true --maintenance-admin-username admin --maintenance-config-root D:/C#/Project/Logistics/src/Backend/Logistics.Api/bin/Debug/net10.0
+Sau khi đọc preview thật, gửi APPLY vào terminal của chính tiến trình đó.
+Exit 0: backup + restore + rehearsal + preview/apply + read-back/replay hoàn tất.
+
+Đối chiếu chỉ đọc (cùng config loader): thêm --maintenance-verify-reads true và
+--maintenance-report-directory <thư mục backup thực tế ở mục 1>. Exit 0, cả hai lần.
+Kết quả: production-read-services.json và production-read-services-20261206-145058.json.
+Lệnh dùng pg_dump -Fc và pg_restore --no-owner --no-privileges --exit-on-error do
+launcher gọi, mật khẩu chỉ truyền nội bộ trong môi trường tiến trình con, không nằm
+trong argv hoặc log. Backup/phục hồi thành công trước mọi apply trên DB chính.
+
+Build-read-details / Build-read-verification-fixed: Release API đạt 0 warning/error.
+git diff --check và git diff --cached --check đạt. Không stage/commit/push/PR/merge.
+Các kết quả fixture 77 PostgreSQL, 538 WPF, 723 unit ở báo cáo trước là lịch sử test
+code cùng task, không được dùng thay cho bằng chứng database local nêu tại đây.
+
+File chứng cứ thực tế ngoài repo: identity.json, backup.json, states-before.json,
+states-after.json, live-preview.json, live-apply.json, live-preview-after.json,
+live-replay.json, upgrade-audit.json, invariants-before/after.json,
+journal-before/after.json và báo cáo read services trong thư mục mục 1.

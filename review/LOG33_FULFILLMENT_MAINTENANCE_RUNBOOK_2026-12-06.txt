@@ -1,0 +1,85 @@
+LOG-33 — Chuyển đổi trạng thái vận chuyển lịch sử một lần
+
+Cập nhật launcher local: .artifacts/local-fulfillment-20261206/Start-LocalMaintenance.ps1
+dùng trực tiếp cấu hình backend qua --fulfillment-local-upgrade, không hỏi lại
+host/port/database/tài khoản DB/mật khẩu. Chỉ định rõ Admin audit (ví dụ -AdminUsername
+admin khi chính người vận hành chọn tài khoản đó). Backup nằm ngoài repo, thử phục
+hồi vào DB riêng và diễn tập trước apply; preview hiển thị từng thay đổi, nhập APPLY
+để áp B. Nếu loader báo ConnectionRefused, kiểm tra Docker DB đã bật; không tự đổi
+cổng hoặc thử một DB khác. Chi tiết lượt local thật: LOCAL_FULFILLMENT_RESULTS_2026-12-06.txt.
+Phần còn lại bên dưới mô tả các lệnh preview/apply riêng dùng khi triển khai.
+
+Phạm vi: áp dụng sau khi review và triển khai bản có migration
+20261206_175907_LOG_33_fulfillment_maintenance.sql. Không tự chạy khi mở màn hình,
+GET, khởi động API hoặc bằng timer. Task phát triển chỉ kiểm thử database giả lập;
+chưa xem hoặc cập nhật các bản ghi REQ000021/20/18/16 trên database đang dùng.
+
+Điều kiện vận hành
+- Người vận hành có quyền triển khai/backup và truy cập đúng database đích đã xác nhận.
+- Dùng chính account_id Admin thực hiện nâng cấp: ACTIVE, ADMIN, đã đổi mật khẩu.
+  Không lấy Admin đầu tiên, không tạo tài khoản để lách quyền/audit.
+- Dùng cấu hình triển khai đã được người vận hành xác minh, không đưa connection string,
+  mật khẩu hoặc token vào tài liệu/log/Git. Ví dụ bên dưới dùng tên placeholder.
+- Dùng DLL Release đã triển khai và cấu hình cạnh DLL như runner migration hiện hành.
+  Các lệnh kết thúc trước khi khởi tạo HTTP host, seeder hoặc hosted services.
+- Sao lưu theo quy trình triển khai. Không reset database, không sửa history/checksum,
+  không chạy SQL cập nhật status hàng loạt hoặc sửa lượng/kg để đạt điều kiện.
+
+1. Kiểm tra catalog và migration bằng runner chính thức
+   dotnet <thu-muc-trien-khai>/Logistics.Api.dll --database-command status --Migrations:ExpectedDatabase <ten-db-da-xac-nhan>
+   Review lịch sử/checksum và Pending. Nếu history mismatch hoặc có migration AI
+   không khớp catalog, dừng để đối chiếu; không bỏ migration AI hoặc sửa history.
+   Khi được phép triển khai:
+   dotnet <thu-muc-trien-khai>/Logistics.Api.dll --database-command migrate --Migrations:ExpectedDatabase <ten-db-da-xac-nhan>
+   Chạy lại status: State=Managed, Pending=[]. Không bootstrap database đã có dữ liệu.
+
+2. Preview chỉ đọc và tạo file mới (không ghi đè file cũ)
+   dotnet <thu-muc-trien-khai>/Logistics.Api.dll --fulfillment-maintenance preview --Migrations:ExpectedDatabase <ten-db-da-xac-nhan> --maintenance-admin-id <account-id-cua-Admin> --maintenance-plan <duong-dan-tuyet-doi>/preview.json
+
+   Mỗi family/yêu cầu gốc chỉ xuất hiện một lần. Không cộng nghĩa vụ giao bổ sung
+   vào nghĩa vụ gốc. Plan chứa database, actorId, planId, basis/version, changes
+   trước/sau và reasons. Bảo quản file theo quy trình dữ liệu của nhóm.
+   A: trạng thái đã đúng, không ghi.
+   B: đủ chứng cứ, đề xuất chuyển; đọc changes/reasons trước khi áp.
+   C: thiếu/lệch căn cứ hoặc liên kết, giữ nguyên. Các mã QuantityWeightEvidenceNeedsReview,
+      OperationalHistoryNeedsReview, WarehouseSourceNeedsReview, InvalidRootChain...
+      chỉ rõ phần cần kiểm tra; MissingLifecycleEvidence chỉ hồ sơ thiếu mốc thực tế.
+   Không sửa file preview để cưỡng ép trạng thái/đổi actor. Muốn thay phạm vi/căn cứ,
+   lập preview mới sau khi đã xử lý dữ liệu bằng workflow hợp lệ.
+
+3. Apply plan đã review bằng cùng Admin và đúng database
+   dotnet <thu-muc-trien-khai>/Logistics.Api.dll --fulfillment-maintenance apply --Migrations:ExpectedDatabase <ten-db-da-xac-nhan> --maintenance-admin-id <account-id-cua-Admin> --maintenance-plan <duong-dan-tuyet-doi>/preview.json --maintenance-reason "Nang cap trang thai lich su theo plan da review" --maintenance-report <duong-dan-tuyet-doi>/apply.json
+
+   Chỉ nhóm B được xử lý. Mỗi family có transaction riêng, khóa gốc/family, kiểm
+   Admin và tính lại căn cứ/version. Bất kỳ lệch preview nào đều Conflict/Blocked;
+   không áp kết quả cũ. Lỗi trước commit rollback cả family, các family khác tiếp tục.
+   Failed do mất kết nối/response lúc commit có thể chưa rõ kết quả: kiểm tra audit
+   và preview mới; không kết luận chắc chắn đã rollback chỉ từ thông báo lỗi.
+   Applied ghi audit REQUEST_FULFILLMENT_STATUS (trước/sau/version/basis) và
+   REQUEST_FULFILLMENT_UPGRADED (planId, Admin, reason, toàn bộ changes).
+   AlreadyApplied không ghi lại audit và không tăng row_version.
+   Không tự retry khi timeout/mất response; giữ report, preview lại để kiểm tra
+   trạng thái thực tế. Sau khi đọc lại có thể chạy có kiểm soát với file report mới;
+   replay khi trạng thái đã đúng không ghi trùng. File report cũ không bị ghi đè.
+   Exit 0: xử lý xong (có thể vẫn có C/Blocked), 1: có Conflict/Failed/Forbidden,
+   2: cấu hình/plan/file/quyền không hợp lệ hoặc lỗi toàn lệnh, 130: bị hủy.
+   Nếu lệnh hỏng giữa batch, các family đã commit vẫn giữ nguyên; không tuyên bố
+   rollback toàn batch. Mọi trường hợp phải đọc kết quả từng family và preview mới.
+
+4. Xác nhận và tải lại UI
+   Preview mới: các B đã Applied trở thành A; C vẫn giữ dữ liệu/cảnh báo thật.
+   Đối chiếu audit, danh sách/chi tiết yêu cầu và hợp đồng sau refresh/mở lại:
+   - Có phân công chưa khởi hành: DISPATCHED.
+   - Đã làm nhưng còn nghĩa vụ/tác nghiệp: IN_PROGRESS.
+   - Đủ nghĩa vụ gốc và hoàn tất tác nghiệp có căn cứ: COMPLETED.
+   - Giao đủ đơn vị nhưng thiếu kg hoặc chuyến COMPLETED thiếu bằng chứng Admin:
+     giữ cảnh báo, không ép hoàn thành; kiểm tra căn cứ qua chi tiết và các chuyến.
+   Không xuất hiện hành động Admin đối chiếu từng hồ sơ đủ căn cứ trên UI.
+
+Ranh giới thanh toán
+Maintenance chỉ đồng bộ vận chuyển, không ghi tiền/biên nhận và không chuyển CLOSED.
+Trạng thái pháp lý hợp đồng/báo giá không đổi. Thành viên tích hợp thanh toán dùng
+IRequestFulfillmentService.ReadForUpdateAsync/CloseAfterPaymentAsync trong transaction
+của command thanh toán, kiểm lại basis/root version và hợp đồng hiện hành dưới khóa;
+không tin nhãn UI/plan preview hoặc chỉ TransportCompleted. CloseAfterPaymentAsync
+tiếp tục kiểm thực thu hợp lệ đủ tổng tiền. Không dùng maintenance để xác nhận thu tiền.
