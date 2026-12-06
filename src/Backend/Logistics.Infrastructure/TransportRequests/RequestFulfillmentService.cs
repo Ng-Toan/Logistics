@@ -108,7 +108,7 @@ public sealed class RequestFulfillmentService(LogisticsDbContext db,TimeProvider
             foreach(var id in result.Keys.ToArray())
             {
                 var p=result[id];p=p with{Executions=p.Executions.Where(e=>visible.Contains(e.RequestId)).ToArray()};
-                if(p.RootRequestId is {} root&&!visible.Contains(root))p=p with{RootRequestId=null,RootRequestCode=null,RootStatus=null,RootRowVersion=0,RootStarted=false,RootDispatched=false,RootObligationsComplete=false,RootTripsCompleted=false,RootLines=[],CurrentContractId=null,CurrentContractRowVersion=null,CurrentContractActive=false,Basis="",Issues=["RootOutsideReadScope"]};
+                if(p.RootRequestId is {} root&&!visible.Contains(root))p=p with{RootRequestId=null,RootRequestCode=null,RootStatus=null,RootRowVersion=0,RootStarted=false,RootDispatched=false,RootExpectedStatus=null,RootObligationsComplete=false,RootTripsCompleted=false,RootLines=[],CurrentContractId=null,CurrentContractRowVersion=null,CurrentContractActive=false,Basis="",Issues=["RootOutsideReadScope"]};
                 result[id]=p;
             }
         }

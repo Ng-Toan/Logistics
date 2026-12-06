@@ -84,6 +84,7 @@ public static class DependencyInjection
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
         services.AddScoped<IRequestFulfillmentService, RequestFulfillmentService>();
+        services.AddScoped<IRequestFulfillmentMaintenance, RequestFulfillmentMaintenanceService>();
         services.AddScoped<Logistics.Application.Contracts.ICurrentContractReader, Logistics.Infrastructure.Contracts.CurrentContractReader>();
         services.AddScoped<Logistics.Application.Contracts.IContractService, Logistics.Infrastructure.Contracts.ContractService>();
         services.AddSingleton<Logistics.Application.Contracts.IContractEvidenceContentInspector, Logistics.Infrastructure.Contracts.ContractEvidenceInspector>();

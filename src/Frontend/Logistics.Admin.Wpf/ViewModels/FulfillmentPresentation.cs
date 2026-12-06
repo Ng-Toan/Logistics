@@ -13,7 +13,10 @@ public static class FulfillmentPresentation
         "InProgress"=>"Đang thực hiện",_=>"Chưa xác định được tiến độ"
     };
     public static string Warning(RequestFulfillment? value)=>value is null?"Chưa có căn cứ tiến độ."
-        :string.Join(" ",value.Issues.Select(Issue).Concat(value.NeedsStatusReconciliation?["Trạng thái lịch sử chưa đồng bộ; cần Admin đối chiếu."]:Array.Empty<string>()));
+        :string.Join(" ",value.Issues.Select(Issue).Concat(value.NeedsStatusReconciliation?[HistoryWarning(value)]:Array.Empty<string>()));
+    public static string HistoryWarning(RequestFulfillment value)=>value.Issues.Count>0||!value.RootStarted&&value.RootStatus is "IN_PROGRESS" or "COMPLETED"
+        ?"Trạng thái lịch sử chưa khớp chứng cứ. Cần làm rõ dữ liệu thiếu/lệch; bước nâng cấp sẽ giữ nguyên hồ sơ chưa đủ căn cứ."
+        :"Trạng thái lịch sử chưa đồng bộ. Người vận hành cần chạy bước nâng cấp dữ liệu theo lô theo hướng dẫn triển khai.";
     public static string Issue(string code)=>code switch
     {
         "InvalidRootChain"=>"Không truy được yêu cầu gốc hợp lệ.","InvalidRequestHistory"=>"Liên kết hoặc lịch sử thực hiện cần đối chiếu.",

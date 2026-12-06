@@ -49,12 +49,14 @@ public sealed partial class RequestReviewUiTests
         Assert.False(p.CanAssessFinalCollection);
     }
     [Fact]
-    public void ProvenTransportCompletionWithOldStoredStatusShowsProgressAndSeparateWarning()
+    public void ProvenTransportCompletionWithOldStoredStatusWaitsForUpgradeBeforeOfficialCompletion()
     {
         var p=new RequestFulfillment{RootRequestId=1,RootStatus="IN_PROGRESS",RootStarted=true,RootObligationsComplete=true,RootTripsCompleted=true,CurrentContractActive=true};
-        Assert.Equal("Đã hoàn thành vận chuyển",FulfillmentPresentation.Label(p));
+        Assert.Equal("Chưa xác định được tiến độ",FulfillmentPresentation.Label(p));
         Assert.Contains("Trạng thái lịch sử",FulfillmentPresentation.Warning(p));
         Assert.False(p.CanAssessFinalCollection); // Stored root must be reconciled before payment.
+        var upgraded=p with{RootStatus="COMPLETED"};Assert.Equal("Đã hoàn thành vận chuyển",FulfillmentPresentation.Label(upgraded));
+        Assert.Empty(FulfillmentPresentation.Warning(upgraded));Assert.True(upgraded.CanAssessFinalCollection);
     }
     [Theory]
     [InlineData("IN_PROGRESS")][InlineData("COMPLETED")]

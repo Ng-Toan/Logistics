@@ -136,6 +136,7 @@ internal sealed partial class TripExecutionService
             catch (GeoProviderException) { throw new ConflictException("Chưa tính được tuyến về Kho. Hãy tải lại và thử sau."); }
         }
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await Logistics.Infrastructure.TransportRequests.RequestFulfillmentService.LockTripAsync(db,id,ct);
         await LockAsync(id, actor, ct);
         db.ChangeTracker.Clear();
         if (await Replay()) { await tx.CommitAsync(ct); return await ReadAsync(actor, id, ct); }
@@ -175,7 +176,9 @@ internal sealed partial class TripExecutionService
             RequestPath = path, IdempotencyKey = key, RequestHash = hash, ProcessingStatus = IdempotencyProcessingStatus.Completed,
             ResponseStatusCode = 200, ResponseBody = JsonDocument.Parse("{\"saved\":true}"), CreatedAt = now, UpdatedAt = now,
             CompletedAt = now, ExpiresAt = now.AddDays(30) });
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); db.ChangeTracker.Clear();
+        await db.SaveChangesAsync(ct);
+        await Logistics.Infrastructure.TransportRequests.RequestFulfillmentService.SyncTripAsync(db,id,actor,"Xác nhận hành trình về Kho",ct);
+        await tx.CommitAsync(ct); db.ChangeTracker.Clear();
         return await ReadAsync(actor, id, ct);
     }
 }

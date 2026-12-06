@@ -1,0 +1,170 @@
+LOG-33 / PR68 follow-up — trạng thái yêu cầu và tiến độ hợp đồng
+Ngày kiểm thử: 2026-12-06, workspace D:/C#/Project/Logistics.
+Branch: feature/LOG-36-admin-ai-assistant
+HEAD nền: dc708dd9edf9ac78aa75341a90965abcdefae97a (không đổi).
+Working tree ban đầu sạch; không đổi branch/worktree, stage/commit/push/merge.
+
+1. Nguyên nhân và phạm vi đã chứng minh
+
+- ExecutionProgressCode trước đây cho Completed chỉ từ TransportCompleted, dù
+  RootStatus lưu vẫn READY_FOR_DISPATCH/IN_PROGRESS. Vì vậy hợp đồng có thể hiện
+  hoàn thành trong khi danh sách yêu cầu đọc đúng trạng thái lưu còn cũ.
+- Các command phân công, khởi hành, kết quả lấy/giao, handover, giao bổ sung và
+  Admin hoàn tất tác nghiệp đã gọi sync trong transaction. Chưa có đường chuyển
+  đổi dữ liệu lịch sử theo lô. Không được coi việc đọc GET là bước chuyển đổi.
+- Riêng DepotReturnCommandAsync trước sửa không khóa family hoặc gọi sync trong
+  transaction hành trình về Kho. Đã bổ sung đúng thứ tự khóa root trước khóa chuyến/
+  driver và sync trước commit, giữ nguyên phần tính ETA PostgreSQL và idempotency.
+- Đây là kết luận từ source và fixture. Chưa đọc database thật hoặc xác minh nguyên
+  nhân riêng của các bản ghi REQ000021/20/18/16 trong ảnh.
+
+2. Thay đổi thực tế
+
+Migration tiến mới:
+database/migrations/20261206_175907_LOG_33_fulfillment_maintenance.sql
+- Đặt sau toàn bộ migration PR68/AI hiện hành. Không sửa tên/nội dung migration cũ.
+- Bảo toàn calculator nghĩa vụ bằng cách đổi tên function sang
+  log33_fulfillment_evidence rồi bọc log33_fulfillment để thêm expectedStatus và
+  rootExpectedStatus. Không sao chép/đổi công thức lượng/kg/giao bổ sung.
+- Một function thuần từ payload log33_fulfillment_expected_status quyết định trạng
+  thái vận chuyển cho cả sync live và maintenance. Không có UPDATE dữ liệu lịch sử
+  khi áp migration. Không bỏ guard, không ghi lại bằng chứng, không tự chuyển CLOSED.
+- Giữ action audit REQUEST_FULFILLMENT_STATUS để cơ chế chuẩn hóa planning hiện có
+  tiếp tục nhận diện việc chỉ đồng bộ status/version.
+
+Backend:
+- Logistics.Contracts/TransportRequests/RequestFulfillment.cs thêm trạng thái dự kiến
+  và chỉ công nhận tiến độ chính thức khi stored root tương ứng đúng, đủ bằng chứng.
+- FulfillmentMaintenance.cs và IRequestFulfillmentMaintenance.cs mô tả plan/result.
+- RequestFulfillmentMaintenanceService.cs preview READ ONLY snapshot theo trang,
+  phân loại A/B/C theo family. B có lý do/chuyển trước-sau/version/basis; C giữ nguyên.
+  Apply mỗi B một transaction, khóa/tính lại, kiểm đúng Admin thực, exact change set,
+  basis/version, sync chung và kiểm lại sau ghi. Có audit planId/actor/reason/trước-sau.
+  Lỗi một family không làm mất các family hợp lệ khác. Replay không ghi audit/version
+  lần nữa; A/C không được áp. Không tự retry. Mất response commit cần đọc lại, không
+  tuyên bố chắc chắn rollback chỉ vì client gặp lỗi.
+- FulfillmentMaintenanceCommands.cs và Program.cs thêm lệnh triển khai preview/apply,
+  explicit maintenance-admin-id và ExpectedDatabase, file mới không ghi đè; thoát trước
+  HTTP host, seeder, hosted services. Có báo cáo kết quả từng family.
+- DependencyInjection.cs đăng ký service; RequestFulfillmentService.cs giữ che root
+  ngoài phạm vi Staff cả với field RootExpectedStatus mới.
+- Trips/DepotReturnExecution.cs thêm root lock + sync cùng transaction.
+
+WPF:
+- FulfillmentPresentation.cs/FulfillmentPanel.cs không hiển thị Completed chính thức
+  khi stored root chưa khớp; giữ cảnh báo thật. Hướng dẫn đúng bước nâng cấp theo lô,
+  không chỉ Admin vào hành động đối chiếu từng hồ sơ không có trên giao diện.
+- Giữ một cột trạng thái yêu cầu; giữ bảng nghĩa vụ/chuyến và navigation; trạng thái
+  pháp lý hợp đồng/báo giá không đổi.
+
+3. Cấu hình và đích kiểm thử
+
+Launcher .artifacts/fulfillment-upgrade-20261206/Run-Isolated.ps1 đã kiểm trước chạy:
+- Xóa toàn bộ môi trường kế thừa; profile/HOME/TEMP/AppData/ProgramData test mới ngoài
+  repo; Testing; không kế thừa credential thật hoặc nạp UserSecrets/.env.
+- Target tests/Log31.ExcludePrivateSettings.targets loại cấu hình riêng khỏi build;
+  API fixture xóa configuration, chỉ dùng synthetic in-memory settings, không workers.
+- Dùng package cache hiện có, không chạy ứng dụng với cấu hình riêng.
+- Cluster PostgreSQL 18 mới UUID c4c80c60e1b14fdca7cf6a0e9c8d0e18, cổng 55433.
+  Đã xác minh current_database/current_user/inet_server_port/data_directory trước ghi.
+  Database fixture test_log31_execution, user log31_test. Các lượt đầu runner tạo
+  database test_dbup_maintenance_<UUID> trong cùng cluster; bản fixture cuối dùng
+  reset public/journal schema trong database fixture đã xác minh, như các test LOG-31.
+  Không dùng lại cluster/log36-pg hoặc các cluster khác có sẵn.
+- Không bật IncludeErrorDetail hoặc sensitive-data logging.
+
+4. Bằng chứng regression chính thức
+
+tests/Logistics.IntegrationTests/Trips/TripExecutionMaintenanceTests.cs:
+- Fixture lịch sử trước service_fulfillment, chạy command cũ qua adapter legacy hiện
+  có; tạo chứng cứ lấy/giao/handover/Admin close thật trên PostgreSQL tổng hợp.
+- Các alias tổng hợp tương ứng ảnh: REQ000021=request 3, REQ000020=request 5,
+  REQ000018=request 7, REQ000016=request 11 trong fixture (không phải ID bản ghi thật).
+  Ba root đầu đủ nghĩa vụ/tác nghiệp: READY_FOR_DISPATCH -> COMPLETED.
+  req18 có root + hai lần bổ sung, tổng nghĩa vụ vẫn 10 và thực giao lũy kế 10.
+  req16 đủ 10 đơn vị nhưng chỉ 9kg: nhóm C QuantityWeightEvidenceNeedsReview,
+  giữ READY_FOR_DISPATCH, không được mở điều kiện thu tiền.
+- Preview trước: A/B/C=8/6/1; preview sau apply: A/B/C=14/0/1.
+  Sáu family B đã chuyển thành A; family C giữ nguyên và không còn B nào pending.
+- Các family assigned/started/partial lần lượt chuyển DISPATCHED/IN_PROGRESS/
+  IN_PROGRESS. Sáu family hợp lệ Applied; replay cả sáu AlreadyApplied và không
+  tăng version/audit. Preview không thay status/version/audit; tiền không đổi;
+  không CLOSED; kế hoạch đã lưu vẫn current.
+- Chuyến lịch sử COMPLETED thiếu completed_by/evidence Admin: nhóm C
+  OperationalHistoryNeedsReview, giữ nguyên, không được ép hoàn thành.
+- Giữ khóa root bằng transaction khác, quan sát pg_stat_activity xác nhận waiter
+  thực sự chờ Lock, thay version rồi giải phóng: apply báo Conflict, không ghi audit.
+- Inject lỗi audit sau SQL sync: toàn bộ family lỗi rollback; family stale Conflict;
+  family hợp lệ khác Applied. Preview mới áp tiếp được. Driver bị Forbidden.
+- CLI dùng in-memory config synthetic: sai ExpectedDatabase bị từ chối trước tạo
+  plan; preview chỉ đọc; apply đúng Admin/plan thành công; không ghi đè report cũ.
+- Runner thật: bootstrap catalog đầy đủ mới và bootstrap catalog AI trước migration
+  mới rồi nâng cấp. Chỉ migration mới pending; Managed/Pending=[]; journal cũ gồm
+  ordinal/name/checksum/applied_at/origin giữ nguyên; chạy lại không ghi thêm; helper
+  mới và ai_conversations vẫn tồn tại. Kiểm riêng này không giả lập lịch sử bằng
+  cách chèn tay journal.
+- Luồng mới không cần maintenance: phân công -> khởi hành -> giao thiếu/hoàn tất
+  root -> bổ sung/giao đủ -> Admin close. Ở mỗi mốc gọi HTTP request list/detail,
+  fulfillment, contract list/detail: cùng stored state/basis/tiến độ; GET không đổi
+  status/version/audit; hợp đồng vẫn ACTIVE; kế hoạch còn current.
+- Command bắt đầu/xác nhận về Kho trên chứng cứ lịch sử: tự sync IN_PROGRESS,
+  đọc lại entity hiện hành đúng; chỉ sau Admin close mới COMPLETED.
+
+WPF regression: RequestDispatchUiTests.cs và FulfillmentWorkflowTests.cs kiểm nhãn,
+warning, cổng thu tiền và refresh cửa sổ thật STA bằng API fixture: bằng chứng đủ
+nhưng stored READY không công nhận hoàn thành; sau stored COMPLETED, hết cảnh báo
+và hiện đúng; hợp đồng cũ không mở thu tiền, không phát sinh write từ mở/refresh UI.
+
+5. Lệnh và kết quả
+
+Tất cả dotnet bên dưới được launcher cô lập gọi; argv đầy đủ và log/TRX nằm trong
+.artifacts/fulfillment-upgrade-20261206. Không dùng kết quả CI/review cũ làm bằng chứng.
+
+Build: Run-Isolated.ps1 -Step Build (dotnet build Logistics.sln -c Release --no-restore
+--disable-build-servers -m:1 -p:UseSharedCompilation=false -p:NuGetAudit=false kèm target
+loại cấu hình riêng). Build-cleanup-fixed: thành công, 0 warning/0 error.
+Unit: -Step Unit -Name Unit-initial: 723 pass, 0 fail, 1 skip (provider probe opt-in).
+WPF: -Step Wpf -Name Wpf-final: 538 pass, 0 fail, 4 skip.
+  Có native WPF STA windows/controls và API fixture; bốn ca render/live-map opt-in
+  vẫn skip theo convention (shell redelivery, trip preview, simulation map, request map).
+  Không chạy app chính với database thật; không tuyên bố nghiệm thu UI vận hành.
+PostgreSQL toàn nhóm: -Step PostgreSql -Name PostgreSql-final: 77 pass, 0 fail,
+0 skip (8 phút 41 giây), gồm cả 6 regression precision về Kho.
+Targeted đã chạy: Maintenance-initial (1 pass/3 fail do số điện thoại fixture trùng,
+đã sửa dữ liệu tổng hợp theo unique guard); Maintenance-second (4 pass/1 fail do test
+nhầm tên trạng thái SQL và PascalCase của DTO); Maintenance-expanded (7 pass/1 fail
+do assertion giữ tham chiếu entity đã detach trong command, đã đọc lại entity hiện
+hành); Depot-sync (1 pass/0 fail).
+Maintenance-handoff: 7 pass/1 fail ở DROP DATABASE cleanup, sau khi bootstrap đạt;
+log PostgreSQL xác nhận cleanup chờ checkpoint đang chạy (checkpoint tổng 252 giây)
+rồi câu DROP bị client cancel. Đã sửa fixture dùng reset schema/database test đã
+xác minh thay vì phụ thuộc checkpoint toàn cluster; không tăng timeout/bỏ assertion.
+Một lượt build Build-verified trùng lúc testhost còn giữ DLL bị MSB3027/MSB3021;
+build lại tuần tự sau khi testhost kết thúc (Build-cleanup-fixed) đạt 0 warning/error.
+Nhóm 8 regression mới được chạy lại trên bản cuối: -Step PostgreSql -Filter
+"FullyQualifiedName~FulfillmentMaintenance|FullyQualifiedName~FulfillmentLiveCommands|FullyQualifiedName~FulfillmentDepotReturn"
+-Name Maintenance-verified: 8 pass, 0 fail, 0 skip (47 giây).
+Không hạ guard hoặc sửa nghiệp vụ để test qua.
+Build đầu có lỗi RequestCode không tồn tại trong DTO mới; đã sửa và build lại đạt.
+Không thay JavaScript, nên không chạy thêm JavaScript suite.
+git diff --check và git diff --cached --check đều exit 0; index không có diff.
+Đã dừng riêng cluster test c4c80c60e1b14fdca7cf6a0e9c8d0e18 bằng pg_ctl stop
+-D <đúng data_directory task> -m fast -w; server stopped. Giữ artifacts/log/TRX.
+
+6. Quy trình triển khai / giới hạn
+
+Hướng dẫn đầy đủ: review/LOG33_FULFILLMENT_MAINTENANCE_RUNBOOK_2026-12-06.txt.
+Sau review, người vận hành tự xác minh/backup đúng database, dùng runner status/migrate
+chính thức, preview bằng đúng Admin, review A/B/C rồi apply B với reason/report mới.
+Sau apply preview mới và refresh request/contract; xử lý C theo bằng chứng thực tế,
+không tự chỉnh kg/lượng hoặc thời gian để cân dữ liệu.
+
+Không đọc/sửa database AI hiện tại, không tạo chuyến/thanh toán thử trong dữ liệu
+vận hành. Chưa thể khẳng định REQ000021/20/18/16 thực tế đã được chuyển hoặc hết lỗi.
+Đã xác minh đường chuyển đổi tương ứng trên database mô phỏng và đường live commands.
+Không sửa code AI/migration AI hoặc lịch sử Git. Diff còn nguyên để review.
+
+Thành viên 2 tích hợp thanh toán: tiếp tục dùng ReadForUpdateAsync và
+CloseAfterPaymentAsync trong transaction của command, cùng basis/root version,
+hợp đồng hiện hành và thực thu hợp lệ. Maintenance không xác nhận tiền, không đóng
+yêu cầu, không mở thu cho hợp đồng superseded. Không có API thanh toán mới trong task.
