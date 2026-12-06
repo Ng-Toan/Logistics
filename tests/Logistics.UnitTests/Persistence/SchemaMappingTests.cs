@@ -173,5 +173,7 @@ public sealed class SchemaMappingTests
         entities.Where(entity => entity.GetTableName() is not ("gps_realtime_outbox" or "offer_realtime_outbox"
             or "quotation_email_outbox" or "quotation_email_attempts" or "contract_email_jobs" or "contract_email_attempts"
             or "current_contracts" or "contract_snapshots" or "contract_document_sets"
-            or "contract_document_files" or "contract_signing_records" or "contract_pdf_exports"));
+            or "contract_document_files" or "contract_signing_records" or "contract_pdf_exports"
+            // Additive LOG-36 tables are verified against the migrated PostgreSQL schema in AiMigrationTests.
+            or "ai_conversations" or "ai_turns" or "ai_proposals" or "ai_draft_commands" or "ai_conversation_cards"));
 }

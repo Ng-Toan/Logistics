@@ -36,6 +36,14 @@ public sealed partial class TransportRequestWriteService(
     public async Task<TransportRequestDetailResponse> CreateDraftAsync(
         CreateTransportRequestDraftRequest request,
         CancellationToken cancellationToken = default)
+        => await CreateDraftCoordinatedAsync(request, null, null, cancellationToken);
+
+    // Callbacks participate in this service's transaction; callers never open a nested transaction.
+    internal async Task<TransportRequestDetailResponse> CreateDraftCoordinatedAsync(
+        CreateTransportRequestDraftRequest request,
+        Func<CancellationToken, Task>? before,
+        Func<TransportRequestDetailResponse, CancellationToken, Task>? complete,
+        CancellationToken cancellationToken)
     {
         // Kiểm cả yêu cầu, từng điểm và từng lô.
         var errors = TransportRequestDraftValidator.Validate(request, timeProvider);
@@ -58,6 +66,7 @@ public sealed partial class TransportRequestWriteService(
 
         try
         {
+            if (before is not null) await before(cancellationToken);
             var customerId = request.CustomerId!.Value;
 
             // Giữ Customer ổn định trong lúc tạo Request.
@@ -199,6 +208,7 @@ public sealed partial class TransportRequestWriteService(
             result = Correlate(result, stopsByKey, lotsByKey);
 
             WriteAudit(result, "REQUEST_DRAFT_CREATED");
+            if (complete is not null) await complete(result, cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -284,7 +294,7 @@ public sealed partial class TransportRequestWriteService(
             : GeographicStatus.InArea;
     }
 
-    private static (decimal WeightKg, decimal VolumeM3) CalculateTotals(
+    internal static (decimal WeightKg, decimal VolumeM3) CalculateTotals(
         IReadOnlyList<CargoLotInput> lots)
     {
         decimal weight = 0;

@@ -25,6 +25,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             var refreshToken = _authenticationSession.RefreshToken;
+            ClearAiAssistant();
             try
             {
                 if (!string.IsNullOrWhiteSpace(refreshToken))
@@ -67,6 +68,7 @@ namespace Logistics.Admin.Wpf
 
         private void OpenLoginAndClose()
         {
+            ClearAiAssistant();
             if (Application.Current.MainWindow != this) return;
             ProfileOverlay.Visibility = Visibility.Collapsed;
             MainContent.Content = null;

@@ -74,6 +74,7 @@ builder.Services.AddCors(options => options.AddPolicy("DriverWeb", policy => pol
     .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 builder.Services.AddInfrastructure(builder.Configuration, validateSmtpOnStart: !builder.Environment.IsDevelopment());
+Logistics.Infrastructure.AiAssistant.AiAssistantRegistration.AddAiAssistant(builder.Services, builder.Configuration);
 builder.Services.AddSingleton<Logistics.Application.Quotations.IQuotationPayloadProtector, Logistics.Api.Quotations.QuotationPayloadProtector>();
 builder.Services.AddHostedService<Logistics.Api.Quotations.QuotationOutboxWorker>();
 builder.Services.AddSingleton<Logistics.Application.Contracts.IContractEmailProtector, Logistics.Api.Quotations.ContractEmailProtector>();

@@ -54,6 +54,9 @@ namespace Logistics.Admin.Wpf
                     provider.GetRequiredService<IAuthenticationSession>()),
                 provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AuthenticationRefreshCoordinator>>()));
             services.AddTransient<AuthenticatedHttpHandler>();
+            services.AddHttpClient<IAiAssistantApiClient, AiAssistantApiClient>(client =>
+            { client.BaseAddress = baseAddress; client.Timeout = TimeSpan.FromSeconds(150); })
+                .AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddSingleton<IConfiguration>(configuration);
             services.AddSingleton<RealtimeTrackingClient>();
             services.AddHttpClient<ISimulationMonitoringClient, SimulationMonitoringClient>(client => {client.BaseAddress=baseAddress;client.Timeout=TimeSpan.FromSeconds(30);})

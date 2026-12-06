@@ -47,6 +47,9 @@ namespace Logistics.Admin.Wpf
 
             _authenticationApiClient = authenticationApiClient;
             _authenticationSession = authenticationSession;
+            AiAssistantButton.Visibility = authenticationSession.Role == "Admin" ? Visibility.Visible : Visibility.Collapsed;
+            Closed += (_, _) => ClearAiAssistant();
+            SizeChanged += (_, _) => { if (AiPanelColumn.Width.Value > 0) AiPanelColumn.Width = new GridLength(Math.Min(480, ActualWidth * 0.42)); };
             AdminNameText.Text = authenticationSession.Username ?? "Quản trị viên";
             ProfileAdminNameText.Text = AdminNameText.Text;
             if (WorkspaceAccess.IsStaff(authenticationSession))
