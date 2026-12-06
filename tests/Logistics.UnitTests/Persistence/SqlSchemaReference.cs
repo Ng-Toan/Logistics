@@ -286,7 +286,7 @@ internal sealed class SqlSchemaReference
         var weight=Regex.Match(operations,@"ADD COLUMN weight_kg (numeric\(\d+,\d+\)) CHECK\(([^)]+)\)");Assert.True(weight.Success);
         handoverItems.Columns.Add("weight_kg",new Column(weight.Groups[1].Value,true,null));
         handoverItems.Checks.Add("return_handover_items_weight_kg_check",NormalizeWhitespace(weight.Groups[2].Value));
-        var dispatch=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261205_120000_LOG_33_request_dispatched_status.sql"));
+        var dispatch=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261206_160230_LOG_33_request_dispatched_status.sql"));
         var dispatchCheck=Regex.Match(dispatch,@"ADD CONSTRAINT transport_requests_status_check\s+CHECK\s*\((.*?)\);",RegexOptions.Singleline);
         Assert.True(dispatchCheck.Success);
         result.Tables["transport_requests"].Checks["transport_requests_status_check"]=NormalizeWhitespace(dispatchCheck.Groups[1].Value);

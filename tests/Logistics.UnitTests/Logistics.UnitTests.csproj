@@ -71,7 +71,7 @@
     <ProjectReference Include="..\..\src\Backend\Logistics.Infrastructure\Logistics.Infrastructure.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\database\migrations\20261205_120000_LOG_33_request_dispatched_status.sql" Link="Schema\20261205_120000_LOG_33_request_dispatched_status.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\database\migrations\20261206_160230_LOG_33_request_dispatched_status.sql" Link="Schema\20261206_160230_LOG_33_request_dispatched_status.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
