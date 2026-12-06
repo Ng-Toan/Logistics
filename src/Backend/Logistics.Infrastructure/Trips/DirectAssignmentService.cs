@@ -71,6 +71,7 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
             INSERT INTO public.direct_assignment_outbox(assignment_id,driver_account_id)
             VALUES ({assignment.Id},{driver.AccountId})
             """, cancellationToken);
+        await Fulfillment.SyncAsync(db,trip.RequestId,actorId,"Phân công tài xế thành công",cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return assignment.Id;
     }

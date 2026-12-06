@@ -35,7 +35,8 @@ public sealed class FulfillmentWorkflowTests
             Click(panel,"Mở yêu cầu gốc REQ-ROOT");Assert.Equal(new long[]{1},requests);
             All<Button>(panel).Where(b=>Equals(b.Content,"Mở hồ sơ")).Last().RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));Assert.Equal(2,requests.Last());
             panel.AllowTripNavigation=true;Click(panel,"Mở chuyến TRIP-02");Assert.Equal(new long[]{20},trips);
-            panel.Progress=Partial() with{Issues=["WarehouseSourceNeedsReview"]};Assert.Contains(All<TextBlock>(panel),t=>t.Text.Contains("Cần đối chiếu"));
+            panel.Progress=Partial() with{Issues=["WarehouseSourceNeedsReview"]};Assert.Contains(All<TextBlock>(panel),t=>t.Text.Contains("Nguồn Kho"));
+            Assert.Equal("Đang thực hiện",FulfillmentPresentation.Label(panel.Progress));
         }
         finally{window.Close();}
     });
@@ -59,11 +60,14 @@ public sealed class FulfillmentWorkflowTests
             await vm.LoadAsync();var grid=All<DataGrid>(view).Single();Assert.Contains(grid.Columns,c=>Equals(c.Header,"Tiến độ thực hiện"));Assert.Equal("ACTIVE",vm.Items.Single(c=>c.IsCurrent).Status);
             Assert.Contains(grid.Columns,c=>Equals(c.Header,"Bản hiện hành"));
             Assert.Equal("SUPERSEDED",vm.Items.Single(c=>!c.IsCurrent).Status);
-            var converter=new FulfillmentProgressConverter();Assert.Equal("Còn hàng giao bổ sung",converter.Convert(vm.Items.Single(c=>c.IsCurrent).Fulfillment!,typeof(string),null!,CultureInfo.InvariantCulture));
+            var converter=new FulfillmentProgressConverter();Assert.Equal("Đang thực hiện · Còn hàng chưa giao",converter.Convert(vm.Items.Single(c=>c.IsCurrent).Fulfillment!,typeof(string),null!,CultureInfo.InvariantCulture));
             var editor=new ContractEditorViewModel(api);await editor.LoadAsync(1);Assert.Contains("0 VND",editor.ReceivedSummary);Assert.Equal(30,editor.Detail!.Contract.Deposit);Assert.Equal(70,editor.Detail.Contract.Remaining);
-            api.Value=api.Value with{Contract=api.Value.Contract with{Fulfillment=Partial() with{RequestId=1,RootStatus="COMPLETED",RootObligationsComplete=true,RootTripsCompleted=true}}};
+            api.Value=api.Value with{Contract=api.Value.Contract with{ValidPaidAmount=80}};await editor.LoadAsync(1);
+            Assert.Contains("Còn phải thu theo thực thu: 20 VND",editor.ReceivedSummary);
+            api.Value=api.Value with{Contract=api.Value.Contract with{Fulfillment=Partial() with{RequestId=1,RootStatus="COMPLETED",RootObligationsComplete=true,RootTripsCompleted=true,CurrentContractId=1,CurrentContractActive=true}}};
             await vm.LoadAsync();Assert.Equal("ACTIVE",vm.Items.Single(c=>c.IsCurrent).Status);Assert.Equal("SUPERSEDED",vm.Items.Single(c=>!c.IsCurrent).Status);
             Assert.All(vm.Items,c=>Assert.Equal("Đã hoàn thành vận chuyển",converter.Convert(c.Fulfillment!,typeof(string),null!,CultureInfo.InvariantCulture)));
+            Assert.True(vm.Items.Single(c=>c.IsCurrent).CanAssessFinalCollection);Assert.False(vm.Items.Single(c=>!c.IsCurrent).CanAssessFinalCollection);
             Assert.Equal(0,api.Writes);
         }
         finally{window.Close();}

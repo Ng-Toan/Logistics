@@ -72,14 +72,14 @@
                    Margin="0,0,0,12"/>
 
         <TabControl Grid.Row="2">
-            <TabItem Header="Tiến độ dịch vụ gốc">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"><local:FulfillmentPanel Progress="{Binding Detail.Request.Fulfillment}" AllowTripNavigation="{Binding CanOpenTrips}" /></ScrollViewer>
-            </TabItem>
             <TabItem Header="Thông tin chung">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="16">
                         <TextBlock Text="{Binding TripProgress}" TextWrapping="Wrap" Foreground="#334155" FontSize="15"/>
                         <TextBlock Text="{Binding DecisionText}" TextWrapping="Wrap" Foreground="#334155" FontSize="15" Margin="0,0,0,16"/>
+                        <Expander Header="Nghĩa vụ và các lần thực hiện" Margin="0,0,0,16">
+                            <local:FulfillmentPanel ShowProgress="False" Progress="{Binding Detail.Request.Fulfillment}" AllowTripNavigation="{Binding CanOpenTrips}" />
+                        </Expander>
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>

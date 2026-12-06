@@ -125,7 +125,8 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
    +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản DRAFT hiện hành mới được sửa.");
  public bool IsStaff=>WorkspaceAccess.IsStaff(session);
  public bool CanOpenTrips=>!IsStaff;
- public string ReceivedSummary=>Detail is null?"":$"Đã thu theo giao dịch thành công hợp lệ: {Detail.Contract.ValidPaidAmount:N0} VND. Tiền cọc/phần còn lại trên hợp đồng là nghĩa vụ theo hợp đồng, không phải số đã thu.";
+ public string ReceivedSummary=>Detail is null?"":$"Đã thu theo giao dịch thành công hợp lệ: {Detail.Contract.ValidPaidAmount:N0} VND · Còn phải thu theo thực thu: {Math.Max(0,Detail.Contract.Total-Detail.Contract.ValidPaidAmount):N0} VND."
+  +(Detail.Contract.ValidPaidAmount>Detail.Contract.Total?" Thực thu vượt tổng hợp đồng; cần đối chiếu.":"");
  public System.Windows.Visibility AdminVisibility=>IsStaff?System.Windows.Visibility.Collapsed:System.Windows.Visibility.Visible;
  public System.Windows.Visibility ReviewVisibility=>session?.StaffWorkflowEnabled==true&&Detail is not null?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
  public bool CanSubmitReview=>session?.StaffWorkflowEnabled==true&&CanEdit&&Detail?.Contract.InternalReview?.Status is "NOT_SUBMITTED" or "RETURNED";
@@ -147,7 +148,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  }
  public bool CanResend=>!IsStaff&&!IsBusy&&!OutcomeUnknown&&Detail?.Contract.Status=="ACTIVE"&&Detail.Delivery?.State is "FAILED" or "UNKNOWN" or "SENT";
  public string Title=>Detail is null?"Tạo hợp đồng từ báo giá đã chấp nhận":$"{Detail.Contract.Number} · Phiên bản {Detail.Contract.Version} · {Detail.Contract.Status}";
- public string AmountSummary=>Detail is null?"Số tiền được lấy từ báo giá đã được khách hàng chấp nhận.":$"Tổng {Detail.Contract.Total:N0} VND · Cọc {Detail.Contract.Deposit:N0} VND · Còn lại {Detail.Contract.Remaining:N0} VND";
+ public string AmountSummary=>Detail is null?"Số tiền được lấy từ báo giá đã được khách hàng chấp nhận.":$"Tổng {Detail.Contract.Total:N0} VND · Cọc theo hợp đồng {Detail.Contract.Deposit:N0} VND · Phần thanh toán sau theo hợp đồng {Detail.Contract.Remaining:N0} VND";
  public string DeliverySummary=>Detail?.Delivery is not {} d?"Chưa có email hợp đồng; chỉ tạo công việc sau khi ACTIVE.":$"Email: {DeliveryState(d.State)} · {d.AttemptCount} lần · {DeliveryError(d.ErrorCode)} · Hạn cọc: {(Detail.Contract.DepositDueAt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm")??"chưa bắt đầu")}";
  private static string DeliveryState(string s)=>s switch{"PENDING"=>"Đang chờ","PROCESSING"=>"Đang xử lý","SENT"=>"Đã gửi","FAILED"=>"Gửi thất bại","UNKNOWN"=>"Chưa xác định kết quả",_=>s};
  private static string DeliveryError(string? s)=>s switch{

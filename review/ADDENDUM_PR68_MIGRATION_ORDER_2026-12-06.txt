@@ -1,0 +1,93 @@
+PR #68 — bổ sung về thứ tự migration, 06/12/2026
+
+Branch: fix/request-contract-status
+HEAD trước sửa: 5b118d23c3026655c41466b98420e727aa1c6023. Working tree ban đầu sạch.
+Để diff review, không stage/commit/push/PR/merge hoặc sửa lịch sử Git.
+
+Tên cũ -> tên mới
+20261205_120000_LOG_33_request_dispatched_status.sql
+-> 20261206_160230_LOG_33_request_dispatched_status.sql
+Timestamp Việt Nam thực tế lúc đổi: 2026-12-06 16:02:30 (+07).
+Đứng sau toàn bộ migration hiện có ở hai workspace, không trùng timestamp.
+Người dùng xác nhận tên cũ chưa áp trên database cần giữ, cho phép đổi tên.
+
+Chỉ đổi tên, giữ nguyên mọi byte SQL (kể cả comment header mô tả slot cũ):
+SHA-256 trước = sau =
+61D570A15822C6B6050F6BFA9170C704EE47AE48A17D0CC8C394F5D07DA5C539
+Không thay nghiệp vụ/UI hoặc hàm/guard của PR68. Comment cũ không quyết định thứ
+tự thực thi; tên mới và catalog sắp xếp mới là căn cứ thứ tự hiện hành.
+
+Tham chiếu hoạt động đã đổi: tests/Logistics.UnitTests/Logistics.UnitTests.csproj
+(Include và Link), tests/Logistics.UnitTests/Persistence/SqlSchemaReference.cs.
+Rà src/tests/database/review: tên cũ chỉ còn trong hai báo cáo lịch sử, giữ nguyên:
+- IMPLEMENTATION_REQUEST_CONTRACT_STATUS_2026-12-06.txt
+- REQUEST_CONTRACT_STATUS_INTEGRATION_2026-12-06.txt
+Ghi chú này thay hướng dẫn thứ tự migration trong hai báo cáo đó.
+
+Đối chiếu AI (chỉ đọc)
+- D:/C#/Project/Logistics, feature/LOG-36-admin-ai-assistant,
+  HEAD 76bae58dcd0d01a8ab674278875c76f0af5bc782.
+- Thực tế có đúng ba migration LOG36:
+  20261205_140000_LOG_36_admin_ai_assistant.sql
+  20261205_160000_LOG_36_ai_conversation_cards.sql
+  20261205_180000_LOG_36_ai_turn_workflow.sql
+- Chúng tạo/cập nhật ai_conversations, ai_turns, ai_proposals, ai_draft_commands,
+  ai_conversation_cards, constraints/indexes và dữ liệu AI; không định nghĩa lại
+  log33_* hoặc guard trạng thái transport_requests, không cần fix chạy trước.
+- Fix chỉ thay constraint transport_requests và các hàm log33_* hiện có; không
+  drop bảng/cột/function/trigger AI. Read-source và runner nâng cấp đều kiểm chứng.
+- AI SQL chỉ snapshot vào .artifacts/migration-order-20261206/ai-fixture cho test;
+  không ở database/migrations của fix, không được đóng gói trong catalog phát hành.
+
+Kiểm thử hiện tại (đã xác minh cô lập trước khi chạy)
+- Runner con xóa môi trường kế thừa; profile/temp mới ngoài repo; cấu hình chỉ
+  synthetic in-memory/public NuGet config, target loại private settings.
+  Không đọc/liệt kê User Secrets/.env/credential thật, không nạp config cá nhân.
+- Chỉ cluster fixture trong worktree FIX, 127.0.0.1:55433/log31_test; kiểm đúng
+  database/user/port/data_directory trước ghi. Không dùng database/cluster AI.
+  Đã dừng cluster fixture sau kiểm thử. AI cuối lượt vẫn HEAD 76bae58, working
+  tree sạch; ba SQL AI khớp byte với snapshot đã dùng, không bị sửa.
+- Launcher: .artifacts/migration-order-20261206/Run-Isolated.ps1.
+- -Step Build: Release toàn solution PASS, 0 warnings/errors, 48.68s.
+- -Step PostgreSql -Name Migration-order -Filter FullyQualifiedName~MigrationOrder:
+  4 PASS / 0 FAIL / 0 SKIP, ~20s: hai probe bắt buộc và hai kiểm tra ordering/startup
+  hiện có. Probe/target tạm ở cùng thư mục .artifacts, không đưa SQL AI vào PR.
+  A. DB mới test_log33_order_28fe0d6fb5ce47c7be8eb76c06a077a1:
+     Bootstrap bằng catalog phát hành có tên mới; 19 journal entries đúng tên,
+     ordinal/checksum; Managed/Pending=[]; status/migrate lại áp0, journal không đổi.
+  B. DB test_log33_order_a2925efc2d67445790da1afb583bded0:
+     Runner thật bootstrap nền + AI đúng thứ tự, chưa có fix. Tên fix cũ bị runner
+     từ chối history/checksum mismatch, không ghi lại lịch sử. Tên mới chỉ pending
+     đúng fix; migrate áp đúng1. Giữ nguyên cả21 entry cũ (ordinal/name/sha256/
+     applied_at/origin), journal thành22. Managed/Pending=[]; replay áp0.
+     Năm bảng AI cùng cột/constraints/indexes/triggers và rows mẫu (workflow,
+     Waiting turn, proposal, card) giữ nguyên trước/sau; kiểm lại sau nghiệp vụ.
+     Ngay trên DB nâng cấp này: phân công Dispatched, khởi hành InProgress, giao7/10
+     rồi bổ sung3/3 chỉ Completed khi Admin chốt đủ; thiếu tiền không Closed;
+     contract vẫn ACTIVE, nghĩa vụ không nhân, saved plan vẫn current.
+- -Step PostgreSql -Name Fulfillment -Filter FullyQualifiedName~Fulfillment:
+  19 PASS / 0 FAIL / 0 SKIP, ~73s; gồm financial boundary, replay/concurrency,
+  lịch sử, version/basis, nguồn/kho, nhiều lô/nhánh, HTTP contract và kế hoạch.
+- -Step Unit: 723 PASS / 0 FAIL / 1 SKIP (Photon opt-in), ~7s.
+- -Step Wpf: 507 PASS / 0 FAIL / 4 SKIP (render/map opt-in có sẵn), ~20s.
+- git diff --check, git diff --cached --check: PASS. Index không có file staged.
+Bằng chứng: Migration-order.trx, runner-proof.json, MigrationOrderProbe.cs,
+rename.json, argv/log/TRX trong .artifacts/migration-order-20261206/.
+
+Bước tiếp theo do người dùng thực hiện
+1. Review/commit/push diff này trên fix/request-contract-status để cập nhật PR68.
+2. Khi đã lưu công việc AI, tích hợp các commit fix vào branch AI theo quy trình
+   team (merge nhánh fix hoặc develop đã chứa bản PR68 cập nhật). Hướng là fix ->
+   AI, không chép migration AI vào PR fix; không đổi tên hoặc checksum các SQL AI.
+3. Build binary của code đã tích hợp. Trên cấu hình DB của chính bạn đã xác minh
+   tên đích và Migrations:ExpectedDatabase, dùng runner Logistics.Api:
+   --database-command status
+   Kiểm trạng thái Managed, pending chỉ tên fix mới (hoặc migration đã biết khác).
+   Sau khi đối chiếu mới chạy --database-command migrate, rồi status/migrate lại.
+4. Không bootstrap/reset/tạo lại DB đang có AI, không sửa tay journal để bỏ lỗi.
+   Nếu vẫn mismatch, dừng và đối chiếu ordinal/tên/checksum lịch sử thực tế với
+   catalog/binary đang dùng. Không sửa checksum hoặc rename migration đã áp.
+
+Giới hạn: chưa đọc/chạy lên database hiện tại của người dùng, chưa chạy CI remote
+hoặc merge code AI. Kết luận là đường nâng cấp tương ứng đã được xác minh trên
+DB mô phỏng bằng runner thật; không khẳng định DB hiện tại chắc chắn hết lỗi.
