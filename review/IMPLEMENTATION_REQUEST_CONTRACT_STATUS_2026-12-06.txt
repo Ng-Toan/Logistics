@@ -1,0 +1,142 @@
+Trạng thái yêu cầu / thực hiện hợp đồng — 06/12/2026
+Follow-up to #67. Quyết định nghiệp vụ do người dùng chốt ngày 06/12.
+
+Worktree và phạm vi bàn giao
+- Fix: D:/C#/Project/Logistics-Request-Contract-Fix
+- Branch: fix/request-contract-status
+- HEAD/base: 12e5bb4e133a05b998695d63219f57a5da13d754 (origin/develop khi fetch).
+- Người dùng đã đổi yêu cầu cuối: để người dùng tự commit/push. Toàn bộ sửa đổi
+  để local chưa stage; không commit, push, tạo PR hoặc merge. Không có URL PR mới.
+- AI: D:/C#/Project/Logistics, feature/LOG-36-admin-ai-assistant, cùng HEAD trên.
+  Metadata Git HEAD/branch/index và danh sách tracked/untracked đã so với baseline
+  đều giữ nguyên. Không quét/băm nội dung workspace để lập snapshot, không stage,
+  stash/reset/restore/clean/checkout/pull/merge/rebase hay build/test/chạy app ở AI.
+  Fetch và tạo/đổi tên worktree fix không làm đổi HEAD/index/nội dung AI.
+
+Backend
+- TransportRequestStatus.Dispatched=15 (DISPATCHED SQL, Dispatched API), EF check
+  constraint và mapping/filter/badge WPF nhất quán. Tạo chuyến chưa phân công vẫn
+  ReadyForDispatch. Phân công thành công sync Dispatched trong cùng transaction;
+  rollback cả assignment/trip/status/audit/outbox khi bất cứ bước nào thất bại.
+- Khởi hành sync InProgress. Giữ bộ tính lượng/kg từng lô và toàn bộ family từ
+  PR #67; chuyến giao thiếu vẫn hoàn thành riêng, yêu cầu gốc vẫn InProgress.
+  Bổ sung hoàn tất nghĩa vụ và chốt vận hành đủ mới Completed. Không cộng nhánh
+  thành nghĩa vụ mới hoặc coi bàn giao kho là giao đủ khách.
+- SQL read model thêm RootDispatched/ScopeDispatched từ assignment hiện hành có
+  căn cứ; không suy từ nhãn request. Sync scope đã started không bị một nhánh chưa
+  khởi hành kéo lùi về ReadyForDispatch/Dispatched.
+- Giữ basis/row_version/idempotency/actor/audit/lock_timeout=5s và ánh xạ cạnh
+  tranh 55P03/40P01/40001/P1240. Sync reload request EF đang tracked để không giữ
+  status/version cũ sau raw SQL thành công.
+- Chuỗi status-only có audit versionBefore/versionAfter liên tục được chuẩn hóa
+  cho planning từ lúc phân công; không sửa saved snapshot/hash. Hàng/điểm/thời
+  gian vẫn fingerprint, revision không có căn cứ vẫn làm stale plan.
+- Không thêm action thu hồi/thay người mới: service đang dùng không có command
+  Admin thu hồi/thay trước khởi hành. Điểm sync đã tính từ current assignment;
+  command tương lai cần nối trong cùng transaction, không tự mở thêm quyền.
+
+Hợp đồng và tích hợp thanh toán
+- Giữ trạng thái pháp lý, phiên bản, ký, PDF và cọc. Không thêm module thu cuối,
+  VNPay/email hoặc nút đóng thủ công.
+- Giữ GET fulfillment, POST reconcile và ReadForUpdateAsync. Thêm service-only
+  CloseAfterPaymentAsync cho caller thanh toán có transaction, actor Admin hợp lệ,
+  căn cứ/version hiện hành, nghĩa vụ hoàn tất và đủ thực thu của current contract.
+  Payment + Closed + audit rollback/commit cùng caller; gọi lại Closed không ghi
+  audit lần hai. Trigger SQL bảo vệ cả nghĩa vụ và tiền khi ghi Closed.
+- ContractSummary.CanAssessFinalCollection yêu cầu đúng bản hiện hành/ACTIVE và
+  đúng CurrentContractId, ngoài gate nghĩa vụ gốc. Bản cũ không mở thu nhầm.
+- UI số còn phải thu tính Total - ValidPaidAmount, không giả định luôn còn70%.
+  Cọc/phần thanh toán sau theo điều khoản vẫn giữ số pháp lý riêng.
+- Chi tiết tích hợp: review/REQUEST_CONTRACT_STATUS_INTEGRATION_2026-12-06.txt.
+
+UI
+- Bỏ cột Tiến độ hồ sơ gốc, thêm Dispatched vào cùng bộ lọc/trạng thái đang dùng.
+- Bỏ tab Tiến độ dịch vụ gốc. Trong Thông tin chung có expander Nghĩa vụ và các
+  lần thực hiện: giữ gốc/nhánh/lượng/kg/lần giao/điều hướng, ẩn nhãn status song song.
+- Hợp đồng giữ tiến độ riêng có căn cứ; cảnh báo dữ liệu tách cột/phần riêng.
+  Không dùng Cần đối chiếu thay toàn bộ tiến độ. Thiếu actual start ở lịch sử
+  hiển thị chưa xác định kèm cảnh báo; hàng tồn hợp lệ không bị coi là lỗi dữ liệu.
+- ExecutionProgressCode phục vụ nhãn mới; giữ ProgressCode cho consumer cũ và
+  bổ sung mã Dispatched. Không dùng text UI hoặc bool frontend làm quyền ghi tiền.
+
+Migration và dữ liệu cũ
+- Mới: database/migrations/20261205_120000_LOG_33_request_dispatched_status.sql.
+- Mã LOG-33 đã được người dùng xác nhận. Timestamp chưa trùng, nằm sau mốc phát
+  hành 20261204_100000 và trước ba migration AI chưa commit 20261205_140000,
+  160000,180000. Không đưa bất kỳ file/migration LOG-36 vào fix.
+- Chỉ thay constraint/functions, không sửa migration cũ, không backfill chứng cứ,
+  trạng thái hoặc audit khi deploy. DbUp runner quản lý transaction, SQL không có
+  BEGIN/COMMIT riêng. Dùng runner Logistics.Api --database-command status rồi
+  migrate với cấu hình DB đích do người vận hành xác minh; chưa áp vào DB ứng dụng.
+- Lịch sử đủ căn cứ: Admin đọc lại rồi reconcile với version/basis/CommandId/reason.
+  Dữ liệu thiếu/lệch giữ cảnh báo, không reset/xóa/điền actuals hoặc tự đổi trong GET.
+
+Cấu hình cô lập đã xác minh trước khi chạy
+- Đọc database/AGENTS.md và fixture/runner. Child process xóa môi trường kế thừa,
+  Testing, NuGet.Config public mới, package cache chỉ định rõ; loại appsettings,
+  mapsettings/.env/secrets bằng tests/Log31.ExcludePrivateSettings.targets.
+- Profile/temp ngoài repo:
+  C:/Users/Lenovo/AppData/Local/Temp/vscode-agent-codex-sandbox-uap8nr/request-status-profile-20261206.
+- PostgreSQL18 cluster mới trong chính fix:
+  .artifacts/log33-depot-pg-4dc7fd9fc71b492d8fd3c56c537add24/data
+  127.0.0.1:55433 / test_log31_execution / log31_test. Xác minh database/user/port/
+  data_directory trước ghi; không tái sử dụng cluster, DB hoặc output của AI.
+  Đã dừng cluster disposable của fix sau khi các kiểm tra kết thúc.
+- API fixture in-memory settings/khóa tổng hợp, không seeder/worker/email hay
+  auto-migrate DB ứng dụng. Không đọc User Secrets/.env/credential môi trường,
+  không bật Include Error Detail/sensitive logging.
+
+Lệnh và kết quả thực chạy trong lượt này
+Runner: .artifacts/request-status-20261206/Run-Isolated.ps1.
+Mỗi bước lưu argv/log/TRX riêng trong cùng thư mục; không dùng kết quả lịch sử.
+- -Step Restore: PASS. dotnet restore Logistics.sln --configfile <public config>
+  cùng CustomAfterMicrosoftCommonTargets/NuGetPackageRoot/disable-build-servers.
+- -Step Build (nhiều vòng khi sửa), cuối -Step Build -Name Build-final:
+  dotnet build Logistics.sln -c Release --no-restore --disable-build-servers -m:1
+  -p:UseSharedCompilation=false -p:NuGetAudit=false và target cô lập/cache đã nêu.
+  PASS cuối: 0 warnings / 0 errors, 1m20.40s.
+- -Step PostgreSql -Filter FullyQualifiedName~Fulfillment -Name Fulfillment:
+  19 PASS / 0 FAIL / 0 SKIP, 2m06s.
+- -Step PostgreSql (Category=Log31PostgreSql): 69 PASS / 0 FAIL / 0 SKIP,
+  11m24s, gồm đủ 6 regression precision về Kho, kế hoạch/GPS và nguồn giao bổ sung.
+- Sau các điều chỉnh DTO/UI cuối, -Step PostgreSql -Name Final-boundaries -Filter
+  'FullyQualifiedName~FulfillmentDispatch|FullyQualifiedName~FulfillmentPaymentBoundary|FullyQualifiedName~FulfillmentHttpContracts':
+  4 PASS / 0 FAIL / 0 SKIP, ~47s. Không chạy lại full69 vì schema/write/planning
+  không đổi sau lượt đó; đã kiểm lại boundary HTTP/payment/migration liên quan.
+- -Step Wpf -Name Wpf-verified (toàn WPF): 507 PASS / 0 FAIL / 4 SKIP, ~47s.
+  Bốn skip có sẵn: render Shell/trip, redelivery, native simulation map, Leaflet resize.
+- -Step Unit -Name Unit-verified: 723 PASS / 0 FAIL / 1 SKIP, ~18s.
+  Photon provider probe opt-in skip. Vòng unit đầu có 2 fail do parser schema tham
+  chiếu cũ thiếu DISPATCHED; đã cập nhật parser lấy constraint từ migration thật
+  và chạy lại đạt. Không nới assertion hoặc bỏ test.
+- WPF Window.Show/ShowDialog, binding và điều hướng chạy thật trên STA bằng fake
+  API. Capture đã xem: ui/request-dispatched-list.png và request-dispatched-detail.png
+  trong thư mục kết quả. Không phải ảnh ứng dụng dùng DB vận hành.
+- git diff --check / git diff --cached --check: PASS; index fix không có file staged.
+
+Các ca trọng yếu
+- Ready -> tạo chuyến vẫn Ready -> phân công rollback giữ Ready/no partial data;
+  thành công -> Dispatched và EF status/version mới; replay assignment bị chặn
+  không thêm assignment/audit; khởi hành -> InProgress, plan/hash cũ vẫn hợp lệ.
+- Kho/giao thiếu/10 giao7 bổ sung2 rồi1/nhiều lô: giữ nghĩa vụ gốc, không nhân lượng;
+  đủ hàng vẫn chờ Admin hoàn tất các chuyến. Hoàn tất vận hành không tự đóng.
+- Fresh catalog và nâng cấp từ trước migration: giữ dữ liệu/status/version/audit
+  trong migration, Admin reconcile đủ căn cứ mới sync; replay không thêm audit.
+- Đủ tiền nhưng chưa hoàn tất vận chuyển: từ chối đóng và caller rollback receipt.
+  Completed thiếu tiền: từ chối. Đủ cả hai: Closed đúng root, contract vẫn ACTIVE;
+  rollback caller hủy cả receipt/Closed/audit, replay không ghi tiền/audit trùng.
+- Quyền Driver không được phân công/đóng tài chính; stale version/basis, thiếu/lệch
+  chứng cứ và contention vẫn bị chặn. Các regression HTTP lock409/không ghi dở đạt.
+
+Giới hạn / bước người dùng kiểm lại
+- Chưa chạy CI remote hoặc tạo PR; người dùng sẽ tự commit/push. PR đề xuất vào
+  develop: “fix(LOG-33): sync request dispatch and contract execution status”,
+  mô tả bắt đầu “Follow-up to #67”, kèm migration và tài liệu tích hợp ở trên.
+- Chưa nghiệm thu DB vận hành hoặc callback thu tiền cuối thật; chỉ mock boundary
+  transaction. Không chạy bốn fixture render opt-in/Photon hoặc JavaScript vì không
+  sửa mã JS. Không tuyên bố đã có module thu cuối hoàn chỉnh.
+- Kiểm tay trên local/test sau khi áp migration đúng runner: tạo chuyến trước
+  phân công, phân công/khởi hành, giao thiếu+bàn giao kho, thực hiện bổ sung đủ,
+  Admin hoàn tất; xem một cột Trạng thái, expander nghĩa vụ và các nhãn/cảnh báo
+  hợp đồng. Kiểm bản cũ chỉ tham khảo, thực thu80/tổng100 còn phải thu20.
+- Không sửa/ghi DB ứng dụng, không tạo chuyến thử trong dữ liệu vận hành.

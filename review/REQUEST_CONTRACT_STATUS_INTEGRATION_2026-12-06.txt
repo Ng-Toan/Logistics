@@ -1,0 +1,98 @@
+Yêu cầu vận chuyển / hợp đồng — bàn giao tích hợp thanh toán, 06/12/2026
+Follow-up to #67. Branch fix/request-contract-status; không thay module thu tiền/cọc.
+
+Mã trạng thái
+- Enum TransportRequestStatus.Dispatched=15, SQL DISPATCHED, API yêu cầu Dispatched.
+- ReadyForDispatch: đủ điều kiện, chưa phân công. Tạo chuyến vẫn giữ trạng thái này.
+- Dispatched: phân công hiện hành hợp lệ và chưa khởi hành, chưa phải giao hàng.
+- InProgress: đã khởi hành, nghĩa vụ hoặc vận hành các chuyến chưa hoàn tất.
+- Completed: giao đủ cả lượng/kg từng nghĩa vụ gốc, các chuyến liên quan đã chốt.
+- Closed: yêu cầu NORMAL đã Completed và hợp đồng hiện hành có đủ thực thu hợp lệ.
+- Trạng thái pháp lý/duyệt/ký/phiên bản hợp đồng giữ nguyên luồng riêng.
+
+Đọc căn cứ và phạm vi
+- GET /api/transport-requests/{id}/fulfillment (Admin/Staff theo phạm vi hiện có).
+- POST /api/transport-requests/{id}/fulfillment/reconcile (Admin), input:
+  RowVersion, CommandId, Basis, Reason. Không có input chọn trạng thái tùy ý.
+- IRequestFulfillmentService.ReadAsync / ReadManyAsync: thông tin đọc; không ghi
+  đồng bộ lịch sử trong GET. ReadMany tối đa 100 ID, tôn trọng phạm vi Staff.
+- RootRequestId/RootStatus/RootRowVersion/RootLines: nghĩa vụ NORMAL gốc.
+  Scope*: nghĩa vụ của hồ sơ đang xem cùng các nhánh con. Executions: các lần thực
+  hiện, giữ cả kết quả giao một phần của chuyến cũ sau khi chuyến bổ sung hoàn tất.
+- ScopeDispatched/RootDispatched lấy từ trip ASSIGNED + current assignment khớp
+  driver, chưa started/ended/unassigned. RootStarted là chứng cứ đã khởi hành.
+- TransportCompleted bắt buộc Issues rỗng, RootStarted, RootObligationsComplete,
+  RootTripsCompleted. Không suy từ Trip.Status hoặc DeliveryOutcome riêng lẻ.
+- CanAssessFinalCollection trên fulfillment còn bắt buộc RootStatus=COMPLETED,
+  CurrentContractActive. Đây là gate đọc, không phải quyền ghi thu tiền.
+- ContractSummary.CanAssessFinalCollection còn bắt buộc IsCurrent, Status=ACTIVE
+  và ContractSummary.Id=Fulfillment.CurrentContractId. Hợp đồng cũ chỉ tham khảo
+  cùng tiến độ gốc, không được dùng bool của nghĩa vụ gốc để mở thu trên bản cũ.
+- Giao bổ sung thực hiện lại cùng nghĩa vụ; không tạo khoản thu độc lập hoặc cộng
+  lượng của nhánh vào nghĩa vụ ban đầu.
+
+Command thanh toán phải nối như sau (module thanh toán triển khai riêng)
+1. Thực thi quyền/CommandId/hash/idempotency của command thanh toán hiện có.
+2. Bắt đầu transaction ghi của caller; gọi ReadForUpdateAsync(requestId, ct).
+   Service khóa NORMAL root và family theo thứ tự, sau đó hợp đồng hiện hành.
+3. So RootRowVersion/Basis với căn cứ người dùng đã xác nhận; xác minh mục tiêu
+   contractId=CurrentContractId và phiên bản hợp đồng. Bắt buộc gate thu ở trên.
+4. Ghi giao dịch thanh toán được backend xác thực; không ghi nhận tiền chỉ vì UI
+   báo thành công, không suy số còn thu cố định 70%. SaveChanges trước bước 5.
+5. Có thể gọi CloseAfterPaymentAsync(requestId, rootRowVersion, basis, actor, ct)
+   trong CHÍNH transaction đó. Helper hiện yêu cầu actor Admin đang hoạt động,
+   không dùng thay xác thực callback/command của module thanh toán.
+   Helper khóa/đọc lại nghĩa vụ và current contract, yêu cầu NORMAL Completed,
+   tổng thực thu đủ TotalAmount, rồi đóng đúng NORMAL root và ghi audit
+   REQUEST_CLOSED_AFTER_PAYMENT. Các hồ sơ bổ sung không bị đóng riêng.
+6. Commit payment + Closed + audit + idempotency của caller cùng nhau. Bất kỳ lỗi
+   nào phải rollback/dispose toàn bộ; helper không commit transaction của caller.
+   Không tiếp tục query/write sau một lỗi PostgreSQL trong transaction đã hỏng.
+7. Helper tự nhiên idempotent khi root đã Closed: không thêm audit đóng lần hai;
+   module thanh toán vẫn phải bảo vệ cùng CommandId/hash để không ghi tiền trùng.
+
+Thực thu hợp lệ
+- Đúng current contract, SUCCESS, EXACT, PaidAmount=ExpectedAmount và dương,
+  PaidAt tồn tại, ProviderReference không rỗng; cộng dữ liệu thực đã ghi.
+- Hợp đồng hiện hành phải ACTIVE và có căn cứ ký/chấp nhận như read model hiện có.
+- SQL trigger kiểm cả nghĩa vụ, trạng thái Completed, current contract và tổng
+  thực thu khi ghi CLOSED, kể cả đường SQL trực tiếp. Không thêm nút đóng thủ công
+  hay endpoint thu cuối trong đợt này; có đủ tiền cũng không tự đóng trong GET/sync.
+- Bản hợp đồng cũ không được chọn làm căn cứ thu mới; helper chỉ tính receipts của
+  hợp đồng hiện hành, không cộng receipts của bản cũ hoặc một nhánh bổ sung khác.
+
+Cạnh tranh, kế hoạch và lịch sử
+- Khóa nguồn/root trước trip/assignment; giữ lock_timeout=5s.
+- 55P03/40P01/40001, kể cả exception bọc: ConflictException/HTTP409. Giữ P1240,
+  không biến lỗi DB khác thành409; không retry mù hay sinh CommandId mới.
+- Tải lại tiến độ, current contract và kết quả command trước khi xác nhận lại.
+- Đổi trạng thái có audit versionBefore/versionAfter đầy đủ không làm mất kế
+  hoạch chỉ vì tăng row_version. Manifest hàng/điểm/thời gian vẫn được fingerprint;
+  thiếu một revision có chứng cứ thì kế hoạch vẫn stale. Không sửa snapshot cũ.
+- Sync không lùi scope đã có công việc chỉ vì một nhánh bổ sung chưa khởi hành.
+- Hiện không có command Admin thu hồi/thay tài xế trước khởi hành trong service
+  đang dùng; không thêm hành động/quyền mới. Sync tính từ current assignment;
+  khi có command đó, phải gọi sync trong cùng transaction như phân công hiện tại.
+
+Migration / cập nhật dữ liệu cũ
+- Mới: database/migrations/20261205_120000_LOG_33_request_dispatched_status.sql.
+- Mốc sau migration đã phát hành 20261204_100000, trước ba slot LOG-36 chưa commit
+  20261205_140000/160000/180000. Không đưa SQL AI vào fix, không sửa SQL đã áp dụng.
+- Migration chỉ đổi constraint/functions; không backfill status/evidence/audit.
+- Vận hành dùng runner hiện hành của Logistics.Api với cấu hình DB đích đã được
+  xác minh: --database-command status rồi --database-command migrate. Không dùng
+  dotnet ef database update, không thêm BEGIN/COMMIT trong SQL, không sửa journal.
+- Hồ sơ lịch sử đủ chứng cứ: Admin GET rồi POST reconcile đúng version/basis và
+  CommandId/reason; replay không ghi trùng. Hồ sơ thiếu/lệch giữ dữ liệu/cảnh báo,
+  không tự chèn actuals hay suy Completed từ nhãn chuyến.
+
+Hiển thị
+- Danh sách yêu cầu một cột Trạng thái, có Dispatched trong lọc/badge/chi tiết.
+- Chi tiết giữ Nghĩa vụ và các lần thực hiện để giải thích, không có status song song.
+- ExecutionProgressCode: nhãn thực hiện có căn cứ; Issues/NeedsStatusReconciliation
+  là cảnh báo riêng. Giữ ProgressCode cho consumer cũ, bổ sung Dispatched.
+- Thiếu actual start ở lịch sử không được bịa Chưa thực hiện/Đã hoàn thành;
+  thiếu chứng cứ thể hiện chưa xác định, kèm cảnh báo riêng. Còn hàng có chứng cứ
+  là tiến độ thực hiện, không tự coi là lỗi dữ liệu.
+
+Không áp migration hoặc ghi thử vào DB ứng dụng trong task này.

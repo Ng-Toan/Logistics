@@ -275,7 +275,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             new(db, Clock, TestDepot, new ExecutionFileStore(Options.Create(new ExecutionStorageOptions()), new ContractEvidenceInspector()), routes ?? Routes);
         public async Task Sql(string sql) => await new NpgsqlCommand(sql, Connection) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
         public async Task<long> Id(string sql) => Convert.ToInt64(await new NpgsqlCommand(sql, Connection).ExecuteScalarAsync());
-        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false,bool beforeOperations=false, bool beforeRemainder=false, bool precisionDatabase=false,bool beforeWarehouseBalance=false,bool beforeFulfillment=false)
+        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false,bool beforeOperations=false, bool beforeRemainder=false, bool precisionDatabase=false,bool beforeWarehouseBalance=false,bool beforeFulfillment=false,bool beforeDispatched=false)
         {
             var f = new ReturnSourceFixture { Connection = precisionDatabase
                 ? await Logistics.IntegrationTests.Support.DepotPrecisionPostgreSql.OpenVerifiedAsync()
@@ -287,7 +287,8 @@ public sealed partial class TripExecutionPostgreSqlTests
                 && (!beforeSimulation || !s.Name.Contains("LOG_32")) && (!beforeOperations || !s.Name.Contains("LOG_33"))
                 && (!beforeRemainder || !s.Name.Contains("cargo_remainder_consistency"))
                 && (!beforeWarehouseBalance || !s.Name.Contains("warehouse_reservation_balance"))
-                && (!beforeFulfillment || !s.Name.Contains("service_fulfillment"))))
+                && (!beforeFulfillment || !s.Name.Contains("service_fulfillment"))
+                && (!beforeDispatched || !s.Name.Contains("request_dispatched_status"))))
                 await f.ApplyAsync(script);
             f.LegacyProgress.Enabled=beforeForward||beforeSimulation||beforeOperations||beforeRemainder||beforeWarehouseBalance||beforeFulfillment;
             f.Db = new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(f.Connection).AddInterceptors(f.LegacyProgress).Options);

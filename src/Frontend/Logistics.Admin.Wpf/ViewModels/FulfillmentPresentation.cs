@@ -6,12 +6,14 @@ namespace Logistics.Admin.Wpf.ViewModels;
 
 public static class FulfillmentPresentation
 {
-    public static string Label(RequestFulfillment? value)=>value?.ProgressCode switch
+    public static string Label(RequestFulfillment? value)=>value?.ExecutionProgressCode switch
     {
-        "NeedsReview"=>"Cần đối chiếu","Completed"=>"Đã hoàn thành vận chuyển","NotStarted"=>"Chưa khởi hành",
-        "Uncollected"=>"Còn hàng chưa lấy","RedeliveryRequired"=>"Còn hàng giao bổ sung",
-        "AwaitingOperationalCompletion"=>"Chờ hoàn tất chuyến",_=>"Chưa có căn cứ tiến độ"
+        "Completed"=>"Đã hoàn thành vận chuyển","NotStarted"=>"Chưa thực hiện",
+        "Dispatched"=>"Đã điều phối","OutstandingCargo"=>"Đang thực hiện · Còn hàng chưa giao",
+        "InProgress"=>"Đang thực hiện",_=>"Chưa xác định được tiến độ"
     };
+    public static string Warning(RequestFulfillment? value)=>value is null?"Chưa có căn cứ tiến độ."
+        :string.Join(" ",value.Issues.Select(Issue).Concat(value.NeedsStatusReconciliation?["Trạng thái lịch sử chưa đồng bộ; cần Admin đối chiếu."]:Array.Empty<string>()));
     public static string Issue(string code)=>code switch
     {
         "InvalidRootChain"=>"Không truy được yêu cầu gốc hợp lệ.","InvalidRequestHistory"=>"Liên kết hoặc lịch sử thực hiện cần đối chiếu.",
@@ -23,7 +25,7 @@ public static class FulfillmentPresentation
     public static string Number(decimal value)=>value.ToString("0.###",CultureInfo.GetCultureInfo("vi-VN"));
     public static string Status(string? value)=>value switch
     {
-        "DRAFT"=>"Nháp","READY_FOR_DISPATCH"=>"Sẵn sàng điều phối","IN_PROGRESS"=>"Đang thực hiện",
+        "DRAFT"=>"Nháp","READY_FOR_DISPATCH"=>"Sẵn sàng điều phối","DISPATCHED"=>"Đã điều phối","IN_PROGRESS"=>"Đang thực hiện",
         "COMPLETED"=>"Đã hoàn thành","CLOSED"=>"Đã đóng","CANCELLED"=>"Đã hủy","APPROVED"=>"Đã duyệt",
         "PENDING_REVIEW"=>"Chờ duyệt","REJECTED"=>"Đã từ chối",_=>value??"Chưa xác minh"
     };
@@ -32,6 +34,12 @@ public static class FulfillmentPresentation
         "WAITING_ASSIGNMENT"=>"Chờ phân công","ASSIGNED"=>"Đã phân công","AWAITING_RECONCILIATION"=>"Chờ đối soát",
         "PAUSED"=>"Tạm dừng",null=>"Chưa có chuyến",_=>Status(value)
     };
+}
+
+public sealed class FulfillmentWarningConverter:IValueConverter
+{
+    public object Convert(object value,Type targetType,object parameter,CultureInfo culture)=>FulfillmentPresentation.Warning(value as RequestFulfillment);
+    public object ConvertBack(object value,Type targetType,object parameter,CultureInfo culture)=>throw new NotSupportedException();
 }
 
 public sealed class FulfillmentProgressConverter:IValueConverter
