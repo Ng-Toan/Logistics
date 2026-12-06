@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -31,7 +31,7 @@ public static class RedeliveryPresentation
         var blocked=sources.FirstOrDefault(s=>StateKey(s)!=3);
         return blocked is null?null:$"{blocked.CargoCode}: {State(blocked)}.";
     }
-    public static string RequestStatus(string value)=>value switch {"Draft"=>"Nháp","ReadyForDispatch"=>"Sẵn sàng điều phối","Cancelled"=>"Đã hủy","Approved"=>"Đã duyệt","InProgress"=>"Đang thực hiện","Completed"=>"Đã hoàn thành",_=>value};
+    public static string RequestStatus(string value)=>value switch {"Draft"=>"Nháp","ReadyForDispatch"=>"Sẵn sàng điều phối","Dispatched"=>"Đã điều phối","Cancelled"=>"Đã hủy","Approved"=>"Đã duyệt","InProgress"=>"Đang thực hiện","Completed"=>"Đã hoàn thành",_=>value};
 }
 
 public sealed record RedeliverySourceRow(WarehouseSource Source)

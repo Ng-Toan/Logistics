@@ -61,7 +61,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
     }
 
     // Keep the stored plan/hash intact. Only a contiguous, audited chain of status-only
-    // request updates after departure may reuse its original revision. All actual manifest
+    // request updates at assignment/departure may reuse its original revision. All actual manifest
     // fields are still fingerprinted; any unaccounted request revision keeps the plan stale.
     private Task<long> StatusOnlyPlanningVersionAsync(long request,long trip,long current,CancellationToken ct)=>
         db.Database.SqlQuery<long>($"""
@@ -72,9 +72,9 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                THEN CASE WHEN (metadata->>'versionAfter')::numeric<=9223372036854775807 THEN (metadata->>'versionAfter')::bigint END END AS a
              FROM public.audit_logs WHERE entity_type='TRANSPORT_REQUEST' AND entity_id={request}
               AND action='REQUEST_FULFILLMENT_STATUS' AND actor_type IN('ADMIN','DRIVER') AND actor_account_id IS NOT NULL
-              AND metadata->>'from' IN('READY_FOR_DISPATCH','IN_PROGRESS','COMPLETED','CLOSED')
-              AND metadata->>'to' IN('IN_PROGRESS','COMPLETED','CLOSED')
-              AND EXISTS(SELECT 1 FROM public.trips WHERE trip_id={trip} AND actual_start_at IS NOT NULL)
+              AND metadata->>'from' IN('READY_FOR_DISPATCH','DISPATCHED','IN_PROGRESS','COMPLETED','CLOSED')
+              AND metadata->>'to' IN('READY_FOR_DISPATCH','DISPATCHED','IN_PROGRESS','COMPLETED','CLOSED')
+              AND EXISTS(SELECT 1 FROM public.trips WHERE trip_id={trip} AND request_id={request})
             ) SELECT CASE WHEN count(*)>0 AND count(DISTINCT b)=count(*) AND min(b)::numeric+count(*)={current}
               AND max(a)={current} AND bool_and(b IS NOT NULL AND a IS NOT NULL AND a::numeric=b::numeric+1)
              THEN min(b) ELSE {current} END AS "Value" FROM events
@@ -231,7 +231,9 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var request = await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == trip.RequestId, token);
         if (requireDispatch)
         {
-            Add("RequestStatus",request.Status == TransportRequestStatus.ReadyForDispatch ? "Passed" : "Failed",request.Status == TransportRequestStatus.ReadyForDispatch ? "Yêu cầu sẵn sàng điều phối." : "Yêu cầu chưa sẵn sàng điều phối.","Kiểm tra yêu cầu vận chuyển.");
+            var dispatchable=request.Status==TransportRequestStatus.ReadyForDispatch
+                || replanAssigned&&request.Status==TransportRequestStatus.Dispatched;
+            Add("RequestStatus",dispatchable?"Passed":"Failed",dispatchable?"Yêu cầu đủ điều kiện điều phối.":"Yêu cầu chưa đủ điều kiện điều phối.","Kiểm tra yêu cầu vận chuyển.");
             Add("RequestApproval",request.ApprovedAt is not null ? "Passed" : "Failed",request.ApprovedAt is not null ? "Yêu cầu đã được duyệt." : "Yêu cầu chưa được duyệt.","Kiểm tra bước duyệt yêu cầu.");
             var paid=await TripDepositGuard.HasPaidRootAsync(db,trip.RequestId,token);
             if(request.RequestType==TransportRequestType.Redelivery){var source=await TripManagementService.WarehouseManifestReadyAsync(db,request.Id,token);Add("WarehouseSource",source?"Passed":"Failed",source?"Nguồn Kho và lượng/kg giữ chỗ hợp lệ.":"Nguồn Kho, điểm giao hoặc lượng/kg giữ chỗ không còn hợp lệ.","Kiểm tra hồ sơ Quản lý giao bổ sung.");}

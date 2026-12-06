@@ -13,6 +13,8 @@ public sealed class FulfillmentPanel:UserControl
 {
     private readonly StackPanel body=new(){Margin=new(12)};
     public static readonly DependencyProperty ProgressProperty=DependencyProperty.Register(nameof(Progress),typeof(RequestFulfillment),typeof(FulfillmentPanel),new PropertyMetadata(null,Changed));
+    public static readonly DependencyProperty ShowProgressProperty=DependencyProperty.Register(nameof(ShowProgress),typeof(bool),typeof(FulfillmentPanel),new PropertyMetadata(true,Changed));
+    public bool ShowProgress{get=>(bool)GetValue(ShowProgressProperty);set=>SetValue(ShowProgressProperty,value);}
     public static readonly DependencyProperty AllowTripNavigationProperty=DependencyProperty.Register(nameof(AllowTripNavigation),typeof(bool),typeof(FulfillmentPanel),new PropertyMetadata(false,Changed));
     public RequestFulfillment? Progress{get=>(RequestFulfillment?)GetValue(ProgressProperty);set=>SetValue(ProgressProperty,value);}
     public bool AllowTripNavigation{get=>(bool)GetValue(AllowTripNavigationProperty);set=>SetValue(AllowTripNavigationProperty,value);}
@@ -27,13 +29,13 @@ public sealed class FulfillmentPanel:UserControl
     private void Trip(long id){if(TripNavigation is {} open)open(id);else new Trips.TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(),id,true){Owner=Window.GetWindow(this)}.Show();}
     private void Build()
     {
-        body.Children.Clear();var p=Progress;Text(FulfillmentPresentation.Label(p),true);if(p==null)return;
+        body.Children.Clear();var p=Progress;if(ShowProgress)Text(FulfillmentPresentation.Label(p),true);if(p==null){if(!ShowProgress)Text("Chưa có căn cứ nghĩa vụ vận chuyển.");return;}
         if(p.RootRequestId is {} root)
         {
             Text(p.RequestId==root?$"Yêu cầu gốc {p.RootRequestCode}":$"Hồ sơ giao bổ sung · Thuộc yêu cầu gốc {p.RootRequestCode}",true);
             body.Children.Add(Link($"Mở yêu cầu gốc {p.RootRequestCode}",()=>Request(root)));
         }
-        Text($"Trạng thái hồ sơ đang xem: {FulfillmentPresentation.Status(p.RequestStatus)} · Trạng thái yêu cầu gốc: {FulfillmentPresentation.Status(p.RootStatus)}");
+        if(ShowProgress)Text($"Trạng thái hồ sơ đang xem: {FulfillmentPresentation.Status(p.RequestStatus)} · Trạng thái yêu cầu gốc: {FulfillmentPresentation.Status(p.RootStatus)}");
         foreach(var issue in p.Issues)Text(FulfillmentPresentation.Issue(issue));
         if(p.NeedsStatusReconciliation)Text("Trạng thái lưu chưa khớp chứng cứ hiện có; cần Admin đối chiếu tiến độ. Không tự xác nhận đã hoàn thành.");
         Text("Nghĩa vụ gốc và thực giao lũy kế",true);Text("Các lần giao bổ sung thực hiện cùng nghĩa vụ gốc; không cộng thêm vào lượng ban đầu.");

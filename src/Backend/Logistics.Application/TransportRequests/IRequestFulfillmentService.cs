@@ -10,5 +10,9 @@ public interface IRequestFulfillmentService
     // On any failure the caller must roll back/dispose that transaction before further database work.
     // This is evidence for a payment command, not authorization or confirmation that money was received.
     Task<RequestFulfillment> ReadForUpdateAsync(long requestId,CancellationToken ct=default);
+    // Payment caller must own the transaction and save authoritative payment records first.
+    // Resolves to the NORMAL root; rechecks evidence/current contract/actual receipts under locks.
+    // No HTTP/manual-close endpoint. The caller owns command idempotency and rollback on failure.
+    Task<RequestFulfillment> CloseAfterPaymentAsync(long requestId,long rootRowVersion,string basis,long actor,CancellationToken ct=default);
     Task<RequestFulfillment> ReconcileAsync(long requestId,ReconcileRequestFulfillment input,long actor,CancellationToken ct=default);
 }

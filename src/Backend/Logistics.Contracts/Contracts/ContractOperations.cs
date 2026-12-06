@@ -30,6 +30,9 @@ public sealed record ContractSummary(long Id, string Number, long RequestId, str
     public Logistics.Contracts.Staff.InternalReviewInfo? InternalReview { get; init; }
     public Logistics.Contracts.TransportRequests.RequestFulfillment? Fulfillment { get; init; }
     public decimal ValidPaidAmount { get; init; }
+    // A historical contract may show the same root progress, but cannot open collection.
+    public bool CanAssessFinalCollection => IsCurrent && Status=="ACTIVE"
+        && Fulfillment is {CanAssessFinalCollection:true} progress && progress.CurrentContractId==Id;
 }
 public sealed record ContractDetail(ContractSummary Contract, ContractSnapshotData? Snapshot, ContractTermsInput? Terms,
     IReadOnlyList<ContractFileInfo> Files, string Resolution, ContractEmailStatus? Delivery);

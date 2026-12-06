@@ -65,13 +65,13 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact] public async Task FulfillmentStartIsAtomicVersionedAndReplayDoesNotDuplicateStateAudit()
     {
         await using var f=await ReturnSourceFixture.CreateAsync();var trip=await f.AssignAsync(f.Day.AddHours(2),manifestQuantity:10);var request=await RequestFor(f,trip);f.Clock.Now=f.Day.AddHours(2);
-        var before=await Progress(f,request);Assert.False(before.RootStarted);Assert.Equal("READY_FOR_DISPATCH",before.RootStatus);
+        var before=await Progress(f,request);Assert.False(before.RootStarted);Assert.Equal("DISPATCHED",before.RootStatus);
         Assert.Equal("P1240",(await Assert.ThrowsAsync<PostgresException>(()=>f.Sql($"UPDATE transport_requests SET status='COMPLETED' WHERE request_id={request}"))).SqlState);
         var p=await f.Service.ReadAsync(f.DriverAccount,trip,default);var command=new ExecutionCommand(p.RowVersion,Guid.NewGuid());
         var originalPlan=await f.Db.Trips.AsNoTracking().Where(t=>t.Id==trip).Select(t=>new{t.PlanningBasis,t.PlanningSnapshot}).SingleAsync();
         await f.Sql("CREATE FUNCTION fulfillment_audit_failure() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.action=''REQUEST_FULFILLMENT_STATUS'' THEN RAISE EXCEPTION ''fixture audit failure''; END IF; RETURN NEW; END'; CREATE TRIGGER fulfillment_audit_failure BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION fulfillment_audit_failure()");
         await Assert.ThrowsAnyAsync<Exception>(()=>f.Service.CommandAsync(f.DriverAccount,trip,"start",null,command,default));f.Db.ChangeTracker.Clear();
-        Assert.Equal("READY_FOR_DISPATCH",(await Progress(f,request)).RootStatus);Assert.Null((await f.Db.Trips.AsNoTracking().SingleAsync(t=>t.Id==trip)).ActualStartAt);
+        Assert.Equal("DISPATCHED",(await Progress(f,request)).RootStatus);Assert.Null((await f.Db.Trips.AsNoTracking().SingleAsync(t=>t.Id==trip)).ActualStartAt);
         Assert.False(await f.Db.IdempotencyRequests.AnyAsync(i=>i.IdempotencyKey==command.CommandId.ToString("N")));
         await f.Sql("DROP TRIGGER fulfillment_audit_failure ON audit_logs;DROP FUNCTION fulfillment_audit_failure()");
         await f.Service.CommandAsync(f.DriverAccount,trip,"start",null,command,default);var started=await Progress(f,request);Assert.Equal("IN_PROGRESS",started.RootStatus);Assert.True(started.RootStarted);
@@ -86,7 +86,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         Assert.True((await f.Planning.ReadTripPlanAsync(trip,default)).IsCurrent);
         Assert.Equal(planBefore,await f.Db.Trips.AsNoTracking().Where(t=>t.Id==trip).Select(t=>new{t.PlanningBasis,t.PlanningSnapshot}).SingleAsync());
         await f.Service.CommandAsync(f.DriverAccount,trip,"start",null,command,default);Assert.Equal(started.RootRowVersion,(await Progress(f,request)).RootRowVersion);
-        Assert.Equal(1,await f.Db.AuditLogs.CountAsync(a=>a.Action=="REQUEST_FULFILLMENT_STATUS"&&a.EntityId==request));
+        Assert.Equal(2,await f.Db.AuditLogs.CountAsync(a=>a.Action=="REQUEST_FULFILLMENT_STATUS"&&a.EntityId==request));
     }
     [Log31Fact] public async Task FulfillmentFullDeliveryRequiresAdminAndDoesNotCloseOrRecordMoneyOrChangeContract()
     {
@@ -219,7 +219,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             var a=Close();var b=Close();await Task.Delay(150);Assert.False(a.IsCompleted);Assert.False(b.IsCompleted);await held.CommitAsync();await Task.WhenAll(a,b);
         }
         Assert.True((await Progress(f,root)).TransportCompleted);Assert.Equal(1,await f.Db.AuditLogs.CountAsync(a=>a.EntityId==trip&&a.Action=="TRIP_OPERATIONALLY_COMPLETED"));
-        Assert.Equal(2,await f.Db.AuditLogs.CountAsync(a=>a.EntityId==root&&a.Action=="REQUEST_FULFILLMENT_STATUS"));
+        Assert.Equal(3,await f.Db.AuditLogs.CountAsync(a=>a.EntityId==root&&a.Action=="REQUEST_FULFILLMENT_STATUS"));
     }
     [Log31Fact] public async Task FulfillmentUpgradeKeepsInconsistentWarehouseEvidenceAndBlocksFalseCompletion()
     {

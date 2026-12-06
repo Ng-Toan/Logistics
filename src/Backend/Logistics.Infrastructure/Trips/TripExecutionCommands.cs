@@ -59,7 +59,7 @@ internal sealed partial class TripExecutionService
         var h = await db.ReturnHandovers.SingleOrDefaultAsync(h => h.TripId == id && h.CompanyAddress != null, ct);
         if (action == "start")
         {
-            if(!await db.TransportRequests.AnyAsync(r=>r.Id==t.RequestId&&r.Status==TransportRequestStatus.ReadyForDispatch&&r.DeletedAt==null,ct))
+            if(!await db.TransportRequests.AnyAsync(r=>r.Id==t.RequestId&&(r.Status==TransportRequestStatus.Dispatched||r.Status==TransportRequestStatus.ReadyForDispatch)&&r.DeletedAt==null,ct))
                 throw new ConflictException("Hồ sơ của chuyến chưa sẵn sàng điều phối hoặc đã thay đổi; cần tải lại trước khi khởi hành.");
             if (await db.TripAssignments.AnyAsync(a => a.DriverId == assignment!.DriverId && a.TripId != id
                 && a.Trip.DepotReturnStartedAt != null && a.Trip.DepotReturnedAt == null, ct))
