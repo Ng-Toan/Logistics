@@ -29,7 +29,7 @@
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestInteraction.cs" Link="Maps/MapTestInteraction.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapUiAction.cs" Link="Maps/MapUiAction.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestViewModel.cs" Link="Maps/MapTestViewModel.cs" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapSessionPoint.cs" Link="Maps/MapSessionPoint.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Maps\MapInteractionMessage.cs" Link="Maps/MapInteractionMessage.cs" /><Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\MapTestRouting.cs" Link="Maps/MapTestRouting.cs" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Commands\AsyncRelayCommand.cs" Link="Maps/AsyncRelayCommand.cs" />
-    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="coverlet.collector" Version="10.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.13" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.12" />
