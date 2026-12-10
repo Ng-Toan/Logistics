@@ -21,7 +21,12 @@ public sealed partial class TripExecutionPostgreSqlTests
     public async Task FulfillmentMaintenanceMigrationRunnerBootstrapsAndUpgradesAiHistoryWithoutChangingJournal()
     {
         await using var target=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
-        var catalog=new MigrationCatalog();var forward=catalog.Scripts.Last();Assert.Contains("fulfillment_maintenance",forward.Name);
+        var catalog=new MigrationCatalog();
+        var forward=Assert.Single(catalog.Scripts,s=>s.Name=="20261206_175907_LOG_33_fulfillment_maintenance.sql");
+        var prefix=catalog.Scripts.TakeWhile(s=>s.Name!=forward.Name).ToArray();
+        var remaining=catalog.Scripts.Skip(prefix.Length).Select(s=>s.Name).ToArray();
+        Assert.Equal(forward.Name,remaining[0]);
+        Assert.Contains("20261208_185244_LOG_35_incident_reporting.sql",remaining);
         try
         {
             foreach(var upgrade in new[]{false,true})
@@ -32,17 +37,46 @@ public sealed partial class TripExecutionPostgreSqlTests
                 await new NpgsqlCommand("DROP SCHEMA IF EXISTS logistics_migrations CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public",target).ExecuteNonQueryAsync();
                 var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
                     ["ConnectionStrings:DefaultConnection"]=Connection,["Migrations:ExpectedDatabase"]="test_log31_execution"}).Build();
-                var old=new MigrationCatalog(catalog.Scripts.SkipLast(1),catalog.ExpectedLegacySchemaHash);
+                var old=new MigrationCatalog(prefix,catalog.ExpectedLegacySchemaHash);
                 var initial=new DatabaseMigrationRunner(upgrade?old:catalog);initial.Run(config,MigrationOperation.Bootstrap);
+                // Retain real AI history across the forward upgrade, not only empty tables.
+                var conversation=Guid.NewGuid();var turn=Guid.NewGuid();
+                await new NpgsqlCommand($"""
+                    INSERT INTO accounts(username,password_hash,role,status,must_change_password)
+                    VALUES ('maintenance-ai',repeat('x',60),'ADMIN','ACTIVE',false);
+                    INSERT INTO ai_conversations(id,admin_id,title,version,created_at,updated_at)
+                    SELECT '{conversation}',account_id,'Preserved AI history',1,now(),now() FROM accounts WHERE username='maintenance-ai';
+                    INSERT INTO ai_turns(id,conversation_id,client_message_id,sequence,user_text,answer,status,invocations,created_at)
+                    VALUES ('{turn}','{conversation}',gen_random_uuid(),1,'Fixture question','Fixture answer','Completed','[]',now());
+                    """,target).ExecuteNonQueryAsync();
+                async Task<string> AiHistory()=>(string)(await new NpgsqlCommand("SELECT jsonb_build_object('conversations',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM ai_conversations c),'turns',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM ai_turns t))::text",target).ExecuteScalarAsync())!;
+                var aiBefore=await AiHistory();
                 async Task<string> Journal(int count)=>(string)(await new NpgsqlCommand($"SELECT jsonb_agg(to_jsonb(h) ORDER BY ordinal)::text FROM logistics_migrations.history h WHERE ordinal<{count}",target).ExecuteScalarAsync())!;
                 var priorCount=upgrade?old.Scripts.Count:catalog.Scripts.Count;var prior=await Journal(priorCount);
                 var runner=new DatabaseMigrationRunner(catalog);
-                if(upgrade)Assert.Equal(new[]{forward.Name},runner.Run(config,MigrationOperation.Status).Pending);
+                Assert.Equal(upgrade?remaining:Array.Empty<string>(),runner.Run(config,MigrationOperation.Status).Pending);
                 runner.Run(config,MigrationOperation.Migrate);var status=runner.Run(config,MigrationOperation.Status);
                 Assert.Equal("Managed",status.State);Assert.Empty(status.Pending);Assert.Equal(prior,await Journal(priorCount));
+                await using(var journal=new NpgsqlCommand("SELECT script_name,sha256 FROM logistics_migrations.history ORDER BY ordinal",target))
+                await using(var rows=await journal.ExecuteReaderAsync())
+                {
+                    foreach(var script in catalog.Scripts)
+                    {
+                        Assert.True(await rows.ReadAsync());Assert.Equal(script.Name,rows.GetString(0));Assert.Equal(script.Sha256,rows.GetString(1));
+                    }
+                    Assert.False(await rows.ReadAsync());
+                }
                 var complete=await Journal(catalog.Scripts.Count);runner.Run(config,MigrationOperation.Migrate);Assert.Equal(complete,await Journal(catalog.Scripts.Count));
-                Assert.Equal(true,await new NpgsqlCommand("SELECT to_regprocedure('public.log33_fulfillment_expected_status(jsonb,boolean)') IS NOT NULL AND to_regclass('public.ai_conversations') IS NOT NULL",target).ExecuteScalarAsync());
-                output.WriteLine($"{(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], immutable journal/checksums, rerun unchanged; maintenance helper and AI conversations retained.");
+                Assert.Equal(aiBefore,await AiHistory());
+                Assert.Equal(true,await new NpgsqlCommand("""
+                    SELECT to_regprocedure('public.log33_fulfillment_expected_status(jsonb,boolean)') IS NOT NULL
+                    AND to_regclass('public.ai_conversation_cards') IS NOT NULL
+                    AND to_regclass('public.ai_proposals') IS NOT NULL AND to_regclass('public.ai_draft_commands') IS NOT NULL
+                    AND to_regclass('public.incident_updates') IS NOT NULL
+                    AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='incidents' AND column_name='creation_request_id')
+                    AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.incidents'::regclass AND NOT tgisinternal)
+                    """,target).ExecuteScalarAsync());
+                output.WriteLine($"{(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], ordered immutable journal/checksums, rerun unchanged; maintenance helper, AI data and LOG-35 retained.");
             }
         }
         finally{await new NpgsqlCommand("DROP SCHEMA IF EXISTS logistics_migrations CASCADE",target).ExecuteNonQueryAsync();}

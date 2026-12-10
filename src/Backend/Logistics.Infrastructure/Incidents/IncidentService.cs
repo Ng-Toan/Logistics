@@ -159,10 +159,6 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
         if (before.Status == IncidentStatus.Resolved) throw new ConflictException("Sự cố đã đóng, không thể thêm ảnh.");
         await files.ValidateAsync(name, contentType, bytes, cancellationToken);
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var existing = await db.Attachments.AsNoTracking().SingleOrDefaultAsync(item => item.EntityType == AttachmentEntityType.Incident
-            && item.EntityId == incidentId && item.FileHash == hash, cancellationToken);
-        if (existing is not null) return ToAttachment(existing);
-        var key = await files.PutAsync(bytes, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var incident = await LockIncidentAsync(incidentId, cancellationToken);
         await LockIdentityAsync(actorId, cancellationToken);
@@ -174,13 +170,20 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
         if (duplicate is not null) { await transaction.CommitAsync(cancellationToken); return ToAttachment(duplicate); }
         if (current.Count >= 10 || current.Sum(item => item.FileSizeBytes) + bytes.Length > 10_000_000)
             throw new BadRequestException("Mỗi báo cáo tối đa 10 ảnh, tổng 10.000.000 byte.");
+        using var pending = await files.PutPendingAsync(bytes, cancellationToken);
         var attachment = new Attachment { EntityType = AttachmentEntityType.Incident, EntityId = incidentId,
-            UploadedByAccountId = actorId, FileName = name, ContentType = contentType, StoragePath = key,
+            UploadedByAccountId = actorId, FileName = name, ContentType = contentType, StoragePath = pending.Key,
             FileHash = hash, FileSizeBytes = bytes.Length, CreatedAt = clock.GetUtcNow() };
         db.Attachments.Add(attachment);
         await BumpVersionAsync(incidentId, cancellationToken);
         AddAudit(actor, incidentId, "INCIDENT_ATTACHMENT_ADDED", "Thêm ảnh vào hồ sơ sự cố.");
         await db.SaveChangesAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Once COMMIT is attempted, an exception/cancellation may mean only that
+        // its acknowledgement was lost. Keep the file for reconciliation; deleting
+        // it could break a committed attachment. Pre-commit failures dispose only
+        // this operation's file, independently of the database rollback.
+        pending.Retain();
         await transaction.CommitAsync(cancellationToken);
         return ToAttachment(attachment);
     }

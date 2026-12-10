@@ -5,7 +5,7 @@
       <Content Remove="**/appsettings*.json;**/mapsettings*.json;**/.env;**/.env.*;**/secrets.json" />
     </ItemGroup>
   </Target>
-  <Target Name="WriteLog31SyntheticGeoSettings" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'Logistics.IntegrationTests'">
+  <Target Name="WriteLog31SyntheticGeoSettings" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'Logistics.IntegrationTests' Or '$(MSBuildProjectName)' == 'Logistics.Admin.Wpf.Tests'">
     <WriteLinesToFile File="$(TargetDir)appsettings.Geospatial.json" Lines="{}" Overwrite="true" />
   </Target>
 </Project>

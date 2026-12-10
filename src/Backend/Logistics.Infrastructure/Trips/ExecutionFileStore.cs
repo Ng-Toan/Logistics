@@ -34,11 +34,47 @@ internal sealed class ExecutionFileStore(IOptions<ExecutionStorageOptions> optio
     }
     public async Task<string> PutAsync(byte[] bytes, CancellationToken ct)
     {
+        using var pending = await PutPendingAsync(bytes, ct);
+        pending.Retain();
+        return pending.Key;
+    }
+
+    // Only this creation can obtain the cleanup handle; callers cannot supply a key
+    // for deletion. The absolute root is captured once, including for cleanup.
+    public async Task<PendingFile> PutPendingAsync(byte[] bytes, CancellationToken ct)
+    {
         var path = Path.Combine(Root(), Guid.NewGuid().ToString("N") + ".bin");
-        await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        await stream.WriteAsync(bytes, ct);
-        await stream.FlushAsync(ct);
-        return Path.GetFileName(path);
+        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var pending = new PendingFile(path);
+        try
+        {
+            await using (stream)
+            {
+                await stream.WriteAsync(bytes, ct);
+                await stream.FlushAsync(ct);
+            }
+            return pending;
+        }
+        catch
+        {
+            pending.Dispose(); // Also remove a partial write after cancellation.
+            throw;
+        }
+    }
+
+    internal sealed class PendingFile : IDisposable
+    {
+        private readonly string path;
+        private bool retained;
+        internal PendingFile(string path) => this.path = path;
+        public string Key => Path.GetFileName(path);
+        public void Retain() => retained = true;
+        public void Dispose()
+        {
+            if (retained) return;
+            File.Delete(path);
+            retained = true;
+        }
     }
     public async Task<byte[]> ReadAsync(string key, long length, string hash, CancellationToken ct)
     {
