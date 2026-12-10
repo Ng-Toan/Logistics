@@ -26,6 +26,14 @@ public sealed class Log36PostgreSqlFactAttribute : FactAttribute
     }
 }
 
+public sealed class Log36PostgreSqlTheoryAttribute : TheoryAttribute
+{
+    public Log36PostgreSqlTheoryAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("LOGISTICS_LOG36_DISPOSABLE") != "1") Skip = "Requires dedicated loopback LOG-36 PostgreSQL cluster on 55436.";
+    }
+}
+
 public sealed class AiPostgreSqlFixture : IAsyncLifetime
 {
     internal static string DatabaseName => Environment.GetEnvironmentVariable("LOGISTICS_LOG36_DATABASE_NAME") ?? "log36_ai_managed_tests";
@@ -50,21 +58,29 @@ public sealed class AiPostgreSqlFixture : IAsyncLifetime
         return Convert.ToInt64(await command.ExecuteScalarAsync());
     }
     internal AiAssistantService Service(LogisticsDbContext db, IAiModel model, Actor? actor = null, IRoutingService? routes = null,
-        IGeocodingService? geocoding = null, TimeProvider? testClock = null)
-        => BuildService(db, model, actor ?? new Actor(AdminId), routes, geocoding, testClock);
+        IGeocodingService? geocoding = null, TimeProvider? testClock = null,
+        IRouteCostMatrixService? matrix = null, IServiceAreaValidator? area = null,
+        Logistics.Application.Trips.CompanyHandoverOptions? depot = null)
+        => Services(db, model, actor ?? new Actor(AdminId), routes, geocoding, testClock, matrix, area, depot).Assistant;
     internal AiAssistantService HttpService(LogisticsDbContext db, IAiModel model, IStaffWorkflowActor actor)
-        => BuildService(db, model, actor, null);
-    private AiAssistantService BuildService(LogisticsDbContext db, IAiModel model, IStaffWorkflowActor actor, IRoutingService? routes,
-        IGeocodingService? geocoding = null, TimeProvider? testClock = null)
+        => Services(db, model, actor, null).Assistant;
+    internal (AiAssistantService Assistant, Logistics.Application.TransportRequests.ITransportRequestWriteService Writer) Services(
+        LogisticsDbContext db, IAiModel model, IStaffWorkflowActor actor, IRoutingService? routes,
+        IGeocodingService? geocoding = null, TimeProvider? testClock = null,
+        IRouteCostMatrixService? matrix = null, IServiceAreaValidator? area = null,
+        Logistics.Application.Trips.CompanyHandoverOptions? depot = null)
     {
-        var area = new Area(); var clock = testClock ?? TimeProvider.System;
+        area ??= new Area(); var clock = testClock ?? TimeProvider.System;
         var customer = new CustomerService(db, new(), Options.Create(new CustomerEmailVerificationOptions()), clock, new NoEmail(), actor);
         var reader = new TransportRequestReadService(db, clock, actor);
         var locations = Locations();
         var writer = new TransportRequestWriteService(db, customer, reader, area, clock, locations, actor);
         var options = Options.Create(new AiAssistantOptions { Enabled = true, ApiKey = "fixture-placeholder-only" });
-        return new(db, actor, options, clock, new LogisticsMcpSessionFactory(), new(model), new(options), reader, customer,
-            writer, locations, routes ?? new Routes(), geocoding ?? new Geocoder());
+        var routing = routes ?? new Routes();
+        var suggestion = new RouteSuggestionService(matrix ?? new Matrix(), routing, area, new PrecedenceRouteSolver(), new RouteSuggestionOptions(),
+            depot is null ? null : new CompanyDepotSource(depot));
+        return (new(db, actor, options, clock, new LogisticsMcpSessionFactory(), new(model), new(options), reader, customer,
+            writer, locations, new Logistics.Infrastructure.Trips.TripPlanningService(db, routing, clock, depot is null ? null : Options.Create(depot)), geocoding ?? new Geocoder(), area, suggestion), writer);
     }
     internal static RequestLocationConfirmationService Locations() => new(Options.Create(new JwtOptions { SigningKey = new string('f', 64) }), new Area(), TimeProvider.System);
     internal static CreateTransportRequestDraftRequest Payload(long customer, decimal weight = 500, bool confirmed = true)
@@ -78,7 +94,7 @@ public sealed class AiPostgreSqlFixture : IAsyncLifetime
                 ContactPhone = "0901234567", Latitude = 10.77m, Longitude = 106.69m, LocationConfirmationToken = receipt };
         }
         return new() { CustomerId = customer, Stops = [Stop(pickup, "PICKUP", 1), Stop(delivery, "DELIVERY", 2)],
-            CargoLots = [new() { CargoName = "Fixture cargo", Unit = "Box", Quantity = 9, WeightKg = weight, VolumeM3 = 1,
+            CargoLots = [new() { CargoName = "Fixture cargo", Unit = "Box", Quantity = 9, WeightKg = weight,
                 PickupStopKey = pickup, DeliveryStopKey = delivery }] };
     }
     internal sealed record Actor(long? AccountId, AccountRole? Role = AccountRole.Admin) : IStaffWorkflowActor;
@@ -91,12 +107,22 @@ public sealed class AiPostgreSqlFixture : IAsyncLifetime
     {
         public ServiceAreaResult Validate(GeoCoordinate coordinate) => new(coordinate, true, null, "fixture");
     }
-    private sealed class Routes : IRoutingService
+    internal sealed class Routes : IRoutingService
     {
         public Task<RouteCalculationResult> CalculateAsync(IReadOnlyList<GeoCoordinate> coordinates, CancellationToken ct)
             => Task.FromResult(new RouteCalculationResult((coordinates.Count - 1) * 1000, (coordinates.Count - 1) * 60, coordinates)
                 { Legs = Enumerable.Range(1, coordinates.Count - 1).Select(_ => new RouteLegResult(1000, 60)).ToArray() });
     }
+    private sealed class Matrix : IRouteCostMatrixService
+    {
+        public Task<RouteCostMatrix> GetAsync(IReadOnlyList<GeoCoordinate> points, CancellationToken ct)
+        {
+            double?[][] Grid(double value) => Enumerable.Range(0, points.Count).Select(i =>
+                Enumerable.Range(0, points.Count).Select(j => (double?)(i == j ? 0 : value)).ToArray()).ToArray();
+            return Task.FromResult(new RouteCostMatrix(Grid(60), Grid(1000)));
+        }
+    }
+
     private sealed class Geocoder : IGeocodingService
     {
         public Task<IReadOnlyList<GeocodingResult>> GeocodeAsync(string address, CancellationToken ct) => Task.FromResult<IReadOnlyList<GeocodingResult>>([]);

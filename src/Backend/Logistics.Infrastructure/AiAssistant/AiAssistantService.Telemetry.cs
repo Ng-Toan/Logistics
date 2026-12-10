@@ -41,7 +41,10 @@ internal sealed partial class AiAssistantService
                 i.AttemptOrdinal!.Value, i.StartedAt, i.HttpStatus, i.Outcome, i.Code, i.DurationMs, i.RetryAfterSeconds,
                 i.InputTokens, i.OutputTokens, i.TotalTokens, i.ThoughtTokens, i.CachedTokens, i.OutputBytes, i.ProviderResponse)).ToArray(),
             records.Where(i => i.Kind is "Tool" or "ToolSkipped").Select(i => new AiToolDetails(i.Name, i.ToolOrdinal,
-                i.Outcome, i.Code, i.DurationMs, i.ArgumentIssue)).ToArray(),
-            usage.Length > 0 && usage.All(i => i.InputTokens.HasValue && i.OutputTokens.HasValue));
+                i.Outcome, i.Code, i.DurationMs, i.ArgumentIssue, i.RoutingCalls, i.MatrixCalls)).ToArray(),
+            usage.Length > 0 && usage.All(i => i.InputTokens.HasValue && i.OutputTokens.HasValue),
+            records.LastOrDefault(i => i.Kind == "Analysis")?.Name,
+            records.LastOrDefault(i => i.Kind == "Analysis")?.Source,
+            records.Any(i => i.Kind == "Recovery" && i.Name == "TransportAnalysis"));
     }
 }

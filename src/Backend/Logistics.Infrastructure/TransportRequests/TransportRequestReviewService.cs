@@ -46,7 +46,6 @@ public sealed class TransportRequestReviewService(LogisticsDbContext db,
                 if (request.GeographicStatus != GeographicStatus.Overridden)
                     request.GeographicStatus = outside.Count > 0 ? GeographicStatus.OutsideWarning : GeographicStatus.InArea;
                 request.TotalWeightKg = request.CargoLots.Sum(l => l.WeightKg);
-                request.TotalVolumeM3 = request.CargoLots.Sum(l => l.VolumeM3 ?? 0m);
                 request.Status = TransportRequestStatus.Approved;
                 request.ApprovedAt = now;
                 request.ApprovedByAccountId = actorAccountId;

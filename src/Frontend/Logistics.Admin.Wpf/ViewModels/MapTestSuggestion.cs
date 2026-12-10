@@ -22,12 +22,13 @@ public sealed partial class MapTestViewModel
     public bool CanApplySuggestion => Suggestion?.IsImproved == true && !IsSuggesting;
     public bool IsSuggesting { get => _isSuggesting; private set { if (SetProperty(ref _isSuggesting, value)) { OnPropertyChanged(nameof(CanApplySuggestion)); NotifySuggestionCommands(); NotifyRoutingCommands(); } } }
     public string SuggestionMessage { get => _suggestionMessage; private set => SetProperty(ref _suggestionMessage, value); }
-    public string SuggestionComparison => Suggestion is not { } s ? "" : string.Create(CultureInfo.InvariantCulture,
+    public string SuggestionComparison => Suggestion is not { } s ? "" :
+        (s.Origin is { } origin ? $"Xuất phát cố định: {origin.Label} · {origin.VerificationSource}\nPhạm vi: xuất phát + lấy/giao; chưa kiểm ca/tài xế/nối chuyến.\nChặng xuất phát đề xuất: {s.ProposedOriginLeg?.DurationSeconds / 60:0.##} phút · {s.ProposedOriginLeg?.DistanceMeters / 1000:0.##} km\n" : "Chỉ giữa các điểm lấy/giao; chưa gồm từ Kho.\n") + string.Create(CultureInfo.InvariantCulture,
         $"Hiện tại: {s.OriginalRoute.DistanceMeters / 1000:0.##} km · {s.OriginalRoute.DurationSeconds / 60:0.##} phút\nĐề xuất: {s.ProposedRoute.DistanceMeters / 1000:0.##} km · {s.ProposedRoute.DurationSeconds / 60:0.##} phút\nChênh lệch: {s.DistanceDeltaMeters / 1000:+0.##;-0.##;0} km · {s.DurationDeltaSeconds / 60:+0.##;-0.##;0} phút");
     private void InitializeSuggestionCommands()
     {
         SuggestRouteCommand = new AsyncRelayCommand(SuggestRouteAsync, () => !_disposed && !IsSuggesting && !IsRouting);
-        ApplySuggestionCommand = ActionCommand(ApplySuggestion, () => CanApplySuggestion);
+        ApplySuggestionCommand = new AsyncRelayCommand(ApplySuggestionAsync, () => CanApplySuggestion);
         DismissSuggestionCommand = ActionCommand(DismissSuggestion);
     }
     private void NotifySuggestionCommands() { SuggestRouteCommand?.NotifyCanExecuteChanged(); ApplySuggestionCommand?.NotifyCanExecuteChanged(); DismissSuggestionCommand?.NotifyCanExecuteChanged(); }
@@ -56,7 +57,7 @@ public sealed partial class MapTestViewModel
         bool Current() => !_disposed && version == _suggestionVersion && MatchesSnapshot(snapshot);
         try
         {
-            var response = await _suggestionClient.SuggestAsync(new() { Stops = snapshot.ToList() }, cancellation.Token);
+            var response = await _suggestionClient.SuggestAsync(new() { Stops = snapshot.ToList(), UseCompanyDepot = true }, cancellation.Token);
             if (!Current()) return;
             GeoRouteSuggestionClient.Validate(response, snapshot);
             _suggestionSnapshot = snapshot; Suggestion = response;
@@ -70,7 +71,7 @@ public sealed partial class MapTestViewModel
     private static string SuggestionError(GeoApiException e) => e.Failure switch
     {
         GeoApiFailure.Timeout => "Đề xuất tuyến phản hồi quá lâu. Giữ nguyên tuyến hiện tại; có thể thử lại.",
-        GeoApiFailure.InvalidInput => "Danh sách đề xuất không hợp lệ hoặc vượt giới hạn cấu hình (mặc định 50 điểm).",
+        GeoApiFailure.InvalidInput => "Chưa đủ căn cứ tính từ Kho hoặc danh sách không hợp lệ. Cần xác nhận tọa độ Kho Chùa Vạn Đức trong cấu hình; không thêm Kho như điểm lấy giả.",
         GeoApiFailure.NoRoute => "Không tìm được đường để đề xuất tuyến qua các điểm.",
         GeoApiFailure.Connection or GeoApiFailure.Provider => "Không kết nối được hoặc dịch vụ đề xuất tuyến đang lỗi.",
         _ => e.Message
@@ -92,7 +93,25 @@ public sealed partial class MapTestViewModel
             point.Area = check.Check.IsInServiceArea switch { true => ServiceAreaState.Inside, false => ServiceAreaState.Outside, null => ServiceAreaState.Unverified };
             point.AreaMessage = point.Area switch { ServiceAreaState.Inside => "Trong vùng thử nghiệm snapshot 2020.", ServiceAreaState.Outside => "Ngoài vùng phục vụ; tuyến vẫn được tính.", _ => "Chưa xác minh vùng; tuyến vẫn được tính với cảnh báo." };
         }
-        SetConfirmedRoute(result.ProposedRoute, CaptureStops()); RoutingMessage = "Đã áp dụng tuyến đề xuất; điểm chỉ giữ trong phiên thử.";
+        SetConfirmedRoute(result.ProposedRoute, CaptureStops(), result.Origin); RoutingMessage = "Đã áp dụng tuyến đề xuất; điểm chỉ giữ trong phiên thử.";
         DismissSuggestion(); OnPropertyChanged(nameof(MapSnapshot));
+    }
+    private async Task ApplySuggestionAsync()
+    {
+        var expected = Suggestion;
+        if (expected?.Origin is { } origin)
+        {
+            try
+            {
+                var current = await _suggestionClient!.ReadCompanyDepotAsync(_lifetime.Token);
+                if (!ReferenceEquals(expected, Suggestion)) return;
+                if (current is null || System.Text.Json.JsonSerializer.Serialize(current) != System.Text.Json.JsonSerializer.Serialize(origin))
+                {
+                    DismissSuggestion(); SuggestionMessage = "Nguồn Kho đã đổi hoặc chưa xác minh; cần tính lại đề xuất."; return;
+                }
+            }
+            catch (Exception) { SuggestionMessage = "Chưa kiểm lại được nguồn Kho; chưa áp dụng thứ tự."; return; }
+        }
+        ApplySuggestion();
     }
 }

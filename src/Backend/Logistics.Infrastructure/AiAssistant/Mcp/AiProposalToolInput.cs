@@ -12,7 +12,7 @@ internal static class AiProposalToolInput
     private static readonly string[] PrivateFields = ["id", "windowStartAt", "windowEndAt", "locationConfirmationToken"];
     private static readonly IReadOnlyDictionary<string, int> DecimalScales = new Dictionary<string, int>
     {
-        ["latitude"] = 6, ["longitude"] = 6, ["quantity"] = 3, ["weightKg"] = 3, ["volumeM3"] = 3, ["declaredValue"] = 2
+        ["latitude"] = 6, ["longitude"] = 6, ["quantity"] = 3, ["weightKg"] = 3, ["declaredValue"] = 2
     };
 
     internal static readonly JsonElement Schema = AiJson.Element(Object(new()
@@ -25,22 +25,23 @@ internal static class AiProposalToolInput
             ["requestedDeliveryAt"] = Date("Giờ mong muốn hoàn tất giao, ví dụ 2026-12-08T13:00:00+07:00."),
             ["stops"] = Array(30, Object(new()
             {
-                ["clientKey"] = Key("UUID tự sinh và giữ nguyên qua các lần sửa; lô dùng khóa này để tham chiếu điểm."),
+                ["clientKey"] = Key("Tham chiếu duy nhất của điểm, ví dụ lay_1 hoặc giao_1. Backend cấp UUID. Khi sửa, sao nguyên clientKey backend đã trả, không tự tạo UUID."),
                 ["stopType"] = Choice("PICKUP", "DELIVERY"),
                 ["sequenceNumber"] = Field("integer", "Thứ tự điểm, bắt đầu từ 1. Các điểm lấy đứng trước điểm giao."),
-                ["contactName"] = Text(), ["contactPhone"] = Text(), ["address"] = Text(), ["note"] = Text(),
+                ["contactName"] = Field("string", "Người trực tiếp giao hoặc nhận hàng tại chính điểm này; bỏ nếu chưa biết.", nullable: true),
+                ["contactPhone"] = Field("string", "Số điện thoại của người liên hệ tại chính điểm này, giữ 0 đầu; bỏ nếu chưa biết.", nullable: true),
+                ["address"] = Text(), ["note"] = Text(),
                 ["latitude"] = Number("latitude", "Vĩ độ từ dữ kiện đã có hoặc ứng viên geocode; chưa biết thì bỏ qua."),
                 ["longitude"] = Number("longitude", "Kinh độ từ dữ kiện đã có hoặc ứng viên geocode; chưa biết thì bỏ qua.")
             }, "clientKey")),
             ["cargoLots"] = Array(100, Object(new()
             {
-                ["clientKey"] = Key("UUID tự sinh của lô; giữ nguyên qua các lần sửa."),
+                ["clientKey"] = Key("Tham chiếu duy nhất của lô, ví dụ lo_1. Backend cấp UUID. Khi sửa, sao nguyên clientKey backend đã trả, không tự tạo UUID."),
                 ["cargoName"] = Text(), ["unit"] = Text(), ["handlingNote"] = Text(),
                 ["pickupStopKey"] = Key("Sao đúng clientKey của điểm PICKUP trong stops khi đã xác định liên kết."),
                 ["deliveryStopKey"] = Key("Sao đúng clientKey của điểm DELIVERY trong stops khi đã xác định liên kết."),
                 ["quantity"] = Number("quantity", "Số lượng theo đơn vị đã khai."),
                 ["weightKg"] = Number("weightKg", "Tổng kg của cả lô. Ví dụ 1.500 kg theo cách viết tiếng Việt truyền thành 1500."),
-                ["volumeM3"] = Number("volumeM3", "Tổng m³ của cả lô."),
                 ["declaredValue"] = Number("declaredValue", "Giá trị khai báo bằng số.")
             }, "clientKey"))
         }, description: "Đề xuất có thể thiếu dữ kiện nghiệp vụ. Bỏ thuộc tính chưa biết; gửi mảng rỗng hoặc bỏ mảng nếu chưa có dòng.")
@@ -83,7 +84,8 @@ internal static class AiProposalToolInput
     private static JsonObject Key(string description)
     {
         var schema = Field("string", description);
-        schema["format"] = "uuid";
+        schema["minLength"] = 1;
+        schema["maxLength"] = 128;
         return schema;
     }
     private static JsonObject Number(string field, string description) =>
@@ -92,8 +94,31 @@ internal static class AiProposalToolInput
     internal static void Check(JsonElement arguments)
     {
         CheckValue(arguments, Schema, "$", "");
-        // Keep the existing DTO converters as a second line of validation.
-        _ = AiJson.Read<CreateTransportRequestDraftRequest>(arguments.GetProperty("payload").GetRawText());
+        CheckReferences(arguments.GetProperty("payload"));
+    }
+
+    private static void CheckReferences(JsonElement payload)
+    {
+        var stops = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (payload.TryGetProperty("stops", out var rows))
+            foreach (var (row, index) in rows.EnumerateArray().Select((row, index) => (row, index)))
+                if (!stops.TryAdd(row.GetProperty("clientKey").GetString()!, row.TryGetProperty("stopType", out var kind) ? kind.GetString() : null))
+                    throw new AiToolArgumentsException($"$.payload.stops[{index}].clientKey", "Mỗi điểm cần một tham chiếu riêng; không dùng trùng clientKey.", "DuplicateReference");
+        var lots = new HashSet<string>(StringComparer.Ordinal);
+        if (!payload.TryGetProperty("cargoLots", out rows)) return;
+        foreach (var (row, index) in rows.EnumerateArray().Select((row, index) => (row, index)))
+        {
+            if (!lots.Add(row.GetProperty("clientKey").GetString()!))
+                throw new AiToolArgumentsException($"$.payload.cargoLots[{index}].clientKey", "Mỗi lô cần một tham chiếu riêng; không dùng trùng clientKey.", "DuplicateReference");
+            foreach (var (field, expected) in new[] { ("pickupStopKey", "PICKUP"), ("deliveryStopKey", "DELIVERY") })
+                if (row.TryGetProperty(field, out var reference))
+                {
+                    if (!stops.TryGetValue(reference.GetString()!, out var kind))
+                        throw new AiToolArgumentsException($"$.payload.cargoLots[{index}].{field}", "Dùng đúng clientKey của một điểm trong stops; nếu chưa rõ liên kết thì bỏ trường và hỏi Admin.", "UnknownReference");
+                    if (kind is not null && kind != expected)
+                        throw new AiToolArgumentsException($"$.payload.cargoLots[{index}].{field}", $"Tham chiếu phải trỏ tới điểm {expected}.", "ReferenceKind");
+                }
+        }
     }
 
     private static void CheckValue(JsonElement value, JsonElement schema, string path, string field)
@@ -154,6 +179,9 @@ internal static class AiProposalToolInput
                 break;
             case "string":
                 if (value.ValueKind != JsonValueKind.String) throw new AiToolArgumentsException(path, expected, "Type");
+                if (schema.TryGetProperty("maxLength", out var maxLength) &&
+                    (string.IsNullOrWhiteSpace(value.GetString()) || value.GetString()!.Length > maxLength.GetInt32()))
+                    throw new AiToolArgumentsException(path, "Tham chiếu dạng chuỗi không rỗng, tối đa 128 ký tự.", "ReferenceFormat");
                 if (schema.TryGetProperty("enum", out var choices) && !choices.EnumerateArray().Any(choice => choice.GetString() == value.GetString()))
                     throw new AiToolArgumentsException(path, "Một trong: " + string.Join(", ", choices.EnumerateArray().Select(c => c.GetString())) + ".", "Enum");
                 if (!schema.TryGetProperty("format", out var format)) break;
@@ -169,7 +197,10 @@ internal static class AiProposalToolInput
     {
         var json = JsonSerializer.SerializeToNode(payload, AiJson.Options)!.AsObject();
         foreach (var row in json["stops"]!.AsArray().Concat(json["cargoLots"]!.AsArray()).OfType<JsonObject>())
+        {
+            row.Remove("volumeM3"); // Historical proposals remain readable; never sent as a model input.
             foreach (var field in PrivateFields) row.Remove(field);
+        }
         return json;
     }
 }

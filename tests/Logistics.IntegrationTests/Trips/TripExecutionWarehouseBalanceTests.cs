@@ -15,8 +15,30 @@ namespace Logistics.IntegrationTests.Trips;
 
 public sealed partial class TripExecutionPostgreSqlTests
 {
+    [Log31Fact]
+    public async Task WeightOnlyRedeliveryResizePreservesArchiveAndReadyIgnoresMissingVolume()
+    {
+        await using var f=await WarehouseFixture();var service=new TripOperationsService(f.Db,f.Clock,TestDepot);
+        var source=Assert.Single(await service.SourcesAsync(default));
+        var draft=await service.CreateAsync(Reservation(source,2,2),f.Admin,default);
+        Assert.Null(Assert.Single(draft.Items!).VolumeM3);
+        await f.Sql($"UPDATE cargo_lots SET volume_m3=999 WHERE request_id={draft.RequestId}");
+        await f.Sql($"UPDATE transport_requests SET total_volume_m3=999 WHERE request_id={draft.RequestId}");
+        f.Db.ChangeTracker.Clear();
+        draft=await service.ReadAsync(draft.RequestId,default);
+        var resized=await service.ResizeAsync(draft.RequestId,new(draft.RowVersion,Guid.NewGuid(),
+            [draft.Items![0] with { Quantity=1,WeightKg=1,VolumeM3=null }]),f.Admin,default);
+        Assert.Equal(999,Assert.Single(resized.Items!).VolumeM3);
+        Assert.Equal(999,await f.Db.TransportRequests.AsNoTracking().Where(r=>r.Id==draft.RequestId).Select(r=>r.TotalVolumeM3).SingleAsync());
+        // Also exercise the ready transition with genuinely absent volume.
+        await f.Sql($"UPDATE cargo_lots SET volume_m3=NULL WHERE request_id={draft.RequestId}");f.Db.ChangeTracker.Clear();
+        var refreshed=await service.ReadAsync(draft.RequestId,default);
+        var ready=await service.ReadyAsync(draft.RequestId,new(refreshed.RowVersion,Guid.NewGuid()),f.Admin,default);
+        Assert.Equal("ReadyForDispatch",ready.Status);Assert.Null(Assert.Single(ready.Items!).VolumeM3);
+        var balance=Assert.Single(await service.SourcesAsync(default));Assert.Equal(3,balance.AvailableQuantity);Assert.Equal(3,balance.AvailableWeightKg);
+    }
     private static CreateRedelivery Reservation(WarehouseSource s,decimal q,decimal kg,string name="Fixture depot contact")=>
-        new(Guid.NewGuid(),s.RequestId,[new(s.ItemId,s.RowVersion,q,kg,1)],PickupContactName:name,PickupContactPhone:"0901234567");
+        new(Guid.NewGuid(),s.RequestId,[new(s.ItemId,s.RowVersion,q,kg)],PickupContactName:name,PickupContactPhone:"0901234567");
     private static async Task<ReturnSourceFixture> WarehouseFixture(bool beforeBalance=false)
     {
         var f=await ReturnSourceFixture.CreateAsync(beforeWarehouseBalance:beforeBalance);

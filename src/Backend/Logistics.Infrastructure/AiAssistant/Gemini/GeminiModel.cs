@@ -37,6 +37,9 @@ public sealed class GeminiModel(HttpClient http, IOptions<AiAssistantOptions> op
                 { name = t.Name, description = t.Description, parametersJsonSchema = t.Schema }).ToArray() } };
         }
         body["generationConfig"] = generationConfig;
+        AiProviderRequestDetails? requestDiagnostic = null;
+        try { requestDiagnostic = GeminiRequestDiagnostics.Read(contents, tools, observation); }
+        catch { /* Shape diagnostics must never change generation or recovery behavior. */ }
         async Task Emit(AiInvocation value)
         {
             if (observation is null) return;
@@ -51,7 +54,7 @@ public sealed class GeminiModel(HttpClient http, IOptions<AiAssistantOptions> op
             var id = Guid.NewGuid(); var started = DateTimeOffset.UtcNow; var timer = Stopwatch.StartNew();
             int? status = null, bytes = null, input = null, output = null, total = null, thoughts = null, cached = null;
             var diagnostic = new AiProviderResponseDetails(maxOutputTokens, "NoResponseBody",
-                ResponseMode: observation?.ResponseJsonSchema.HasValue == true ? "StructuredJson" : null);
+                ResponseMode: observation?.ResponseJsonSchema.HasValue == true ? "StructuredJson" : null) { Request = requestDiagnostic };
             var code = "Completed"; var retry = false; double? retryAfter = null; var sent = false;
             TimeSpan delay = TimeSpan.Zero;
             try
@@ -115,6 +118,7 @@ public sealed class GeminiModel(HttpClient http, IOptions<AiAssistantOptions> op
                         CandidateIndex = ReadCount(candidate["index"]),
                         FinishReason = SafeFinishReason(finishReason),
                         HasFinishMessage = !string.IsNullOrEmpty(ReadString(candidate["finishMessage"])),
+                        FinishMessageToolHint = GeminiRequestDiagnostics.ToolHint(candidate["finishMessage"], tools),
                         PartCount = parts?.Count,
                         FunctionCallCount = calls?.Length,
                         ThoughtSignatureCount = parts?.OfType<JsonObject>().Count(p => p["thoughtSignature"] is not null)

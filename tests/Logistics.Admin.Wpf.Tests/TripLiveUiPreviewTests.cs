@@ -57,6 +57,7 @@ public sealed class TripLiveUiPreviewTests
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 window.UpdateLayout();
                 var content=(FrameworkElement)window.Content;
+                WeightOnlyUiAssertions.NoVolumeFields(content);
                 var dpi=VisualTreeHelper.GetDpi(content);
                 var bitmap=new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth*dpi.DpiScaleX),(int)Math.Ceiling(content.ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
                 var visual=new DrawingVisual();

@@ -21,7 +21,7 @@ using Logistics.Contracts.Trips;
 namespace Logistics.Admin.Wpf.Tests;
 
 [Collection("Request Map WPF window")]
-public sealed class AiConversationPresentationTests
+public sealed partial class AiConversationPresentationTests
 {
     private static Task Sta(Func<Task> action)
     {
@@ -228,6 +228,47 @@ public sealed class AiConversationPresentationTests
             Capture(panel, "prepare-draft-result-420");
         }
         finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task ContactFindingsAndChatFailureKeepTheirOwnCardState() => Sta(async () =>
+    {
+        var original = Sample(false);
+        var proposal = original.Proposal!;
+        var invalid = proposal with
+        {
+            Validation = proposal.Validation with
+            {
+                CanCreateDraft = false,
+                Issues = [
+                    new("Stops[0].ContactName", "Missing", "Vui lòng nhập người liên hệ."),
+                    new("Stops[0].ContactName", "Missing", "Vui lòng nhập người liên hệ."),
+                    new("Stops[2].ContactName", "Missing", "Vui lòng nhập người liên hệ.")]
+            }
+        };
+        var response = original with { Proposal = invalid, Cards = original.Cards!.Select(card => card.Kind == "DraftConfirmation"
+            ? card with { Data = card.Data with { Proposal = invalid } } : card).ToArray() };
+        var api = new ChatApi(response);
+        using var vm = new AiAssistantViewModel(api);
+        await vm.InitializeAsync();
+        var draft = Assert.Single(vm.Timeline.OfType<AiInteractionItem>(), item => item.Card.Kind == "DraftConfirmation").Card;
+        Assert.False(draft.ShowConfirm);
+        Assert.False(draft.Confirm.CanExecute(null));
+        Assert.Single(draft.ProposalDetails.Split('\n'), line => line.Contains("Điểm lấy 1 – Người liên hệ"));
+        Assert.Contains("Điểm giao 1 – Người liên hệ", draft.ProposalDetails);
+
+        var created = Sample(true);
+        var previous = created.Turns[^1];
+        api.Current = created with { Id = response.Id, Turns = created.Turns.Append(previous with
+        {
+            Id = Guid.NewGuid(), ClientMessageId = Guid.NewGuid(), Sequence = previous.Sequence + 1,
+            UserText = "Chat tiếp", Answer = null, Status = "Failed", ErrorCode = "IncompleteModelOutput"
+        }).ToArray() };
+        await vm.ReloadAsync();
+        Assert.Contains(vm.Timeline.OfType<AiInteractionItem>(), item => item.Card.HasResult);
+        var error = Assert.Single(vm.Timeline.OfType<AiErrorItem>());
+        Assert.Contains("REQ000009 đã được lưu", error.Text);
+        Assert.Contains("Lỗi của lượt hội thoại", error.Text);
     });
 
     [Fact]

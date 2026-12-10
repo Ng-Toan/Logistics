@@ -31,7 +31,17 @@ public sealed class DriverAccountOptionsTests
         foreach (var (service, implementation) in expected)
         {
             var registration = Assert.Single(services, d => d.ServiceType == service);
-            Assert.Equal(implementation, registration.ImplementationType?.Name);
+            if (service == typeof(Logistics.Application.TransportRequests.ITransportRequestWriteService))
+            {
+                // LOG-36 aliases this interface and the coordinated writer to one scoped concrete writer.
+                Assert.NotNull(registration.ImplementationFactory);
+                var concrete = Assert.Single(services, d => d.ServiceType.Name == implementation);
+                Assert.Equal(implementation, concrete.ImplementationType?.Name);
+                Assert.Equal(ServiceLifetime.Scoped, concrete.Lifetime);
+                Assert.NotNull(Assert.Single(services, d => d.ServiceType ==
+                    typeof(Logistics.Application.TransportRequests.ICoordinatedDraftWriter)).ImplementationFactory);
+            }
+            else Assert.Equal(implementation, registration.ImplementationType?.Name);
             Assert.Equal(ServiceLifetime.Scoped, registration.Lifetime);
         }
     }

@@ -98,4 +98,4 @@ public sealed record VehicleTypeOptionResponse(
     string Code,
     string Name,
     decimal MaximumWeightKg,
-    decimal MaximumVolumeM3);
+    [property: System.Text.Json.Serialization.JsonIgnore] decimal MaximumVolumeM3 = 0);

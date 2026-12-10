@@ -3,7 +3,6 @@ using Logistics.Contracts.AiAssistant;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
-using Logistics.Infrastructure.TransportRequests;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -56,7 +55,7 @@ internal sealed partial class AiAssistantService
         var timer = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            var result = await ((TransportRequestWriteService)writer).CreateDraftCoordinatedAsync(payload, async token =>
+            var result = await writer.CreateDraftCoordinatedAsync(payload, async token =>
             {
                 var conversation = await LockAsync(id, token);
                 RequireIdle(conversation);

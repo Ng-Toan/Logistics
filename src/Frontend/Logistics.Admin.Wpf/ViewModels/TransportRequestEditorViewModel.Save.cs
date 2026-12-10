@@ -260,10 +260,6 @@ public sealed partial class TransportRequestEditorViewModel
                     $"{label}: khối lượng",
                     required: true,path: prefix+".WeightKg"),
 
-                VolumeM3 = ReadDecimal(
-                    lot.VolumeM3Text,
-                    $"{label}: thể tích",
-                    required: false,path: prefix+".VolumeM3"),
 
                 DeclaredValue = ReadDecimal(
                     lot.DeclaredValueText,
@@ -310,8 +306,8 @@ public sealed partial class TransportRequestEditorViewModel
                 AddValidationMessage(DescribeServerError(error.Key, message),error.Key);
         try
         {
-            if(lotInputs.Sum(l=>l.WeightKg ?? 0)>99999999999.999m || lotInputs.Sum(l=>l.VolumeM3 ?? 0)>99999999999.999m)
-                AddValidationMessage("Lô hàng: tổng khối lượng/thể tích vượt numeric(14,3) hiện có. Kiểm tra lại số liệu.","CargoLots");
+            if(lotInputs.Sum(l=>l.WeightKg ?? 0)>99999999999.999m)
+                AddValidationMessage("Lô hàng: tổng khối lượng vượt numeric(14,3) hiện có. Kiểm tra lại số liệu.","CargoLots");
         }
         catch(OverflowException) { AddValidationMessage("Lô hàng: tổng vượt phạm vi số cho phép.","CargoLots"); }
 

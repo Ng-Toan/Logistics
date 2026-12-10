@@ -83,6 +83,7 @@ internal sealed partial class TripPlanningService
     }
 
     private static bool HistoricalPlanMatches(Manifest manifest, Trip trip) => trip.PlanningBasis == manifest.Basis
+        || (trip.PlanningPolicyVersion == 2 && trip.PlanningBasis == manifest.PreviousBasis)
         || (trip.PlanningPolicyVersion == 1 && trip.PlanningBasis == manifest.LegacyBasis);
 
     private async Task DepotConnectionAsync(Trip source, Trip related, string direction, string basis,
@@ -100,6 +101,8 @@ internal sealed partial class TripPlanningService
         var outcome = "InsufficientData";
         string? failure = null;
         var code = "ConnectionTime";
+        var missingReturnReadiness = source.DepotReturnStartedAt is not null &&
+            source.DepotReturnedAt is null && source.DepotReturnEstimatedAt is null;
         // Once return starts, only the persisted depot/ETA or actual confirmation can be the origin.
         if (source.DepotReturnStartedAt is not null)
         {
@@ -117,7 +120,8 @@ internal sealed partial class TripPlanningService
         var available = (arrival - departure).TotalSeconds;
         try
         {
-            if (depot is null) failure = "Chưa có tọa độ Kho đã xác minh.";
+            if (missingReturnReadiness) failure = "Đã bắt đầu về Kho nhưng thiếu ETA hoặc xác nhận đã về Kho; không dùng vị trí giao cũ.";
+            else if (depot is null) failure = "Chưa có tọa độ Kho đã xác minh.";
             else if (from is null || to is null) failure = "Thiếu tọa độ điểm có căn cứ để tính hành trình.";
             else
             {

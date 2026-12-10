@@ -5,6 +5,14 @@ namespace Logistics.Application.Geospatial;
 // Open directed path: index zero stays fixed, all pickups precede deliveries.
 public sealed class PrecedenceRouteSolver
 {
+    // Matrix node 0 is context only, not a pickup. Service identities never enter the solver.
+    // Reuse the directed precedence algorithm with the origin included in its initial mask.
+    public int[] SolveFromOrigin(RouteCostMatrix matrix, int servicePickupCount, TimeSpan budget, CancellationToken token)
+    {
+        if (servicePickupCount < 1 || servicePickupCount >= matrix.Durations.Length - 1)
+            throw new ArgumentOutOfRangeException(nameof(servicePickupCount));
+        return Solve(matrix, servicePickupCount + 1, budget, token);
+    }
     public const double Epsilon = 0.000001;
     public static bool Better(double seconds, double meters, double baseSeconds, double baseMeters) =>
         double.IsFinite(seconds) && double.IsFinite(meters) &&

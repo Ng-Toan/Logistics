@@ -5,7 +5,7 @@ namespace Logistics.Application.Trips;
 // Pure calculation: provider and persistence are deliberately outside this class.
 public static class TripTimeCalculator
 {
-    public const int PolicyVersion = 2;
+    public const int PolicyVersion = PlanningPolicy.CurrentVersion;
     public const double BufferSeconds = 1800;
     public static double? HandlingSeconds(decimal? weightKg) => weightKg switch
     {
@@ -54,14 +54,14 @@ public static class TripTimeCalculator
             if (start is null) issues.Add(new("NoAnchor", "Chỉ tính thời lượng; chưa có mốc để kiểm ca/lịch."));
             return new("Calculated", basis, issues, results, legs, source, travel, handling, BufferSeconds,
                 start, cursor, cursor?.AddSeconds(BufferSeconds), desired,
-                desired is { } d && cursor is { } c ? (c - d).TotalSeconds : null);
+                desired is { } d && cursor is { } c ? (c - d).TotalSeconds : null, PolicyVersion);
         }
         catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException)
         { return Incomplete(basis, desired, [new("TimeRange", "Mốc thời gian vượt giới hạn dữ liệu.")]); }
     }
 
     public static PlanningResult Incomplete(string basis, DateTimeOffset? desired, IReadOnlyList<PlanningIssue> issues)
-        => new("InsufficientData", basis, issues, [], [], null, null, null, BufferSeconds, null, null, null, desired, null);
+        => new("InsufficientData", basis, issues, [], [], null, null, null, BufferSeconds, null, null, null, desired, null, PolicyVersion);
 
     public static bool Overlaps(DateTimeOffset start, DateTimeOffset end, DateTimeOffset otherStart, DateTimeOffset otherEnd)
         => start < otherEnd && otherStart < end;

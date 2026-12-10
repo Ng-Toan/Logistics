@@ -122,7 +122,7 @@ public sealed partial class TransportRequestEditorValidationTests
     }
 
     [Fact]
-    public void ReopenAndSave_KeepsQuantityWeightVolumeAndMoney() => OnSta(() =>
+    public void ReopenAndSave_KeepsQuantityWeightAndMoneyWithoutCollectingVolume() => OnSta(() =>
     {
         TransportRequestDetailResponse? persisted = null;
         var requests = new Requests { CreateResponse = input =>
@@ -141,12 +141,12 @@ public sealed partial class TransportRequestEditorValidationTests
         var reopened = new TransportRequestEditorViewModel(requests, new Customers(), new EditorClock());
         reopened.InitializeAsync(1, default).GetAwaiter().GetResult();
         var opened = reopened.CargoLots.Single(l => l.WeightKgText == "100");
-        Assert.Equal("50.5", opened.QuantityText); Assert.Equal("0.025", opened.VolumeM3Text);
+        Assert.Equal("50.5", opened.QuantityText); Assert.Empty(opened.VolumeM3Text);
         reopened.SaveCommand.Execute(null);
         Assert.NotNull(captured);
         var saved = captured.CargoLots.Single(l => l.WeightKg == 100m);
         Assert.Equal(50.500m, saved.Quantity);
-        Assert.Equal(0.025m, saved.VolumeM3);
+        Assert.Null(saved.VolumeM3);
         Assert.Equal(123456.78m, saved.DeclaredValue);
     });
 

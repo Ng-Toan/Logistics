@@ -17,12 +17,15 @@ internal static class ProposalGraph
         {
             keys.TryAdd(s.ClientKey, ++number);
             graph.Stops.Add(new RequestStop { Id = number, StopType = s.StopType == "PICKUP" ? StopType.Pickup : StopType.Delivery,
-                SequenceNumber = s.SequenceNumber, Latitude = s.Latitude ?? 0, Longitude = s.Longitude ?? 0,
+                SequenceNumber = s.SequenceNumber, Address = s.Address, Latitude = s.Latitude ?? 0, Longitude = s.Longitude ?? 0,
                 LocationConfirmedAt = s.Latitude is null || s.Longitude is null || string.IsNullOrEmpty(s.LocationConfirmationToken) ? null : locations.Validate(s) });
         }
-        foreach (var l in input.CargoLots)
-            graph.CargoLots.Add(new CargoLot { Id = ++number, PickupStopId = keys.GetValueOrDefault(l.PickupStopKey, -1),
-                DeliveryStopId = keys.GetValueOrDefault(l.DeliveryStopKey, -1), WeightKg = l.WeightKg ?? 0, Quantity = l.Quantity ?? 0, VolumeM3 = l.VolumeM3 });
+        for (var i = 0; i < input.CargoLots.Count; i++)
+        {
+            var l = input.CargoLots[i];
+            graph.CargoLots.Add(new CargoLot { Id = ++number, CargoCode = $"Lô {i + 1}", PickupStopId = keys.GetValueOrDefault(l.PickupStopKey, -1),
+                DeliveryStopId = keys.GetValueOrDefault(l.DeliveryStopKey, -1), WeightKg = l.WeightKg ?? 0, Quantity = l.Quantity ?? 0 });
+        }
         return graph;
     }
 }

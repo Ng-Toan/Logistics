@@ -304,7 +304,7 @@ public partial class TripEditorWindow : Window
         return $"Yêu cầu: {p.RequestCode} — {p.CustomerName}\n" +
                $"Khách mong muốn lấy: {p.RequestedPickupAt?.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\n" +
                $"Khách mong muốn giao: {p.RequestedDeliveryAt?.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm}\n" +
-               $"Tổng: {p.TotalWeightKg} kg, {p.TotalVolumeM3} m³\n\nĐiểm dừng:\n{stops}\n\nLô hàng:\n{cargo}";
+               $"Tổng: {p.TotalWeightKg} kg\n\nĐiểm dừng:\n{stops}\n\nLô hàng:\n{cargo}";
     }
 
     private void ShowError(string message)

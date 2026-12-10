@@ -45,7 +45,9 @@ public sealed partial class AiWorkflowTests
         var results = new List<AiTimePlan>(); var errors = new List<string>();
         var model = PreviewModel([new(), new() { ["startAt"] = start.AddHours(-1) }, new() { ["startAt"] = start.AddHours(1) },
             new() { ["desiredDeliveryAt"] = start.AddHours(2) }], results, errors);
-        await using var db = fixture.Db(); var service = fixture.Service(db, model);
+        await using var db = fixture.Db();
+        var routes = new AiPostgreSqlFixture.Routes();
+        var service = fixture.Service(db, model, routes: routes);
         var prepared = await service.StartAsync(new(), None);
         var payload = WithTimes(AiPostgreSqlFixture.Payload(await fixture.CustomerAsync()), start, start.AddHours(1));
         prepared = await service.EditAsync(prepared.Id, new(0, payload), None);
@@ -60,6 +62,9 @@ public sealed partial class AiWorkflowTests
         Assert.Empty(errors); Assert.Equal(4, results.Count);
         Assert.Equal("Original", results[0].Kind); Assert.False(results[0].Overrides.HasOverrides);
         Assert.Equal(start, results[0].Plan.StartAt); Assert.Equal(start.AddSeconds(3660), results[0].Plan.CompletionAt);
+        Logistics.Application.Trips.ITripPlanningService regular = new Logistics.Infrastructure.Trips.TripPlanningService(db, routes, TimeProvider.System);
+        var ordinary = await regular.PreviewRequestAsync(original.Id, start.ToUniversalTime(), None);
+        Assert.Equal(AiJson.Write(ordinary with { Basis = results[0].Plan.Basis }), AiJson.Write(results[0].Plan));
         Assert.Equal(start.AddHours(-1), results[1].Plan.StartAt); Assert.Equal(-3600, results[1].CompletionDifferenceSeconds);
         Assert.Equal(start.AddHours(1), results[2].Plan.StartAt); Assert.Equal(3600, results[2].CompletionDifferenceSeconds);
         Assert.Equal(3660, results[2].Plan.DeliveryDifferenceSeconds);

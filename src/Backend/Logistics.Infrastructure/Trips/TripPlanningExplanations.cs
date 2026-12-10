@@ -36,10 +36,13 @@ internal sealed partial class TripPlanningService
         return facts.Count>0 ? string.Join("; ",facts) : "chưa xác minh duy nhất phân công của tài xế bao phủ thời điểm hoàn tất";
     }
 
+    private static decimal? KnownCargoWeight(CargoLot[] lots) =>
+        lots.Length > 0 && lots.All(l => l.WeightKg > 0) ? lots.Sum(l => l.WeightKg) : null;
+
     internal static void EvaluateCapacity(CargoLot[] lots, VehicleType? vehicle, List<DriverCondition> conditions,List<PlanningIssue> issues)
     {
-        Check("WeightCapacity","Khối lượng","kg",lots.Where(l=>l.WeightKg<=0).ToArray(),lots.Sum(l=>l.WeightKg),vehicle?.MaximumWeightKg);
-        Check("VolumeCapacity","Thể tích","m³",lots.Where(l=>l.VolumeM3 is null).ToArray(),lots.All(l=>l.VolumeM3 is not null) ? lots.Sum(l=>l.VolumeM3!.Value) : null,vehicle?.MaximumVolumeM3);
+        var weight = KnownCargoWeight(lots);
+        Check("WeightCapacity","Khối lượng","kg",lots.Where(l=>l.WeightKg<=0).ToArray(),weight,vehicle?.MaximumWeightKg);
         void Check(string code,string name,string unit,CargoLot[] missing,decimal? actual,decimal? limit)
         {
             string outcome,message;
@@ -57,7 +60,7 @@ internal sealed partial class TripPlanningService
                 message=$"{name} {actual:0.###} {unit} / tối đa {limit:0.###} {unit}: "
                     +(outcome=="Passed" ? "đáp ứng." : $"vượt {actual-limit:0.###} {unit}.");
             }
-            conditions.Add(new(code,outcome,message,"Kiểm tra khối lượng/thể tích từng lô tại yêu cầu vận chuyển và sức chở trong danh mục loại xe.",
+            conditions.Add(new(code,outcome,message,"Kiểm tra khối lượng từng lô tại yêu cầu vận chuyển và tải trọng trong danh mục loại xe.",
                 [new(name,actual,limit,unit)],missing.Select(l=>new EvaluationResource("CargoLot",l.Id,l.CargoCode)).ToArray()));
             if(outcome!="Passed")issues.Add(new(code,message));
         }

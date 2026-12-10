@@ -7,6 +7,20 @@
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/Logistics.Admin.Wpf;component/Resources/FluentWorkspace.xaml"/></ResourceDictionary.MergedDictionaries>
    <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+   <DataTemplate x:Key="PreviewPoint">
+    <Border BorderBrush="#E5EAF3" BorderThickness="0,0,0,1" Padding="0,9" Margin="0,0,0,4">
+     <StackPanel>
+      <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock Text="{Binding Address}" Visibility="{Binding ShowAddress,Converter={StaticResource BoolVisibility}}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      <TextBlock Text="{Binding Contact}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      <TextBlock Text="{Binding Position}" Foreground="#5365A6" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      <Expander Header="Địa chỉ và chi tiết" FontSize="11.5" Margin="0,4,0,0">
+       <StackPanel><TextBlock Text="{Binding Address}" TextWrapping="Wrap"/><TextBlock Text="{Binding Technical}" TextWrapping="Wrap"/></StackPanel>
+      </Expander>
+      <ItemsControl ItemsSource="{Binding Issues}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Foreground="#A24B19" TextWrapping="Wrap" Margin="0,4,0,0"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+     </StackPanel>
+    </Border>
+   </DataTemplate>
    <Style TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}"/>
    <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
     <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="8,4"/>
@@ -15,6 +29,9 @@
     <Setter Property="Background" Value="#5365DA"/><Setter Property="BorderBrush" Value="#5365DA"/>
     <Setter Property="Padding" Value="12,7"/>
    </Style>
+   <DataTemplate DataType="{x:Type vm:AiPlanReferenceItem}">
+    <Button Content="Xem lại phương án đã tính" Command="{Binding Open}" HorizontalAlignment="Left" Margin="35,0,0,14"/>
+   </DataTemplate>
    <DataTemplate DataType="{x:Type vm:AiMessageItem}">
     <Grid x:Name="MessageRow" Margin="0,0,0,17">
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -88,16 +105,52 @@
         <Button Content="Chọn trên bản đồ" Command="{Binding PickLocation}" HorizontalAlignment="Left" Padding="11,6"/>
        </StackPanel>
        <StackPanel x:Name="PlanCard" Visibility="Collapsed">
-        <TextBlock Text="Kết quả tính từ backend · chưa sửa hồ sơ, chưa đặt lịch" FontSize="11.5" Foreground="#737F9C" TextWrapping="Wrap" Margin="0,0,0,8"/>
-        <TextBlock Text="{Binding PlanText}" TextWrapping="Wrap" FontSize="12.5" LineHeight="21"/>
+        <TextBlock Text="{Binding PlanCard.Conclusion}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,5"/>
+        <Border Background="#F5F7FF" CornerRadius="6" Padding="10" Margin="0,4,0,8" Visibility="{Binding PlanCard.ShowTiming,Converter={StaticResource BoolVisibility}}"><StackPanel>
+         <TextBlock Text="{Binding PlanCard.Start}" TextWrapping="Wrap"/>
+         <TextBlock Text="{Binding PlanCard.Finish}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+         <TextBlock Text="{Binding PlanCard.Occupied}" TextWrapping="Wrap" Foreground="#697591" Margin="0,4,0,0"/>
+         <TextBlock Text="{Binding PlanCard.Metrics}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        </StackPanel></Border>
+        <TextBlock Text="{Binding PlanCard.OriginSummary}" TextWrapping="Wrap" Foreground="#5365A6" Margin="0,6,0,2"/>
+        <Expander Header="Điểm xuất phát · chặng riêng" Margin="0,4,0,0" Visibility="{Binding PlanCard.ShowTiming,Converter={StaticResource BoolVisibility}}"><TextBlock Text="{Binding PlanCard.OriginText}" TextWrapping="Wrap"/></Expander>
+        <ItemsControl ItemsSource="{Binding PlanCard.RoutePoints}" ItemTemplate="{StaticResource PreviewPoint}"/>
+        <TextBlock Text="{Binding PlanCard.Comparisons}" TextWrapping="Wrap" LineHeight="21" Margin="0,6,0,0"/>
+        <TextBlock Text="{Binding PlanCard.DriverText}" TextWrapping="Wrap" LineHeight="21" Margin="0,6,0,0"/>
+        <ItemsControl ItemsSource="{Binding PlanCard.EligibleDrivers}"><ItemsControl.ItemTemplate><DataTemplate><Border Background="#F1F8F5" CornerRadius="5" Padding="8" Margin="0,5,0,0"><StackPanel>
+         <TextBlock TextWrapping="Wrap" FontWeight="SemiBold"><Run Text="{Binding Name}"/><Run Text=" · "/><Run Text="{Binding Code}"/></TextBlock>
+         <TextBlock TextWrapping="Wrap"><Run Text="{Binding Vehicle}"/><Run Text=" · "/><Run Text="{Binding WeightCapacityKg}"/><Run Text=" kg"/></TextBlock>
+        </StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+        <Expander Header="Chi tiết đánh giá" Visibility="{Binding PlanCard.HasDriverDetails,Converter={StaticResource BoolVisibility}}" Margin="0,6,0,0"><ItemsControl ItemsSource="{Binding PlanCard.DriverDetails}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,6,0,6"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Expander>
+        <TextBlock Text="{Binding PlanCard.Notes}" FontSize="11.5" Foreground="#737F9C" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <Button Content="Dùng thứ tự cho đề xuất" Command="{Binding ApplyPlanOrder}" HorizontalAlignment="Left"
+                Visibility="{Binding ShowApplyPlanOrder,Converter={StaticResource BoolVisibility}}" Margin="0,8,0,0"/>
+        <Expander Header="Chi tiết kỹ thuật" Margin="0,8,0,0">
+         <TextBlock Text="{Binding PlanCard.Technical}" TextWrapping="Wrap" FontSize="11.5"/>
+        </Expander>
        </StackPanel>
        <StackPanel x:Name="DraftCard" Visibility="Collapsed">
         <TextBlock Text="{Binding ProposalSummary}" TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,0,0,8"/>
+        <TextBlock Text="{Binding DraftPreview.Readiness}" Foreground="#5365A6" TextWrapping="Wrap" Margin="0,0,0,8"/>
         <Expander x:Name="DraftDetailsExpander" Header="{Binding DetailHeading}" IsExpanded="True" Margin="0,0,0,8">
-         <TextBlock Text="{Binding ProposalDetails}" TextWrapping="Wrap" FontSize="12.5" LineHeight="21" Margin="0,8,0,3"/>
+         <StackPanel Margin="0,8,0,3">
+          <TextBlock Text="{Binding DraftPreview.Pickup}" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding DraftPreview.Delivery}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+          <TextBlock Text="{Binding DraftPreview.Weight}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          <ItemsControl ItemsSource="{Binding DraftPreview.Points}" ItemTemplate="{StaticResource PreviewPoint}"/>
+          <TextBlock Text="Hàng hóa" FontWeight="SemiBold" Margin="0,10,0,3"/>
+          <ItemsControl ItemsSource="{Binding DraftPreview.Cargo}"><ItemsControl.ItemTemplate><DataTemplate><Border Background="#F5F7FB" Padding="9" CornerRadius="5" Margin="0,4,0,4"><StackPanel>
+           <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+           <TextBlock Text="{Binding Quantity}" TextWrapping="Wrap"/>
+           <TextBlock Text="{Binding Weight}" TextWrapping="Wrap"/>
+           <TextBlock Text="{Binding Journey}" TextWrapping="Wrap" Foreground="#697591" Margin="0,4,0,0"/>
+           <ItemsControl ItemsSource="{Binding Issues}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Foreground="#A24B19" TextWrapping="Wrap"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          <ItemsControl ItemsSource="{Binding DraftPreview.OtherIssues}"><ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Foreground="#A24B19" TextWrapping="Wrap" Margin="0,5,0,0"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+         </StackPanel>
         </Expander>
         <StackPanel x:Name="PendingDraft" Visibility="{Binding IsPending,Converter={StaticResource BoolVisibility}}">
-         <Button Content="Xác nhận tạo nháp" Command="{Binding Confirm}" Style="{StaticResource AiPrimary}" Margin="0,0,0,5"/>
+         <Button Content="Xác nhận tạo nháp" Command="{Binding Confirm}" Visibility="{Binding ShowConfirm,Converter={StaticResource BoolVisibility}}" Style="{StaticResource AiPrimary}" Margin="0,0,0,5"/>
          <WrapPanel>
           <Button Content="Yêu cầu chỉnh sửa" Command="{Binding RequestChanges}" Style="{StaticResource QuietButton}" FontSize="12"/>
           <Button Content="Để sau" Command="{Binding Defer}" Style="{StaticResource QuietButton}" FontSize="12"/>
