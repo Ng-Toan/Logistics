@@ -198,13 +198,45 @@ public sealed partial class TripExecutionPostgreSqlTests
         var row=await f.Db.Trips.AsNoTracking().SingleAsync(t=>t.Id==created.Trip.Id);
         var candidate=(await f.Planning.CandidatesAsync(row.Id,default)).Single(c=>c.DriverId==f.Driver);Assert.Equal("Eligible",candidate.Outcome);
         await f.ApplyAsync(new MigrationCatalog().Scripts.Single(s=>s.Name.Contains("warehouse_reservation_balance")));
-        Assert.DoesNotContain(await f.Planning.CandidatesAsync(row.Id,default),c=>c.Outcome=="Eligible");
-        await Assert.ThrowsAsync<BadRequestException>(()=>new DirectAssignmentService(f.Db,f.Clock,f.Planning).AssignAsync(row.Id,f.Driver,f.Admin,row.RowVersion,row.PlanningBasis!,candidate.ChainBasis!,default));
+        var assignment=new DirectAssignmentService(f.Db,f.Clock,f.Planning);
+        // The migration changes eligibility and may remove provider-derived chain evidence.
+        // An evaluation from before the migration must fail the stale-basis guard first.
+        var stale=await Assert.ThrowsAsync<ConflictException>(()=>assignment.AssignAsync(row.Id,f.Driver,f.Admin,row.RowVersion,row.PlanningBasis!,candidate.ChainBasis!,default));
+        Assert.Equal("Căn cứ hành trình đã thay đổi. Hãy tải lại đánh giá trước khi phân công.",stale.Message);
+        await AssertUnassignedAndUnchanged();
+
+        // Refresh both planning/concurrency inputs and this exact driver's evaluation so
+        // this attempt reaches the business gate rather than another stale-input guard.
+        var refreshed=await f.Db.Trips.AsNoTracking().SingleAsync(t=>t.Id==row.Id);
+        var candidates=await f.Planning.CandidatesAsync(row.Id,default);
+        Assert.DoesNotContain(candidates,c=>c.Outcome=="Eligible");
+        var rejected=candidates.Single(c=>c.DriverId==f.Driver);
+        Assert.Equal("Ineligible",rejected.Outcome);
+        var warehouse=Assert.Single(rejected.Conditions!,c=>c.Code=="WarehouseSource");
+        Assert.Equal("Failed",warehouse.Outcome);
+        Assert.Contains(rejected.Issues,i=>i.Code=="WarehouseSource"&&i.Message==warehouse.Message);
+        Assert.False(string.IsNullOrWhiteSpace(rejected.ChainBasis));
+        Assert.NotEqual(candidate.ChainBasis,rejected.ChainBasis);
+        var invalid=await Assert.ThrowsAsync<BadRequestException>(()=>assignment.AssignAsync(row.Id,f.Driver,f.Admin,refreshed.RowVersion,refreshed.PlanningBasis!,rejected.ChainBasis!,default));
+        Assert.Equal(string.Join("; ",rejected.Issues.Select(i=>i.Message)),invalid.Message);
+        Assert.Contains(warehouse.Message,invalid.Message);
+        await AssertUnassignedAndUnchanged();
         var error=await Assert.ThrowsAsync<PostgresException>(()=>f.Sql($"INSERT INTO trip_assignments(trip_id,driver_id,is_current) VALUES ({row.Id},{f.Driver},true)"));
-        Assert.Equal("P0001",error.SqlState);Assert.False(await f.Db.TripAssignments.AnyAsync(a=>a.TripId==row.Id));
+        Assert.Equal("P0001",error.SqlState);await AssertUnassignedAndUnchanged();
         var current=await service.ReadAsync(draft.RequestId,default);
         await service.CancelAsync(draft.RequestId,new(current.RowVersion,Guid.NewGuid(),"Reconcile unassigned legacy trip"),f.Admin,default);
-        Assert.Equal(4,Assert.Single(await service.SourcesAsync(default)).AvailableQuantity);
+        var released=Assert.Single(await service.SourcesAsync(default));
+        Assert.Equal(4,released.AvailableQuantity);Assert.Equal(4,released.AvailableWeightKg);
+        Assert.False(await f.Db.TripAssignments.AnyAsync(a=>a.TripId==row.Id));
+
+        async Task AssertUnassignedAndUnchanged()
+        {
+            Assert.False(await f.Db.TripAssignments.AnyAsync(a=>a.TripId==row.Id));
+            var unchanged=await f.Db.Trips.AsNoTracking().SingleAsync(t=>t.Id==row.Id);
+            Assert.Equal(row.Status,unchanged.Status);Assert.Equal(row.CurrentDriverId,unchanged.CurrentDriverId);
+            Assert.Null(unchanged.CurrentDriverId);Assert.Equal(row.ActualStartAt,unchanged.ActualStartAt);
+            Assert.Equal(row.RowVersion,unchanged.RowVersion);Assert.Equal(row.PlanningBasis,unchanged.PlanningBasis);
+        }
     }
     [Log31Fact] public async Task Log33WarehouseConcurrentSqlUpdatesRecheckAfterSourceLock()
     {
