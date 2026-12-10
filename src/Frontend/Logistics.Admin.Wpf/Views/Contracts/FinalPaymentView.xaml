@@ -1,0 +1,276 @@
+<UserControl x:Class="Logistics.Admin.Wpf.Views.Contracts.FinalPaymentView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls"
+             Background="#F5F7FB" Foreground="#172033" FontSize="13" Language="vi-VN"
+             Loaded="View_Loaded" Unloaded="View_Unloaded" SizeChanged="View_SizeChanged">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ThemesDictionary Theme="Light" />
+                <ui:ControlsDictionary />
+                <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml" />
+                <ResourceDictionary Source="../Requests/RequestStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="PaymentCard" TargetType="Border">
+                <Setter Property="Background" Value="White" />
+                <Setter Property="BorderBrush" Value="{StaticResource WorkspaceBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="PaymentSection" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="15" />
+                <Setter Property="Margin" Value="0,0,0,7" />
+            </Style>
+            <Style x:Key="PaymentMuted" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{StaticResource WorkspaceSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="PaymentTile" TargetType="Border">
+                <Setter Property="Background" Value="#F5F8FD" />
+                <Setter Property="BorderBrush" Value="{StaticResource WorkspaceBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="10,8" />
+            </Style>
+            <Style x:Key="PaymentMoney" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Margin" Value="0,4,0,0" />
+            </Style>
+            <Style x:Key="PaymentIdentifier" TargetType="TextBlock" BasedOn="{StaticResource CellText}">
+                <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            </Style>
+            <Style x:Key="PaymentStatusPill" TargetType="Border">
+                <Setter Property="Background" Value="#EBF1FB" />
+                <Setter Property="TextElement.Foreground" Value="#244479" />
+                <Setter Property="Padding" Value="7,3" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding State}" Value="pending">
+                        <Setter Property="Background" Value="#FFF3D9" />
+                        <Setter Property="TextElement.Foreground" Value="#69470D" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding State}" Value="paid">
+                        <Setter Property="Background" Value="#E4F5EB" />
+                        <Setter Property="TextElement.Foreground" Value="#15613A" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="PaymentGrid" TargetType="DataGrid" BasedOn="{StaticResource WorkspaceDataGrid}">
+                <Setter Property="AutoGenerateColumns" Value="False" />
+                <Setter Property="IsReadOnly" Value="True" />
+                <Setter Property="CanUserAddRows" Value="False" />
+                <Setter Property="CanUserResizeRows" Value="False" />
+                <Setter Property="SelectionUnit" Value="FullRow" />
+                <Setter Property="SelectionMode" Value="Single" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid Margin="18,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Margin="0,0,0,12">
+            <Button x:Name="ReloadButton" Content="Tải lại" DockPanel.Dock="Right" VerticalAlignment="Top"
+                    Style="{StaticResource WorkspaceToolbarButton}" Click="Reload_Click" Margin="12,0,0,0" />
+            <StackPanel>
+                <TextBlock Text="Quản lý thanh toán" FontSize="25" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource PaymentMuted}" Margin="0,4,0,0"
+                           Text="Theo dõi và ghi nhận khoản thanh toán còn lại của hợp đồng." />
+            </StackPanel>
+        </DockPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource PaymentCard}" Padding="9,7,9,3" Margin="0,0,0,10">
+            <WrapPanel>
+                <controls:FluentSearchBox x:Name="SearchBox" Width="250" MinHeight="34" MaxLength="250"
+                       PlaceholderText="Yêu cầu, hợp đồng, khách hàng"
+                       Style="{DynamicResource {x:Type ui:TextBox}}" PreviewKeyDown="Search_KeyDown"
+                       AutomationProperties.Name="Tìm theo mã yêu cầu, hợp đồng hoặc khách hàng" Margin="0,0,6,4" />
+                <Button x:Name="SearchButton" Content="Tìm kiếm" Style="{StaticResource WorkspaceToolbarButton}"
+                        Click="Search_Click" Margin="0,0,6,4" />
+                <Button x:Name="ClearButton" Content="Xóa" Style="{StaticResource WorkspaceToolbarButton}"
+                        AutomationProperties.Name="Xóa tìm kiếm" ToolTip="Xóa tìm kiếm" Click="Clear_Click" Margin="0,0,12,4" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <TextBlock Text="Trạng thái" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="StatusFilter" MinWidth="230" Style="{StaticResource WorkspaceChoiceFilter}"
+                              SelectedValuePath="Tag" SelectedIndex="0" SelectionChanged="Filter_SelectionChanged"
+                              AutomationProperties.Name="Lọc theo trạng thái khoản cuối">
+                        <ComboBoxItem Tag="" Content="Tất cả" />
+                        <ComboBoxItem Tag="waiting" Content="Chờ thu" />
+                        <ComboBoxItem Tag="pending" Content="Đang chờ thanh toán hoặc kiểm tra" />
+                        <ComboBoxItem Tag="paid" Content="Đã thanh toán" />
+                    </ComboBox>
+                </StackPanel>
+            </WrapPanel>
+        </Border>
+
+        <Grid x:Name="Workspace" Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ListColumn" Width="*" />
+                <ColumnDefinition x:Name="DetailColumn" Width="0" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="ListRow" Height="136" />
+                <RowDefinition x:Name="DetailRow" Height="3*" />
+            </Grid.RowDefinitions>
+            <Border x:Name="ListPane" Style="{StaticResource PaymentCard}" Margin="0,0,0,10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="12,8">
+                        <TextBlock x:Name="ListStatus" DockPanel.Dock="Right" Style="{StaticResource PaymentMuted}"
+                                   AutomationProperties.LiveSetting="Polite" Text="Đang tải hồ sơ…" />
+                        <TextBlock Text="Hồ sơ thanh toán" Style="{StaticResource PaymentSection}" Margin="0" />
+                    </DockPanel>
+                    <DataGrid x:Name="PaymentsGrid" Grid.Row="1" Style="{StaticResource PaymentGrid}"
+                              SelectionChanged="Payment_SelectionChanged" AutomationProperties.Name="Hồ sơ thanh toán">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Yêu cầu gốc" Binding="{Binding RequestCode}" Width="111" SortMemberPath="RequestCode"
+                                                ElementStyle="{StaticResource PaymentIdentifier}" />
+                            <DataGridTextColumn Header="Hợp đồng" Binding="{Binding ContractNumber}" Width="111" SortMemberPath="ContractNumber"
+                                                ElementStyle="{StaticResource PaymentIdentifier}" />
+                            <DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="106" ElementStyle="{StaticResource CellText}" />
+                            <DataGridTextColumn Header="Tổng (VND)" Binding="{Binding TotalText}" SortMemberPath="TotalAmount" Width="110"
+                                                ElementStyle="{StaticResource NumberText}" />
+                            <DataGridTemplateColumn Header="Khoản cuối" Width="127" SortMemberPath="StateLabel">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource PaymentStatusPill}">
+                                            <TextBlock Text="{Binding StateLabel}" TextWrapping="Wrap" FontSize="12" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <Border x:Name="ListOverlay" Grid.Row="1" Background="#F8FAFD" IsHitTestVisible="False" Visibility="Collapsed">
+                        <TextBlock x:Name="ListPlaceholder" Style="{StaticResource PaymentMuted}" MaxWidth="300"
+                                   Margin="12,6" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <Border x:Name="DetailPane" Grid.Row="1" Style="{StaticResource PaymentCard}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="12,8">
+                        <TextBlock x:Name="DetailStatus" DockPanel.Dock="Right" Style="{StaticResource PaymentMuted}" MaxWidth="245"
+                                   AutomationProperties.LiveSetting="Polite" Text="Chọn hồ sơ từ danh sách" />
+                        <TextBlock Text="Chi tiết khoản cuối" Style="{StaticResource PaymentSection}" Margin="0" />
+                    </DockPanel>
+                    <TabControl x:Name="DetailTabs" Grid.Row="1" Margin="10,0,10,0" Visibility="Hidden"
+                                AutomationProperties.Name="Chi tiết thanh toán">
+                        <TabItem Header="Tổng quan">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="10" TextElement.Foreground="#172033">
+                                    <DockPanel Margin="0,0,0,12">
+                                        <WrapPanel DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Top">
+                                            <Button x:Name="OpenRequestButton" Content="Mở yêu cầu" Style="{StaticResource WorkspaceToolbarButton}"
+                                                    Click="OpenRequest_Click" Margin="0,0,6,4" />
+                                            <Button x:Name="OpenContractButton" Content="Mở hợp đồng" Style="{StaticResource WorkspaceToolbarButton}"
+                                                    Click="OpenContract_Click" Margin="0,0,0,4" />
+                                        </WrapPanel>
+                                        <StackPanel>
+                                            <TextBlock x:Name="IdentityTitle" Style="{StaticResource PaymentSection}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="CustomerTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="CustomerEmail" Style="{StaticResource PaymentMuted}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <UniformGrid Columns="3">
+                                        <Border Style="{StaticResource PaymentTile}" Margin="0,0,6,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Tổng hợp đồng" Style="{StaticResource PaymentMuted}" />
+                                                <TextBlock x:Name="TotalAmount" Style="{StaticResource PaymentMoney}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource PaymentTile}" Margin="0,0,6,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Cọc đã thu" Style="{StaticResource PaymentMuted}" />
+                                                <TextBlock x:Name="DepositPaid" Style="{StaticResource PaymentMoney}" />
+                                                <TextBlock x:Name="DepositInfo" Style="{StaticResource PaymentMuted}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource PaymentTile}" Background="#EBF3FF">
+                                            <StackPanel>
+                                                <TextBlock Text="Còn phải thu" Style="{StaticResource PaymentMuted}" />
+                                                <TextBlock x:Name="RemainingAmount" Style="{StaticResource PaymentMoney}" Foreground="#1E4692" />
+                                            </StackPanel>
+                                        </Border>
+                                    </UniformGrid>
+                                    <TextBlock Text="Điều kiện mở thu" Style="{StaticResource PaymentSection}" Margin="0,14,0,5" />
+                                    <ItemsControl x:Name="ProgressItems" />
+                                    <TextBlock x:Name="EligibilityInfo" Style="{StaticResource PaymentMuted}" Margin="0,5,0,0" />
+                                    <TextBlock Text="Khoản cuối" Style="{StaticResource PaymentSection}" Margin="0,14,0,5" />
+                                    <TextBlock x:Name="FinalState" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="FinalReceipt" Style="{StaticResource PaymentMuted}" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+                        <TabItem Header="Lịch sử thanh toán">
+                            <Grid>
+                                <DataGrid x:Name="PaymentHistoryGrid" Style="{StaticResource PaymentGrid}" AutomationProperties.Name="Lịch sử thanh toán">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Thời điểm" Binding="{Binding Time}" Width="125" SortMemberPath="Timestamp" />
+                                        <DataGridTextColumn Header="Khoản / nguồn" Binding="{Binding Source}" Width="100" MinWidth="80" ElementStyle="{StaticResource CellText}" />
+                                        <DataGridTextColumn Header="Kết quả" Binding="{Binding State}" Width="*" MinWidth="102" ElementStyle="{StaticResource CellText}" />
+                                        <DataGridTextColumn Header="Số tiền (VND)" Binding="{Binding Amount}" Width="112" SortMemberPath="NumericAmount" ElementStyle="{StaticResource NumberText}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <TextBlock x:Name="PaymentHistoryEmpty" Text="Chưa có lịch sử thanh toán." Style="{StaticResource PaymentMuted}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="Lịch sử email">
+                            <Grid>
+                                <DataGrid x:Name="EmailHistoryGrid" Style="{StaticResource PaymentGrid}" AutomationProperties.Name="Lịch sử email thanh toán">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Thời điểm" Binding="{Binding Time}" Width="125" SortMemberPath="Timestamp" />
+                                        <DataGridTextColumn Header="Người nhận" Binding="{Binding Recipient}" Width="*" MinWidth="120" ElementStyle="{StaticResource CellText}" />
+                                        <DataGridTextColumn Header="Trạng thái gửi" Binding="{Binding State}" Width="160" MinWidth="122" ElementStyle="{StaticResource CellText}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <TextBlock x:Name="EmailHistoryEmpty" Text="Chưa có email thanh toán nào." Style="{StaticResource PaymentMuted}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </TabItem>
+                    </TabControl>
+                    <TextBlock x:Name="DetailPlaceholder" Grid.Row="1" Style="{StaticResource PaymentMuted}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" Margin="10"
+                               Text="Chọn một hồ sơ để xem chi tiết." />
+                    <Border x:Name="ActionPane" Grid.Row="2" Padding="10,6" Background="#F8FAFD"
+                            BorderBrush="{StaticResource WorkspaceBorderBrush}" BorderThickness="0,1,0,0" CornerRadius="0,0,8,8">
+                        <StackPanel>
+                            <TextBlock x:Name="ActionMessage" Style="{StaticResource PaymentMuted}" Margin="0,0,0,5"
+                                       AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+                            <TextBlock x:Name="EmailBlock" Style="{StaticResource PaymentMuted}" Margin="0,0,0,5" Visibility="Collapsed" />
+                            <WrapPanel>
+                                <Button x:Name="ManualButton" Content="Ghi nhận đã thanh toán" Style="{StaticResource WorkspacePrimaryButton}"
+                                        IsEnabled="False" Click="Manual_Click" Margin="0,0,6,3" />
+                                <Button x:Name="EmailButton" Content="Gửi email thanh toán" Style="{StaticResource WorkspaceToolbarButton}"
+                                        IsEnabled="False" Click="Email_Click" Margin="0,0,6,3" />
+                                <Button x:Name="CheckButton" Content="Kiểm tra kết quả VNPay" Style="{StaticResource WorkspaceToolbarButton}"
+                                        IsEnabled="False" Click="Check_Click" Margin="0,0,6,3" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

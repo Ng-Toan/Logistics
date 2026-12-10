@@ -87,6 +87,19 @@ public sealed class DepositController(IDepositPaymentService payments, IAntiforg
     [HttpGet("return")]
     public async Task<IActionResult> Return(CancellationToken ct)
     {
+        if(Request.Query["vnp_TxnRef"].ToString().StartsWith("F34",StringComparison.Ordinal))
+        {
+            var fields=Request.Query.ToDictionary(x=>x.Key,x=>x.Value.ToString());
+            var gateway=HttpContext.RequestServices.GetRequiredService<FinalPaymentGateway>();
+            var status=await gateway.ReadReturnStatus(fields,ct);
+            return status switch
+            {
+                Logistics.Domain.Enums.PaymentStatus.Success => Page("<h1>Đã thanh toán phần còn lại</h1>"),
+                Logistics.Domain.Enums.PaymentStatus.Failed => Page("<h1>Giao dịch không thành công</h1><p>Mở lại liên kết thanh toán hoặc liên hệ bộ phận hỗ trợ.</p>"),
+                null => Page("<h1>Không xác minh được phản hồi</h1>",400),
+                _ => Page("<h1>Đang đối soát khoản thanh toán</h1><p>Mở lại liên kết trong email để xem kết quả.</p>")
+            };
+        }
         PublicDepositPage? data;
         try { data = await payments.ReadReturnAsync(Request.Query.ToDictionary(x => x.Key, x => x.Value.ToString()), ct); }
         catch (ContractUnavailableException) { return Page("<h1>Chưa xác minh được kết quả</h1><p>Hãy thử lại sau.</p>", 503); }

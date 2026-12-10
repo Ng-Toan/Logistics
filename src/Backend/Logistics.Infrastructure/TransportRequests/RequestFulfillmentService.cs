@@ -67,27 +67,38 @@ public sealed class RequestFulfillmentService(LogisticsDbContext db,TimeProvider
     }
     public async Task<RequestFulfillment> CloseAfterPaymentAsync(long requestId,long rootRowVersion,string basis,long actor,CancellationToken ct=default)
     {
-        try{return await CloseAfterPaymentCoreAsync(requestId,rootRowVersion,basis,actor,ct);}
+        try{return await CloseAfterPaymentCoreAsync(requestId,rootRowVersion,basis,actor,null,ct);}
         catch(Exception e) when(IsConcurrencyConflict(e)){throw new ConflictException(ConcurrencyMessage,e);}
     }
-    private async Task<RequestFulfillment> CloseAfterPaymentCoreAsync(long requestId,long rootRowVersion,string basis,long actor,CancellationToken ct)
+    public async Task<RequestFulfillment> CloseAfterVerifiedGatewayPaymentAsync(long requestId,long rootRowVersion,string basis,long paymentId,CancellationToken ct=default)
+    {
+        try{return await CloseAfterPaymentCoreAsync(requestId,rootRowVersion,basis,null,paymentId,ct);}
+        catch(Exception e) when(IsConcurrencyConflict(e)){throw new ConflictException(ConcurrencyMessage,e);}
+    }
+    private async Task<RequestFulfillment> CloseAfterPaymentCoreAsync(long requestId,long rootRowVersion,string basis,long? actor,long? verifiedPaymentId,CancellationToken ct)
     {
         if(db.Database.CurrentTransaction==null)throw new InvalidOperationException("Payment caller must own the write transaction.");
-        if(!await db.Accounts.AnyAsync(a=>a.Id==actor&&a.Role==AccountRole.Admin&&a.Status==AccountStatus.Active&&!a.MustChangePassword,ct))
+        if(verifiedPaymentId==null&&!await db.Accounts.AnyAsync(a=>a.Id==actor&&a.Role==AccountRole.Admin&&a.Status==AccountStatus.Active&&!a.MustChangePassword,ct))
             throw new ForbiddenException("Chỉ Admin đang hoạt động được xác nhận kết quả thanh toán.");
         var p=await ReadForUpdateAsync(requestId,ct);
         if(!p.TransportCompleted||!p.CurrentContractActive||p.RootStatus is not ("COMPLETED" or "CLOSED"))
             throw new ConflictException("Chưa đủ căn cứ hoàn tất vận chuyển hoặc hợp đồng hiện hành không hợp lệ.");
+        if(verifiedPaymentId is long paymentId && !await db.PaymentCallbackLogs.AnyAsync(l=>l.PaymentTransactionId==paymentId &&
+            l.IsSignatureValid && l.ProcessingStatus==PaymentCallbackProcessingStatus.Processed &&
+            (l.CallbackType==PaymentCallbackType.Ipn || l.CallbackType==PaymentCallbackType.QueryDr) &&
+            l.PaymentTransaction!.ContractId==p.CurrentContractId && l.PaymentTransaction.Purpose==PaymentPurpose.FinalPayment &&
+            l.PaymentTransaction.Provider=="VNPAY_SANDBOX" && l.PaymentTransaction.Status==PaymentStatus.Success,ct))
+            throw new ConflictException("Thiếu kết quả VNPay đã xác minh cho hợp đồng hiện hành.");
         var contract=await db.Contracts.AsNoTracking().SingleAsync(c=>c.Id==p.CurrentContractId,ct);
         var paid=await db.PaymentTransactions.Where(t=>t.ContractId==contract.Id&&t.Status==PaymentStatus.Success
             &&t.AmountComparisonStatus==AmountComparisonStatus.Exact&&t.PaidAmount==t.ExpectedAmount&&t.PaidAmount>0
-            &&t.PaidAt!=null&&t.ProviderReference!=null&&t.ProviderReference!="").SumAsync(t=>t.PaidAmount,ct)??0;
+            &&t.PaidAt!=null&&((t.Provider=="MANUAL"&&t.ConfirmedByAccountId!=null)||(t.ProviderReference!=null&&t.ProviderReference.Trim()!=""))).SumAsync(t=>t.PaidAmount,ct)??0;
         if(contract.TotalAmount<=0||paid<contract.TotalAmount)throw new ConflictException("Chưa xác nhận đủ số tiền thực thu hợp lệ của hợp đồng hiện hành.");
         if(p.RootStatus=="CLOSED")return p; // Naturally idempotent; caller also retains its payment CommandId.
         if(p.RootRowVersion!=rootRowVersion||string.IsNullOrWhiteSpace(basis)||p.Basis!=basis)
             throw new ConflictException("Căn cứ hoàn tất hoặc hợp đồng đã thay đổi. Tải lại trước khi xác nhận thanh toán.");
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.transport_requests SET status='CLOSED' WHERE request_id={p.RootRequestId}",ct);
-        db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=AuditActorType.Admin,Action="REQUEST_CLOSED_AFTER_PAYMENT",EntityType="TRANSPORT_REQUEST",EntityId=p.RootRequestId,
+        db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=actor.HasValue?AuditActorType.Admin:AuditActorType.System,Action="REQUEST_CLOSED_AFTER_PAYMENT",EntityType="TRANSPORT_REQUEST",EntityId=p.RootRequestId,
             Description="Đóng yêu cầu gốc sau khi xác minh vận chuyển và thực thu hợp lệ",CreatedAt=(clock??TimeProvider.System).GetUtcNow(),
             Metadata=JsonSerializer.SerializeToDocument(new{basis,rootRowVersion,contractId=contract.Id,contractVersion=contract.RowVersion,paid})});
         await db.SaveChangesAsync(ct);

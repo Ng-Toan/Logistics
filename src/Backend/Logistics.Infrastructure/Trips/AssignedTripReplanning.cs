@@ -31,14 +31,6 @@ internal sealed partial class TripPlanningService
         return a;
     }
 
-    private static void SetPlan(Trip trip, PlanningResult plan)
-    {
-        trip.ExecutionStartAt = plan.StartAt; trip.ExecutionCompletionAt = plan.CompletionAt;
-        trip.OccupiedUntil = plan.OccupiedUntil; trip.PlanningBasis = plan.Basis;
-        trip.PlanningSnapshot = JsonSerializer.Serialize(plan);
-        trip.PlanningPolicyVersion = plan.PolicyVersion;
-    }
-
     public async Task<AssignedReplanPreview> PreviewAssignedAsync(long tripId, DateTimeOffset start, long actorId, CancellationToken token)
     {
         await RequireAdminAsync(actorId, token);

@@ -84,6 +84,7 @@ public static class DependencyInjection
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
+        services.AddScoped<Logistics.Infrastructure.Contracts.FinalPaymentGateway>();
         services.AddScoped<IRequestFulfillmentService, RequestFulfillmentService>();
         services.AddScoped<IRequestFulfillmentMaintenance, RequestFulfillmentMaintenanceService>();
         services.AddScoped<Logistics.Application.Contracts.ICurrentContractReader, Logistics.Infrastructure.Contracts.CurrentContractReader>();
@@ -96,7 +97,10 @@ public static class DependencyInjection
         services.AddScoped<Logistics.Application.Contracts.IDepositPaymentService, Logistics.Infrastructure.Contracts.DepositPaymentService>();
         services.AddScoped<Logistics.Application.Contracts.ITripDepositGuard, Logistics.Infrastructure.Contracts.TripDepositGuard>();
         services.AddHttpClient<Logistics.Infrastructure.Contracts.VnPayQueryClient>(client =>
-            client.Timeout = TimeSpan.FromSeconds(15));
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("LogisticsQueryDr/1.0");
+        });
         services.AddOptions<Logistics.Infrastructure.Contracts.VnPayOptions>()
             .Bind(configuration.GetSection(Logistics.Infrastructure.Contracts.VnPayOptions.Section));
         services.AddOptions<Logistics.Infrastructure.Contracts.DepositExpiryOptions>()

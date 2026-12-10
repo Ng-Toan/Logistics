@@ -176,11 +176,12 @@ public sealed class TripLifecycleRegressionTests
     [InlineData(false)] [InlineData(true)]
     public void EditorDriverWaitsForCallbackAndPropagatesFailureOrCancellation(bool canceled)=>TripPlanningWorkflowTests.Sta(async()=>
     {
-        var api=new RedeliveryFixtureApi();var work=Gate<bool>();using var driver=new Driver();
-        var editor=driver.Attach(new TripEditorWindow(api,null),async e=>{await work.Task;e.Close();});
+        var api=new RedeliveryFixtureApi();var work=Gate<bool>();var callbackEntered=Gate<bool>();using var driver=new Driver();
+        var editor=driver.Attach(new TripEditorWindow(api,null),async e=>{callbackEntered.SetResult(true);await work.Task;e.Close();});
         async Task FinishWork()
         {
-            await Until(()=>api.PreviewReads==1);await Idle();Assert.False(driver.Completion.IsCompleted);
+            await callbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1,api.PreviewReads);Assert.False(driver.Completion.IsCompleted);
             if(canceled)work.SetCanceled();else work.SetException(new InvalidOperationException("Driver callback failure"));
         }
         var finish=FinishWork();

@@ -21,9 +21,26 @@ public sealed class VnPayQueryClient(HttpClient http, IOptions<VnPayOptions> set
             using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
             if (json.RootElement.ValueKind != JsonValueKind.Object)
                 throw new ContractUnavailableException("Phản hồi QueryDR không hợp lệ; cần đối soát.");
-            return json.RootElement.EnumerateObject().ToDictionary(p => p.Name,
-                p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? "" : p.Value.ToString(),
-                StringComparer.Ordinal);
+            var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var property in json.RootElement.EnumerateObject())
+            {
+                if (!property.Name.StartsWith("vnp_", StringComparison.Ordinal))
+                    continue;
+                var value = property.Value.ValueKind switch
+                {
+                    JsonValueKind.String => property.Value.GetString()!,
+                    JsonValueKind.Number => property.Value.GetRawText(),
+                    JsonValueKind.Null => "",
+                    _ => throw new ContractUnavailableException("Phản hồi QueryDR không hợp lệ; cần đối soát.")
+                };
+                if (!fields.TryAdd(property.Name, value))
+                    throw new ContractUnavailableException("Phản hồi QueryDR không hợp lệ; cần đối soát.");
+            }
+            if (!fields.TryGetValue("vnp_ResponseCode", out var code) || code.Length != 2 || !code.All(char.IsAsciiDigit))
+                throw new ContractUnavailableException("Phản hồi QueryDR không có mã hợp lệ; cần đối soát.");
+            if (code != "00")
+                throw new ContractUnavailableException($"QueryDR chưa xác minh được giao dịch (mã phản hồi {code}); cần đối soát.");
+            return fields;
         }
         catch (Exception e) when ((e is HttpRequestException or JsonException or TaskCanceledException)
             && !ct.IsCancellationRequested)

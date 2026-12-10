@@ -45,7 +45,7 @@ public static class VnPayProtocol
         {
             ["vnp_Version"] = "2.1.0", ["vnp_Command"] = "pay", ["vnp_TmnCode"] = options.TmnCode,
             ["vnp_Amount"] = minor.ToString(CultureInfo.InvariantCulture), ["vnp_CurrCode"] = "VND",
-            ["vnp_TxnRef"] = reference, ["vnp_OrderInfo"] = "Dat coc hop dong " + reference,
+            ["vnp_TxnRef"] = reference, ["vnp_OrderInfo"] = (reference.StartsWith("F34", StringComparison.Ordinal) ? "Thanh toan phan con lai " : "Dat coc hop dong ") + reference,
             ["vnp_OrderType"] = "other", ["vnp_Locale"] = "vn", ["vnp_ReturnUrl"] = options.ReturnUrl,
             ["vnp_IpAddr"] = ip, ["vnp_CreateDate"] = GatewayTime(created), ["vnp_ExpireDate"] = GatewayTime(expires)
         };
@@ -101,7 +101,7 @@ public static class VnPayProtocol
             ["vnp_Command"] = "querydr", ["vnp_TmnCode"] = options.TmnCode,
             ["vnp_TxnRef"] = reference, ["vnp_TransactionDate"] = GatewayTime(transactionDate),
             ["vnp_CreateDate"] = GatewayTime(now), ["vnp_IpAddr"] = ip,
-            ["vnp_OrderInfo"] = "Kiem tra coc hop dong " + reference
+            ["vnp_OrderInfo"] = (reference.StartsWith("F34", StringComparison.Ordinal) ? "Kiem tra phan con lai " : "Kiem tra coc hop dong ") + reference
         };
         var signed = string.Join("|", new[] { "vnp_RequestId", "vnp_Version", "vnp_Command",
             "vnp_TmnCode", "vnp_TxnRef", "vnp_TransactionDate", "vnp_CreateDate",
@@ -109,6 +109,10 @@ public static class VnPayProtocol
         fields["vnp_SecureHash"] = Sign(signed, options.HashSecret);
         return fields;
     }
+
+    internal static bool IsQueryPaymentResponse(IReadOnlyDictionary<string, string> fields) =>
+        (fields.GetValueOrDefault("vnp_Command") is null or "" or "querydr")
+        && fields.GetValueOrDefault("vnp_TransactionType") == "01";
 
     public static bool VerifyQueryResponse(IReadOnlyDictionary<string, string> fields, string secret)
     {

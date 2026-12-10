@@ -311,9 +311,9 @@ public sealed partial class TripExecutionPostgreSqlTests
             await f.Sql($"INSERT INTO work_schedule_entries(work_schedule_id,driver_id,entry_type,shift_type,start_at,end_at) VALUES ({f.Schedule},{f.Driver},'SHIFT','MORNING','{date:yyyy-MM-dd}T06:00:00+07','{date:yyyy-MM-dd}T14:00:00+07')");
             return f;
         }
-        public async Task<long> AssignAsync(DateTimeOffset start, bool twoLots = false,int manifestQuantity=100)
+        public async Task<long> AssignAsync(DateTimeOffset start, bool twoLots = false,int manifestQuantity=100,bool officialPdf=false,decimal contractTotal=100m)
         {
-            var seed = await TripExecutionSeed.CreateAsync(Connection);
+            var seed = await TripExecutionSeed.CreateAsync(Connection,officialPdf,contractTotal);
             if(manifestQuantity!=100)await Sql($"UPDATE cargo_lots SET quantity={manifestQuantity},weight_kg={manifestQuantity} WHERE request_id={seed.Request}");
             if (twoLots)
                 await Sql($"INSERT INTO cargo_lots(request_id,pickup_stop_id,delivery_stop_id,cargo_code,cargo_name,quantity,unit,weight_kg,volume_m3) SELECT request_id,pickup_stop_id,delivery_stop_id,cargo_code||'-2',cargo_name,quantity,unit,weight_kg,volume_m3 FROM cargo_lots WHERE request_id={seed.Request}");

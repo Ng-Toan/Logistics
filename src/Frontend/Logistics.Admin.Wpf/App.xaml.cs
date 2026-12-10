@@ -134,6 +134,7 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(60);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddHttpClient("final-payments", c => c.BaseAddress = baseAddress).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddTransient<ContractListViewModel>();
             services.AddTransient<TransportRequestListViewModel>();
             services.AddTransient<TransportRequestDetailViewModel>();

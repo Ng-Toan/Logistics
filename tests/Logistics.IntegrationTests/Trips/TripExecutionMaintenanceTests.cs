@@ -18,15 +18,22 @@ namespace Logistics.IntegrationTests.Trips;
 public sealed partial class TripExecutionPostgreSqlTests
 {
     [Log31Fact]
-    public async Task FulfillmentMaintenanceMigrationRunnerBootstrapsAndUpgradesAiHistoryWithoutChangingJournal()
+    public Task FinalPaymentMigrationBootstrapsAndUpgradesWithoutChangingJournal() => VerifyForward("20261208_120000_LOG_34_final_payment.sql");
+
+    [Log31Fact]
+    public Task FulfillmentMaintenanceMigrationRunnerBootstrapsAndUpgradesAiHistoryWithoutChangingJournal() => VerifyForward("20261206_175907_LOG_33_fulfillment_maintenance.sql");
+
+    private async Task VerifyForward(string migrationName)
     {
         await using var target=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
         var catalog=new MigrationCatalog();
-        var forward=Assert.Single(catalog.Scripts,s=>s.Name=="20261206_175907_LOG_33_fulfillment_maintenance.sql");
+        var forward=Assert.Single(catalog.Scripts,s=>s.Name==migrationName);
         var prefix=catalog.Scripts.TakeWhile(s=>s.Name!=forward.Name).ToArray();
         var remaining=catalog.Scripts.Skip(prefix.Length).Select(s=>s.Name).ToArray();
         Assert.Equal(forward.Name,remaining[0]);
         Assert.Contains("20261208_185244_LOG_35_incident_reporting.sql",remaining);
+        Assert.True(Array.IndexOf(remaining,"20261208_120000_LOG_34_final_payment.sql")
+            < Array.IndexOf(remaining,"20261208_185244_LOG_35_incident_reporting.sql"));
         try
         {
             foreach(var upgrade in new[]{false,true})
@@ -51,6 +58,16 @@ public sealed partial class TripExecutionPostgreSqlTests
                     """,target).ExecuteNonQueryAsync();
                 async Task<string> AiHistory()=>(string)(await new NpgsqlCommand("SELECT jsonb_build_object('conversations',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM ai_conversations c),'turns',(SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM ai_turns t))::text",target).ExecuteScalarAsync())!;
                 var aiBefore=await AiHistory();
+                var legacy=await TripExecutionSeed.CreateAsync(target);
+                async Task<string> FinancialHistory()=>(string)(await new NpgsqlCommand($"""
+                    SELECT jsonb_build_object('contracts',
+                      (SELECT jsonb_agg(to_jsonb(c) ORDER BY contract_id) FROM contracts c WHERE request_id={legacy.Request}),
+                      'payments',(SELECT jsonb_agg(jsonb_build_object('id',p.payment_transaction_id,'contract',p.contract_id,
+                        'purpose',p.purpose,'provider',p.provider,'status',p.status,'expected',p.expected_amount,
+                        'paid',p.paid_amount,'reference',p.provider_reference,'paidAt',p.paid_at) ORDER BY p.payment_transaction_id)
+                        FROM payment_transactions p JOIN contracts c USING(contract_id) WHERE c.request_id={legacy.Request}))::text
+                    """,target).ExecuteScalarAsync())!;
+                var financialBefore=await FinancialHistory();
                 async Task<string> Journal(int count)=>(string)(await new NpgsqlCommand($"SELECT jsonb_agg(to_jsonb(h) ORDER BY ordinal)::text FROM logistics_migrations.history h WHERE ordinal<{count}",target).ExecuteScalarAsync())!;
                 var priorCount=upgrade?old.Scripts.Count:catalog.Scripts.Count;var prior=await Journal(priorCount);
                 var runner=new DatabaseMigrationRunner(catalog);
@@ -67,7 +84,10 @@ public sealed partial class TripExecutionPostgreSqlTests
                     Assert.False(await rows.ReadAsync());
                 }
                 var complete=await Journal(catalog.Scripts.Count);runner.Run(config,MigrationOperation.Migrate);Assert.Equal(complete,await Journal(catalog.Scripts.Count));
+                Assert.Equal(true,await new NpgsqlCommand("SELECT to_regclass('public.final_payment_emails') IS NOT NULL AND to_regclass('public.uq_final_pending') IS NOT NULL AND EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='payment_transactions' AND column_name='confirmed_by_account_id')",target).ExecuteScalarAsync());
                 Assert.Equal(aiBefore,await AiHistory());
+                Assert.Equal(financialBefore,await FinancialHistory());
+                Assert.Equal(2L,await new NpgsqlCommand("SELECT count(*) FROM pg_constraint WHERE conrelid='public.payment_transactions'::regclass AND conname IN ('payment_transactions_confirmed_by_account_id_fkey','payment_transactions_collection_requested_by_fkey') AND contype='f' AND confdeltype='a'",target).ExecuteScalarAsync());
                 Assert.Equal(true,await new NpgsqlCommand("""
                     SELECT to_regprocedure('public.log33_fulfillment_expected_status(jsonb,boolean)') IS NOT NULL
                     AND to_regclass('public.ai_conversation_cards') IS NOT NULL
@@ -76,7 +96,7 @@ public sealed partial class TripExecutionPostgreSqlTests
                     AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='incidents' AND column_name='creation_request_id')
                     AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.incidents'::regclass AND NOT tgisinternal)
                     """,target).ExecuteScalarAsync());
-                output.WriteLine($"{(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], ordered immutable journal/checksums, rerun unchanged; maintenance helper, AI data and LOG-35 retained.");
+                output.WriteLine($"{forward.Name} {(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], ordered immutable journal/checksums, rerun unchanged; maintenance helper, AI data, LOG-34 and LOG-35 retained.");
             }
         }
         finally{await new NpgsqlCommand("DROP SCHEMA IF EXISTS logistics_migrations CASCADE",target).ExecuteNonQueryAsync();}

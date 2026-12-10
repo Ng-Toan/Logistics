@@ -3,7 +3,7 @@ namespace Logistics.IntegrationTests.Trips;
 // Reuses the existing synthetic financial fixture. No operational database or external provider.
 internal static class TripExecutionSeed
 {
-    internal static async Task<(string Code,long Admin,long DriverAccount,long Request)> CreateAsync(NpgsqlConnection connection)
+    internal static async Task<(string Code,long Admin,long DriverAccount,long Request)> CreateAsync(NpgsqlConnection connection,bool officialPdf=false,decimal contractTotal=100m)
     {
         NpgsqlTransaction? setupTransaction=null;
         async Task<(string Code,long Admin,long DriverAccount,long Request)> SeedRequest()
@@ -55,19 +55,26 @@ internal static class TripExecutionSeed
             """, ("code", code + "-pricing"));
         var quotation = await Insert("""
             INSERT INTO quotations(quotation_number,request_id,pricing_rule_id,version_number,status,subtotal_amount,total_amount,valid_until)
-            VALUES (@code,@request,@pricing,1,'ACCEPTED',100,100,CURRENT_TIMESTAMP + INTERVAL '2 days')
+            VALUES (@code,@request,@pricing,1,'ACCEPTED',@total,@total,CURRENT_TIMESTAMP + INTERVAL '2 days')
             RETURNING quotation_id
-            """, ("code", code + "-quotation"), ("request", requestId), ("pricing", pricing));
+            """, ("code", code + "-quotation"), ("request", requestId), ("pricing", pricing), ("total",contractTotal));
         var contract = await Insert("""
             INSERT INTO contracts(contract_number,request_id,quotation_id,version_number,status,customer_snapshot,
                 total_amount,deposit_percentage,deposit_amount,remaining_amount)
-            VALUES (@code,@request,@quotation,1,'PENDING_CONFIRMATION','{}',100,50,50,50)
+            VALUES (@code,@request,@quotation,1,'PENDING_CONFIRMATION','{}',@total,50,@half,@half)
             RETURNING contract_id
-            """, ("code", code + "-contract"), ("request", requestId), ("quotation", quotation));
+            """, ("code", code + "-contract"), ("request", requestId), ("quotation", quotation), ("total",contractTotal), ("half",contractTotal/2));
         await Insert("""
             INSERT INTO current_contracts(request_id,contract_id)
             VALUES (@request,@contract) RETURNING contract_id
             """, ("request", requestId), ("contract", contract));
+        if(officialPdf)
+        {
+            var set=await Insert("INSERT INTO contract_document_sets(contract_id,purpose,created_at,created_by) VALUES (@id,'EXPORTED_FOR_SIGNATURE',now(),@actor) RETURNING id",("id",contract),("actor",adminId));
+            var file=await Insert("INSERT INTO contract_document_files(position,set_id,contract_id,storage_key,original_name,content_type,byte_length,sha256,uploaded_at,uploaded_by) VALUES (1,@set,@id,'LOG34-fixture','official.pdf','application/pdf',5,repeat('a',64),now(),@actor) RETURNING id",("set",set),("id",contract),("actor",adminId));
+            await Insert("UPDATE contract_document_sets SET frozen_at=now(),frozen_by=@actor WHERE id=@set RETURNING id",("actor",adminId),("set",set));
+            await Insert("INSERT INTO contract_pdf_exports(contract_id,document_file_id,exported_by,exported_at) VALUES (@id,@file,@actor,now()) RETURNING id",("id",contract),("file",file),("actor",adminId));
+        }
         var evidenceSet = await Insert("""
             INSERT INTO contract_document_sets(contract_id,purpose,created_at,created_by)
             VALUES (@contract,'SIGNED_EVIDENCE',CURRENT_TIMESTAMP,@admin) RETURNING id
@@ -110,9 +117,9 @@ internal static class TripExecutionSeed
         await Insert("""
             INSERT INTO payment_transactions(contract_id,purpose,status,amount_comparison_status,
                 expected_amount,paid_amount,paid_at,provider_reference)
-            VALUES (@contract,'DEPOSIT','SUCCESS','EXACT',50,50,CURRENT_TIMESTAMP,@reference)
+            VALUES (@contract,'DEPOSIT','SUCCESS','EXACT',@half,@half,CURRENT_TIMESTAMP,@reference)
             RETURNING payment_transaction_id
-            """, ("contract", contract), ("reference", code));
+            """, ("contract", contract), ("reference", code), ("half",contractTotal/2));
 
 
 

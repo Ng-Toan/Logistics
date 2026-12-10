@@ -117,6 +117,11 @@ public sealed partial class TripExecutionPostgreSqlTests
         var c=await Supplement(f,b.Trip);await FulfillmentRun(f,c.Trip,1);var beforeAdmin=await Progress(f,root);Assert.True(beforeAdmin.RootObligationsComplete);Assert.False(beforeAdmin.RootTripsCompleted);Assert.Equal("IN_PROGRESS",beforeAdmin.RootStatus);
         await CloseOperationally(f,c.Trip);var final=await Progress(f,root);line=Assert.Single(final.RootLines);Assert.Equal(10,line.Quantity);Assert.Equal(10,line.DeliveredQuantity);Assert.Equal(0,line.RemainingQuantity);Assert.Equal("COMPLETED",final.RootStatus);
         Assert.Equal(new[]{"Partial","Partial","Full"},final.Executions.Where(e=>e.TripId.HasValue).Select(e=>e.DeliveryOutcome));
+        await using var factory=new TripExecutionApiFactory();using var http=factory.CreateClient();
+        http.DefaultRequestHeaders.Authorization=new("Bearer",await factory.TokenAsync(f.Admin));
+        var rows=await http.GetFromJsonAsync<System.Text.Json.JsonElement[]>("/api/admin/final-payments?state=waiting");
+        Assert.Equal(root,Assert.Single(rows!).GetProperty("requestId").GetInt64());
+        Assert.Equal(HttpStatusCode.NotFound,(await http.GetAsync($"/api/admin/final-payments/{b.Request}")).StatusCode);
         var branch=await Progress(f,b.Request);Assert.True(branch.ScopeObligationsComplete);Assert.Equal(3,Assert.Single(branch.ScopeLines).Quantity);Assert.Equal(10,Assert.Single(branch.RootLines).Quantity);
     }
     [Log31Fact] public async Task FulfillmentTenSevenThenFullThreeStillWaitsForSecondAdminClose()
@@ -228,7 +233,9 @@ public sealed partial class TripExecutionPostgreSqlTests
         await FulfillmentRun(f,trip,7);await CloseOperationally(f,trip);var ops=new TripOperationsService(f.Db,f.Clock,TestDepot);var s=Assert.Single(await ops.SourcesAsync(default));
         var draft=await ops.CreateAsync(new(Guid.NewGuid(),root,[new(s.ItemId,s.RowVersion,1,1,1)],PickupContactName:"Warehouse",PickupContactPhone:"0901234567"),f.Admin,default);
         await f.Sql($"UPDATE cargo_lots SET quantity=3,weight_kg=2 WHERE request_id={draft.RequestId}; UPDATE transport_requests SET status='COMPLETED' WHERE request_id={root}");
-        foreach(var script in new MigrationCatalog().Scripts.Where(s=>s.Name.Contains("warehouse_reservation_balance")||s.Name.Contains("service_fulfillment")))await f.ApplyAsync(script);
+        var catalog=new MigrationCatalog();
+        var boundary=Assert.Single(catalog.Scripts,s=>s.Name=="20261203_180000_LOG_33_warehouse_reservation_balance.sql");
+        foreach(var script in catalog.Scripts.SkipWhile(s=>s.Name!=boundary.Name))await f.ApplyAsync(script);
         var p=await Progress(f,root);Assert.Contains("WarehouseSourceNeedsReview",p.Issues);Assert.False(p.CanAssessFinalCollection);Assert.Equal("COMPLETED",p.RootStatus);
         Assert.Equal(3,(await ops.ReadAsync(draft.RequestId,default)).Items![0].Quantity);
         await Assert.ThrowsAsync<ConflictException>(()=>new RequestFulfillmentService(f.Db,f.Clock).ReconcileAsync(root,new(p.RequestRowVersion,Guid.NewGuid(),p.Basis,"Incomplete source"),f.Admin));

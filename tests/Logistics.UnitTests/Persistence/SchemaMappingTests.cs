@@ -65,7 +65,13 @@ public sealed class SchemaMappingTests
                 Assert.Equal(key.Columns, actual.Properties.Select(property => property.GetColumnName()));
                 Assert.Equal(key.Principal, actual.PrincipalEntityType.GetTableName());
                 Assert.Equal(key.PrincipalColumns, actual.PrincipalKey.Properties.Select(property => property.GetColumnName()));
-                Assert.Equal(key.DeleteRule == "RESTRICT" ? DeleteBehavior.Restrict : DeleteBehavior.SetNull, actual.DeleteBehavior);
+                Assert.Equal(key.DeleteRule switch
+                {
+                    "RESTRICT" => DeleteBehavior.Restrict,
+                    "SET NULL" => DeleteBehavior.SetNull,
+                    "NO ACTION" => DeleteBehavior.NoAction,
+                    _ => throw new InvalidOperationException($"Unsupported SQL delete rule: {key.DeleteRule}")
+                }, actual.DeleteBehavior);
                 Assert.Equal(expected.UniqueKeys.Any(columns => columns.SequenceEqual(key.Columns)), actual.IsUnique);
             }
             var indexes = entity.GetIndexes().Where(index => index.GetDatabaseName() != "uq_incident_create_request")
