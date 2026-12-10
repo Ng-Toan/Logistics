@@ -37,7 +37,7 @@ public class MapRoutingTests
         await model.CalculateRouteAsync();
         Assert.Equal(A.Coordinate.Latitude, api.Request!.Coordinates![0].Latitude);
         Assert.Equal(B.Coordinate.Latitude, api.Request.Coordinates[1].Latitude);
-        Assert.Equal("20.95 km · 21.61 phút", model.RouteMetrics);
+        Assert.Equal("20.95 km · 21.61 phút · Chỉ lấy/giao, chưa gồm từ Kho", model.RouteMetrics);
         Assert.Equal(ServiceAreaState.Unverified, model.Pickups[0].Area);
         Assert.Equal(ServiceAreaState.Outside, model.Deliveries[0].Area); Assert.Contains("1 điểm ngoài vùng", model.RouteWarnings);
         Assert.NotNull(model.RouteResult);

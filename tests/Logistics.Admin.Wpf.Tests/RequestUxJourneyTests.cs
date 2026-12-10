@@ -17,7 +17,7 @@ public sealed partial class TransportRequestEditorValidationTests
     {
         var requests=new Requests { CreateResponse=input=>
         {
-            Assert.Equal(750m,input.CargoLots.Sum(l=>l.WeightKg)); Assert.Equal(3m,input.CargoLots.Sum(l=>l.VolumeM3));
+            Assert.Equal(750m,input.CargoLots.Sum(l=>l.WeightKg)); Assert.All(input.CargoLots,l=>Assert.Null(l.VolumeM3));
             Assert.Equal(input.Stops[0].ClientKey,input.CargoLots[0].PickupStopKey);
             Assert.Equal(input.Stops[1].ClientKey,input.CargoLots[1].PickupStopKey);
             Assert.All(input.CargoLots,l=>Assert.Equal(input.Stops[2].ClientKey,l.DeliveryStopKey));
@@ -30,7 +30,7 @@ public sealed partial class TransportRequestEditorValidationTests
         a.CargoName="Gạo"; a.QuantityText="10"; a.Unit="bao"; a.WeightKgText="250"; a.VolumeM3Text="0.5";
         b.CargoName="Trái cây"; b.QuantityText="50"; b.Unit="thùng"; b.WeightKgText="500"; b.VolumeM3Text="2.5";
         b.PickupStopKey=second.ClientKey; vm.SelectedLot=a; vm.SelectedTabIndex=1; vm.SelectedLot=b; vm.SelectedTabIndex=2;
-        Assert.Contains("750 kg",vm.TotalsText); Assert.Contains("3 m³",vm.TotalsText); Assert.Equal("250",a.WeightKgText);
+        Assert.Contains("750 kg",vm.TotalsText); Assert.DoesNotContain("m³",vm.TotalsText); Assert.Equal("250",a.WeightKgText);
         vm.SaveCommand.Execute(null); Assert.NotNull(vm.SavedResult); Assert.False(vm.HasUnsavedChanges);
     });
 
@@ -55,7 +55,7 @@ public sealed partial class TransportRequestEditorValidationTests
         vm.SubmitCommand.Execute(null); Assert.Equal(1,requests.Calls); Assert.All(vm.Stops,s=>Assert.True(s.HasErrors));
     });
 
-    [Theory][InlineData("QuantityText","0")][InlineData("WeightKgText","-1")][InlineData("VolumeM3Text","0")]
+    [Theory][InlineData("QuantityText","0")][InlineData("WeightKgText","-1")]
     [InlineData("WeightKgText","1,5")][InlineData("WeightKgText","1 000")][InlineData("WeightKgText","1.0001")]
     [InlineData("WeightKgText","999999999999999999999999999999999")]
     public void InvalidLotFieldNavigatesToExactRowAndField_WithoutWrite(string field,string text) => OnSta(()=>

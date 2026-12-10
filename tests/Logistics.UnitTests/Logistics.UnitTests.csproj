@@ -42,6 +42,7 @@
     <Using Include="Xunit" />
     <Compile Include="..\Shared\ExcelWorkbooks.cs" Link="TransportRequests\ExcelWorkbooks.cs" />
     <None Include="..\..\resources\templates\TransportRequest_Excel_V1.xlsx" Link="Templates\TransportRequest_Excel_V1.xlsx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\resources\templates\TransportRequest_Excel_WeightOnly.xlsx" Link="Templates\TransportRequest_Excel_WeightOnly.xlsx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

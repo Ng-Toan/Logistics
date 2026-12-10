@@ -76,6 +76,17 @@ internal sealed partial class AiAssistantService
     private static string CardStatus(AiConversationCard card, AiProposal? proposal, long? requestVersion,
         IReadOnlyDictionary<long, RequestSource>? sources = null)
     {
+        // A confirmation belongs to its point, not to the versions of unrelated points/lots.
+        // This also presents an accepted confirmation from older duplicated card sets correctly.
+        if (card.Kind == "LocationConfirmation" && card.Result is not null && proposal is not null && proposal.Id == card.ProposalId)
+        {
+            var saved = AiJson.Read<AiCardPayload>(card.Payload).Stop;
+            var current = AiJson.Read<CreateTransportRequestDraftRequest>(proposal.Payload).Stops
+                .SingleOrDefault(s => s.ClientKey == saved?.ClientKey);
+            if (saved is not null && current is not null && !string.IsNullOrEmpty(saved.LocationConfirmationToken)
+                && saved.LocationConfirmationToken == current.LocationConfirmationToken && SameLocation(saved, current))
+                return "Completed";
+        }
         if (card.Status == "Invalidated") return card.Status;
         if (card.ProposalId.HasValue && (proposal is null || proposal.Id != card.ProposalId || proposal.Version != card.ProposalVersion || proposal.Fingerprint != card.Fingerprint))
             return "Invalidated";
@@ -84,6 +95,7 @@ internal sealed partial class AiAssistantService
         if (card.Kind == "DraftConfirmation" && proposal?.Status == "Created") return "Completed";
         if (card.Kind == "LocationConfirmation" && proposal?.Status == "Created") return "Invalidated";
         var plan = AiJson.Read<AiCardPayload>(card.Payload).Plan;
+        if (plan is not null && !plan.IsCurrentPolicy) return "Invalidated";
         if (plan?.SourceType == "Request")
         {
             var version = requestVersion;
@@ -98,14 +110,45 @@ internal sealed partial class AiAssistantService
         if (plan?.SourceType == "Proposal" && (proposal is null || plan.SourceVersion != proposal.Version || plan.SourceFingerprint != proposal.Fingerprint)) return "Invalidated";
         return card.Status;
     }
+    private static bool SameLocation(RequestStopInput a, RequestStopInput b) =>
+        a.ClientKey == b.ClientKey && a.StopType == b.StopType && a.SequenceNumber == b.SequenceNumber
+        && a.Address == b.Address && a.Latitude == b.Latitude && a.Longitude == b.Longitude;
+
+    private async Task RefreshConfirmedLocationCardsAsync(AiConversation conversation, AiProposal proposal, CancellationToken ct)
+    {
+        var snapshot = Response(proposal)!;
+        var cards = await db.Set<AiConversationCard>().Where(k => k.ConversationId == conversation.Id
+            && k.ProposalId == proposal.Id && k.Status != "Invalidated").ToArrayAsync(ct);
+        foreach (var card in cards)
+        {
+            if (card.Kind == "TransportPlan") { card.Status = "Invalidated"; card.UpdatedAt = clock.GetUtcNow(); continue; }
+            if (card.Kind == "DraftConfirmation" && card.Status is "Pending" or "Deferred")
+                card.Payload = AiJson.Write(new AiCardPayload(Proposal: snapshot));
+            else if (card.Kind == "LocationConfirmation" && card.Status == "Pending")
+            {
+                var key = AiJson.Read<AiCardPayload>(card.Payload).StopKey;
+                var stop = snapshot.Payload.Stops.SingleOrDefault(s => s.ClientKey == key);
+                if (stop is null) { card.Status = "Invalidated"; continue; }
+                card.Payload = AiJson.Write(new AiCardPayload(StopKey: key, Stop: stop));
+            }
+            else continue;
+            card.ProposalVersion = proposal.Version; card.Fingerprint = proposal.Fingerprint;
+            card.UpdatedAt = clock.GetUtcNow();
+        }
+    }
     private static AiCardResponse CardResponse(AiConversationCard card, AiProposal? proposal, long? requestVersion,
         IReadOnlyDictionary<long, RequestSource> sources, AiDraftResult? receipt = null)
     {
         var status = CardStatus(card, proposal, requestVersion, sources);
         var result = card.Kind == "DraftConfirmation" && status == "Completed" ? receipt : null;
         if (card.Kind == "DraftConfirmation" && status == "Completed" && result is null) status = "Invalidated";
+        var payload = AiJson.Read<AiCardPayload>(card.Payload);
+        if (card.Kind == "LocationConfirmation" && status == "Completed" && proposal is not null)
+            payload = payload with { Stop = AiJson.Read<CreateTransportRequestDraftRequest>(proposal.Payload).Stops
+                .Single(s => s.ClientKey == payload.StopKey) };
+        if (payload.Proposal is { } old) payload = payload with { Proposal = old with { Validation = PresentValidation(old.Validation) } };
         return new(card.Id, card.AfterTurnSequence, card.Position, card.Kind, status, card.ProposalId,
-            card.ProposalVersion, card.Fingerprint, AiJson.Read<AiCardPayload>(card.Payload), result, card.CreatedAt,
+            card.ProposalVersion, card.Fingerprint, payload, result, card.CreatedAt,
             card.Kind == "CustomerChoice" && card.Result is not null ? AiJson.Read<AiCustomerOption>(card.Result).Id : null);
     }
     private async Task RequireConfirmationCardAsync(Guid conversation, AiConfirmDraft input, AiProposal proposal, CancellationToken ct)
@@ -119,8 +162,10 @@ internal sealed partial class AiAssistantService
     }
     public async Task<AiConversationResponse> ActOnCardAsync(Guid id, Guid cardId, AiCardAction input, CancellationToken ct)
     {
-        if (input.CommandKey == Guid.Empty || input.Action is not ("SelectCustomer" or "ConfirmLocation" or "Defer" or "Resume"))
+        if (input.CommandKey == Guid.Empty || input.Action is not ("SelectCustomer" or "ConfirmLocation" or "Defer" or "Resume" or "ApplyPlanOrder"))
             throw new BadRequestException("Thao tác thẻ không hợp lệ.");
+        if (input.Action == "ApplyPlanOrder")
+            return await ApplyPlanOrderAsync(id, cardId, ct);
         string? continuation = null;
         var draftContinuation = false;
         string actionSource = "Action"; Guid? parentTurn = null;
@@ -206,10 +251,10 @@ internal sealed partial class AiAssistantService
                     var payload = AiJson.Read<CreateTransportRequestDraftRequest>(node.ToJsonString());
                     locations.Validate(payload.Stops.Single(s => s.ClientKey == location.ClientKey));
                     ApplyProposal(proposal, payload, await ValidateAsync(payload, ct));
-                    await AddProposalCardsAsync(c, proposal, null, ct);
                     card.Status = "Completed"; card.Result = AiJson.Write(new { location.ClientKey });
                     card.ProposalVersion = proposal.Version; card.Fingerprint = proposal.Fingerprint;
                     card.Payload = AiJson.Write(new AiCardPayload(StopKey: location.ClientKey, Stop: payload.Stops.Single(s => s.ClientKey == location.ClientKey)));
+                    await RefreshConfirmedLocationCardsAsync(c, proposal, ct);
                     continuation = null; // Map validation and refreshed cards are sufficient feedback.
                 }
                 card.ActionKey = input.CommandKey; card.ActionHash = hash; card.UpdatedAt = clock.GetUtcNow();

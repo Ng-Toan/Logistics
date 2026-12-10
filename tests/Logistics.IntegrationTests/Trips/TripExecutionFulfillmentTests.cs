@@ -52,7 +52,8 @@ public sealed partial class TripExecutionPostgreSqlTests
     private static async Task<(long Request,long Trip)> Supplement(ReturnSourceFixture f,long sourceTrip)
     {
         var ops=new TripOperationsService(f.Db,f.Clock,TestDepot);var s=(await ops.SourcesAsync(default)).Single(s=>s.TripId==sourceTrip);
-        var draft=await ops.CreateAsync(new(Guid.NewGuid(),s.RequestId,[new(s.ItemId,s.RowVersion,s.AvailableQuantity,s.AvailableWeightKg!.Value,1)],PickupContactName:"Fixture warehouse",PickupContactPhone:"0901234567"),f.Admin,default);
+        var draft=await ops.CreateAsync(new(Guid.NewGuid(),s.RequestId,[new(s.ItemId,s.RowVersion,s.AvailableQuantity,s.AvailableWeightKg!.Value)],PickupContactName:"Fixture warehouse",PickupContactPhone:"0901234567"),f.Admin,default);
+        Assert.Null(Assert.Single(draft.Items!).VolumeM3);
         var ready=await ops.ReadyAsync(draft.RequestId,new(draft.RowVersion,Guid.NewGuid()),f.Admin,default);var start=f.Clock.Now.AddHours(2);
         var created=await new TripManagementService(f.Db,f.Clock).CreateAsync(new(ready.RequestId,start,start.AddHours(1),true,"Fixture agreed time"),f.Admin,default);
         var plan=await f.Planning.PreviewTripAsync(created.Trip.Id,default);await f.Planning.ApplyAsync(created.Trip.Id,new(created.Trip.RowVersion,plan.Basis,start),f.Admin,default);

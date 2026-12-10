@@ -24,7 +24,7 @@ public sealed partial class TransportRequestWriteService
             throw new ValidationException(errors);
         }
 
-        var totals = CalculateTotals(request.CargoLots);
+        var totalWeight = CalculateTotalWeight(request.CargoLots);
 
         await using var transaction =
             await dbContext.Database.BeginTransactionAsync(
@@ -292,7 +292,7 @@ public sealed partial class TransportRequestWriteService
                 lot.Quantity = input.Quantity!.Value;
                 lot.Unit = input.Unit.Trim();
                 lot.WeightKg = input.WeightKg!.Value;
-                lot.VolumeM3 = input.VolumeM3;
+                // Preserve the stored legacy volume when a current client edits other fields.
                 lot.DeclaredValue = input.DeclaredValue;
                 lot.HandlingNote = NormalizeOptional(input.HandlingNote);
                 lotsByKey.Add(input.ClientKey, lot);
@@ -313,8 +313,7 @@ public sealed partial class TransportRequestWriteService
             dbContext.RequestStops.RemoveRange(removedStops);
 
             entity.CustomerId = customerId;
-            entity.TotalWeightKg = totals.WeightKg;
-            entity.TotalVolumeM3 = totals.VolumeM3;
+            entity.TotalWeightKg = totalWeight;
             entity.GeographicStatus = geographicStatus;
             entity.GeographicOverrideReason = null;
             entity.RequestedPickupAt =

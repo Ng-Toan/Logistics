@@ -300,7 +300,7 @@ internal sealed class DriverManagementService : IDriverManagementService
         await _db.VehicleTypes.AsNoTracking()
             .Where(type => type.IsActive)
             .OrderBy(type => type.Name)
-            .Select(type => new VehicleTypeOptionResponse(type.Id, type.Code, type.Name, type.MaximumWeightKg, type.MaximumVolumeM3))
+            .Select(type => new VehicleTypeOptionResponse(type.Id, type.Code, type.Name, type.MaximumWeightKg))
             .ToListAsync(cancellationToken);
 
     private async Task<Driver> GetDriverEntityAsync(long driverId, CancellationToken cancellationToken) =>

@@ -69,7 +69,7 @@ internal sealed partial class AiAssistantService
         await AdminAsync(ct); await RequireLeaseAsync(conversation, lease, ct);
         var c = await OwnedAsync(conversation, ct);
         var p = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(x => x.ConversationId == conversation, ct);
-        if (name is "get_request_context" or "preview_transport_plan")
+        if (name is "get_request_context" or "preview_transport_plan" or "analyze_transport")
         {
             var code = RequestCodeArgument(args);
             var sources = await RequestSourcesAsync(c, code, ct);
@@ -96,6 +96,9 @@ internal sealed partial class AiAssistantService
         if (p is not null)
             foreach (var stop in AiJson.Read<CreateTransportRequestDraftRequest>(p.Payload).Stops.Where(s => !string.IsNullOrEmpty(s.LocationConfirmationToken)))
                 try { locations.Validate(stop); } catch { receiptsValid = false; }
-        return AiJson.Write(new { c.SelectedCustomerId, p?.Fingerprint, p?.Validation, p?.Status, customerState, search, receiptsValid });
+        return AiJson.Write(new { c.SelectedCustomerId, p?.Fingerprint, p?.Validation, p?.Status,
+            planBasis = name == "analyze_transport" && args.ValueKind == JsonValueKind.Object && args.TryGetProperty("action", out var action)
+                && action.ValueKind == JsonValueKind.String && action.GetString() == "Review" ? p?.Plan : null,
+            customerState, search, receiptsValid });
     }
 }

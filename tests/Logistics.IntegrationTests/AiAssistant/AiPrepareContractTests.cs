@@ -35,6 +35,7 @@ public sealed class AiPrepareContractTests
         Assert.Equal("PICKUP", fields["stopType"]!["enum"]![0]!.GetValue<string>());
         Assert.DoesNotContain("locationConfirmationToken", schema.ToJsonString());
         Assert.DoesNotContain("windowStartAt", schema.ToJsonString());
+        Assert.DoesNotContain("volumeM3", schema.ToJsonString());
         Assert.Equal("number", payload["cargoLots"]!["items"]!["properties"]!["weightKg"]!["type"]![0]!.GetValue<string>());
         var args = Json("""{"payload":{"stops":[{"clientKey":"11111111-1111-4111-8111-111111111111","latitude":null}]}}""");
         Assert.True((await session.CallAsync("prepare_request_draft", args, None)).GetProperty("ok").GetBoolean());
@@ -46,7 +47,7 @@ public sealed class AiPrepareContractTests
     [Theory]
     [InlineData("""{"payload":{"stops":[{"clientKey":"11111111-1111-4111-8111-111111111111","latitude":10.123456789}]}}""", "$.payload.stops[0].latitude", "DecimalPrecision")]
     [InlineData("""{"payload":{"stops":[{"clientKey":"11111111-1111-4111-8111-111111111111","locationConfirmationToken":"SYNTHETIC_PRIVATE_VALUE"}]}}""", "$.payload.stops[0].locationConfirmationToken", "UnexpectedField")]
-    [InlineData("""{"payload":{"stops":[{"clientKey":"pickup_1"}]}}""", "$.payload.stops[0].clientKey", "Format")]
+    [InlineData("""{"payload":{"stops":[{"clientKey":" "}]}}""", "$.payload.stops[0].clientKey", "ReferenceFormat")]
     [InlineData("""{"payload":{"cargoLots":[{"weightKg":1500}]}}""", "$.payload.cargoLots[0].clientKey", "Required")]
     [InlineData("""{"payload":{"cargoLots":[{"clientKey":"11111111-1111-4111-8111-111111111111","pickupStopKey":1}]}}""", "$.payload.cargoLots[0].pickupStopKey", "Type")]
     [InlineData("""{"payload":{"cargoLots":[{"clientKey":"11111111-1111-4111-8111-111111111111","weightKg":"1.500 kg"}]}}""", "$.payload.cargoLots[0].weightKg", "Type")]

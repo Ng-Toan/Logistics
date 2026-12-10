@@ -19,7 +19,7 @@ public sealed class McpProtocolTests
             return Task.CompletedTask;
         }, (name, args, _) => { called++; return Task.FromResult(AiJson.Element(new { value = args.GetProperty("query").GetString() })); }, CancellationToken.None);
         var tools = await session.ListAsync(CancellationToken.None);
-        Assert.Equal(8, tools.Count);
+        Assert.Equal(10, tools.Count);
         var result = await session.CallAsync("search_customers", AiJson.Element(new { query = "CUS" }), CancellationToken.None);
         Assert.Equal("CUS", result.GetProperty("value").GetString()); Assert.Equal(1, called);
         var invalid = await session.CallAsync("search_customers", AiJson.Element(new { query = "CUS", actorId = 1 }), CancellationToken.None);

@@ -28,7 +28,7 @@ public sealed partial class TransportRequestEditorViewModel
         CargoLots.Clear();
         foreach (var l in p.CargoLots)
             CargoLots.Add(new TransportRequestCargoEditorItem { ClientKey = l.ClientKey, CargoName = l.CargoName, Unit = l.Unit,
-                QuantityText = Number(l.Quantity), WeightKgText = Number(l.WeightKg), VolumeM3Text = Number(l.VolumeM3),
+                QuantityText = Number(l.Quantity), WeightKgText = Number(l.WeightKg),
                 DeclaredValueText = Number(l.DeclaredValue), HandlingNote = l.HandlingNote ?? "",
                 PickupStopKey = l.PickupStopKey, DeliveryStopKey = l.DeliveryStopKey });
         SelectedStop = Stops.FirstOrDefault(); SelectedLot = CargoLots.FirstOrDefault();

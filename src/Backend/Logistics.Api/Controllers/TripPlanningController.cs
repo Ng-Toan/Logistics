@@ -11,6 +11,10 @@ namespace Logistics.Api.Controllers;
 [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
 public sealed class TripPlanningController(ITripPlanningService planning) : ControllerBase
 {
+    [HttpPost("api/transport-requests/{requestId:long:min(1)}/planning-route-suggestion")]
+    public Task<RequestRouteSuggestion> RequestRoute(long requestId, CancellationToken token)
+        => planning.SuggestRequestRouteAsync(requestId, token);
+
     [HttpPost("api/transport-requests/{requestId:long:min(1)}/planning-preview")]
     public Task<PlanningResult> RequestPreview(long requestId, PlanningInput input, CancellationToken token)
         => planning.PreviewRequestAsync(requestId, input.StartAt, token);

@@ -6,6 +6,27 @@ namespace Logistics.UnitTests.Geospatial;
 
 public class MapSuggestionTests
 {
+    [Fact]
+    public async Task ConfiguredDepotLoadsOnEveryNewSessionAndSurvivesClearingEditableVisitsAndRoute()
+    {
+        var api = new Fake { Depot = new("CompanyDepot", "Chùa Vạn Đức", new() { Latitude = 10.8, Longitude = 106.7 }, "fixture", true) };
+        using (var vm = new MapTestViewModel(api, api))
+        {
+            await vm.LoadCompanyDepotAsync(); await vm.LoadCompanyDepotAsync();
+            Assert.Equal(1, api.DepotCalls); Assert.Equal("Kho", vm.MapSnapshot.Depot!.Label);
+            Assert.Equal("Depot", vm.MapSnapshot.Depot.Kind); Assert.Empty(vm.Points);
+            Add(vm, 0, MapPointKind.Pickup); vm.DeletePoint(vm.Points.Single().Id); vm.ClearRoute();
+            Assert.NotNull(vm.MapSnapshot.Depot); Assert.Empty(vm.MapSnapshot.Points);
+        }
+        using var reopened = new MapTestViewModel(api, api);
+        await reopened.LoadCompanyDepotAsync();
+        Assert.Equal(2, api.DepotCalls); Assert.Equal(10.8, reopened.MapSnapshot.Depot!.Latitude);
+        api.Depot = api.Depot with { Verified = false };
+        using var unverified = new MapTestViewModel(api, api);
+        await unverified.LoadCompanyDepotAsync();
+        Assert.Null(unverified.MapSnapshot.Depot); Assert.Contains("chưa có vị trí", unverified.CollectionMessage);
+    }
+
     private static void Add(MapTestViewModel vm, int i, MapPointKind kind)
     { vm.SelectedResult = new($"Điểm {i}", new() { Latitude = 10.77 + i * .001, Longitude = 106.69 + i * .001 }, null, null); vm.AddPoint(kind); }
     private static void Four(MapTestViewModel vm) { Add(vm, 0, MapPointKind.Pickup); Add(vm, 1, MapPointKind.Pickup); Add(vm, 2, MapPointKind.Delivery); Add(vm, 3, MapPointKind.Delivery); }
@@ -91,9 +112,15 @@ public class MapSuggestionTests
 
     private sealed class Fake : IGeoApiClient, IGeoRouteSuggestionClient
     {
+        public RouteOriginDto? Depot; public int DepotCalls;
+        public Task<RouteOriginDto?> ReadCompanyDepotAsync(CancellationToken t) { DepotCalls++; return Task.FromResult(Depot); }
         public int RouteCalls, SuggestionCalls; public CancellationToken SuggestionToken; public RouteSuggestionRequest? Request;
         public Func<RouteSuggestionRequest, CancellationToken, Task<RouteSuggestionResponse>> Suggest = (r, _) => Task.FromResult(Response(r));
-        public Task<RouteSuggestionResponse> SuggestAsync(RouteSuggestionRequest r, CancellationToken t) { SuggestionCalls++; SuggestionToken = t; Request = r; return Suggest(r, t); }
+        public Task<RouteSuggestionResponse> SuggestAsync(RouteSuggestionRequest r, CancellationToken t)
+        {
+            if (!r.Optimize) { RouteCalls++; return Task.FromResult(Response(r, false)); }
+            SuggestionCalls++; SuggestionToken = t; Request = r; return Suggest(r, t);
+        }
         public Task<RouteResponse> CalculateRouteAsync(RouteRequest r, CancellationToken t)
         {
             RouteCalls++; return Task.FromResult(new RouteResponse(2500, 200, new("LineString", [[106.69, 10.77], [106.70, 10.78]]),

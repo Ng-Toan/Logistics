@@ -25,7 +25,7 @@ public class MultiPointRoutingTests
         Assert.Equal(ids, vm.Points.Select(p => p.Id));
         Assert.Equal(new[] { ServiceAreaState.Inside, ServiceAreaState.Outside, ServiceAreaState.Unverified, ServiceAreaState.Inside }, vm.Points.Select(p => p.Area));
         Assert.All(vm.Points, p => Assert.False(p.IsChecking));
-        Assert.Equal("1.5 km · 2 phút", vm.RouteMetrics);
+        Assert.Equal("1.5 km · 2 phút · Chỉ lấy/giao, chưa gồm từ Kho", vm.RouteMetrics);
         Assert.Contains("1 điểm ngoài vùng; 1 điểm chưa xác minh", vm.RouteWarnings);
     }
 

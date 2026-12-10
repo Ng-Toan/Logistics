@@ -34,7 +34,8 @@ public sealed class CargoLotInput : IValidatableObject
     [System.Text.Json.Serialization.JsonConverter(typeof(ThreeDecimalJsonConverter))]
     public decimal? WeightKg { get; init; }
 
-    [System.Text.Json.Serialization.JsonConverter(typeof(ThreeDecimalJsonConverter))]
+    // Legacy storage compatibility only; ignored by current business validation/writes.
+    // Keep null serialization stable for historical proposal fingerprints/confirmed-command replay.
     public decimal? VolumeM3 { get; init; }
 
     [System.Text.Json.Serialization.JsonConverter(typeof(TwoDecimalJsonConverter))]
@@ -72,8 +73,7 @@ public sealed class CargoLotInput : IValidatableObject
         foreach (var field in new[]
         {
             (Name: nameof(Quantity), Value: Quantity),
-            (Name: nameof(WeightKg), Value: WeightKg),
-            (Name: nameof(VolumeM3), Value: VolumeM3)
+            (Name: nameof(WeightKg), Value: WeightKg)
         })
         {
             if (field.Value is not decimal value)
@@ -88,7 +88,7 @@ public sealed class CargoLotInput : IValidatableObject
                 || decimal.Round(value, 3) != value)
             {
                 yield return new ValidationResult(
-                    $"{(field.Name == nameof(Quantity) ? "Số lượng" : field.Name == nameof(WeightKg) ? "Tổng khối lượng lô" : "Tổng thể tích lô")} phải lớn hơn 0, tối đa " +
+                    $"{(field.Name == nameof(Quantity) ? "Số lượng" : "Tổng khối lượng lô")} phải lớn hơn 0, tối đa " +
                     "99999999999.999 và tối đa 3 chữ số thập phân.",
                     new[] { field.Name });
             }

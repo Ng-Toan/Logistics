@@ -34,7 +34,7 @@ public class CargoLot
     // 10. weight_kg
     public decimal WeightKg { get; set; }
 
-    // 11. volume_m3
+    // Legacy archive only. Current business writes preserve existing values and never require volume.
     public decimal? VolumeM3 { get; set; }
 
     // 12. declared_value
