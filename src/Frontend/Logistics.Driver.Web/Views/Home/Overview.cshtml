@@ -16,6 +16,17 @@
             <div id="executionDetail"></div>
             <aside id="executionGpsPanel" class="execution-card simulation-panel" aria-label="Nguồn vị trí GPS"></aside>
         </div>
+        <section id="incidentSection" class="incident-section" aria-labelledby="incidentTitle">
+            <header class="incident-header">
+                <div><p class="incident-eyebrow">HỖ TRỢ HÀNH TRÌNH</p><h2 id="incidentTitle">Báo cáo sự cố</h2>
+                    <p class="incident-subtitle">Gửi thông tin cho điều phối viên và theo dõi kết quả xử lý.</p></div>
+                <button type="button" id="incidentRefresh" class="btn btn-outline-secondary">↻ &nbsp;Tải lại</button>
+            </header>
+            <div class="incident-layout">
+                <div class="incident-panel incident-new"><div id="incidentForm"></div></div>
+                <div class="incident-panel incident-history"><div id="incidentList" aria-live="polite"></div></div>
+            </div>
+        </section>
         <dialog id="nextWorkDialog" aria-labelledby="nextWorkTitle" closedby="none">
             <h2 id="nextWorkTitle">Đã hoàn tất nhiệm vụ</h2>
             <p id="nextWorkDescription"></p>
@@ -31,4 +42,5 @@
     <script src="~/js/driver-gps-simulation.js" asp-append-version="true"></script>
     <script src="~/js/driver-gps-panel.js" asp-append-version="true"></script>
     <script src="~/js/driver-execution.js" asp-append-version="true"></script>
+    <script src="~/js/driver-incidents.js" asp-append-version="true"></script>
 }

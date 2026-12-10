@@ -8,6 +8,13 @@ public class Incident
     public long TripId { get; set; }
     public long? TripStopId { get; set; }
     public long? ReportedByAccountId { get; set; }
+    public long? RelatedDriverId { get; set; }
+    public string? ContinuationStatus { get; set; }
+    public string? InjuryStatus { get; set; }
+    public Guid? CreationRequestId { get; set; }
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
+    public DateTimeOffset? LocationRecordedAt { get; set; }
     public IncidentType IncidentType { get; set; }
     public IncidentSeverity Severity { get; set; }
     public IncidentStatus Status { get; set; } = IncidentStatus.Open;
