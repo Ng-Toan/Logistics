@@ -50,7 +50,6 @@ public sealed partial class TransportRequestEditorViewModel
                 ImportCode = l.Code ?? Raw(l.RawValues, "Mã lô"), CargoName = l.CargoName ?? Raw(l.RawValues, "Tên hàng"),
                 Unit = l.Unit ?? Raw(l.RawValues, "Đơn vị"), QuantityText = ImportNumber(l.Quantity, l.RawValues, "Số lượng"),
                 WeightKgText = ImportNumber(l.WeightKg, l.RawValues, "Tổng khối lượng (kg)"),
-                VolumeM3Text = ImportNumber(l.VolumeM3, l.RawValues, "Tổng thể tích (m³)"),
                 DeclaredValueText = ImportNumber(l.DeclaredValue, l.RawValues, "Giá trị khai báo"),
                 HandlingNote = l.HandlingNote ?? Raw(l.RawValues, "Lưu ý xử lý"),
                 PickupStopKey = l.PickupStopKey.HasValue && keys.Contains(l.PickupStopKey.Value) ? l.PickupStopKey : null,
@@ -129,7 +128,7 @@ public sealed partial class TransportRequestEditorViewModel
         _ when row is TransportRequestCargoEditorItem l => field switch
         {
             "CargoName" => l.CargoName, "Unit" => l.Unit, "QuantityText" => l.QuantityText, "WeightKgText" => l.WeightKgText,
-            "VolumeM3Text" => l.VolumeM3Text, "DeclaredValueText" => l.DeclaredValueText, "HandlingNote" => l.HandlingNote, _ => ""
+            "DeclaredValueText" => l.DeclaredValueText, "HandlingNote" => l.HandlingNote, _ => ""
         },
         _ => ""
     };
@@ -212,7 +211,7 @@ public sealed partial class TransportRequestEditorViewModel
                 var path = $"CargoLots[{i}].";
                 var input = new CargoLotInput { ClientKey = l.ClientKey, CargoName = l.CargoName, Unit = l.Unit,
                     Quantity = Number(l.QuantityText, true, 3, path + "Quantity"), WeightKg = Number(l.WeightKgText, true, 3, path + "WeightKg"),
-                    VolumeM3 = Number(l.VolumeM3Text, false, 3, path + "VolumeM3"), DeclaredValue = Number(l.DeclaredValueText, false, 2, path + "DeclaredValue"),
+                    DeclaredValue = Number(l.DeclaredValueText, false, 2, path + "DeclaredValue"),
                     PickupStopKey = l.PickupStopKey ?? Guid.Empty, DeliveryStopKey = l.DeliveryStopKey ?? Guid.Empty };
                 Validate(input, path); return input;
             }).ToList();
@@ -240,7 +239,6 @@ public sealed partial class TransportRequestEditorViewModel
             try
             {
                 if (lots.Sum(l => l.WeightKg ?? 0) > 99999999999.999m) Add("TotalWeightKg", "Tổng khối lượng vượt numeric(14,3).");
-                if (lots.Sum(l => l.VolumeM3 ?? 0) > 99999999999.999m) Add("TotalVolumeM3", "Tổng thể tích vượt numeric(14,3).");
             }
             catch (OverflowException) { Add("CargoLots", "Tổng số vượt phạm vi."); }
             foreach (var pending in _sourceIssues)
@@ -263,7 +261,7 @@ public sealed partial class TransportRequestEditorViewModel
         "ContactName" => "Người liên hệ", "ContactPhone" => "Số điện thoại", "Address" => "Địa chỉ",
         "WindowStartText" => "Bắt đầu khung giờ", "WindowEndText" => "Kết thúc khung giờ",
         "CargoName" => "Tên hàng", "Unit" => "Đơn vị", "QuantityText" => "Số lượng", "WeightKgText" => "Tổng khối lượng (kg)",
-        "VolumeM3Text" => "Tổng thể tích (m³)", "DeclaredValueText" => "Giá trị khai báo",
+        "DeclaredValueText" => "Giá trị khai báo",
         "PickupStopKey" => "Mã điểm lấy", "DeliveryStopKey" => "Mã điểm giao", _ => field
     };
 }

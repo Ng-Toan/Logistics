@@ -12,4 +12,5 @@ public sealed record MapRenderSnapshot(bool PickEnabled, MapRenderPoint[] Points
     long DraftRevision = 0, long DraftEditSequence = 0, string? DraftKind = null, string DraftError = "",
     Guid? PopupPointId = null, long PopupRevision = 0, string PopupMode = "view",
     Guid? ErrorPointId = null, string PointError = "", Guid? CompletedActionId = null,
-    bool RequestMode = false, bool SimulationMode = false, long FitRevision = 0, bool Follow = false);
+    bool RequestMode = false, bool SimulationMode = false, long FitRevision = 0, bool Follow = false,
+    MapRenderPoint? Depot = null);

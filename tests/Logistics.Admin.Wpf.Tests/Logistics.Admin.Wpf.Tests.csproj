@@ -13,5 +13,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Frontend/Logistics.Admin.Wpf/Logistics.Admin.Wpf.csproj" />
+    <ProjectReference Include="../Logistics.IntegrationTests/Logistics.IntegrationTests.csproj" />
   </ItemGroup>
 </Project>

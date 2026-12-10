@@ -24,9 +24,9 @@ public sealed class SchemaMappingTests
         foreach (var entity in ReferenceEntities(model.GetEntityTypes()))
         {
             var expected = schema.Tables[entity.GetTableName()!];
-            Assert.Equal(expected.Columns.Keys.Order(), entity.GetProperties().Select(property => property.GetColumnName()!).Order());
+            Assert.Equal(expected.Columns.Keys.Order(), LegacyProperties(entity).Select(property => property.GetColumnName()!).Order());
             Assert.Equal(expected.PrimaryKey, entity.FindPrimaryKey()!.Properties.Select(property => property.GetColumnName()));
-            foreach (var property in entity.GetProperties())
+            foreach (var property in LegacyProperties(entity))
             {
                 var column = expected.Columns[property.GetColumnName()!];
                 Assert.False(property.IsShadowProperty());
@@ -45,10 +45,19 @@ public sealed class SchemaMappingTests
         foreach (var entity in ReferenceEntities(db.GetService<IDesignTimeModel>().Model.GetEntityTypes()))
         {
             var expected = schema.Tables[entity.GetTableName()!];
-            var checks = entity.GetCheckConstraints().ToDictionary(check => check.Name!, check => check.Sql);
+            var checks = entity.GetCheckConstraints().Where(check => check.Name is not
+                ("ck_incident_continuation_status" or "ck_incident_injury_status" or "ck_incident_location"))
+                .ToDictionary(check => check.Name!, check => check.Sql);
             Assert.Equal(expected.Checks.Keys.Order(), checks.Keys.Order());
-            foreach (var check in expected.Checks) Assert.Equal(check.Value, SqlSchemaReference.NormalizeWhitespace(checks[check.Key]));
-            var keys = entity.GetForeignKeys().ToDictionary(key => key.GetConstraintName()!);
+            foreach (var check in expected.Checks)
+            {
+                var expectedSql = check.Key == "incidents_incident_type_check"
+                    ? "incident_type IN ('TRAFFIC', 'ACCIDENT', 'VEHICLE_BREAKDOWN', 'DELIVERY_FAILED', 'STOP_ISSUE', 'OTHER')"
+                    : check.Value;
+                Assert.Equal(expectedSql, SqlSchemaReference.NormalizeWhitespace(checks[check.Key]));
+            }
+            var keys = entity.GetForeignKeys().Where(key => key.GetConstraintName() != "incidents_related_driver_id_fkey")
+                .ToDictionary(key => key.GetConstraintName()!);
             Assert.Equal(expected.ForeignKeys.Select(key => key.Name).Order(), keys.Keys.Order());
             foreach (var key in expected.ForeignKeys)
             {
@@ -59,7 +68,8 @@ public sealed class SchemaMappingTests
                 Assert.Equal(key.DeleteRule == "RESTRICT" ? DeleteBehavior.Restrict : DeleteBehavior.SetNull, actual.DeleteBehavior);
                 Assert.Equal(expected.UniqueKeys.Any(columns => columns.SequenceEqual(key.Columns)), actual.IsUnique);
             }
-            var indexes = entity.GetIndexes().ToDictionary(index => index.GetDatabaseName()!);
+            var indexes = entity.GetIndexes().Where(index => index.GetDatabaseName() != "uq_incident_create_request")
+                .ToDictionary(index => index.GetDatabaseName()!);
             Assert.Equal(expected.Indexes.Select(index => index.Name).Order(), indexes.Keys.Order());
             foreach (var index in expected.Indexes)
             {
@@ -88,10 +98,11 @@ public sealed class SchemaMappingTests
             var check = table.Checks.GetValueOrDefault(checkName) ?? table.Checks[column == "shift_type" ? "ck_schedule_entry_shift" : "ck_cargo_supplement_source"];
             if (column == "shift_type")
                 check = Regex.Match(check, @"ARRAY\['MORNING'.*?\]").Value;
-            var codes = Regex.Matches(check, "'([A-Z][A-Z_]+)'").Select(match => match.Groups[1].Value).Distinct().Order().ToArray();
+            var codes = Regex.Matches(check, "'([A-Z][A-Z_]+)'").Select(match => match.Groups[1].Value).Distinct().ToList();
+            if (entity.GetTableName() == "incidents" && column == "incident_type") codes.Add("STOP_ISSUE");
             var converter = property.GetValueConverter()!;
             var values = Enum.GetValues(type).Cast<object>().ToArray();
-            Assert.Equal(codes, values.Select(value => (string)converter.ConvertToProvider(value)!).Order());
+            Assert.Equal(codes.Order(), values.Select(value => (string)converter.ConvertToProvider(value)!).Order());
             foreach (var value in values) Assert.Equal(value, converter.ConvertFromProvider(converter.ConvertToProvider(value)));
         }
     }
@@ -175,5 +186,31 @@ public sealed class SchemaMappingTests
             or "current_contracts" or "contract_snapshots" or "contract_document_sets"
             or "contract_document_files" or "contract_signing_records" or "contract_pdf_exports"
             // Additive LOG-36 tables are verified against the migrated PostgreSQL schema in AiMigrationTests.
-            or "ai_conversations" or "ai_turns" or "ai_proposals" or "ai_draft_commands" or "ai_conversation_cards"));
+            or "ai_conversations" or "ai_turns" or "ai_proposals" or "ai_draft_commands" or "ai_conversation_cards"
+            // LOG-35 adds this table through a forward migration, not the immutable reference.
+            or "incident_updates"));
+
+    private static IEnumerable<IProperty> LegacyProperties(IEntityType entity) =>
+        entity.GetProperties().Where(property => entity.GetTableName() != "incidents" || property.GetColumnName() is not
+            ("related_driver_id" or "continuation_status" or "injury_status" or "creation_request_id"
+                or "latitude" or "longitude" or "location_recorded_at"));
+
+    [Fact]
+    public void IncidentForwardMigrationFieldsAndRelationshipsAreMapped()
+    {
+        using var db = CreateContext();
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var incident = model.FindEntityType(typeof(Incident))!;
+        foreach (var column in new[] { "related_driver_id", "continuation_status", "injury_status", "creation_request_id", "latitude", "longitude", "location_recorded_at" })
+            Assert.Contains(incident.GetProperties(), property => property.GetColumnName() == column && property.IsNullable);
+        Assert.Contains(incident.GetForeignKeys(), key => key.GetConstraintName() == "incidents_related_driver_id_fkey");
+        Assert.Contains(incident.GetCheckConstraints(), check => check.Name == "ck_incident_location");
+        Assert.Contains(incident.GetCheckConstraints(), check => check.Name == "ck_incident_continuation_status");
+        Assert.Contains(incident.GetCheckConstraints(), check => check.Name == "ck_incident_injury_status");
+        Assert.Contains(incident.GetIndexes(), index => index.GetDatabaseName() == "uq_incident_create_request" && index.IsUnique);
+        var update = model.FindEntityType(typeof(IncidentUpdate))!;
+        Assert.Equal("incident_updates", update.GetTableName());
+        Assert.Contains(update.GetForeignKeys(), key => key.GetConstraintName() == "incident_updates_incident_id_fkey");
+        Assert.Contains(update.GetForeignKeys(), key => key.GetConstraintName() == "incident_updates_author_account_id_fkey");
+    }
 }

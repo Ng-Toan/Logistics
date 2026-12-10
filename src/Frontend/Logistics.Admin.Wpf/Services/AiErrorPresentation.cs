@@ -28,7 +28,7 @@ public sealed record AiErrorPresentation(string Code, string Message, bool Retry
         "ProviderOutputLimit" => new("ProviderOutputLimit", "Phản hồi Gemini vượt giới hạn kích thước nhận. Kết quả chưa được sử dụng.", false),
         "ToolOutputLimit" => new("ToolOutputLimit", "Kết quả công cụ quá lớn. Thu hẹp phạm vi tra cứu trước khi tiếp tục.", false),
         "NoProgress" => new("NoProgress", "Chưa có dữ kiện mới để công cụ thực hiện tiếp. Bạn bổ sung thông tin hoặc điều chỉnh mục tiêu nhé.", false),
-        "IncompleteModelOutput" => new("IncompleteModelOutput", "Phản hồi Gemini bị dừng trước khi hoàn tất. Kết quả chưa được dùng để xác nhận.", false),
+        "IncompleteModelOutput" => new("IncompleteModelOutput", "Gemini chưa hoàn tất phản hồi. Dữ kiện vẫn được giữ; có thể kiểm tra trạng thái và thử lại lượt này.", true),
         "InvalidModelOutput" => new("InvalidModelOutput", "Gemini trả phản hồi không hợp lệ. Kết quả chưa được sử dụng.", false),
         "ProviderUnavailable" => new("ProviderUnavailable", "Dịch vụ AI tạm thời chưa sẵn sàng. Bạn có thể thử lại sau.", true),
         _ => new("AssistantUnavailable", "Chưa nhận được kết quả. Nội dung được giữ; kiểm tra trạng thái hoặc thử lại sau.", true)

@@ -143,7 +143,14 @@ public class RouteLegTests
             r.Coordinates!.Select(p => new ServiceAreaResponse(p, true, null, "2020")).ToArray())
             { Legs = Enumerable.Range(0, r.Coordinates!.Count - 1).Select(i => new RouteLegDto(i, i + 1, i == r.Coordinates.Count - 2 ? 1200 : 0, i == r.Coordinates.Count - 2 ? 120 : 0)).ToArray() };
         public Task<RouteResponse> CalculateRouteAsync(RouteRequest r, CancellationToken token) { RouteCalls++; if (Failure is { } e) throw new GeoApiException(e); return Pending ?? Task.FromResult(Route(r)); }
-        public Task<RouteSuggestionResponse> SuggestAsync(RouteSuggestionRequest r, CancellationToken token) => Task.FromResult(MapSuggestionTests.Response(r));
+        public async Task<RouteSuggestionResponse> SuggestAsync(RouteSuggestionRequest r, CancellationToken token)
+        {
+            if (r.Optimize) return MapSuggestionTests.Response(r);
+            var route = await CalculateRouteAsync(new() { Coordinates = r.Stops!.Select(s => s.Coordinate).ToList() }, token);
+            var ids = r.Stops!.Select(s => s.Id).ToArray();
+            var checks = r.Stops!.Select((s, i) => new StopAreaCheckDto(s.Id, route.ServiceAreaChecks[i])).ToArray();
+            return new(ids, ids, route, route, checks, checks, 0, 0, false, "FixedOrder", 50, "fixture");
+        }
         public Task<ServiceAreaResponse> ValidateServiceAreaAsync(CoordinateDto p, CancellationToken token) => Task.FromResult(new ServiceAreaResponse(p, true, null, "2020"));
         public Task<GeocodeResponse> GeocodeAsync(GeocodeRequest r, CancellationToken token) => throw new NotSupportedException();
     }

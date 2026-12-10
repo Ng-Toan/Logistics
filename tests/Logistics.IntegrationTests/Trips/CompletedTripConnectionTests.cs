@@ -14,6 +14,71 @@ public sealed class CompletedTripConnectionTests
 {
     private static readonly DateTimeOffset Day=DateTimeOffset.Parse("2030-01-07T06:00:00+07:00");
 
+    [Fact]
+    public async Task MissingReturnEtaCannotReuseTheHistoricalDeliveryPoint()
+    {
+        using var f = new Fixture();
+        f.Prior.DepotReturnStartedAt = Day.AddMinutes(60);
+        f.Prior.DepotLatitude = 10.9m; f.Prior.DepotLongitude = 106.7m; f.Prior.DepotLocationSource = "synthetic fixture";
+        await f.Db.SaveChangesAsync();
+        var result = await f.Evaluate(200);
+        Assert.Equal("InsufficientData", Assert.Single(result.Connections, c => c.Direction == "Previous").Outcome);
+        Assert.DoesNotContain(result.Connections, c => c.Direction == "Previous" && c.Mode == "Direct");
+    }
+
+    [Fact]
+    public async Task NeitherDepotNorDirectFitsWithoutMovingThePickupTime()
+    {
+        using var f = new Fixture();
+        var previous = Assert.Single((await f.Evaluate(170)).Connections, c => c.Direction == "Previous");
+        Assert.Equal("Failed", previous.Outcome); Assert.Equal("Direct", previous.Mode);
+        Assert.True(previous.ShortfallSeconds > 0); Assert.Equal(Day.AddMinutes(170), previous.ArrivalAt);
+    }
+
+    [Theory]
+    [InlineData(false, 53, "ViaDepot")]
+    [InlineData(true, 51, "Direct")]
+    public async Task DriverSpecificOriginParticipatesInOrderingBeforeChainFeasibilityIsConcluded(bool direct, long first, string mode)
+    {
+        using var f = new Fixture();
+        f.Db.RequestStops.Local.Single(s => s.Id == 52).SequenceNumber = 3;
+        f.Db.RequestStops.Add(new RequestStop { Id = 53, RequestId = 41, StopType = StopType.Pickup, SequenceNumber = 2,
+            Latitude = 10.72m, Longitude = 106.69m, LocationConfirmedAt = Day });
+        f.Db.CargoLots.Add(new CargoLot { Id = 62, RequestId = 41, PickupStopId = 53, DeliveryStopId = 52,
+            WeightKg = 100, VolumeM3 = 1, Quantity = 1 });
+        await f.Db.SaveChangesAsync();
+        var provider = new CandidateProvider(direct);
+        var config = new Logistics.Application.Trips.CompanyHandoverOptions { Latitude = 10.9m, Longitude = 106.7m,
+            VerificationSource = "synthetic fixture only" };
+        var planner = new TripPlanningService(f.Db, provider, f.Clock, Microsoft.Extensions.Options.Options.Create(config));
+        var suggestion = new RouteSuggestionService(provider, provider, provider, new(), new(), new(config));
+        var manifest = await planner.LoadAsync(41, null, default);
+        var plan = await planner.CalculateAsync(manifest, Day.AddMinutes(180), default);
+        var initial = Assert.Single(await planner.RequestCandidatesAsync(41, Day.AddMinutes(180), default));
+        var candidate = await planner.PreviewDriverRouteAsync(manifest, plan, initial, suggestion, default);
+        Assert.NotNull(candidate.Plan); Assert.Equal(first, candidate.Plan!.Stops[0].StopId);
+        Assert.Equal(mode, Assert.Single(candidate.Evaluation.Connections, c => c.Direction == "Previous").Mode);
+        Assert.Equal("Eligible", candidate.Evaluation.Outcome);
+        Assert.Equal(Day.AddMinutes(180), candidate.Plan.StartAt); Assert.Equal(1800, candidate.Plan.BufferSeconds);
+        Assert.Single(candidate.Evaluation.Connections, c => c.Direction == "TerminalReturn");
+    }
+
+    private sealed class CandidateProvider(bool direct) : IRoutingService, IRouteCostMatrixService, IServiceAreaValidator
+    {
+        private double Cost(GeoCoordinate a, GeoCoordinate b) =>
+            a.Latitude == 10.81 && b.Latitude == 10.9 && direct ? 10000 :
+            a.Latitude == 10.9 ? b.Latitude == 10.72 ? 1 : 50 :
+            a.Latitude == 10.81 ? b.Latitude == 10.70 ? 1 : 50 : 1;
+        public Task<RouteCalculationResult> CalculateAsync(IReadOnlyList<GeoCoordinate> p, CancellationToken ct)
+        {
+            var legs = p.Zip(p.Skip(1), (a, b) => new RouteLegResult(Cost(a, b) * 10, Cost(a, b))).ToArray();
+            return Task.FromResult(new RouteCalculationResult(legs.Sum(l => l.DistanceMeters), legs.Sum(l => l.DurationSeconds), p) { Legs = legs });
+        }
+        public Task<RouteCostMatrix> GetAsync(IReadOnlyList<GeoCoordinate> p, CancellationToken ct) => Task.FromResult(new RouteCostMatrix(
+            p.Select(a => p.Select(b => (double?)Cost(a, b)).ToArray()).ToArray(), p.Select(a => p.Select(b => (double?)(Cost(a, b) * 10)).ToArray()).ToArray()));
+        public ServiceAreaResult Validate(GeoCoordinate p) => new(p, true, null, "synthetic");
+    }
+
     [Theory][InlineData(180,"Direct",1)][InlineData(200,"ViaDepot",2)]
     public async Task DepotIsPreferredAndDirectOnlyReplacesTheIntermediateReturn(int minute,string mode,int legs)
     {
@@ -53,26 +118,28 @@ public sealed class CompletedTripConnectionTests
     }
 
     [Theory][InlineData(false)][InlineData(true)]
-    public async Task MissingVolumeDoesNotMaskDefiniteFailureOrBecomeZero(bool onlyMissing)
+    public async Task MissingVolumeIsIgnoredWhileEmploymentFailureStillBlocks(bool onlyMissing)
     {
         using var f=new Fixture();var lot=f.Db.CargoLots.Local.Single(l=>l.RequestId==41);lot.VolumeM3=null;
         if(!onlyMissing)f.Db.Drivers.Local.Single(d=>d.Id==7).EmploymentStatus=DriverEmploymentStatus.OnLeave;
         await f.Db.SaveChangesAsync();var result=await f.Evaluate(180);
-        Assert.Equal(onlyMissing ? "InsufficientData" : "Ineligible",result.Outcome);
-        var volume=Assert.Single(result.Conditions!,c=>c.Code=="VolumeCapacity");Assert.Equal("InsufficientData",volume.Outcome);Assert.Null(Assert.Single(volume.Values).Actual);
-        Assert.Contains(volume.Resources,r=>r.Kind=="CargoLot" && r.Id==lot.Id);Assert.DoesNotContain(result.Conditions!,c=>c.Code=="VolumeCapacity" && c.Outcome=="Failed");
+        Assert.Equal(onlyMissing ? "Eligible" : "Ineligible",result.Outcome);
+        Assert.DoesNotContain(result.Conditions!,c=>c.Code=="VolumeCapacity");
         if(!onlyMissing)Assert.Contains(result.Conditions!,c=>c.Code=="Employment" && c.Outcome=="Failed");
     }
 
     [Fact]
-    public async Task ExactWeightLimitPassesWhileVolumeFailsWithIndependentValues()
+    public async Task LegacyOversizeVolumeIsIgnoredButExcessWeightStillFails()
     {
         using var f=new Fixture();var lot=f.Db.CargoLots.Local.Single(l=>l.RequestId==41);lot.WeightKg=1500;lot.VolumeM3=12;
         var vehicle=f.Db.VehicleTypes.Local.Single(v=>v.Id==90);vehicle.MaximumWeightKg=1500;vehicle.MaximumVolumeM3=10;
         await f.Db.SaveChangesAsync();var result=await f.Evaluate(180);
-        Assert.Equal("Ineligible",result.Outcome);
+        Assert.Equal("Eligible",result.Outcome);
         var weight=Assert.Single(result.Conditions!,c=>c.Code=="WeightCapacity");Assert.Equal("Passed",weight.Outcome);Assert.Equal(new EvaluationValue("Khối lượng",1500,1500,"kg"),Assert.Single(weight.Values));
-        var volume=Assert.Single(result.Conditions!,c=>c.Code=="VolumeCapacity");Assert.Equal("Failed",volume.Outcome);Assert.Contains("vượt 2 m³",volume.Message);
+        Assert.DoesNotContain(result.Conditions!,c=>c.Code=="VolumeCapacity");
+        lot.WeightKg=1500.001m; await f.Db.SaveChangesAsync();
+        var overweight=await f.Evaluate(180); Assert.Equal("Ineligible",overweight.Outcome);
+        Assert.Contains(overweight.Conditions!,c=>c.Code=="WeightCapacity" && c.Outcome=="Failed");
     }
 
     [Theory][InlineData("none","Failed")][InlineData("outside","Failed")][InlineData("buffer","Passed")]
@@ -81,7 +148,10 @@ public sealed class CompletedTripConnectionTests
         using var f=new Fixture();var shift=f.Db.WorkScheduleEntries.Local.Single();
         if(scenario=="none")f.Db.WorkSchedules.Local.Single().Status=WorkScheduleStatus.Draft;
         else shift.EndAt=Day.AddMinutes(scenario=="outside" ? 220 : 230); // start09:00, execution09:50, occupied10:50.
-        await f.Db.SaveChangesAsync();var result=await f.Evaluate(180);
+        await f.Db.SaveChangesAsync();
+        var candidates = await f.Planning.RequestCandidatesAsync(41, Day.AddMinutes(180), default);
+        Assert.Equal(expected == "Passed", candidates.Any(c => c.DriverId == 7));
+        var result=await f.EvaluateDirect(180);
         var check=Assert.Single(result.Conditions!,c=>c.Code=="Shift");Assert.Equal(expected,check.Outcome);
         Assert.Equal(Day.AddMinutes(230),check.RequiredEndAt);
         if(scenario=="none")Assert.Null(check.ReferenceStartAt);
@@ -90,11 +160,13 @@ public sealed class CompletedTripConnectionTests
     }
 
     [Fact]
-    public async Task MissingRelatedPlanIncludesCodeResourceAndDoesNotHideFailedVolume()
+    public async Task MissingRelatedPlanStillBlocksDespiteIgnoringLegacyVolume()
     {
         using var f=new Fixture();f.Prior.CompletedAt=null;f.Prior.Status=TripStatus.Assigned;
         f.Db.CargoLots.Local.Single(l=>l.RequestId==41).VolumeM3=101;await f.Db.SaveChangesAsync();
         var result=await f.Evaluate(180);Assert.Equal("Ineligible",result.Outcome);
+        Assert.DoesNotContain(result.Conditions!,c=>c.Code=="VolumeCapacity");
+        Assert.Contains(result.Conditions!,c=>c.Code=="ConnectionTime" && c.Outcome=="Failed");
         var missing=Assert.Single(result.Conditions!,c=>c.Code=="OtherPlanMissing");Assert.Equal("InsufficientData",missing.Outcome);Assert.Contains("PRIOR-21",missing.Message);
         Assert.Contains("giờ hết chiếm lịch",missing.Message);Assert.Equal(21,Assert.Single(missing.Resources).Id);Assert.DoesNotContain(result.Issues,i=>i.Code=="Overlap");
     }
@@ -345,6 +417,15 @@ public sealed class CompletedTripConnectionTests
             await Db.SaveChangesAsync();
         }
         public async Task<DriverPlanningResult> Evaluate(int minute) => (await Planning.RequestCandidatesAsync(41,Day.AddMinutes(minute),default)).Single();
+        public async Task<DriverPlanningResult> EvaluateDirect(int minute)
+        {
+            var manifest = await Planning.LoadAsync(41, null, default);
+            var plan = await Planning.CalculateAsync(manifest, Day.AddMinutes(minute), default);
+            return await Planning.EvaluateAsync(new Trip { RequestId = 41, ExecutionStartAt = plan.StartAt,
+                ExecutionCompletionAt = plan.CompletionAt, OccupiedUntil = plan.OccupiedUntil, PlanningBasis = manifest.Basis,
+                PlanningSnapshot = System.Text.Json.JsonSerializer.Serialize(plan), PlanningPolicyVersion = plan.PolicyVersion },
+                Db.Drivers.Local.Single(d => d.Id == 7), manifest, default, requireDispatch: false);
+        }
         public void Dispose(){scope.Dispose();factory.Dispose();}
     }
     private sealed class Clock : TimeProvider {public DateTimeOffset Now;public override DateTimeOffset GetUtcNow()=>Now;}

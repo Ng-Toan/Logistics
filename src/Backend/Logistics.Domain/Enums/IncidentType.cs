@@ -6,5 +6,6 @@ public enum IncidentType
     Accident = 2,
     VehicleBreakdown = 3,
     DeliveryFailed = 4,
-    Other = 5
+    Other = 5,
+    StopIssue = 6
 }

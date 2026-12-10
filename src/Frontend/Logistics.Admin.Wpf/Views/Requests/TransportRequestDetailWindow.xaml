@@ -115,18 +115,11 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                        <UniformGrid Columns="2" Margin="0,0,0,16">
+                        <UniformGrid Columns="1" Margin="0,0,0,16">
                             <Border Style="{StaticResource InfoCard}" Margin="0,0,8,0">
                                 <StackPanel>
                                     <TextBlock Text="Tổng khối lượng" Style="{StaticResource InfoLabel}"/>
                                     <TextBlock Text="{Binding Summary.TotalWeightKg, StringFormat='{}{0:0.###} kg'}"
-                                               FontSize="26" FontWeight="SemiBold" Foreground="#172033"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource InfoCard}" Margin="8,0,0,0">
-                                <StackPanel>
-                                    <TextBlock Text="Tổng thể tích" Style="{StaticResource InfoLabel}"/>
-                                    <TextBlock Text="{Binding Summary.TotalVolumeM3, StringFormat='{}{0:0.###} m³'}"
                                                FontSize="26" FontWeight="SemiBold" Foreground="#172033"/>
                                 </StackPanel>
                             </Border>
@@ -328,10 +321,6 @@
                         <DataGridTextColumn Header="Tổng khối lượng lô (kg)"
                                             Binding="{Binding WeightKg, StringFormat=0.###, ConverterCulture=en-US}"
                                             Width="130" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
-
-                        <DataGridTextColumn Header="Tổng thể tích lô (m³)"
-                                            Binding="{Binding VolumeM3, StringFormat=0.###, ConverterCulture=en-US}"
-                                            Width="120" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
                         <DataGridTextColumn Header="Giá trị khai báo (VNĐ)"
                                             Binding="{Binding DeclaredValue}"

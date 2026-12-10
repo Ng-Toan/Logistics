@@ -12,6 +12,80 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
 {
     private static readonly CancellationToken None = CancellationToken.None;
 
+    [Log36PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WeightFollowUpMalformedMessageAndRetryUseTheExistingProposal(bool retry)
+    {
+        await using var db = fixture.Db(); var customer = await fixture.CustomerAsync();
+        using var model = new GeminiReviewProbe(); var service = fixture.Service(db, model);
+        var c = await service.StartAsync(new(), None);
+        var input = AiProposalReferenceTests.Input(); input["payload"]!["customerId"] = customer;
+        var seed = Logistics.Infrastructure.AiAssistant.Mcp.AiProposalReferences.Read(AiJson.Element(input), c.Id);
+        c = await service.EditAsync(c.Id, new(0, seed), None);
+        var original = c.Proposal!; var oldCard = c.Cards!.Single(card => card.Kind == "DraftConfirmation");
+        var edit = new JsonObject { ["payload"] = Logistics.Infrastructure.AiAssistant.Mcp.AiProposalToolInput.ModelPayload(seed) };
+        edit["payload"]!["cargoLots"]![1]!["weightKg"] = 1000;
+        Guid? failedId = null;
+        if (retry)
+        {
+            model.Script = (_, _, _) => new(System.Net.HttpStatusCode.ServiceUnavailable);
+            c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "lô 2 là 1000kg"), None);
+            failedId = c.Turns[^1].Id; Assert.Equal("ProviderUnavailable", c.Turns[^1].ErrorCode);
+        }
+        var malformedRound = model.LogicalCalls + 1;
+        model.Script = (round, _, _) => round == malformedRound ? new(System.Net.HttpStatusCode.OK)
+            { Content = new StringContent("""{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL","content":{"parts":[{"text":"fixture"}]}}]}""") }
+            : GeminiReviewProbe.Reply(GeminiReviewProbe.Say(edit.ToJsonString()));
+        var message = new AiChatInput(Guid.NewGuid(), c.Version, retry ? "lô 2 là 1000kg" : "trọng lượng là 1000 kg á", failedId);
+        c = await service.ChatAsync(c.Id, message, None);
+        Assert.Null(c.Turns[^1].ErrorCode); Assert.Equal(retry ? "Retry" : "Message", c.Turns[^1].Details!.Source);
+        Assert.Equal(2, c.Turns[^1].Details!.ModelCalls);
+        Assert.DoesNotContain(c.Turns[^1].Details!.Tools!, t => t.Name == "geocode_address");
+        Assert.Equal(1000, c.Proposal!.Payload.CargoLots[1].WeightKg);
+        Assert.Equal(customer, c.Proposal.Payload.CustomerId);
+        Assert.Equal(original.Payload.Stops.Select(s => s.ClientKey), c.Proposal.Payload.Stops.Select(s => s.ClientKey));
+        Assert.Equal(original.Payload.CargoLots.Select(l => l.ClientKey), c.Proposal.Payload.CargoLots.Select(l => l.ClientKey));
+        Assert.Equal("Invalidated", c.Cards!.Single(card => card.Id == oldCard.Id).Status);
+        var count = model.LogicalCalls;
+        c = await service.ChatAsync(c.Id, message, None);
+        Assert.Equal(count, model.LogicalCalls);
+        Assert.False(await db.TransportRequests.AnyAsync(r => r.CustomerId == customer));
+    }
+
+    [Log36PostgreSqlFact]
+    public async Task SelectedCustomerAndAllRowsSurviveMissingClothingWeightAndItsFollowUp()
+    {
+        await using var db = fixture.Db();
+        var customer = await fixture.CustomerAsync();
+        var code = await db.Customers.Where(c => c.Id == customer).Select(c => c.CustomerCode).SingleAsync();
+        var arguments = AiProposalReferenceTests.Input(); arguments["payload"]!["customerId"] = customer;
+        using var model = new GeminiReviewProbe { Script = (round, _, _) => round == 1
+            ? ReplyTool("search_customers", new() { ["query"] = code, ["purpose"] = "SelectForDraft" })
+            : ReplyTool("prepare_request_draft", arguments) };
+        var service = fixture.Service(db, model, testClock: new FixtureClock());
+        var c = await service.StartAsync(new(), None);
+        c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Soạn đề xuất hai điểm lấy: gạo 1000 kg và 10 thùng quần áo."), None);
+        var choice = Assert.Single(c.Cards!, item => item.Kind == "CustomerChoice");
+        c = await service.ActOnCardAsync(c.Id, choice.Id, new(Guid.NewGuid(), "SelectCustomer", customer), None);
+        var first = c.Proposal!;
+        Assert.Equal(customer, first.Payload.CustomerId); Assert.Equal(3, first.Payload.Stops.Count); Assert.Equal(2, first.Payload.CargoLots.Count);
+        Assert.Null(first.Payload.CargoLots[1].WeightKg); Assert.Equal(1000, first.Payload.CargoLots[0].WeightKg);
+        Assert.Contains("Quần áo", c.Turns[^1].Answer); Assert.Contains("Tổng khối lượng (kg)", c.Turns[^1].Answer);
+        var priorCard = c.Cards!.Last(item => item.Kind == "DraftConfirmation");
+        var patch = new JsonObject { ["payload"] = Logistics.Infrastructure.AiAssistant.Mcp.AiProposalToolInput.ModelPayload(first.Payload) };
+        patch["payload"]!["cargoLots"]![1]!["weightKg"] = 250;
+        model.Script = (_, _, _) => ReplyTool("prepare_request_draft", patch);
+        c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "10 thùng quần áo tổng 250 kg."), None);
+        Assert.Equal(first.Payload.Stops.Select(s => s.ClientKey), c.Proposal!.Payload.Stops.Select(s => s.ClientKey));
+        Assert.Equal(first.Payload.CargoLots.Select(l => l.ClientKey), c.Proposal.Payload.CargoLots.Select(l => l.ClientKey));
+        Assert.Equal(250, c.Proposal.Payload.CargoLots[1].WeightKg); Assert.Equal(10, c.Proposal.Payload.CargoLots[1].Quantity);
+        Assert.Equal(first.Payload.Stops[1].ClientKey, c.Proposal.Payload.CargoLots[1].PickupStopKey);
+        Assert.Equal("Invalidated", c.Cards!.Single(card => card.Id == priorCard.Id).Status);
+        Assert.False(await db.TransportRequests.AnyAsync(request => request.CustomerId == customer));
+        Assert.Equal(3, model.LogicalCalls);
+    }
+
     [Log36PostgreSqlFact]
     public async Task CorrectedPrecisionAfterGeocodeProducesCardsAndAdminConfirmationIsIdempotent()
     {
@@ -108,13 +182,14 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         var service = fixture.Service(db, fake, testClock: new FixtureClock());
         var c = await service.StartAsync(new(), None);
         c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Chuẩn bị đề xuất, tôi chưa có liên hệ điểm lấy."), None);
-        Assert.Contains("liên hệ ở điểm lấy", c.Turns[^1].Answer);
+        Assert.Contains("Điểm lấy 1 – Người liên hệ", c.Turns[^1].Answer);
+        Assert.Contains("Điểm lấy 1 – Số điện thoại", c.Turns[^1].Answer);
         Assert.Equal("NeedsInformation", c.Turns[^1].DraftAction?.State);
         Assert.False(c.Proposal!.Validation.CanCreateDraft);
         Assert.Contains(c.Proposal.Validation.Issues, issue => issue.Field.Contains("ContactPhone", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(c.Cards!, card => card.Kind == "DraftConfirmation" && card.Status == "Pending");
         Assert.False(await db.TransportRequests.AnyAsync(r => r.CustomerId == customer));
-        Assert.Equal(2, fake.LogicalCalls);
+        Assert.Equal(1, fake.LogicalCalls);
     }
 
     [Log36PostgreSqlFact]
@@ -252,6 +327,11 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         using var fake = new GeminiReviewProbe { Script = (round, _, body) =>
         {
             if (round == 1) return ReplyTool("search_customers", new() { ["query"] = code, ["purpose"] = "SelectForDraft" });
+            if (round == 5 && stopped)
+            {
+                Assert.False(body.ContainsKey("tools"));
+                return GeminiReviewProbe.Reply(GeminiReviewProbe.Say(new JsonObject { ["payload"] = draft.DeepClone() }.ToJsonString()));
+            }
             var contents = body["contents"]!.AsArray();
             if (round == 2)
                 Assert.Contains(code, contents.ToJsonString());
@@ -298,8 +378,8 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         var turn = c.Turns[^1];
         var details = turn.Details!;
         Assert.Equal("Action:SelectCustomer", details.Source);
-        Assert.Equal(3, details.ModelCalls);
-        Assert.Equal(3, details.HttpAttempts);
+        Assert.Equal(stopped ? 4 : 3, details.ModelCalls);
+        Assert.Equal(stopped ? 4 : 3, details.HttpAttempts);
         Assert.Equal(0, details.Retries);
         Assert.Equal(2, details.Tools!.Count(t => t.Name == "geocode_address" && t.Outcome == "Completed"));
         Assert.Equal(request, c.Turns[0].UserText);
@@ -307,37 +387,29 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         Assert.False(await db.TransportRequests.AnyAsync(r => r.CustomerId == customer));
 
         var final = details.Attempts[^1];
-        Assert.Equal(3, final.CallOrdinal);
+        Assert.Equal(stopped ? 4 : 3, final.CallOrdinal);
         Assert.Equal(1, final.AttemptOrdinal);
         Assert.Equal(200, final.HttpStatus);
         Assert.Equal(4096, final.ProviderResponse?.MaxOutputTokens);
         Assert.All(details.Attempts.Take(2), attempt => Assert.Equal(1, attempt.ProviderResponse?.ThoughtSignatureCount));
         if (stopped)
         {
-            Assert.Equal("IncompleteModelOutput", turn.ErrorCode);
-            Assert.Equal("IncompleteModelOutput", final.Code);
-            Assert.Equal("MALFORMED_FUNCTION_CALL", final.ProviderResponse?.FinishReason);
-            Assert.Equal(5000, final.InputTokens);
-            Assert.Equal(11, final.OutputTokens);
-            Assert.Equal(200, final.ThoughtTokens);
-            Assert.Equal(1, final.ProviderResponse?.FunctionCallCount);
-            Assert.DoesNotContain(details.Tools!, t => t.Name == "prepare_request_draft");
-            Assert.Null(turn.Answer);
-            Assert.Null(turn.DraftAction);
-            Assert.Null(c.Proposal);
-            Assert.DoesNotContain(c.Cards!, k => k.Kind == "DraftConfirmation");
+            var failed = details.Attempts[^2];
+            Assert.Equal("IncompleteModelOutput", failed.Code);
+            Assert.Equal("MALFORMED_FUNCTION_CALL", failed.ProviderResponse?.FinishReason);
+            Assert.Equal(5000, failed.InputTokens); Assert.Equal(11, failed.OutputTokens);
+            Assert.Equal(200, failed.ThoughtTokens); Assert.Equal(1, failed.ProviderResponse?.FunctionCallCount);
+            Assert.Equal("StructuredJson", final.ProviderResponse?.ResponseMode);
             var metadata = await db.Set<AiTurn>().Where(t => t.Id == turn.Id).Select(t => t.Invocations).SingleAsync();
             Assert.DoesNotContain("CANARY", metadata);
             Assert.DoesNotContain("fixture-signature", metadata);
         }
-        else
-        {
-            Assert.Equal("STOP", final.ProviderResponse?.FinishReason);
-            Assert.Equal("AwaitingLocation", turn.DraftAction?.State);
-            Assert.Equal(date, c.Proposal!.Payload.RequestedPickupAt);
-            Assert.All(c.Proposal.Payload.Stops, stop => Assert.Null(stop.LocationConfirmationToken));
-            Assert.Contains(c.Cards!, k => k.Kind == "DraftConfirmation" && k.Status == "Pending");
-        }
+        Assert.Null(turn.ErrorCode); Assert.Equal("STOP", final.ProviderResponse?.FinishReason);
+        Assert.Equal("AwaitingLocation", turn.DraftAction?.State);
+        Assert.Equal(date, c.Proposal!.Payload.RequestedPickupAt);
+        Assert.All(c.Proposal.Payload.Stops, stop => Assert.Null(stop.LocationConfirmationToken));
+        Assert.Single(details.Tools!, t => t.Name == "prepare_request_draft" && t.Outcome == "Completed");
+        Assert.Contains(c.Cards!, k => k.Kind == "DraftConfirmation" && k.Status == "Pending");
     }
 
     [Log36PostgreSqlFact]
@@ -391,6 +463,7 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
             3 when outcome == "UnexpectedFunction" => ReplyTool("prepare_request_draft", arguments),
             3 when outcome == "Question" => GeminiReviewProbe.Reply(GeminiReviewProbe.Say(new JsonObject { ["question"] = question }.ToJsonString())),
             3 => GeminiReviewProbe.Reply(GeminiReviewProbe.Say(arguments.ToJsonString())),
+            4 when outcome == "InvalidArguments" => GeminiReviewProbe.Reply(GeminiReviewProbe.Say(arguments.ToJsonString())),
             _ => throw new InvalidOperationException("Unexpected generation.")
         }};
         var service = fixture.Service(db, fake, geocoding: new RecoveryGeocoder(outcome == "GeocodeUnavailable"), testClock: new FixtureClock());
@@ -405,7 +478,7 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         static string[] Names(JsonObject body) => body["tools"]![0]!["functionDeclarations"]!.AsArray()
             .Select(tool => tool!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(new[] { "geocode_address", "prepare_request_draft", "validate_request_proposal" }, Names(fake.Bodies[1]));
-        Assert.Equal(3, fake.Bodies.Count);
+        Assert.Equal(outcome == "InvalidArguments" ? 4 : 3, fake.Bodies.Count);
         var recovery = fake.Bodies[2];
         Assert.False(recovery.ContainsKey("tools"));
         Assert.False(recovery.ContainsKey("toolConfig"));
@@ -424,8 +497,8 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         Assert.DoesNotContain("CANARY", history);
         var turn = c.Turns[^1];
         var details = turn.Details!;
-        Assert.Equal(2, details.ModelCalls);
-        Assert.Equal(2, details.HttpAttempts);
+        Assert.Equal(outcome == "InvalidArguments" ? 3 : 2, details.ModelCalls);
+        Assert.Equal(outcome == "InvalidArguments" ? 3 : 2, details.HttpAttempts);
         Assert.Equal(0, details.Retries);
         Assert.Equal("MALFORMED_FUNCTION_CALL", details.Attempts[0].ProviderResponse?.FinishReason);
         Assert.Equal("StructuredJson", details.Attempts[1].ProviderResponse?.ResponseMode);
@@ -443,9 +516,10 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
             if (outcome == "Question") Assert.Equal(question, turn.Answer);
             if (outcome == "InvalidArguments")
             {
-                var tool = Assert.Single(details.Tools!, t => t.Name == "prepare_request_draft");
+                var tool = Assert.Single(details.Tools!, t => t.Name == "prepare_request_draft" && t.Outcome == "Failed");
                 Assert.Equal("InvalidArguments", tool.Code);
                 Assert.Equal("$.payload.stops[0].latitude", tool.ArgumentIssue?.Path);
+                Assert.Contains(details.Tools!, t => t.Name == "prepare_request_draft" && t.Outcome == "Skipped" && t.Code == "NoProgress");
             }
             Assert.Null(turn.DraftAction);
             Assert.Null(c.Proposal);
@@ -484,7 +558,188 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         Assert.False(await db.TransportRequests.AnyAsync(request => request.CustomerId == customer));
         var replay = await service.ActOnCardAsync(c.Id, card.Id, selection, None);
         Assert.Equal(turn.Id, replay.Turns[^1].Id);
-        Assert.Equal(3, fake.LogicalCalls);
+        Assert.Equal(outcome == "InvalidArguments" ? 4 : 3, fake.LogicalCalls);
+    }
+
+    [Log36PostgreSqlFact]
+    public async Task ContactConversationKeepsStopsAndWritesOnlyOnConfirmation()
+    {
+        const string pickupPhone = "0586000019";
+        const string deliveryPhone = "0912000078";
+        const string changedPhone = "0912000079";
+        await using var db = fixture.Db();
+        var customer = await fixture.CustomerAsync();
+        var seed = AiPostgreSqlFixture.Payload(customer, 1500);
+        var incomplete = AiJson.Read<CreateTransportRequestDraftRequest>(NonContacts(seed));
+        var providers = new NoContactLookup();
+        using var fake = new GeminiReviewProbe();
+        var (service, regularWriter) = fixture.Services(db, fake, new AiPostgreSqlFixture.Actor(fixture.AdminId), providers, providers);
+        var c = await service.StartAsync(new(), None);
+        c = await service.EditAsync(c.Id, new(0, incomplete), None);
+        var old = c.Proposal!;
+        var oldCard = Assert.Single(c.Cards!, card => card.Kind == "DraftConfirmation" && card.Status == "Pending");
+
+        async Task SayAsync(string text, Func<System.Net.Http.HttpResponseMessage> reply)
+        {
+            fake.Script = (_, _, _) => reply();
+            c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, text), None);
+        }
+
+        await SayAsync("Tiếp tục soạn đề xuất.", () => ReplyTool("prepare_request_draft", new()
+        {
+            ["payload"] = Logistics.Infrastructure.AiAssistant.Mcp.AiProposalToolInput.ModelPayload(incomplete)
+        }));
+        var question = c.Turns[^1].Answer!;
+        foreach (var point in new[] { "Điểm lấy 1", "Điểm giao 1" })
+        {
+            Assert.Contains(point + " – Người liên hệ", question);
+            Assert.Contains(point + " – Số điện thoại", question);
+        }
+        var invalid = await Assert.ThrowsAsync<Logistics.Application.Common.Exceptions.ValidationException>(() =>
+            regularWriter.CreateDraftAsync(incomplete, None));
+        Assert.Equal(invalid.Errors.Keys.Order(), c.Proposal!.Validation.Issues.Select(i => i.Field).Distinct().Order());
+        Assert.False(c.Proposal.Validation.CanCreateDraft);
+
+        JsonObject Change(int index, string? name = null, string? phone = null)
+        {
+            var edit = new JsonObject { ["clientKey"] = c.Proposal!.Payload.Stops[index].ClientKey };
+            if (name is not null) edit["contactName"] = name;
+            if (phone is not null) edit["contactPhone"] = phone;
+            return edit;
+        }
+
+        Task PatchAsync(string message, params JsonObject[] updates) => SayAsync(message, () =>
+        {
+            var p = c.Proposal!;
+            return ReplyTool("update_proposal_contacts", new()
+            {
+                ["proposalId"] = p.Id, ["version"] = p.Version, ["fingerprint"] = p.Fingerprint,
+                ["stops"] = new JsonArray(updates.Select(update => update.DeepClone()).ToArray())
+            });
+        });
+
+        await PatchAsync("Người liên hệ lấy là anh A.", Change(0, name: "anh A"));
+        Assert.Equal("anh A", c.Proposal!.Payload.Stops[0].ContactName);
+        Assert.DoesNotContain("Điểm lấy 1 – Người liên hệ", c.Turns[^1].Answer);
+        Assert.Contains("Điểm giao 1 – Người liên hệ", c.Turns[^1].Answer);
+        await PatchAsync("Số điện thoại điểm lấy là 123.", Change(0, phone: "123"));
+        Assert.Contains(VietnamContactPhone.Message, c.Turns[^1].Answer);
+        Assert.False(c.Proposal!.Validation.CanCreateDraft);
+        await PatchAsync($"Tôi muốn chỉnh sửa đề xuất: người liên hệ lấy là anh A sđt là {pickupPhone} và người liên hệ giao là Chị B số đt {deliveryPhone}",
+            Change(0, "anh A", pickupPhone), Change(1, "Chị B", deliveryPhone));
+        Assert.Equal(pickupPhone, c.Proposal!.Payload.Stops[0].ContactPhone);
+        Assert.Equal(deliveryPhone, c.Proposal.Payload.Stops[1].ContactPhone);
+        await PatchAsync("Chỉ sửa số điện thoại giao thành +84 912 000 079.", Change(1, phone: "+84 912 000 079"));
+        var ready = c.Proposal!;
+        Assert.True(ready.Validation.CanCreateDraft);
+        Assert.Empty(Logistics.Application.TransportRequests.TransportRequestDraftValidator.Validate(ready.Payload, TimeProvider.System));
+        Assert.Equal(pickupPhone, ready.Payload.Stops[0].ContactPhone);
+        Assert.Equal("Chị B", ready.Payload.Stops[1].ContactName);
+        Assert.Equal(changedPhone, ready.Payload.Stops[1].ContactPhone);
+        Assert.Equal(NonContacts(seed), NonContacts(ready.Payload));
+        Assert.Equal("Invalidated", c.Cards!.Single(card => card.Id == oldCard.Id).Status);
+        Assert.False(await db.TransportRequests.AnyAsync(request => request.CustomerId == customer));
+        await Assert.ThrowsAsync<Logistics.Application.Common.Exceptions.ConflictException>(() =>
+            service.ConfirmAsync(c.Id, new(Guid.NewGuid(), old.Id, old.Version, old.Fingerprint, oldCard.Id), None));
+
+        var card = Assert.Single(c.Cards!, item => item.Kind == "DraftConfirmation" && item.Status == "Pending");
+        var confirm = new AiConfirmDraft(Guid.NewGuid(), ready.Id, ready.Version, ready.Fingerprint, card.Id);
+        var receipt = await service.ConfirmAsync(c.Id, confirm, None);
+        Assert.Equal(receipt, await service.ConfirmAsync(c.Id, confirm, None));
+        c = await service.GetAsync(c.Id, None);
+        await SayAsync("Chat thêm sau khi đã lưu.", () => new(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"candidates":[{"finishReason":"MAX_TOKENS"}]}""")
+        });
+        Assert.Equal("IncompleteModelOutput", c.Turns[^1].ErrorCode);
+        Assert.Equal(receipt, c.Cards!.Single(item => item.Id == card.Id).Result);
+        var saved = await db.TransportRequests.AsNoTracking().SingleAsync(request => request.CustomerId == customer);
+        Assert.Equal(receipt.RequestId, saved.Id);
+        Assert.Equal(Logistics.Domain.Enums.TransportRequestType.Normal, saved.RequestType);
+        Assert.Equal(Logistics.Domain.Enums.TransportRequestStatus.Draft, saved.Status);
+        var stops = await db.RequestStops.AsNoTracking().Where(stop => stop.RequestId == saved.Id).OrderBy(stop => stop.SequenceNumber).ToArrayAsync();
+        Assert.Equal(("anh A", pickupPhone), (stops[0].ContactName, stops[0].ContactPhone));
+        Assert.Equal(("Chị B", changedPhone), (stops[1].ContactName, stops[1].ContactPhone));
+        var normalPayload = JsonNode.Parse(AiJson.Write(ready.Payload))!;
+        normalPayload["customerId"] = await fixture.CustomerAsync();
+        var ordinary = await regularWriter.CreateDraftAsync(AiJson.Read<CreateTransportRequestDraftRequest>(normalPayload.ToJsonString()), None);
+        var ordinaryStops = await db.RequestStops.AsNoTracking().Where(stop => stop.RequestId == ordinary.Request.Id)
+            .OrderBy(stop => stop.SequenceNumber).ToArrayAsync();
+        Assert.Equal(stops.Select(stop => (stop.ContactName, stop.ContactPhone)),
+            ordinaryStops.Select(stop => (stop.ContactName, stop.ContactPhone)));
+        Assert.Equal(0, providers.Calls);
+    }
+
+    [Log36PostgreSqlFact]
+    public async Task ContactConversationAsksWhichPickupAndRejectsUnknownStop()
+    {
+        await using var db = fixture.Db();
+        var customer = await fixture.CustomerAsync();
+        var seed = JsonNode.Parse(AiJson.Write(AiPostgreSqlFixture.Payload(customer, confirmed: false)))!;
+        var second = seed["stops"]![0]!.DeepClone();
+        second["clientKey"] = Guid.NewGuid();
+        second["sequenceNumber"] = 2;
+        second["address"] = "Kho thứ hai của fixture";
+        second["contactName"] = "";
+        second["contactPhone"] = "";
+        seed["stops"]![1]!["sequenceNumber"] = 3;
+        seed["stops"]!.AsArray().Insert(1, second);
+        const string question = "Bạn muốn sửa liên hệ ở điểm lấy 1 hay điểm lấy 2 tại Kho thứ hai của fixture?";
+        using var fake = new GeminiReviewProbe { Script = (_, _, _) => GeminiReviewProbe.Reply(GeminiReviewProbe.Say(question)) };
+        var service = fixture.Service(db, fake);
+        var c = await service.StartAsync(new(), None);
+        c = await service.EditAsync(c.Id, new(0, AiJson.Read<CreateTransportRequestDraftRequest>(seed.ToJsonString())), None);
+        var p = c.Proposal!;
+        c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Thêm chị C làm liên hệ điểm lấy."), None);
+        Assert.Equal(question, c.Turns[^1].Answer);
+        Assert.Equal(p.Fingerprint, c.Proposal!.Fingerprint);
+        Assert.Equal(0, c.Turns[^1].Details!.ToolCalls);
+        var firstCall = fake.LogicalCalls + 1;
+        fake.Script = (round, _, body) =>
+        {
+            if (round != firstCall)
+            {
+                Assert.Equal("UnknownProposalStop", ToolResults(body).Single()["error"]!.GetValue<string>());
+                return GeminiReviewProbe.Reply(GeminiReviewProbe.Say(question));
+            }
+            return ReplyTool("update_proposal_contacts", new()
+            {
+                ["proposalId"] = p.Id, ["version"] = p.Version, ["fingerprint"] = p.Fingerprint,
+                ["stops"] = new JsonArray(new JsonObject { ["clientKey"] = Guid.NewGuid(), ["contactName"] = "chị C" })
+            });
+        };
+        c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Sửa người liên hệ ở kho tiếp theo."), None);
+        Assert.Equal("UnknownProposalStop", Assert.Single(c.Turns[^1].Details!.Tools!).Code);
+        Assert.Equal(p.Fingerprint, c.Proposal!.Fingerprint);
+        Assert.False(await db.TransportRequests.AnyAsync(request => request.CustomerId == customer));
+    }
+
+    private static string NonContacts(CreateTransportRequestDraftRequest payload)
+    {
+        var node = JsonNode.Parse(AiJson.Write(payload))!;
+        foreach (var stop in node["stops"]!.AsArray().OfType<JsonObject>())
+        {
+            stop.Remove("contactName");
+            stop.Remove("contactPhone");
+        }
+        return node.ToJsonString();
+    }
+
+    private sealed class NoContactLookup : IGeocodingService, IRoutingService
+    {
+        internal int Calls { get; private set; }
+
+        public Task<IReadOnlyList<GeocodingResult>> GeocodeAsync(string address, CancellationToken ct)
+        {
+            Calls++;
+            throw new InvalidOperationException("Contact editing does not geocode.");
+        }
+
+        public Task<RouteCalculationResult> CalculateAsync(IReadOnlyList<Logistics.Domain.ValueObjects.GeoCoordinate> coordinates, CancellationToken ct)
+        {
+            Calls++;
+            throw new InvalidOperationException("Contact editing does not calculate routes.");
+        }
     }
 
     private static JsonNode[] ToolResults(JsonObject body) => body["contents"]!.AsArray().Last()!["parts"]!.AsArray()

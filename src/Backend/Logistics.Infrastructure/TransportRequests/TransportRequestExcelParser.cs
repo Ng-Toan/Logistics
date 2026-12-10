@@ -103,14 +103,13 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             lot.Unit = r.Text("Đơn vị", "Unit", true);
             lot.Quantity = r.Number("Số lượng", "Quantity", true, 3, 0.001m, 99999999999.999m);
             lot.WeightKg = r.Number("Tổng khối lượng (kg)", "WeightKg", true, 3, 0.001m, 99999999999.999m);
-            lot.VolumeM3 = r.Number("Tổng thể tích (m³)", "VolumeM3", false, 3, 0.001m, 99999999999.999m);
             lot.DeclaredValue = r.Number("Giá trị khai báo", "DeclaredValue", false, 2, 0, 9999999999999999.99m);
             lot.PickupStopCode = r.Text("Mã điểm lấy", "PickupStopKey", true);
             lot.DeliveryStopCode = r.Text("Mã điểm giao", "DeliveryStopKey", true);
             lot.HandlingNote = r.Text("Lưu ý xử lý", "HandlingNote");
             result.CargoLots.Add(lot);
             foreach (var (column, field) in new[] { ("Tên hàng", "CargoName"), ("Đơn vị", "Unit"),
-                ("Số lượng", "Quantity"), ("Tổng khối lượng (kg)", "WeightKg"), ("Tổng thể tích (m³)", "VolumeM3"),
+                ("Số lượng", "Quantity"), ("Tổng khối lượng (kg)", "WeightKg"),
                 ("Giá trị khai báo", "DeclaredValue"), ("Mã điểm lấy", "PickupStopKey"), ("Mã điểm giao", "DeliveryStopKey") })
                 Map(r, column, prefix + field);
             CheckCode(r, lot.Code, "Mã lô");
@@ -155,7 +154,7 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             CargoLots = result.CargoLots.Select(l => new CargoLotInput
             {
                 ClientKey = l.ClientKey, CargoName = l.CargoName ?? "", Unit = l.Unit ?? "",
-                Quantity = l.Quantity, WeightKg = l.WeightKg, VolumeM3 = l.VolumeM3, DeclaredValue = l.DeclaredValue,
+                Quantity = l.Quantity, WeightKg = l.WeightKg, DeclaredValue = l.DeclaredValue,
                 PickupStopKey = l.PickupStopKey ?? Guid.Empty, DeliveryStopKey = l.DeliveryStopKey ?? Guid.Empty
             }).ToList()
         };
@@ -192,8 +191,6 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
         {
             if (result.CargoLots.Sum(l => l.WeightKg ?? 0) > 99999999999.999m)
                 General("TotalOverflow", ExcelTemplateV1.LotsSheet, "TotalWeightKg", "Tổng khối lượng vượt numeric(14,3).");
-            if (result.CargoLots.Sum(l => l.VolumeM3 ?? 0) > 99999999999.999m)
-                General("TotalOverflow", ExcelTemplateV1.LotsSheet, "TotalVolumeM3", "Tổng thể tích vượt numeric(14,3).");
         }
         catch (OverflowException) { General("TotalOverflow", ExcelTemplateV1.LotsSheet, "CargoLots", "Tổng số vượt giới hạn."); }
         General("MapConfirmationRequired", ExcelTemplateV1.StopsSheet, "Stops", "Admin cần chọn và xác nhận vị trí trên map trước khi lưu/gửi duyệt.", "Warning");
@@ -258,6 +255,9 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             };
             foreach (var (header, col) in table.Columns)
             {
+                // Old templates may contain any legacy volume value or formula. Ignore it
+                // entirely: do not parse, validate, evaluate or map it into the proposal.
+                if (string.Equals(header, "Tổng thể tích (m³)", StringComparison.OrdinalIgnoreCase)) continue;
                 var cell = table.Sheet.Cell(row, col);
                 raw[header] = cell.HasFormula ? "=" + cell.FormulaA1 : Raw(cell);
                 if (!knownColumns.Contains(header, StringComparer.OrdinalIgnoreCase))

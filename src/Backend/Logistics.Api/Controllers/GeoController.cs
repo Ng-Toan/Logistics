@@ -34,6 +34,11 @@ public sealed class GeoController(GeoApplicationService service, GeocodingDiagno
         service.CalculateAsync(request, cancellationToken);
 
     [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [HttpGet("company-depot")]
+    [HttpPost("company-depot")]
+    public RouteOriginDto CompanyDepot() => suggestion!.CompanyDepot;
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPost("routes/suggest")]
     public Task<Logistics.Contracts.Geospatial.RouteSuggestionResponse> Suggest(RouteSuggestionRequest request, CancellationToken cancellationToken) =>
         suggestion!.SuggestAsync(request, cancellationToken);

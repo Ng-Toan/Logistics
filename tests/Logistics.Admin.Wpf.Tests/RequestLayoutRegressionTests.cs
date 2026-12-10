@@ -30,7 +30,7 @@ public sealed partial class TransportRequestEditorValidationTests
             System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() => { }));
         element.UpdateLayout();
     }
-    private static ResourceDictionary RequestResources() => (ResourceDictionary)Application.LoadComponent(
+    private static ResourceDictionary RequestResources() => (ResourceDictionary)System.Windows.Application.LoadComponent(
         new Uri("/Logistics.Admin.Wpf;component/Views/Requests/RequestStyles.xaml", UriKind.Relative));
 
     [Theory]

@@ -15,11 +15,11 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
     private int? historyOffset;
     private AiConversationResponse? conversation;
     private AiConversationSummary? selectedConversation;
-    private (Guid Id, string Text)? pending;
+    private (Guid Id, string Text, Guid? RetryOfTurnId)? pending;
     private AiErrorItem? localError;
     private string input = "", status = "", workingText = "Đang gửi tin nhắn…";
     private readonly Dictionary<Guid, string> drafts = [];
-    private readonly Dictionary<Guid, (Guid Id, string Text)> pendingDrafts = [];
+    private readonly Dictionary<Guid, (Guid Id, string Text, Guid? RetryOfTurnId)> pendingDrafts = [];
     private readonly Dictionary<string, Guid> cardCommands = [];
     private static readonly string[] NewSuggestions = ["Tra cứu khách hàng", "Kiểm tra yêu cầu theo mã", "Soạn yêu cầu vận chuyển mới"];
     private static readonly string[] RequestSuggestions = ["Kiểm tra thông tin còn thiếu", "Phân tích thời gian thực hiện", "Thử lấy muộn hơn một giờ, chưa sửa hồ sơ"];
@@ -57,6 +57,7 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
     public Func<AiCardResponse, Task>? PickLocationRequested { get; set; }
     public Action<long>? OpenRequestRequested { get; set; }
     public Action? FocusComposerRequested { get; set; }
+    public Action<Guid>? ShowPlanRequested { get; set; }
     public AiConversationSummary? SelectedConversation
     {
         get => selectedConversation;
@@ -91,28 +92,57 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
     private void Rebuild()
     {
         var items = new List<AiConversationItem>();
-        var cards = conversation?.Cards ?? [];
+        // Keep historical rows on the server, but show one current form at its original place.
+        var cards = (conversation?.Cards ?? []).GroupBy(card => card.Kind switch
+        {
+            "DraftConfirmation" when card.ProposalId.HasValue => $"draft:{card.ProposalId}",
+            "LocationConfirmation" when card.ProposalId.HasValue && card.Data.StopKey.HasValue => $"location:{card.ProposalId}:{card.Data.StopKey}",
+            _ => "card:" + card.Id
+        }).Select(group =>
+        {
+            var anchor = group.MinBy(card => card.Position)!;
+            var current = group.OrderBy(card => card.Status == "Invalidated" ? 0 : 1)
+                .ThenBy(card => card.ProposalVersion).ThenBy(card => card.Position).Last();
+            return current with { AfterTurnSequence = anchor.AfterTurnSequence, Position = anchor.Position };
+        }).ToArray();
         void AddCards(int after) => items.AddRange(cards.Where(c => c.AfterTurnSequence == after).OrderBy(c => c.Position)
             .Select(c => new AiInteractionItem("card:" + c.Id, new AiCardViewModel(c, this))));
+        var turns = conversation?.Turns ?? [];
+        bool IsRetry(AiTurnResponse turn) => turn.Details is { Source: "Retry", ParentTurnId: not null } &&
+            turns.Any(parent => parent.Id == turn.Details.ParentTurnId && parent.Sequence < turn.Sequence && parent.UserText == turn.UserText);
+        bool HasRetry(AiTurnResponse turn) => turns.Any(child => IsRetry(child) && child.Details!.ParentTurnId == turn.Id);
         AddCards(0);
-        foreach (var t in conversation?.Turns ?? [])
+        foreach (var t in turns)
         {
-            items.Add(new AiMessageItem("user:" + t.ClientMessageId, "User", t.UserText));
+            if (!IsRetry(t)) items.Add(new AiMessageItem("user:" + t.ClientMessageId, "User", t.UserText));
             if (!string.IsNullOrEmpty(t.Answer)) items.Add(new AiMessageItem("assistant:" + t.Id, "Assistant", t.Answer));
-            if (t.DraftAction is { Message.Length: > 0 } action)
+            if (t.DraftAction is { Message.Length: > 0 } action && !(action.State == "NeedsInformation" && !string.IsNullOrEmpty(t.Answer)))
                 items.Add(new AiMessageItem("draft-result:" + t.Id, "Assistant", action.Message));
             AddCards(t.Sequence);
-            if (t.Status is "Failed" or "Interrupted")
+            if (t.PlanAction is { } planReference && cards.Any(c => c.Id == planReference.CardId && c.Status == "Completed"))
+                items.Add(new AiPlanReferenceItem("plan-reference:" + t.Id, new AsyncRelayCommand(() =>
+                { ShowPlanRequested?.Invoke(planReference.CardId); return Task.CompletedTask; })));
+            if (t.Status is "Failed" or "Interrupted" && !HasRetry(t))
             {
                 var error = AiErrorPresentation.ForCode(t.ErrorCode ?? t.Status);
                 var waitHint = t.Details?.RetryAfterSeconds is { } seconds ? $" Gemini đã trả thời gian chờ {seconds:0.#} giây tại phản hồi gần nhất." : "";
-                items.Add(new AiErrorItem("turn-error:" + t.Id, error.Message + waitHint, error.Code,
+                var saved = cards.FirstOrDefault(card => card.AfterTurnSequence <= t.Sequence && card.Result is not null)?.Result;
+                var chatMessage = error.Code == "IncompleteModelOutput"
+                    ? "Gemini dừng khi xử lý lượt hội thoại này."
+                    : error.Message;
+                var retained = cards.Any(card => card.AfterTurnSequence == t.Sequence && card.Status != "Invalidated" &&
+                    card.Kind == "DraftConfirmation");
+                var message = saved is null ? error.Message + (retained ? " Bản xem trước đã được lưu trên thẻ; hãy kiểm tra thẻ hiện có." :
+                    cards.Any(card => card.Kind == "CustomerChoice" && card.SelectedCustomerId.HasValue) ? " Lựa chọn khách đã được giữ." : "") :
+                    $"Yêu cầu nháp {saved.RequestCode} đã được lưu. Lỗi của lượt hội thoại: {chatMessage}";
+                items.Add(new AiErrorItem("turn-error:" + t.Id, message + waitHint, error.Code,
                     error.Retry ? "Kiểm tra và thử lại" : "Đọc lại trạng thái",
                     new AsyncRelayCommand(error.Retry ? () => RetryMessageAsync(t.ClientMessageId, t.UserText) : ReloadAsync)));
             }
             if (t.Details is { } details) items.Add(AiTurnInfoItem.Create(details));
         }
-        if (pending is { } p && conversation?.Turns.Any(t => t.ClientMessageId == p.Id) != true)
+        if (pending is { } p && conversation?.Turns.Any(t => t.ClientMessageId == p.Id) != true &&
+            !(p.RetryOfTurnId is { } parentId && turns.Any(t => t.Id == parentId && t.UserText == p.Text)))
             items.Add(new AiMessageItem("user:" + p.Id, "User", p.Text, IsBusy ? "Sending" : "Failed"));
         if (IsBusy || conversation?.IsProcessing == true)
             items.Add(new AiProgressItem("progress", conversation?.Turns.LastOrDefault(t => t.Status == "Processing")?.Action ?? workingText));
@@ -135,7 +165,10 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
     }
     private static bool Equivalent(AiConversationItem a, AiConversationItem b) => (a, b) switch
     {
-        (AiInteractionItem left, AiInteractionItem right) => left.Key == right.Key && left.Card.Value.Status == right.Card.Value.Status && left.Card.Value.Result == right.Card.Value.Result,
+        (AiInteractionItem left, AiInteractionItem right) => left.Key == right.Key && left.Card.Value.Status == right.Card.Value.Status
+            && left.Card.Value.ProposalVersion == right.Card.Value.ProposalVersion && left.Card.Value.Fingerprint == right.Card.Value.Fingerprint
+            && left.Card.Value.Result == right.Card.Value.Result
+            && System.Text.Json.JsonSerializer.Serialize(left.Card.Value.Data) == System.Text.Json.JsonSerializer.Serialize(right.Card.Value.Data),
         (AiErrorItem left, AiErrorItem right) => left.Key == right.Key && left.Text == right.Text && left.Code == right.Code,
         _ => a == b
     };
@@ -260,7 +293,8 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
     {
         if (!CanSend) return;
         var epoch = generation; var text = Input; var id = pending is { } last && last.Text == text ? last.Id : Guid.NewGuid();
-        pending = (id, text); Input = ""; workingText = "Đang gửi tin nhắn…";
+        var retryOf = pending is { } previous && previous.Text == text ? previous.RetryOfTurnId : null;
+        pending = (id, text, retryOf); Input = ""; workingText = "Đang gửi tin nhắn…";
         await RunAsync(async ct =>
         {
             var current = conversation;
@@ -270,16 +304,16 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
                 if (epoch != generation) return;
                 Apply(current);
             }
-            await SendCoreAsync(current.Id, id, text, epoch, ct);
+            await SendCoreAsync(current.Id, id, text, epoch, ct, retryOf);
         }, "message:" + id);
         if (epoch == generation && pending is not null && string.IsNullOrEmpty(Input)) Input = text;
     }
-    private async Task SendCoreAsync(Guid conversationId, Guid messageId, string text, int epoch, CancellationToken ct)
+    private async Task SendCoreAsync(Guid conversationId, Guid messageId, string text, int epoch, CancellationToken ct, Guid? retryOfTurnId = null)
     {
         using var observing = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var progress = ObserveAsync(conversationId, epoch, observing.Token);
         AiConversationResponse result;
-        try { result = await api.ChatAsync(conversationId, new(messageId, conversation!.Version, text), ct); }
+        try { result = await api.ChatAsync(conversationId, new(messageId, conversation!.Version, text, retryOfTurnId), ct); }
         finally { observing.Cancel(); await progress; }
         if (epoch != generation || result.Id != conversationId) return;
         pending = null; pendingDrafts.Remove(conversationId); Apply(result);
@@ -291,11 +325,16 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
         if (epoch != generation) return;
         Apply(current);
         var known = current.Turns.SingleOrDefault(t => t.ClientMessageId == message);
+        // A delayed click on an older attempt reconciles the latest server result first.
+        while (known is not null && current.Turns.FirstOrDefault(t => t.Details is { Source: "Retry" } &&
+            t.Details.ParentTurnId == known.Id && t.Sequence > known.Sequence && t.UserText == known.UserText) is { } next)
+            known = next;
         if (known?.Status is "Completed" or "Waiting") { pending = null; pendingDrafts.Remove(current.Id); Rebuild(); return; }
         if (current.IsProcessing) return;
         var retryId = known is null ? message : Guid.NewGuid();
-        pending = (retryId, text); Rebuild();
-        await SendCoreAsync(current.Id, retryId, text, epoch, ct);
+        var retryOf = known?.Id ?? (pending is { } previous && previous.Id == message ? previous.RetryOfTurnId : null);
+        pending = (retryId, text, retryOf); Rebuild();
+        await SendCoreAsync(current.Id, retryId, text, epoch, ct, retryOf);
     }, "message:" + message);
     private async Task ObserveAsync(Guid id, int epoch, CancellationToken ct)
     {
@@ -324,7 +363,8 @@ public sealed class AiAssistantViewModel(IAiAssistantApiClient api) : BaseViewMo
     public async Task<bool> ApplyLocationAsync(Guid card, AiCardLocation location)
     {
         var succeeded = false;
-        await PerformCardActionAsync(card, new(CardCommand(card, "ConfirmLocation"), "ConfirmLocation", Location: location), () => succeeded = true);
+        var revision = conversation?.Cards?.SingleOrDefault(c => c.Id == card)?.ProposalVersion?.ToString() ?? "";
+        await PerformCardActionAsync(card, new(CardCommand(card, "ConfirmLocation", revision), "ConfirmLocation", Location: location), () => succeeded = true);
         return succeeded;
     }
     private Task PerformCardActionAsync(Guid card, AiCardAction input, Action? completed = null) => RunAsync(async ct =>

@@ -389,7 +389,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                () => new IncidentView(),
+                () => new IncidentView(App.Services.GetRequiredService<IIncidentApiClient>(), App.Services.GetRequiredService<ITripApiClient>()),
                 "Sự cố & giao lại",
                 IncidentButton);
         }

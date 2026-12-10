@@ -16,16 +16,19 @@ using Microsoft.Extensions.Options;
 namespace Logistics.Infrastructure.Trips;
 
 internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutingService routing, TimeProvider clock,
-    IOptions<CompanyHandoverOptions>? company = null) : ITripPlanningService
+    IOptions<CompanyHandoverOptions>? company = null, RouteSuggestionService? routeSuggestions = null) : ITripPlanningService
 {
     private CompanyHandoverOptions Depot => company?.Value ?? new();
     private readonly Dictionary<string, RouteCalculationResult> connectionRoutes = new();
+    private int connectionProviderCalls;
+    private int candidateMatrixCalls;
 
     private async Task<RouteCalculationResult> ConnectionRouteAsync(GeoCoordinate from, GeoCoordinate to, bool allowProvider, CancellationToken token)
     {
         var key = JsonSerializer.Serialize(new[] { from, to });
         if (connectionRoutes.TryGetValue(key, out var cached)) return cached;
         if (!allowProvider) throw new GeoProviderException(GeoFailure.InvalidResponse);
+        connectionProviderCalls++;
         var route = await routing.CalculateAsync([from, to], token);
         connectionRoutes[key] = route;
         return route;
@@ -34,7 +37,17 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         RequestStop[] Stops, CargoLot[] Lots, TripStop[]? TripStops, string? DepotBasis = null, DateTimeOffset? OriginalStartAt = null)
     {
         public string Basis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
-            { PolicyVersion = TripTimeCalculator.PolicyVersion, Manifest = LegacyBasis, DepotBasis })));
+            { PolicyVersion = TripTimeCalculator.PolicyVersion, CapacityPolicyVersion = PlanningPolicy.CapacityVersion, Manifest = WeightBasis, DepotBasis })));
+        private string WeightBasis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Version = 1, RequestId, RequestVersion, Desired,
+            Stops = Stops.Select(s => new { s.Id, s.StopType, s.SequenceNumber, s.Latitude, s.Longitude, s.LocationConfirmedAt }),
+            Lots = Lots.Select(l => new { l.Id, l.PickupStopId, l.DeliveryStopId, l.Quantity, l.WeightKg }),
+            TripStops = TripStops?.Select(s => new { s.Id, s.RequestStopId, s.StopType, s.PlannedSequence, s.Latitude, s.Longitude })
+        })));
+        // Preserve historical time/connection evidence without reusing old capacity conclusions.
+        public string PreviousBasis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            { PolicyVersion = 2, Manifest = LegacyBasis, DepotBasis })));
         public string LegacyBasis => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             Version = 1, RequestId, RequestVersion, Desired,
@@ -87,13 +100,29 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
     {
         var manifest = await LoadAsync(requestId, null, token);
         var plan = await CalculateAsync(manifest, start, token);
-        var trip = new Trip { RequestId = requestId, ExecutionStartAt = plan.StartAt,
-            ExecutionCompletionAt = plan.CompletionAt, OccupiedUntil = plan.OccupiedUntil,
-            PlanningBasis = plan.Basis, PlanningSnapshot = JsonSerializer.Serialize(plan), PlanningPolicyVersion = plan.PolicyVersion };
+        return await AssessRequestCandidatesAsync(manifest, plan, token);
+    }
+
+    private async Task<IReadOnlyList<DriverPlanningResult>> AssessRequestCandidatesAsync(Manifest manifest, PlanningResult plan, CancellationToken token)
+    {
+        var trip = new Trip { RequestId = manifest.RequestId, ExecutionStartAt = plan.StartAt?.ToUniversalTime(),
+            ExecutionCompletionAt = plan.CompletionAt?.ToUniversalTime(), OccupiedUntil = plan.OccupiedUntil?.ToUniversalTime(),
+            PlanningBasis = manifest.Basis, PlanningSnapshot = JsonSerializer.Serialize(plan), PlanningPolicyVersion = plan.PolicyVersion };
         var results = new List<DriverPlanningResult>();
-        foreach (var driver in await db.Drivers.AsNoTracking().OrderBy(d => d.Id).ToArrayAsync(token))
+        var candidateQuery = plan.Outcome == "Calculated" && plan.StartAt.HasValue && plan.CompletionAt.HasValue
+            ? DriversCoveringExecution(plan.StartAt, plan.CompletionAt) : db.Drivers.AsNoTracking();
+        foreach (var driver in await candidateQuery.OrderBy(d => d.Id).ToArrayAsync(token))
             results.Add(await EvaluateAsync(trip, driver, manifest, token, requireDispatch: false));
         return results;
+    }
+
+    // The same published shift interval as EvaluateAsync: execution, not occupied buffer.
+    private IQueryable<Driver> DriversCoveringExecution(DateTimeOffset? start, DateTimeOffset? completion)
+    {
+        var beginUtc = start?.ToUniversalTime(); var finishUtc = completion?.ToUniversalTime();
+        return db.Drivers.AsNoTracking().Where(d => beginUtc != null && finishUtc != null &&
+            db.WorkScheduleEntries.Any(e => e.DriverId == d.Id && e.EntryType == ScheduleEntryType.Shift &&
+                e.WorkSchedule.Status == WorkScheduleStatus.Published && e.StartAt <= beginUtc && e.EndAt >= finishUtc));
     }
 
     public async Task<PlanningResult> PreviewTripAsync(long tripId, CancellationToken token)
@@ -119,7 +148,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         return new(trip.RowVersion, plan, current, current ? [] : [new("PlanMissingOrStale", "Kế hoạch thiếu hoặc lỗi thời; không tự diễn giải giờ cũ.")]);
     }
 
-    internal async Task<PlanningResult> CalculateAsync(Manifest manifest, DateTimeOffset? start, CancellationToken token)
+    internal async Task<PlanningResult> CalculateAsync(Manifest manifest, DateTimeOffset? start, CancellationToken token,
+        RouteResponse? verifiedRoute = null, Action? providerCall = null)
     {
         var basis = manifest.Basis;
         PlanningResult Missing(string code, string message) => TripTimeCalculator.Incomplete(basis, manifest.Desired, [new(code, message)]);
@@ -145,10 +175,36 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             return Missing("HandlingWeight", "Khối lượng từng điểm chưa có căn cứ tính trong bảng (0, 2.500] kg.");
         try
         {
-            var route = await routing.CalculateAsync(stops.Select(s => new GeoCoordinate((double)s.Latitude, (double)s.Longitude)).ToArray(), token);
-            if (!ValidRoute(route, stops.Length)) return Missing("RouteLegs", "Provider trả thiếu hoặc sai chặng.");
-            var legs = route.Legs!.Select((l, i) => new PlannedLeg(stops[i].Id, stops[i + 1].Id, l.DistanceMeters, l.DurationSeconds)).ToArray();
-            return TripTimeCalculator.Calculate(basis, weights, legs, start, manifest.Desired, "IRoutingService/OSRM");
+            PlannedLeg[] legs;
+            if (verifiedRoute is not null)
+            {
+                if (!RouteLegValidation.IsValid(verifiedRoute.DistanceMeters, verifiedRoute.DurationSeconds, verifiedRoute.Legs, stops.Length))
+                    return Missing("RouteLegs", "Provider trả thiếu hoặc sai chặng.");
+                legs = verifiedRoute.Legs!.Select(l => new PlannedLeg(stops[l.FromIndex].Id, stops[l.ToIndex].Id, l.DistanceMeters, l.DurationSeconds)).ToArray();
+            }
+            else
+            {
+                providerCall?.Invoke();
+                var route = await routing.CalculateAsync(stops.Select(s => new GeoCoordinate((double)s.Latitude, (double)s.Longitude)).ToArray(), token);
+                if (!ValidRoute(route, stops.Length)) return Missing("RouteLegs", "Provider trả thiếu hoặc sai chặng.");
+                legs = route.Legs!.Select((l, i) => new PlannedLeg(stops[i].Id, stops[i + 1].Id, l.DistanceMeters, l.DurationSeconds)).ToArray();
+            }
+            var plan = TripTimeCalculator.Calculate(basis, weights, legs, start, manifest.Desired, "IRoutingService/OSRM");
+            var origin = new CompanyDepotSource(Depot).Read();
+            OriginLegDto? originLeg = null;
+            // Timing remains pickup-to-delivery. The inbound leg is separate and is never
+            // added to execution or buffer; driver connections own schedule feasibility.
+            if (origin.Verified && verifiedRoute is null)
+            {
+                try
+                {
+                    var inbound = await ConnectionRouteAsync(new(origin.Coordinate!.Latitude!.Value, origin.Coordinate.Longitude!.Value),
+                        new((double)stops[0].Latitude, (double)stops[0].Longitude), true, token);
+                    if (ValidRoute(inbound, 2)) originLeg = new(inbound.DistanceMeters, inbound.DurationSeconds);
+                }
+                catch (GeoProviderException) { /* Explicitly incomplete origin, no invented estimate. */ }
+            }
+            return PlanningOriginCalculator.Attach(plan, origin, originLeg);
         }
         catch (GeoProviderException ex) { return Missing("Route" + ex.Failure, ex.Message); }
     }
@@ -233,9 +289,9 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         Add("Vehicle", vehicle is { IsActive: true } ? "Passed" : vehicle is null ? "InsufficientData" : "Failed",
             vehicle is null ? "Chưa có loại xe để đối chiếu sức chở." : vehicle.IsActive ? $"Loại xe {vehicle.Name} đang hoạt động." : $"Loại xe {vehicle.Name} ngừng hoạt động.",
             "Kiểm tra loại xe trong hồ sơ tài xế và danh mục xe.", resources: vehicle is null ? [] : [new("VehicleType",vehicle.Id,vehicle.Name)]);
-        var request = await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == trip.RequestId, token);
         if (requireDispatch)
         {
+            var request = await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == trip.RequestId, token);
             var dispatchable=request.Status==TransportRequestStatus.ReadyForDispatch
                 || replanAssigned&&request.Status==TransportRequestStatus.Dispatched;
             Add("RequestStatus",dispatchable?"Passed":"Failed",dispatchable?"Yêu cầu đủ điều kiện điều phối.":"Yêu cầu chưa đủ điều kiện điều phối.","Kiểm tra yêu cầu vận chuyển.");
@@ -265,7 +321,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         }
         else
         {
-            Add("Plan", "Passed", "Kế hoạch đã lưu khớp dữ liệu yêu cầu hiện hành.", "");
+            Add("Plan", "Passed", requireDispatch ? "Kế hoạch đã lưu khớp dữ liệu yêu cầu hiện hành." :
+                "Phương án đánh giá khớp dữ liệu tại thời điểm kiểm tra.", "");
             Add("PlanElapsed",start > clock.GetUtcNow() ? "Passed" : "Failed",start > clock.GetUtcNow() ? "Giờ bắt đầu thực hiện chưa qua." : "Giờ thực hiện đã qua; cần xử lý lại kế hoạch.","Kiểm tra phương án thời gian của chuyến.");
             var license=driver.LicenseExpiresAt >= DateOnly.FromDateTime(completion.ToOffset(TimeSpan.FromHours(7)).DateTime);
             Add("License",license ? "Passed" : "Failed",$"Giấy phép hết hạn {driver.LicenseExpiresAt:dd/MM/yyyy}; hoàn tất thực hiện {Local(completion)}: {(license ? "đáp ứng" : "không đáp ứng")}.","Kiểm tra giấy phép trong hồ sơ tài xế.");
@@ -291,7 +348,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                     issues.Add(new("Shift",message));conditions.Add(new("Shift","Failed",message,"Kiểm tra lịch làm việc đã công bố; không tự đổi giờ chuyến.",[new("Vượt cuối ca",(decimal)over,0,"giây"),new("Sớm hơn đầu ca",(decimal)early,0,"giây")],[new("Shift",entry.Id,$"Ca #{entry.Id}")],start,completion,entry.StartAt,entry.EndAt,entry.ShiftType?.ToString()));
                 }
             }
-            await EvaluateConnectionsAsync(trip, driver.Id, manifest, start, occupied, issues, conditions, connections, warnings, shiftStart, shiftEnd, allowProvider, token);
+            await EvaluateConnectionsAsync(trip, driver.Id, manifest, start, occupied, issues, conditions, connections, warnings, shiftStart, shiftEnd,
+                allowProvider && !conditions.Any(c => c.Outcome == "Failed"), token);
             if(replanAssigned) chainUpdates=await RecheckOtherChainConnectionsAsync(trip,driver.Id,issues,conditions,warnings,allowProvider,token);
         }
         var chainBasis = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {

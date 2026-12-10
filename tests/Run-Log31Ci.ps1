@@ -3,7 +3,9 @@ param(
     [string]$ArtifactsDirectory,
     # Optional local offline configuration/cache; CI uses a new public-only config/profile.
     [string]$NuGetConfig,
-    [string]$PackageCache
+    [string]$PackageCache,
+    # Optional task-owned native PostgreSQL, verified by the existing native guard.
+    [string]$NativeDataDirectory
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -11,6 +13,18 @@ if (!$ResultsDirectory) { $ResultsDirectory = Join-Path $repo 'TestResults/log31
 if (!$ArtifactsDirectory) { $ArtifactsDirectory = Join-Path $repo '.artifacts/log31-ci' }
 $ResultsDirectory = [IO.Path]::GetFullPath($ResultsDirectory)
 $ArtifactsDirectory = [IO.Path]::GetFullPath($ArtifactsDirectory)
+if ($NativeDataDirectory) {
+    $NativeDataDirectory = [IO.Path]::GetFullPath($NativeDataDirectory)
+    $repoPrefix = $repo.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (!$NativeDataDirectory.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Refusing a native cluster outside the workspace.'
+    }
+    $relative = $NativeDataDirectory.Substring($repoPrefix.Length).Replace('\', '/')
+    if ($relative -notmatch '\A\.artifacts/log33-depot-pg-[a-f0-9]{32}/data\z' -or
+        !(Test-Path -LiteralPath $NativeDataDirectory -PathType Container)) {
+        throw 'Refusing a native cluster outside the task-owned test directory.'
+    }
+}
 [void][IO.Directory]::CreateDirectory($ResultsDirectory)
 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $taskProfile = Join-Path $temporaryRoot ('log31-ci-' + [Guid]::NewGuid().ToString('N'))
@@ -61,7 +75,13 @@ try {
         $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
         $start.EnvironmentVariables.Clear()
         foreach ($entry in $values.GetEnumerator()) { $start.EnvironmentVariables[$entry.Key] = $entry.Value }
-        if ($testOptIn) { $start.EnvironmentVariables['LOGISTICS_LOG31_DISPOSABLE'] = '1' }
+        if ($testOptIn) {
+            $start.EnvironmentVariables['LOGISTICS_LOG31_DISPOSABLE'] = '1'
+            if ($NativeDataDirectory) {
+                $start.EnvironmentVariables['LOGISTICS_DEPOT_PRECISION_NATIVE'] = '1'
+                $start.EnvironmentVariables['LOGISTICS_DEPOT_PRECISION_DATA_DIRECTORY'] = $NativeDataDirectory
+            }
+        }
         if ($PSVersionTable.PSVersion.Major -ge 7) {
             foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
         } else {
@@ -90,13 +110,14 @@ try {
     [xml]$trx = [IO.File]::ReadAllText((Join-Path $ResultsDirectory $trxName))
     $results = @($trx.TestRun.Results.UnitTestResult)
     $expected = 0
-    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Logistics.IntegrationTests/Trips') -Filter 'TripExecution*Tests.cs' -File)) {
+    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Logistics.IntegrationTests/Trips') -Filter '*Tests.cs' -File)) {
         $expected += [regex]::Matches([IO.File]::ReadAllText($file.FullName), '\[Log31Fact\]').Count
     }
     if ($expected -lt 1 -or $results.Count -ne $expected -or @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
         throw "LOG-31 opt-in did not execute every regression: expected=$expected, results=$($results.Count). Skips are failures in this job."
     }
-    $summary = "Verified fixed target 127.0.0.1:55431/test_log31_execution as log31_test before schema reset; $expected/$expected Log31Fact passed, none skipped."
+    $target = if ($NativeDataDirectory) { "127.0.0.1:55433/test_log31_execution as log31_test, data_directory=$NativeDataDirectory" } else { '127.0.0.1:55431/test_log31_execution as log31_test (server port 5432)' }
+    $summary = "Verified target $target before schema reset; $expected/$expected Log31Fact passed, none skipped."
     [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'verified-summary.txt'), $summary)
     Write-Output $summary
 } finally {

@@ -271,7 +271,6 @@
                       <TextBlock Text="{Binding Unit}" />
                     </WrapPanel>
                     <TextBlock Text="{Binding WeightKgText, StringFormat=Tổng lô: {0} kg}" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding VolumeM3Text, StringFormat=Thể tích: {0} m³}" TextWrapping="Wrap" />
                   </StackPanel>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -328,23 +327,11 @@
                       </Grid>
                       <TextBlock Text="Nhập số thập phân bằng dấu chấm." Style="{StaticResource Hint}" ToolTip="Số lượng có thể có phần lẻ theo đơn vị hàng. Dùng dấu chấm thập phân; không nhập dấu phẩy, khoảng trắng trong số hoặc dấu phân cách hàng nghìn." />
                       <Grid>
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition />
-                          <ColumnDefinition Width="12" />
-                          <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
                         <StackPanel>
                           <StackPanel Margin="0,0,0,14">
                             <TextBlock Text="Tổng khối lượng lô (kg) *" Style="{StaticResource FieldLabel}" />
                             <TextBox x:Name="CargoWeight" Tag="WeightKgText" AutomationProperties.Name="Tổng khối lượng lô (kg) *" LostFocus="Field_LostFocus" Text="{Binding WeightKgText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                             <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=CargoWeight, Path=(Validation.Errors)[0].ErrorContent}" />
-                          </StackPanel>
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                          <StackPanel Margin="0,0,0,14">
-                            <TextBlock Text="Tổng thể tích lô (m³)" Style="{StaticResource FieldLabel}" />
-                            <TextBox x:Name="CargoVolume" Tag="VolumeM3Text" AutomationProperties.Name="Tổng thể tích lô (m³)" LostFocus="Field_LostFocus" Text="{Binding VolumeM3Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
-                            <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=CargoVolume, Path=(Validation.Errors)[0].ErrorContent}" />
                           </StackPanel>
                         </StackPanel>
                       </Grid>

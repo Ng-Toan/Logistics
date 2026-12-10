@@ -12,7 +12,7 @@ public sealed class GpsOutboxTests
     {
         using var db = new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>()
             .UseNpgsql("Host=unused.invalid;Database=test_model_only;Username=unused").Options);
-        Assert.Equal(65, db.Model.GetEntityTypes().Count()); // 49 baseline + 10 LOG-25 + 1 LOG-26 + 5 LOG-36.
+        Assert.Equal(66, db.Model.GetEntityTypes().Count()); // 49 baseline + 10 LOG-25 + 1 LOG-26 + 5 LOG-36 + 1 LOG-35.
         Assert.NotNull(db.Model.FindEntityType(typeof(AiConversationCard)));
         Assert.NotNull(db.Model.FindEntityType(typeof(AiConversation)));
         Assert.NotNull(db.Model.FindEntityType(typeof(AiTurn)));
@@ -21,6 +21,21 @@ public sealed class GpsOutboxTests
         Assert.NotNull(db.Model.FindEntityType(typeof(ContractDepositLink)));
         Assert.NotNull(db.Model.FindEntityType(typeof(GpsRealtimeOutbox)));
         Assert.NotNull(db.Model.FindEntityType(typeof(OfferRealtimeOutbox)));
+        var update = db.Model.FindEntityType(typeof(IncidentUpdate))!;
+        Assert.NotNull(update);
+        Assert.Equal("incident_updates", update.GetTableName());
+        Assert.Equal(nameof(IncidentUpdate.Id), Assert.Single(update.FindPrimaryKey()!.Properties).Name);
+        var table = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table("incident_updates", null);
+        Assert.Equal("incident_update_id", update.FindProperty(nameof(IncidentUpdate.Id))!.GetColumnName(table));
+        Assert.Equal("incident_id", update.FindProperty(nameof(IncidentUpdate.IncidentId))!.GetColumnName(table));
+        Assert.Equal("author_account_id", update.FindProperty(nameof(IncidentUpdate.AuthorAccountId))!.GetColumnName(table));
+        Assert.Equal(2, update.GetForeignKeys().Count());
+        Assert.Contains(update.GetForeignKeys(), fk => fk.PrincipalEntityType.ClrType == typeof(Incident)
+            && Assert.Single(fk.Properties).Name == nameof(IncidentUpdate.IncidentId) && fk.DeleteBehavior == DeleteBehavior.Restrict);
+        Assert.Contains(update.GetForeignKeys(), fk => fk.PrincipalEntityType.ClrType == typeof(Account)
+            && Assert.Single(fk.Properties).Name == nameof(IncidentUpdate.AuthorAccountId) && fk.DeleteBehavior == DeleteBehavior.Restrict);
+        Assert.Contains(update.GetIndexes(), index => index.IsUnique && index.Properties.Select(p => p.Name)
+            .SequenceEqual(new[] { nameof(IncidentUpdate.AuthorAccountId), nameof(IncidentUpdate.RequestId) }));
     }
 
     [Theory]

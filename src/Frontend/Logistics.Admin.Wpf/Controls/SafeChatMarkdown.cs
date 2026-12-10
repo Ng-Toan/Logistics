@@ -61,6 +61,8 @@ public sealed class SafeChatMarkdown : ContentControl
     private static string[] Cells(string line) => line.Trim().Trim('|').Split('|').Take(12).Select(s => s.Trim()).ToArray();
     private static void AddInlines(TextBlock block, string text)
     {
+        text = text.Replace(@"$\rightarrow$", "→").Replace(@"$\to$", "→")
+            .Replace(@"\(\rightarrow\)", "→").Replace(@"\(\to\)", "→");
         foreach (var part in Inline.Split(text))
         {
             if (part.StartsWith("**") && part.EndsWith("**") && part.Length > 4) block.Inlines.Add(new Bold(new Run(part[2..^2])));

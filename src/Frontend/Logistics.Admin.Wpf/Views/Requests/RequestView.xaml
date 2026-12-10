@@ -227,10 +227,6 @@
                                             Binding="{Binding TotalWeightKg, StringFormat=0.###, ConverterCulture=en-US}"
                                             Width="130" MinWidth="120" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
 
-						<DataGridTextColumn Header="Thể tích (m³)"
-                                            Binding="{Binding TotalVolumeM3, StringFormat=0.###, ConverterCulture=en-US}"
-                                            Width="120" MinWidth="105" ElementStyle="{StaticResource NumberText}" EditingElementStyle="{StaticResource NumberEditor}"/>
-
 						<DataGridTextColumn Header="Điểm lấy"
                                             Binding="{Binding PickupCount}"
                                             Width="85" MinWidth="75" ElementStyle="{StaticResource CenterText}" EditingElementStyle="{StaticResource CellEditor}"/>

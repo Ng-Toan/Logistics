@@ -10,6 +10,15 @@ namespace Logistics.Admin.Wpf.Tests;
 public sealed class DriverExplanationTests
 {
     [Fact]
+    public async Task LegacyVolumeCapacityRequiresRefreshRatherThanUnlockingAssignment()
+    {
+        var source = (await new TripWorkflowFixtureApi().CandidatesAsync(1))[0];
+        var row = new DriverCandidateRow(source with { Conditions = source.Conditions!.Append(
+            new DriverCondition("VolumeCapacity", "Passed", "Thể tích lịch sử", "", [], [])).ToArray() });
+        Assert.False(row.Valid); Assert.False(row.Eligible);
+        Assert.DoesNotContain("Thể tích", row.Passed);
+    }
+    [Fact]
     public void ActualRelatedButtonUsesSelectedResourceAndNeverBypassesStaffScope()=>TripPlanningWorkflowTests.Sta(async()=>
     {
         var api=new TripWorkflowFixtureApi();using var vm=new TripAssignmentViewModel(api,true);await vm.SelectTripAsync(1);vm.SelectedCandidate=vm.Candidates[1];
@@ -28,7 +37,7 @@ public sealed class DriverExplanationTests
         var api=new TripWorkflowFixtureApi();using var vm=new TripAssignmentViewModel(api,true);await vm.SelectTripAsync(1);
         vm.SelectedCandidate=vm.Candidates[1];var row=vm.SelectedCandidate;
         Assert.True(row.Valid);Assert.Equal("Không đáp ứng",row.Outcome);Assert.Contains("1 không đạt · 1 cần bổ sung",row.Summary);
-        Assert.Contains("12 m³",row.Failed);Assert.Contains("10 m³",row.Failed);Assert.Contains("vượt 2 m³",row.Failed);Assert.DoesNotContain("vượt",row.Passed);
+        Assert.Contains("3000 kg",row.Failed);Assert.Contains("2500 kg",row.Failed);Assert.Contains("vượt 500 kg",row.Failed);Assert.DoesNotContain("m³",row.Failed);Assert.DoesNotContain("vượt",row.Passed);
         Assert.Contains("TRP-HISTORY",row.Missing);Assert.Equal(9,Assert.Single(row.RelatedTrips).Id);Assert.False(vm.CanAssign);
         vm.SelectedCandidate=vm.Candidates[0];Assert.DoesNotContain("TRP-HISTORY",vm.SelectedCandidate.Missing);Assert.Empty(vm.SelectedCandidate.RelatedTrips);Assert.True(vm.CanAssign);
         vm.SelectedCandidate=new(vm.Candidates[0].Source with {Outcome="FutureOutcome"});Assert.False(vm.CanAssign);await vm.AssignAsync();Assert.Null(api.LastAssignment);

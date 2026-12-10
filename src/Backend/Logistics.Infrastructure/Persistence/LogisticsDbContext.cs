@@ -64,6 +64,7 @@ public sealed class LogisticsDbContext
     public DbSet<GpsLocation> GpsLocations => Set<GpsLocation>();
     public DbSet<GpsRealtimeOutbox> GpsRealtimeOutbox => Set<GpsRealtimeOutbox>();
     public DbSet<Incident> Incidents => Set<Incident>();
+    public DbSet<IncidentUpdate> IncidentUpdates => Set<IncidentUpdate>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<ReturnHandover> ReturnHandovers => Set<ReturnHandover>();
     public DbSet<ReturnHandoverItem> ReturnHandoverItems => Set<ReturnHandoverItem>();

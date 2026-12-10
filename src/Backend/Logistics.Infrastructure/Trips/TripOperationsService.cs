@@ -24,7 +24,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
     private static void ValidateLine(RedeliveryLine line)
     {
         const decimal max=99999999999.999m;
-        if(line.Quantity<=0||line.WeightKg<=0||line.Quantity>max||line.WeightKg>max||decimal.Round(line.Quantity,3)!=line.Quantity||decimal.Round(line.WeightKg,3)!=line.WeightKg||line.VolumeM3 is {} volume&&(volume<=0||volume>max||decimal.Round(volume,3)!=volume))throw new BadRequestException("Lượng/kg/m³ phải dương, tối đa 3 chữ số thập phân và trong giới hạn dữ liệu.");
+        if(line.Quantity<=0||line.WeightKg<=0||line.Quantity>max||line.WeightKg>max||decimal.Round(line.Quantity,3)!=line.Quantity||decimal.Round(line.WeightKg,3)!=line.WeightKg)throw new BadRequestException("Lượng/kg phải dương, tối đa 3 chữ số thập phân và trong giới hạn dữ liệu.");
     }
     public Task<RedeliverySaved> ReadAsync(long id,CancellationToken ct)=>Saved(id,ct);
     public async Task MeasureAsync(long item,WarehouseWeightMeasurement input,long actor,CancellationToken ct)
@@ -137,16 +137,16 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
             var source=await db.ReturnHandoverItems.Include(i=>i.ReturnHandover).Include(i=>i.CargoLot).ThenInclude(c=>c.DeliveryStop).SingleOrDefaultAsync(i=>i.Id==line.SourceItemId,ct)??throw new NotFoundException("Không tìm thấy dòng Kho.");
             await db.CargoLots.FromSqlInterpolated($"SELECT * FROM cargo_lots WHERE cargo_lot_id={source.CargoLotId} FOR UPDATE").ToListAsync(ct);
             if(source.CargoLot.RequestId!=parent.Id||source.ReturnHandover.Status!=ReturnHandoverStatus.Confirmed||source.ReturnHandover.ConfirmedAt==null||source.ReturnHandover.RowVersion!=line.SourceVersion||await SourceWeight(source.Id,ct)==null)throw new ConflictException("Nguồn Kho thay đổi/chưa xác nhận hoặc chưa có căn cứ kg.");
-            if(line.Quantity<=0||line.WeightKg<=0||line.VolumeM3 is <=0)throw new BadRequestException("Lượng/kg phải dương; thể tích nếu nhập phải dương.");
+            if(line.Quantity<=0||line.WeightKg<=0)throw new BadRequestException("Lượng/kg phải dương.");
             await ValidateReservation(source,line,null,ct);
             sources.Add((line,source,source.CargoLot));
         }
         db.RequestStops.Add(pickup);await db.SaveChangesAsync(ct);
         foreach(var group in sources.GroupBy(s=>s.Lot.DeliveryStopId)){
             var origin=group.First().Lot.DeliveryStop;var delivery=new RequestStop{RequestId=request.Id,StopType=StopType.Delivery,SequenceNumber=sequence++,Address=origin.Address,Latitude=origin.Latitude,Longitude=origin.Longitude,LocationConfirmedAt=origin.LocationConfirmedAt,ContactName=origin.ContactName,ContactPhone=origin.ContactPhone};db.RequestStops.Add(delivery);await db.SaveChangesAsync(ct);
-            foreach(var (line,source,lot) in group)db.CargoLots.Add(new CargoLot{RequestId=request.Id,PickupStopId=pickup.Id,DeliveryStopId=delivery.Id,OriginCargoLotId=lot.Id,SupplementSource=SupplementSource.WarehouseReturn,CargoCode=lot.CargoCode,CargoName=lot.CargoName,Unit=lot.Unit,Quantity=line.Quantity,WeightKg=line.WeightKg,VolumeM3=line.VolumeM3});
+            foreach(var (line,source,lot) in group)db.CargoLots.Add(new CargoLot{RequestId=request.Id,PickupStopId=pickup.Id,DeliveryStopId=delivery.Id,OriginCargoLotId=lot.Id,SupplementSource=SupplementSource.WarehouseReturn,CargoCode=lot.CargoCode,CargoName=lot.CargoName,Unit=lot.Unit,Quantity=line.Quantity,WeightKg=line.WeightKg});
         }
-        request.TotalWeightKg=input.Items.Sum(i=>i.WeightKg);request.TotalVolumeM3=input.Items.Sum(i=>i.VolumeM3??0);
+        request.TotalWeightKg=input.Items.Sum(i=>i.WeightKg);
         await db.SaveChangesAsync(ct);SaveCommand(actor,"redelivery-create",input.CommandId,input,request.Id,"REDELIVERY_CREATED");await db.SaveChangesAsync(ct);
         await Fulfillment.SyncAsync(db,input.ParentRequestId,actor,"Tạo hồ sơ giao bổ sung",ct);
         await tx.CommitAsync(ct);return await Saved(request.Id,ct);
@@ -169,9 +169,9 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
                 var line=input.Items.SingleOrDefault(i=>i.SourceItemId==source.Id)??throw new BadRequestException("Không được đổi lô nguồn.");
                 ValidateLine(line);if(source.ReturnHandover.RowVersion!=line.SourceVersion)throw new ConflictException("Nguồn thay đổi; tải lại.");
                 await ValidateReservation(source,line,lot.Id,ct);
-                lot.Quantity=line.Quantity;lot.WeightKg=line.WeightKg;lot.VolumeM3=line.VolumeM3;
+                lot.Quantity=line.Quantity;lot.WeightKg=line.WeightKg;
             }
-            r.TotalWeightKg=lots.Sum(c=>c.WeightKg);r.TotalVolumeM3=lots.Sum(c=>c.VolumeM3??0);db.Entry(r).Property(x=>x.TotalWeightKg).IsModified=true;SaveCommand(actor,path,input.CommandId,input,id,"REDELIVERY_RESIZED");await db.SaveChangesAsync(ct);
+            r.TotalWeightKg=lots.Sum(c=>c.WeightKg);db.Entry(r).Property(x=>x.TotalWeightKg).IsModified=true;SaveCommand(actor,path,input.CommandId,input,id,"REDELIVERY_RESIZED");await db.SaveChangesAsync(ct);
             await Fulfillment.SyncAsync(db,id,actor,"Sửa lượng nháp bổ sung",ct);
         }
         await tx.CommitAsync(ct);return await Saved(id,ct);
@@ -192,7 +192,7 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
                 if(r.Status!=TransportRequestStatus.Draft)throw new ConflictException("Chỉ xác nhận hồ sơ nháp.");
                 var stops=await db.RequestStops.Where(s=>s.RequestId==id).ToListAsync(ct);var lots=await db.CargoLots.Where(c=>c.RequestId==id).ToListAsync(ct);
                 if(!await db.Customers.AnyAsync(c=>c.Id==r.CustomerId&&c.IsActive&&c.EmailVerifiedAt!=null,ct))throw new ConflictException("Khách hàng không còn đủ điều kiện.");
-                if(stops.Any(s=>s.LocationConfirmedAt==null)||lots.Count==0||lots.Any(l=>l.WeightKg<=0||l.VolumeM3 is null or <=0))throw new ConflictException("Bổ sung địa điểm xác minh, kg và thể tích trước khi sẵn sàng.");
+                if(stops.Any(s=>s.LocationConfirmedAt==null)||lots.Count==0||lots.Any(l=>l.WeightKg<=0))throw new ConflictException("Bổ sung địa điểm xác minh và kg trước khi sẵn sàng.");
                 var errors=Logistics.Application.TransportRequests.TransportRequestReviewRules.ValidateApproval(r);if(errors.Count>0)throw new ValidationException(errors);
                 if(!await TripManagementService.WarehouseManifestReadyAsync(db,id,ct))throw new ConflictException("Nguồn Kho, điểm giao hoặc số dư lượng/kg giữ chỗ không còn hợp lệ. Cần đối chiếu; sửa nháp hoặc hủy hợp lệ trước khi tiếp tục.");
                 r.Status=TransportRequestStatus.ReadyForDispatch;r.ApprovedAt=clock.GetUtcNow();r.ApprovedByAccountId=actor;await db.SaveChangesAsync(ct);await new TripDepositGuard(db).EnsureEligibleAsync(id,ct);

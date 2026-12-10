@@ -5,6 +5,7 @@
   let previewId = null, routeRevision = -1, focusRevision = -1, popupRevision = -1, draftController;
   const points = new Map(), controllers = new Map();
   let requestMode = false;
+  let depotLayer, depotPopup, depotCentered = false;
   let simulationMode=false,simulationFit=-1,simulationSelected=null;
   const simulationLayers=new Map();
   const renderSimulation=state=>{
@@ -138,13 +139,13 @@
     }};
   };
   const icon = p => {
-    const node = el('div','warehouse '+(p.Kind === 'Pickup' ? 'pickup' : 'delivery')+(p.Selected ? ' selected' : ''));
+    const node = el('div','warehouse '+(p.Kind === 'Depot' ? 'depot' : p.Kind === 'Pickup' ? 'pickup' : 'delivery')+(p.Selected ? ' selected' : ''));
     const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
     svg.setAttribute('viewBox','0 0 64 32'); svg.setAttribute('aria-hidden','true');
     const path = document.createElementNS('http://www.w3.org/2000/svg','path');
     path.setAttribute('d','M6 12 32 2 58 12V29H6ZM23 29V15H41V29M23 19H41M23 23H41');
     svg.append(path); node.append(svg,el('span','warehouse-label',p.Label));
-    return L.divIcon({html:node, className:'logistics-warehouse', iconSize:[64,32], iconAnchor:p.Kind === 'Pickup' ? [64,16] : [0,16]});
+    return L.divIcon({html:node, className:'logistics-warehouse', iconSize:[64,32], iconAnchor:p.Kind === 'Depot' ? [32,16] : p.Kind === 'Pickup' ? [64,16] : [0,16]});
   };
   const render = state => {
     if(state.SimulationMode){if(map)renderSimulation(state);return;}
@@ -155,6 +156,24 @@
     pin.setAttribute('aria-pressed', String(pickEnabled)); pin.classList.toggle('active',pickEnabled);
     hint.hidden = !pickEnabled;
     hint.textContent = requestMode ? 'Nhấn bản đồ để đặt lại ghim cho điểm đang chọn' : 'Nhấn bản đồ để thêm điểm';
+    // Depot belongs to configuration, never to editable service visits or their popups.
+    const depot = state.Depot;
+    if (valid(depot)) {
+      if (!depotLayer) {
+        depotLayer = L.marker([depot.Latitude,depot.Longitude], {icon:icon({...depot,Kind:'Depot',Label:'Kho'}),bubblingMouseEvents:false}).addTo(map);
+        depotPopup = el('section','map-popup');
+        L.DomEvent.disableClickPropagation(depotPopup); L.DomEvent.disableScrollPropagation(depotPopup);
+        depotLayer.bindPopup(depotPopup,{maxWidth:240,minWidth:180});
+      }
+      depotLayer.setLatLng([depot.Latitude,depot.Longitude]);
+      depotLayer.setZIndexOffset(1500);
+      depotPopup.textContent = 'Kho · ' + depot.Name + '\nĐiểm xuất phát cố định từ cấu hình công ty.';
+      if (!depotCentered) {
+        if (!(state.Points || []).length && !state.Preview && !state.Geometry)
+          map.setView([depot.Latitude,depot.Longitude],Math.min(15,tiles.options.maxZoom),{animate:false});
+        depotCentered = true;
+      }
+    } else if (depotLayer) { map.removeLayer(depotLayer); depotLayer = depotPopup = null; }
     const current = new Set();
     for (const p of state.Points || []) {
       if (!valid(p) || typeof p.Id !== 'string') continue;
@@ -218,7 +237,7 @@
       if (layer) layer.openPopup();
       popupRevision = state.PopupRevision;
     }
-    visuals.update(routeCoordinates,(state.Points || []).filter(valid));
+    visuals.update(routeCoordinates,[...(state.Points || []),...(valid(depot) ? [depot] : [])].filter(valid));
   };
   const fail = text => {
     document.getElementById('error').textContent = text;

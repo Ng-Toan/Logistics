@@ -1,6 +1,15 @@
 namespace Logistics.Contracts.Trips;
 
+public static class PlanningPolicy
+{
+    public const int CurrentVersion = 2; // Time/buffer policy is also enforced by PostgreSQL.
+    public const int CapacityVersion = 2; // Weight-only capacity; older AI conclusions must be recalculated.
+    public const int DriverCandidateVersion = 2; // Published shift covers the whole execution interval.
+}
+
 public sealed record PlanningInput(DateTimeOffset? StartAt = null);
+public sealed record RequestRouteSuggestion(IReadOnlyDictionary<Guid, long> StopIds,
+    Logistics.Contracts.Geospatial.RouteSuggestionResponse Route);
 public sealed record ApplyTripPlanInput(long RowVersion, string Basis, DateTimeOffset StartAt);
 public sealed record AssignedReplanInput(long RowVersion, long AssignmentId, string Basis, DateTimeOffset StartAt, Guid CommandId, string PreviewBasis);
 public sealed record AssignedReplanPreview(long RowVersion, long AssignmentId, PlanningResult Plan, DriverPlanningResult Driver, string PreviewBasis);
@@ -25,7 +34,14 @@ public sealed record PlanningResult(string Outcome, string Basis, IReadOnlyList<
     IReadOnlyList<PlannedStop> Stops, IReadOnlyList<PlannedLeg> Legs, string? RouteSource,
     double? TravelSeconds, double? HandlingSeconds, double BufferSeconds,
     DateTimeOffset? StartAt, DateTimeOffset? CompletionAt, DateTimeOffset? OccupiedUntil,
-    DateTimeOffset? DesiredDeliveryAt, double? DeliveryDifferenceSeconds, int PolicyVersion = 2);
+    DateTimeOffset? DesiredDeliveryAt, double? DeliveryDifferenceSeconds, int PolicyVersion = 2)
+{
+    public PlanningOrigin? Origin { get; init; }
+}
+public sealed record PlanningOrigin(Logistics.Contracts.Geospatial.RouteOriginDto Context, string Outcome,
+    Logistics.Contracts.Geospatial.OriginLegDto? Leg, DateTimeOffset? RequiredDepartureAt,
+    string Scope = "ServiceStopsOnly", string OptimizationScope = "NotOptimized",
+    string ContinuationScope = "FeasibilityOnly");
 public sealed record DriverPlanningResult(long DriverId, string DriverCode, string Name,
     long? VehicleTypeId, string? VehicleTypeName, string Outcome, IReadOnlyList<PlanningIssue> Issues,
     long? CoveringShiftId, IReadOnlyList<ConnectionCheck> Connections,

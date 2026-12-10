@@ -48,6 +48,8 @@ public sealed class LogisticsMcpSessionFactory : IAiToolSessionFactory
                         result = await handler(parameters.Name, args, token);
                     }
                     catch (OperationCanceledException) { throw; }
+                    catch (AiToolArgumentsException ex)
+                    { result = AiJson.Element(new { error = "InvalidArguments", argumentIssue = ex.Issue }); }
                     catch (Logistics.Application.Common.Exceptions.ValidationException ex)
                     { result = AiJson.Element(new { error = "Validation", fields = ex.Errors }); }
                     catch (Logistics.Application.Common.Exceptions.ForbiddenException)

@@ -63,6 +63,7 @@ public static class DependencyInjection
         services.AddScoped<ITripManagementService, TripManagementService>();
         services.AddScoped<ITripOperationsService, TripOperationsService>();
         services.AddScoped<ITripExecutionService, TripExecutionService>();
+        services.AddScoped<Logistics.Application.Incidents.IIncidentService, Logistics.Infrastructure.Incidents.IncidentService>();
         services.AddMemoryCache();
         services.AddSingleton<ExecutionFileStore>();
         services.AddOptions<ExecutionStorageOptions>().Bind(configuration.GetSection("TripExecutionStorage"));
@@ -123,7 +124,9 @@ public static class DependencyInjection
         services.AddScoped<QuotationOutboxProcessor>();
         services.AddOptions<QuotationDeliveryOptions>().Bind(configuration.GetSection(QuotationDeliveryOptions.Section));
         services.AddScoped<ITransportRequestReviewService, TransportRequestReviewService>();
-        services.AddScoped<ITransportRequestWriteService, TransportRequestWriteService>();
+        services.AddScoped<TransportRequestWriteService>();
+        services.AddScoped<ITransportRequestWriteService>(sp => sp.GetRequiredService<TransportRequestWriteService>());
+        services.AddScoped<ICoordinatedDraftWriter>(sp => sp.GetRequiredService<TransportRequestWriteService>());
         services.AddScoped<TransportRequestExcelParser>();
         services.AddScoped<ITransportRequestExcelImportService, TransportRequestExcelImportService>();
         services.AddScoped<IRequestLocationConfirmationService, RequestLocationConfirmationService>();

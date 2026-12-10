@@ -50,7 +50,7 @@ public sealed class AiDatabaseInitializationTests(ITestOutputHelper output)
     {
         var database = await AiTestDatabase.CreateFreshAsync("resume");
         var catalog = new MigrationCatalog();
-        var before = new MigrationCatalog(catalog.Scripts.Where(s => !s.Name.Contains("LOG_36")), catalog.ExpectedLegacySchemaHash);
+        var before = new MigrationCatalog(catalog.Scripts.TakeWhile(s => !s.Name.Contains("LOG_36")), catalog.ExpectedLegacySchemaHash);
         new DatabaseMigrationRunner(before).Run(AiTestDatabase.ConfigurationFor(database), MigrationOperation.Bootstrap);
         await using var connection = new NpgsqlConnection(AiTestDatabase.ConnectionFor(database)); await connection.OpenAsync();
         await new NpgsqlCommand("""

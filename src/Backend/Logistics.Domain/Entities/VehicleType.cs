@@ -10,6 +10,7 @@ public class VehicleType   //Ánh xạ với bảng VehicleTypes trong database
 
     public decimal MaximumWeightKg { get; set; }
 
+    // Required by the existing database schema; never used in current capacity decisions.
     public decimal MaximumVolumeM3 { get; set; }
 
     public string? Description { get; set; }

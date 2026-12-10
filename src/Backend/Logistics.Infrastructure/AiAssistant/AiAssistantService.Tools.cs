@@ -49,7 +49,7 @@ internal sealed partial class AiAssistantService
             customer, r.RequestedPickupAt, r.RequestedDeliveryAt, r.ReviewWarnings,
             stops = r.Stops.Select(s => new { s.Id, s.StopType, s.SequenceNumber, s.Address, s.Latitude, s.Longitude, s.LocationConfirmedAt,
                 HasContactName = !string.IsNullOrWhiteSpace(s.ContactName), HasContactPhone = !string.IsNullOrWhiteSpace(s.ContactPhone) }),
-            lots = r.CargoLots.Select(l => new { l.Id, l.CargoName, l.Unit, l.Quantity, l.WeightKg, l.VolumeM3, l.PickupStopId, l.DeliveryStopId }) };
+            lots = r.CargoLots.Select(l => new { l.Id, l.CargoName, l.Unit, l.Quantity, l.WeightKg, l.PickupStopId, l.DeliveryStopId }) };
     }
     private static JsonObject ModelPayload(CreateTransportRequestDraftRequest payload) => Mcp.AiProposalToolInput.ModelPayload(payload);
 
@@ -71,12 +71,14 @@ internal sealed partial class AiAssistantService
     {
         switch (name)
         {
+            case "analyze_transport":
+                return await AnalyzeTransportAsync(c, lease, args, ct);
             case "search_customers":
                 return await SearchCustomersAsync(c, lease, args, ct);
             case "get_request_context":
                 var code = RequestCodeArgument(args);
                 if (code is null && c.RequestId is null)
-                    return AiJson.Element(new { error = "NoRequestContext", guidance = "Hỏi mã đầy đủ của yêu cầu cần xem." });
+                    return AiJson.Element(new { error = "NoRequestContext", guidance = "Công cụ này chỉ đọc yêu cầu đã lưu. Nếu Admin đang nói về đề xuất chưa lưu, dùng analyze_transport source Proposal; không đòi mã yêu cầu của proposal." });
                 var matches = await RequestSourcesAsync(c, code, ct);
                 if (matches.Length != 1) return MissingRequest(matches);
                 var detail = await requests.GetByIdAsync(matches[0].Id, ct);
@@ -84,10 +86,11 @@ internal sealed partial class AiAssistantService
                     throw new ConflictException("Mã yêu cầu đã đổi trong lúc tra cứu.");
                 return AiJson.Element(RequestContext(detail));
             case "validate_request_proposal":
-                return AiJson.Element(await ValidateAsync(AiJson.Read<CreateTransportRequestDraftRequest>(args.GetProperty("payload").GetRawText()), ct));
+                var validationSource = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(p => p.ConversationId == c.Id, ct);
+                return AiJson.Element(await ValidateAsync(Mcp.AiProposalReferences.Read(args, c.Id,
+                    validationSource is null ? null : AiJson.Read<CreateTransportRequestDraftRequest>(validationSource.Payload)), ct));
             case "prepare_request_draft":
                 if (c.RequestId is not null) return AiJson.Element(new { error = "ReadOnlyContext", guidance = "Mở cuộc trao đổi tạo mới để soạn yêu cầu mới." });
-                var payload = AiJson.Read<CreateTransportRequestDraftRequest>(args.GetProperty("payload").GetRawText());
                 var currentContext = await OwnedAsync(c.Id, ct);
                 var previous = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(p => p.ConversationId == c.Id, ct);
                 if (previous?.Status == "Created")
@@ -96,6 +99,7 @@ internal sealed partial class AiAssistantService
                 if (pendingChoices.Any(k => k.ProposalVersion == previous?.Version && AiJson.Read<AiCardPayload>(k.Payload).Purpose == "Draft"))
                     return AiJson.Element(new { error = "CustomerSelectionRequired", interaction = new { state = "AwaitingCustomer" } });
                 var previousPayload = previous is null ? null : AiJson.Read<CreateTransportRequestDraftRequest>(previous.Payload);
+                var payload = Mcp.AiProposalReferences.Read(args, c.Id, previousPayload);
                 var retainedCustomer = currentContext.SelectedCustomerId ?? previousPayload?.CustomerId;
                 if (retainedCustomer is null && AiWorkflow.Read(currentContext.Workflow).ViewedCustomerId.HasValue && payload.CustomerId is { } candidateId)
                 {
@@ -119,33 +123,15 @@ internal sealed partial class AiAssistantService
                     return AiJson.Element(new { error = "ProposalPersistenceFailed",
                         guidance = "Chưa xác định được kết quả lưu đề xuất. Đọc lại hội thoại trước khi thao tác tiếp." });
                 }
-                var cards = await DraftCardsAsync(c.Id, prepared.Id, prepared.Version, prepared.Fingerprint, ct);
-                var state = DraftInteraction(cards, prepared.Validation.CanCreateDraft);
-                var reference = new { prepared.Id, prepared.Version, prepared.Fingerprint };
-                var card = cards.SingleOrDefault(k => k.Kind == "DraftConfirmation" && k.Status == "Pending");
-                var draftAction = card is null ? null : new AiVerifiedDraftAction(state ?? "NeedsInformation",
-                    prepared.Id, prepared.Version, prepared.Fingerprint, card.Id);
-                if (state is not null && draftAction is not null)
-                    return AiJson.Element(new { proposal = reference, cards, draftAction, interaction = new { state } });
-                return AiJson.Element(new
-                {
-                    proposal = new { prepared.Id, prepared.Version, prepared.Fingerprint, payload = ModelPayload(prepared.Payload),
-                        prepared.Validation, prepared.Status },
-                    cards, draftAction
-                });
+                return await ProposalToolResultAsync(c.Id, prepared, ct);
+            case "update_proposal_contacts":
+                return await UpdateProposalContactsAsync(c, lease, args, ct);
             case "present_request_result":
                 return await PresentDraftAsync(c, args, ct);
             case "preview_transport_plan":
-                var requestCode = RequestCodeArgument(args);
-                RequestSource? request = null;
-                if (requestCode is not null || c.RequestId.HasValue)
-                {
-                    var sources = await RequestSourcesAsync(c, requestCode, ct);
-                    if (sources.Length != 1) return MissingRequest(sources);
-                    request = sources[0];
-                }
-                return AiJson.Element(await PreviewScenarioAsync(c, lease, Mcp.AiToolCatalog.ReadPreview(args), request, ct));
+                return await PreviewScenarioToolAsync(c, lease, Mcp.AiToolCatalog.ReadPreview(args), RequestCodeArgument(args), ct);
             case "create_request_draft":
+
                 var snapshot = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(p => p.ConversationId == c.Id, ct);
                 if (snapshot is null)
                     return AiJson.Element(new { error = "ProposalNotPrepared", guidance = "Chưa có thẻ đề xuất. Hãy chuẩn bị từ dữ kiện đã có hoặc hỏi đúng phần còn thiếu." });
@@ -169,6 +155,119 @@ internal sealed partial class AiAssistantService
             default: return AiJson.Element(new { error = "UnknownTool" });
         }
     }
+    private async Task<JsonElement> PreviewScenarioToolAsync(AiConversation c, Guid lease, AiPlanPreviewInput input,
+        string? requestCode, CancellationToken ct)
+    {
+        AiTimePlan preview;
+        try
+        {
+            var reference = await FindReferencedPlanAsync(c.Id, input.ScenarioId, ct);
+            if (requestCode is null && reference?.SourceType == "Request")
+                requestCode = reference.SourceRequestCode;
+            RequestSource? request = null;
+            if (requestCode is not null || c.RequestId.HasValue)
+            {
+                var sources = await RequestSourcesAsync(c, requestCode, ct);
+                if (sources.Length != 1) return reference is null ? MissingRequest(sources) : ScenarioReferenceUnavailable();
+                request = sources[0];
+            }
+            preview = await PreviewScenarioAsync(c, lease, input, request, reference, ct);
+        }
+        catch (Exception error) when (input.ScenarioId.HasValue && error is (ConflictException or NotFoundException))
+        {
+            return ScenarioReferenceUnavailable();
+        }
+        var assessment = ModelPlanAssessment(preview.Assessment)!;
+        if (!input.SuggestOrder && !input.CheckDrivers && !input.AreaOnly && !input.ScenarioId.HasValue &&
+            assessment.AreaSummary!.PointsOmitted == 0)
+            return AiJson.Element(preview with { Baseline = preview.Baseline with { Stops = [], Legs = [] }, Assessment = assessment });
+
+        // Keep full manifests and driver assessments on the card.
+        return AiJson.Element(preview with
+        {
+            Baseline = preview.Baseline with { Stops = [], Legs = [] },
+            Plan = preview.Plan with { Stops = [], Legs = [] },
+            Assessment = assessment with
+            {
+                Drivers = assessment.Drivers.OrderBy(driver => driver.Outcome == "Eligible" ? 0 :
+                        driver.Outcome == "InsufficientData" ? 1 : 2).Take(5)
+                    .Select(driver => driver with { Reasons = driver.Reasons.Take(3).ToArray() }).ToArray()
+            }
+        });
+    }
+
+    private static JsonElement ScenarioReferenceUnavailable() => AiJson.Element(new
+    {
+        error = "ScenarioReferenceUnavailable",
+        guidance = "Chọn phương án còn hiệu lực của đúng hồ sơ trong cuộc trò chuyện này. Để thử giờ, phương án cần có chặng tuyến đã xác minh và mốc giờ thử hợp lệ."
+    });
+
+    private const int ModelPlanPointLimit = 12;
+    private const int ModelPlanAddressLimit = 80;
+
+    private static AiPlanAssessment? ModelPlanAssessment(AiPlanAssessment? assessment)
+    {
+        if (assessment is null) return null;
+        var sample = assessment.Points.Take(ModelPlanPointLimit).ToArray();
+        var points = sample.Select(point => point.Address.Length <= ModelPlanAddressLimit ? point :
+            point with { Address = string.Concat(point.Address.EnumerateRunes().Take(ModelPlanAddressLimit)) + "…" }).ToArray();
+        var summary = assessment.SummarizeArea(points.Length);
+        if (summary.DetailGuidance is null && sample.Any(point => point.Address.Length > ModelPlanAddressLimit))
+            summary = summary with { DetailGuidance = "Địa chỉ trong points đã rút gọn. Thẻ phương án hiển thị địa chỉ đầy đủ." };
+        return assessment with { Points = points, AreaSummary = summary,
+            Drivers = assessment.Drivers.Select(driver => driver with { CandidatePlan = null, ChainBasis = null }).ToArray() };
+    }
+
+    private async Task<JsonElement> UpdateProposalContactsAsync(AiConversation conversation, Guid lease, JsonElement args, CancellationToken ct)
+    {
+        if (conversation.RequestId is not null)
+            return AiJson.Element(new { error = "ReadOnlyContext" });
+        var current = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(p => p.ConversationId == conversation.Id, ct);
+        if (current is null) return AiJson.Element(new { error = "ProposalNotPrepared" });
+        if (current.Status == "Created")
+            return AiJson.Element(new { error = "ProposalAlreadyCreated", guidance = "Mở yêu cầu nháp từ thẻ biên nhận để sửa trong màn quản lý." });
+        if (current.Id != args.GetProperty("proposalId").GetGuid() || current.Version != args.GetProperty("version").GetInt64() ||
+            current.Fingerprint != args.GetProperty("fingerprint").GetString())
+            return AiJson.Element(new { error = "ProposalReferenceChanged", guidance = "Dùng phiên bản đề xuất hiện hành." });
+
+        var root = JsonNode.Parse(current.Payload)!.AsObject();
+        var stops = root["stops"]!.AsArray().OfType<JsonObject>().ToLookup(stop => stop["clientKey"]!.GetValue<Guid>());
+        foreach (var edit in args.GetProperty("stops").EnumerateArray())
+        {
+            var matches = stops[edit.GetProperty("clientKey").GetGuid()].Take(2).ToArray();
+            if (matches.Length != 1)
+                return AiJson.Element(new { error = "UnknownProposalStop", guidance = "Dùng clientKey đúng điểm hoặc hỏi Admin nếu chưa phân biệt được." });
+            var stop = matches[0];
+            if (edit.TryGetProperty("contactName", out var name)) stop["contactName"] = name.GetString();
+            if (edit.TryGetProperty("contactPhone", out var phone)) stop["contactPhone"] = phone.GetString();
+        }
+        var payload = AiJson.Read<CreateTransportRequestDraftRequest>(root.ToJsonString());
+        var prepared = await SaveProposalAsync(conversation.Id, payload, current.Version, lease, ct);
+        return await ProposalToolResultAsync(conversation.Id, prepared, ct);
+    }
+
+    private async Task<JsonElement> ProposalToolResultAsync(Guid conversationId, AiProposalResponse prepared, CancellationToken ct)
+    {
+        var cards = await DraftCardsAsync(conversationId, prepared.Id, prepared.Version, prepared.Fingerprint, ct);
+        var state = DraftInteraction(cards, prepared.Validation.CanCreateDraft);
+        var card = cards.SingleOrDefault(k => k.Kind == "DraftConfirmation" && k.Status == "Pending");
+        var action = card is null ? null : new AiVerifiedDraftAction(state ?? "NeedsInformation",
+            prepared.Id, prepared.Version, prepared.Fingerprint, card.Id);
+        var question = AiDraftIssuePresentation.InformationQuestion(prepared);
+        if (action is not null && (state is not null || question is not null))
+            return AiJson.Element(new
+            {
+                proposal = new { prepared.Id, prepared.Version, prepared.Fingerprint },
+                cards, draftAction = action, interaction = new { state = state ?? "NeedsInformation", question }
+            });
+        return AiJson.Element(new
+        {
+            proposal = new { prepared.Id, prepared.Version, prepared.Fingerprint, payload = ModelPayload(prepared.Payload),
+                prepared.Validation, prepared.Status },
+            cards, draftAction = action
+        });
+    }
+
     private async Task<AiProposalValidation> ValidateAsync(CreateTransportRequestDraftRequest input, CancellationToken ct)
     {
         CheckPayload(input);
@@ -178,7 +277,7 @@ internal sealed partial class AiAssistantService
                     || m.Contains("chưa có", StringComparison.OrdinalIgnoreCase) ? "Missing" : "Invalid", m))).ToList();
         if (input.CargoLots.All(l => l.WeightKg.HasValue))
         {
-            try { TransportRequests.TransportRequestWriteService.CalculateTotals(input.CargoLots); }
+            try { TransportRequests.TransportRequestWriteService.CalculateTotalWeight(input.CargoLots); }
             catch (ValidationException error)
             { issues.AddRange(error.Errors.SelectMany(e => e.Value.Select(m => new AiValidationIssue(e.Key, "Invalid", m)))); }
         }
@@ -235,6 +334,7 @@ internal sealed partial class AiAssistantService
         var p = await ProposalForUpdateAsync(id, ct);
         if (p?.Status == "Created") throw new ConflictException("Đề xuất đã tạo yêu cầu; bắt đầu cuộc trao đổi mới.");
         if (expected.HasValue && (p?.Version ?? 0) != expected) throw new ConflictException("Phiên bản đề xuất đã đổi.");
+        if (p is not null) input = KeepLegacyVolumes(input, AiJson.Read<CreateTransportRequestDraftRequest>(p.Payload));
         if (p is null) { p = new() { Id = Guid.NewGuid(), ConversationId = id }; db.Add(p); }
         var changed = ApplyProposal(p, input, validation);
         if (lease is null)
@@ -262,6 +362,18 @@ internal sealed partial class AiAssistantService
             if (old is not null && old.Address == s.Address && old.Latitude == s.Latitude && old.Longitude == s.Longitude &&
                 old.StopType == s.StopType && old.SequenceNumber == s.SequenceNumber)
                 node["stops"]![i]!["locationConfirmationToken"] = old.LocationConfirmationToken;
+        }
+        return KeepLegacyVolumes(AiJson.Read<CreateTransportRequestDraftRequest>(node.ToJsonString()), previous);
+    }
+    private static CreateTransportRequestDraftRequest KeepLegacyVolumes(CreateTransportRequestDraftRequest input, CreateTransportRequestDraftRequest previous)
+    {
+        var node = JsonSerializer.SerializeToNode(input, AiJson.Options)!.AsObject();
+        foreach (var lot in node["cargoLots"]!.AsArray().OfType<JsonObject>())
+        {
+            var key = lot["clientKey"]!.GetValue<Guid>();
+            var old = previous.CargoLots.SingleOrDefault(item => item.ClientKey == key);
+            // Retain archive values, never collect/modify them from model input.
+            lot["volumeM3"] = old?.VolumeM3;
         }
         return AiJson.Read<CreateTransportRequestDraftRequest>(node.ToJsonString());
     }

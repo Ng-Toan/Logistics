@@ -21,7 +21,7 @@ public sealed partial class MapTestViewModel
         private set
         {
             if (!SetProperty(ref _routeResult, value)) return;
-            if (value is null) _routeStopSnapshot = null;
+            if (value is null) { _routeStopSnapshot = null; _routeOrigin = null; }
             if (value is not null) _routeRevision++;
             OnPropertyChanged(nameof(MapSnapshot)); OnPropertyChanged(nameof(RouteMetrics)); OnPropertyChanged(nameof(RouteWarnings));
             OnPropertyChanged(nameof(RouteLegRows));
@@ -31,7 +31,8 @@ public sealed partial class MapTestViewModel
     public string RouteButtonText => IsRouting ? "Đang tính tuyến…" : "Tính tuyến";
     public string RoutingMessage { get => _routingMessage; private set => SetProperty(ref _routingMessage, value); }
     public string RouteMetrics => RouteResult is null ? "" : string.Create(CultureInfo.InvariantCulture,
-        $"{RouteResult.DistanceMeters / 1000:0.##} km · {RouteResult.DurationSeconds / 60:0.##} phút");
+        $"{RouteResult.DistanceMeters / 1000:0.##} km · {RouteResult.DurationSeconds / 60:0.##} phút") +
+        (_routeOrigin is null ? " · Chỉ lấy/giao, chưa gồm từ Kho" : $" · Từ {_routeOrigin.Label} qua lấy/giao");
     public string RouteWarnings
     {
         get
@@ -80,10 +81,13 @@ public sealed partial class MapTestViewModel
         bool Current() => !_disposed && version == _routingVersion && MatchesSnapshot(stopSnapshot);
         try
         {
-            var result = await _apiClient.CalculateRouteAsync(new RouteRequest { Coordinates = coordinates }, cancellation.Token);
+            var scoped = _suggestionClient is null ? null : await _suggestionClient.SuggestAsync(new()
+                { Stops = stopSnapshot.ToList(), UseCompanyDepot = true, Optimize = false }, cancellation.Token);
+            var result = scoped?.OriginalRoute ?? await _apiClient.CalculateRouteAsync(new RouteRequest { Coordinates = coordinates }, cancellation.Token);
             if (!Current()) return;
-            GeoApiClient.ValidateRouteResponse(result, coordinates);
-            var checks = GeoApiClient.MatchRouteChecks(result, coordinates);
+            if (scoped is not null) GeoRouteSuggestionClient.Validate(scoped, stopSnapshot);
+            else GeoApiClient.ValidateRouteResponse(result, coordinates);
+            var checks = scoped?.OriginalAreaChecks.Select(check => check.Check).ToArray() ?? GeoApiClient.MatchRouteChecks(result, coordinates);
             for (var i = 0; i < snapshot.Length; i++)
             {
                 var point = Points.Single(p => p.Id == snapshot[i].Id);
@@ -91,7 +95,7 @@ public sealed partial class MapTestViewModel
                 point.Area = checks[i].IsInServiceArea switch { true => ServiceAreaState.Inside, false => ServiceAreaState.Outside, null => ServiceAreaState.Unverified };
                 point.AreaMessage = point.Area switch { ServiceAreaState.Inside => "Trong vùng thử nghiệm snapshot 2020.", ServiceAreaState.Outside => "Ngoài vùng phục vụ; tuyến vẫn được tính.", _ => "Chưa xác minh vùng; tuyến vẫn được tính với cảnh báo." };
             }
-            SetConfirmedRoute(result, stopSnapshot); RoutingMessage = "Đã tính tuyến theo thứ tự đã đặt.";
+            SetConfirmedRoute(result, stopSnapshot, scoped?.Origin); RoutingMessage = "Đã tính tuyến theo thứ tự đã đặt.";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (GeoApiException exception)

@@ -45,6 +45,7 @@ public sealed class RedeliveryRenderTests
             {
                 await RedeliveryWorkflowTests.Idle();w.UpdateLayout();
                 var element=(FrameworkElement)w.Content;
+                WeightOnlyUiAssertions.NoVolumeFields(element);
                 var bitmap=new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth),(int)Math.Ceiling(element.ActualHeight),96,96,PixelFormats.Pbgra32);
                 var background=new DrawingVisual();using(var drawing=background.RenderOpen())drawing.DrawRectangle(w.Background??Brushes.White,null,new Rect(element.RenderSize));bitmap.Render(background);bitmap.Render(element);
                 var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=File.Create(Path.Combine(output,name+".png"));encoder.Save(stream);
@@ -66,7 +67,7 @@ public sealed class RedeliveryRenderTests
             RedeliveryWorkflowTests.Click(legacy,"Bổ sung khối lượng nguồn");await RedeliveryWorkflowTests.Idle();var measurement=app.Windows.OfType<RedeliveryMeasurementWindow>().Single();await Capture(measurement,"06-legacy-measurement");measurement.Close();legacy.Close();
             var create=new RedeliveryCreateWindow(api,[api.Sources[0],api.Sources[4]],_=>Task.CompletedTask){Owner=main};create.Show();
             RedeliveryWorkflowTests.Field(create,"Người liên hệ tại Kho *").Text="Nguyễn Văn Kho";RedeliveryWorkflowTests.Field(create,"Điện thoại tại Kho *").Text="0901234567";
-            foreach(var field in RedeliveryWorkflowTests.All<StackPanel>(create).Where(p=>p.Children.OfType<TextBlock>().Any(t=>t.Text=="Thể tích (m³)")).SelectMany(p=>p.Children.OfType<TextBox>()))field.Text="1,5";
+            WeightOnlyUiAssertions.NoVolumeFields(create);
             RedeliveryWorkflowTests.All<DatePicker>(create).Single().SelectedDate=new DateTime(2030,1,7);
             await Capture(create,"03-create-multiple-sources");RedeliveryWorkflowTests.All<ScrollViewer>(create).First().ScrollToBottom();await Capture(create,"03-create-contacts-time-footer");
             create.Width=600;create.Height=620;await Capture(create,"09-create-small-window");create.Width=860;create.Height=780;

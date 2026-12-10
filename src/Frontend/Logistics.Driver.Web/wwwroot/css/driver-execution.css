@@ -11,3 +11,27 @@
 #nextWorkDialog{width:min(520px,calc(100% - 32px));border:0;border-radius:16px;padding:28px;box-shadow:0 20px 80px #16304955}
 #nextWorkDialog::backdrop{background:#15283999}#nextWorkDialog h2{font-size:1.3rem}
 @media(max-width:960px){.execution-layout{grid-template-columns:minmax(0,1fr)}.simulation-panel{position:static}}
+.incident-status { display: inline-block; border-radius: 999px; padding: 5px 12px; font-weight: 600; background: #eef2f7; color: #344054; }
+.incident-status-Open { background: #fff4e5; color: #9a4d00; }
+.incident-status-InProgress { background: #eaf2ff; color: #1d4ed8; }
+.incident-status-Resolved { background: #e8f8ef; color: #087443; }
+.incident-section{margin:30px 0 8px;border:1px solid #e8e0f1;border-radius:20px;background:#faf8fd;overflow:hidden}
+.incident-header{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px 26px;background:#fff;border-bottom:1px solid #eee8f4}
+.incident-header h2{color:#241c33;font-size:1.3rem!important;margin:0 0 5px!important}.incident-eyebrow{font-size:.7rem;letter-spacing:.1em;font-weight:750;color:#7a5ba5;margin:0 0 5px}
+.incident-subtitle,.incident-hint{color:#756d7e;font-size:.9rem;line-height:1.5;margin:0}.incident-header button{white-space:nowrap;margin:0}
+.incident-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;padding:22px 24px;align-items:start}
+.incident-panel{min-width:0;border:1px solid #ebe4f1;border-radius:14px;background:white;padding:20px;box-shadow:0 4px 15px #39234a08}
+.incident-panel h3{font-size:1.08rem!important;color:#292137;font-weight:700;margin:0 0 5px}.incident-form-trip,.incident-trip{font-size:.88rem;color:#796c89;margin:0}
+.incident-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;margin-top:12px}.incident-field{display:block;font-weight:600;font-size:.9rem;color:#40334f;margin:14px 0 0}
+.incident-field :is(select,textarea,input){display:block;width:100%;margin-top:7px;padding:10px 12px;border:1px solid #d9d0e1;border-radius:9px;background:#fff;color:#292137;font-weight:400}
+.incident-field select{min-height:44px}.incident-field textarea{min-height:100px;resize:vertical}.incident-field input[type=file]{font-size:.85rem}
+.incident-form>button,.incident-extra button{margin-top:12px}.incident-form>button[type=submit]{min-width:155px}.incident-form [role=status],.incident-extra [role=status]{font-size:.9rem;color:#675b72;line-height:1.5;margin:8px 0 0}
+.incident-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.incident-count{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:30px;border-radius:50%;background:#f1eaf9;color:#705299;font-weight:700}
+.incident-empty{border:1px dashed #ded3e9;border-radius:10px;background:#fbf9fd;color:#786e82;padding:18px;line-height:1.5;margin:14px 0 0}
+.incident-report{border:1px solid #ece7f0;border-radius:12px;padding:16px;margin-top:12px;overflow-wrap:anywhere}.incident-report-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.incident-report h4{font-size:1rem;font-weight:700;color:#30243d;margin:0 0 4px}.incident-report p{font-size:.9rem;line-height:1.5;margin:8px 0;color:#554a61}
+.incident-report .incident-time{color:#82788b;font-size:.8rem;margin:10px 0}.incident-report .incident-description{background:#faf8fc;border-radius:8px;padding:10px 12px;color:#342a3d;white-space:pre-wrap}.incident-report .incident-resolution{background:#eefaf3;border-radius:8px;padding:10px 12px;color:#11663e}
+.incident-status{font-size:.78rem;white-space:nowrap}.incident-extra{border-top:1px solid #eee8f2;margin-top:12px;padding-top:12px}.incident-extra summary{cursor:pointer;color:#69469b;font-weight:600;font-size:.9rem}.incident-extra input[type=file]{display:block;width:100%;margin-top:12px;font-size:.85rem}.incident-extra textarea{min-height:80px}
+.incident-section :is(button,summary,input,select,textarea):focus-visible{outline:3px solid #b596f5;outline-offset:2px}
+@media(max-width:1050px){.incident-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:800px){.incident-fields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.incident-header{align-items:flex-start;flex-direction:column;padding:20px}.incident-layout{padding:16px;gap:14px}.incident-panel{padding:16px}.incident-fields{grid-template-columns:minmax(0,1fr)}.incident-report-heading{flex-wrap:wrap}}

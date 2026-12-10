@@ -62,6 +62,7 @@ public sealed partial class TransportRequestEditorValidationTests
     }
     private static object ApprovedBoundsCheck(TransportRequestEditorWindow window,int tab)
     {
+        WeightOnlyUiAssertions.NoVolumeFields(window);
         var root=(FrameworkElement)window.Content;var footer=(FrameworkElement)window.FindName("RequestFooter");var f=ApprovedBounds(footer,root);
         Assert.True(f.Height>=76);Assert.InRange(f.Right,0,root.ActualWidth+1);Assert.InRange(f.Bottom,0,root.ActualHeight+1);
         var buttons=new[]{"CancelRequestButton","SaveDraftButton","SubmitRequestButton"}.Select(n=>ApprovedBounds((FrameworkElement)window.FindName(n),root)).ToArray();
@@ -101,6 +102,15 @@ public sealed partial class TransportRequestEditorValidationTests
                     vm.SelectedTabIndex=tab;Layout(root,width,height);ApprovedBoundsCheck(window,tab);
                     if(tab>0&&!filled)Assert.Equal(Visibility.Collapsed,((FrameworkElement)window.FindName(tab==1?"StopDetailPane":"CargoDetailPane")).Visibility);
                     ApprovedSnapshot(root,$"production-offscreen-{(filled?"filled":"empty")}-tab{tab+1}-{width}x{height}",width,height);
+                    if(filled&&tab==2)
+                    {
+                        var scroll=(ScrollViewer)window.FindName("CargoDetailScroll");scroll.ScrollToBottom();Layout(root,width,height);
+                        var weight=(FrameworkElement)window.FindName("CargoWeight");
+                        var pane=(FrameworkElement)window.FindName("CargoDetailPane");
+                        Assert.True(weight.ActualWidth>pane.ActualWidth*0.7,"The kg input must use the space freed by the retired volume column.");
+                        ApprovedSnapshot(root,$"production-offscreen-weight-{width}x{height}",width,height);
+                        scroll.ScrollToTop();
+                    }
                 }
                 Assert.Equal(0,requests.Calls); // captures never save/submit
             }
@@ -113,7 +123,7 @@ public sealed partial class TransportRequestEditorValidationTests
         Assert.Null(vm.SelectedCustomer);Assert.False(vm.HasUnsavedChanges);vm.SelectedCustomerId=1;
         Assert.Equal("CUS000001",vm.SelectedCustomer!.CustomerCode);Assert.Equal("fixture@example.invalid",vm.SelectedCustomer.Email);
         Assert.Contains("Đang hoạt động",vm.CustomerStatusText);ApprovedSample(vm);
-        Assert.Contains("2 điểm lấy · 1 điểm giao",vm.RequestSummaryText);Assert.Contains("750 kg",vm.RequestSummaryText);Assert.Contains("3 m³",vm.RequestSummaryText);
+        Assert.Contains("2 điểm lấy · 1 điểm giao",vm.RequestSummaryText);Assert.Contains("750 kg",vm.RequestSummaryText);Assert.DoesNotContain("m³",vm.RequestSummaryText);
         vm.CargoLots[0].WeightKgText="300";Assert.Contains("800 kg",vm.RequestSummaryText);
         vm.AddPickupCommand.Execute(null);Assert.Contains("3 điểm lấy",vm.RequestSummaryText);vm.RemoveStopCommand.Execute(null);Assert.Contains("2 điểm lấy",vm.RequestSummaryText);
     });

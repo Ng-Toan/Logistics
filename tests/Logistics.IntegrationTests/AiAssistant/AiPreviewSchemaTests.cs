@@ -27,6 +27,9 @@ public sealed class AiPreviewSchemaTests
     }
     [Theory]
     [InlineData("{}", false)]
+    [InlineData("""{"scenarioId":"1ee99758-216c-4611-b55a-aab5e1f1928d","startAt":"2026-12-25T08:00:00+07:00"}""", true)]
+    [InlineData("""{"scenarioId":"1ee99758-216c-4611-b55a-aab5e1f1928d","desiredDeliveryAt":"2026-12-25T02:00:00Z","checkDrivers":true}""", true)]
+    [InlineData("""{"scenarioId":"1ee99758-216c-4611-b55a-aab5e1f1928d","checkDrivers":true}""", false)]
     [InlineData("{\"startAt\":\"2026-12-25T08:00:00+07:00\"}", true)]
     [InlineData("{\"desiredDeliveryAt\":\"2026-12-25T02:00:00Z\"}", true)]
     public async Task ActualMcpPreservesOmissionAndAcceptsExplicitOffsetDates(string json, bool overridden)
@@ -35,9 +38,27 @@ public sealed class AiPreviewSchemaTests
             (_, args, _) => Task.FromResult(AiJson.Element(new { overridden = AiToolCatalog.ReadPreview(args).HasOverrides })), CancellationToken.None);
         var tools = await session.ListAsync(CancellationToken.None);
         var preview = tools.Single(t => t.Name == "preview_transport_plan");
-        Assert.Equal(new[] { "desiredDeliveryAt", "requestCode", "startAt" },
+        Assert.Equal(new[] { "areaOnly", "checkDrivers", "desiredDeliveryAt", "requestCode", "scenarioId", "startAt", "suggestOrder", "useOriginal" },
             preview.Schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).OrderBy(name => name));
         var response = await session.CallAsync("preview_transport_plan", JsonDocument.Parse(json).RootElement, CancellationToken.None);
         Assert.Equal(overridden, response.GetProperty("overridden").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("""{"suggestOrder":true,"useOriginal":true}""", "$.scenarioId")]
+    [InlineData("""{"checkDrivers":true,"useOriginal":true}""", "$.scenarioId")]
+    [InlineData("""{"areaOnly":true}""", "$.areaOnly")]
+    [InlineData("""{}""", "$.scenarioId")]
+    public async Task ActualMcpExplainsConflictingOrIncompleteScenarioOptions(string options, string path)
+    {
+        var args = System.Text.Json.Nodes.JsonNode.Parse(options)!.AsObject();
+        args["scenarioId"] = Guid.NewGuid();
+        await using var session = await new LogisticsMcpSessionFactory().OpenAsync(_ => Task.CompletedTask,
+            (_, _, _) => throw new InvalidOperationException("Invalid combinations must not reach the handler."), CancellationToken.None);
+        var response = await session.CallAsync("preview_transport_plan", AiJson.Element(args), CancellationToken.None);
+        Assert.Equal("InvalidArguments", response.GetProperty("error").GetString());
+        var issue = response.GetProperty("argumentIssue");
+        Assert.Equal(path, issue.GetProperty("path").GetString());
+        Assert.NotEmpty(issue.GetProperty("expected").GetString()!);
     }
 }

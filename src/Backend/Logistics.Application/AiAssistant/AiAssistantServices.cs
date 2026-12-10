@@ -48,10 +48,11 @@ public sealed record AiInvocation(string Kind, string Name, string Outcome, long
     int? InputChars = null, int? OutputBytes = null, string? Fingerprint = null, string? SourceFingerprint = null,
     string? Source = null, Guid? ActionId = null, Guid? ParentTurnId = null, int? TotalTokens = null,
     int? ThoughtTokens = null, int? CachedTokens = null, double? BackoffSeconds = null, int? SkippedCount = null, AiToolArgumentIssue? ArgumentIssue = null, AiVerifiedDraftAction? DraftAction = null,
-    AiProviderResponseDetails? ProviderResponse = null);
+    AiProviderResponseDetails? ProviderResponse = null, int? RoutingCalls = null, int? MatrixCalls = null,
+    AiVerifiedPlanAction? PlanAction = null);
 public sealed record AiChatResult(string Answer, IReadOnlyList<AiInvocation> Invocations, string State = "Completed", string StopReason = "Completed");
 public sealed record AiModelObservation(Guid TurnId, Guid CallId, int Ordinal, Func<AiInvocation, Task> Record,
-    JsonElement? ResponseJsonSchema = null);
+    JsonElement? ResponseJsonSchema = null, string Stage = "Initial", AiModelContextState? Context = null);
 public interface IAiModel
 {
     Task<AiModelReply> GenerateAsync(string system, JsonArray contents, IReadOnlyList<AiToolDefinition> tools, CancellationToken ct);

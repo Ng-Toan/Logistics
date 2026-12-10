@@ -11,6 +11,34 @@ namespace Logistics.Admin.Wpf.Tests;
 
 public sealed partial class AiAssistantTests
 {
+    [Theory]
+    [InlineData("ProviderUnavailable")]
+    [InlineData("IncompleteModelOutput")]
+    public async Task RetryButtonCarriesTheFailedTurnAcrossNetworkFailureInsteadOfBecomingAFreshMessage(string code)
+    {
+        var api = new Api(); await api.StartAsync(new(), default);
+        var failed = new AiTurnResponse(Guid.NewGuid(), Guid.NewGuid(), 1, "Tôi đã chọn khách cho đề xuất.", null,
+            "Failed", code, DateTimeOffset.UtcNow, Details: new(Guid.NewGuid(), "Action:SelectCustomer", Guid.NewGuid(), null,
+                1, 2, 1, 0, code, null, null, null, []));
+        api.Current = api.Current with { Turns = [failed] };
+        using var vm = new AiAssistantViewModel(api); await vm.InitializeAsync();
+        api.FailChat = true;
+        Assert.Single(vm.Messages.OfType<AiErrorItem>()).Action!.Execute(null);
+        await WaitUntil(() => api.ChatInputs.Count == 1 && !vm.IsBusy);
+        var first = api.ChatInputs[0]; Assert.Equal(failed.Id, first.RetryOfTurnId); Assert.NotEqual(failed.ClientMessageId, first.ClientMessageId);
+        api.FailChat = false;
+        vm.Messages.OfType<AiErrorItem>().Single(e => e.Code == "Network").Action!.Execute(null);
+        await WaitUntil(() => api.ChatInputs.Count == 2 && !vm.IsBusy);
+        Assert.Equal(first.ClientMessageId, api.ChatInputs[1].ClientMessageId);
+        Assert.Equal(failed.Id, api.ChatInputs[1].RetryOfTurnId);
+
+        static async Task WaitUntil(Func<bool> complete)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!complete()) await Task.Delay(10, timeout.Token);
+        }
+    }
+
     [Fact]
     public async Task OpeningEmptyHistoryDoesNotCreateAndFirstSendStartsOneGeneralConversation()
     {
@@ -121,7 +149,7 @@ public sealed partial class AiAssistantTests
         public TaskCompletionSource<AiConversationResponse>? ChatGate;
         public List<AiChatInput> ChatInputs { get; } = [];
         public List<AiConfirmDraft> Commands { get; } = [];
-        public AiConversationResponse Current { get; private set; } = new(Guid.NewGuid(), null, null, "Tạo yêu cầu mới", 1, false, [], null);
+        public AiConversationResponse Current { get; set; } = new(Guid.NewGuid(), null, null, "Tạo yêu cầu mới", 1, false, [], null);
         public Task<AiCapability> CapabilityAsync(CancellationToken ct) => Task.FromResult(new AiCapability(Enabled, "Fixture"));
         public int Starts { get; private set; }
         public Task<AiConversationHistoryPage> HistoryAsync(int offset, CancellationToken ct) => Task.FromResult(new AiConversationHistoryPage(

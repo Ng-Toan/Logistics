@@ -42,7 +42,7 @@ public sealed class AiMigrationTests
         var settings = new NpgsqlConnectionStringBuilder(AiTestDatabase.ConnectionFor(database));
         var configuration = AiTestDatabase.ConfigurationFor(database);
         var catalog = new MigrationCatalog();
-        var before = new MigrationCatalog(catalog.Scripts.Where(s => !s.Name.Contains("LOG_36")), catalog.ExpectedLegacySchemaHash);
+        var before = new MigrationCatalog(catalog.Scripts.TakeWhile(s => !s.Name.Contains("LOG_36")), catalog.ExpectedLegacySchemaHash);
         new DatabaseMigrationRunner(before).Run(configuration, MigrationOperation.Bootstrap);
         await using var connection = new NpgsqlConnection(settings.ConnectionString); await connection.OpenAsync();
         await new NpgsqlCommand("""

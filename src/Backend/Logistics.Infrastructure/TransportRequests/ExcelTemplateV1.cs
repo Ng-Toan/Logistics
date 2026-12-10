@@ -13,5 +13,7 @@ public static class ExcelTemplateV1
         { "Mã điểm", "Loại điểm", "Thứ tự", "Người liên hệ", "Số điện thoại", "Địa chỉ", "Bắt đầu khung giờ", "Kết thúc khung giờ", "Ghi chú" });
     public static IReadOnlyList<string> LotColumns { get; } = Array.AsReadOnly(new[]
         { "Mã lô", "Tên hàng", "Đơn vị", "Số lượng", "Tổng khối lượng (kg)", "Tổng thể tích (m³)", "Giá trị khai báo", "Mã điểm lấy", "Mã điểm giao", "Lưu ý xử lý" });
+    // Legacy header list remains recognized for old workbooks; current templates omit volume.
+    public static IReadOnlyList<string> CurrentLotColumns { get; } = LotColumns.Where(c => c != "Tổng thể tích (m³)").ToArray();
     internal static string Normalize(string value) => value.Trim().Normalize(NormalizationForm.FormC);
 }

@@ -41,9 +41,8 @@ public static class TransportRequestReviewRules
         };
         foreach (var error in TransportRequestDraftValidator.Validate(input)) errors[error.Key] = error.Value;
         var weight = request.CargoLots.Sum(l => l.WeightKg);
-        var volume = request.CargoLots.Sum(l => l.VolumeM3 ?? 0m);
-        if (weight > 99999999999.999m || volume > 99999999999.999m)
-            errors["CargoLots"] = ["Tổng khối lượng hoặc thể tích vượt giới hạn dữ liệu."];
+        if (weight > 99999999999.999m)
+            errors["CargoLots"] = ["Tổng khối lượng vượt giới hạn dữ liệu."];
         return errors;
     }
 
