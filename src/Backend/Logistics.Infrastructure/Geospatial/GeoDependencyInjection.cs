@@ -58,6 +58,7 @@ public static class GeoDependencyInjection
             Configure(client, geo.OsrmBaseUrl, suggestion.TableTimeoutSeconds);
         }).RemoveAllLoggers();
         services.AddScoped<RouteSuggestionService>();
+        services.AddScoped(p => new CompanyDepotSource(p.GetRequiredService<IOptions<Logistics.Application.Trips.CompanyHandoverOptions>>().Value));
         return services;
     }
 

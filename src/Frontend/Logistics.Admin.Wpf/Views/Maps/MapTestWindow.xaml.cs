@@ -20,7 +20,8 @@ public partial class MapTestWindow : Window
     }
     private MapBrowserHost CreateHost() => new(Browser, _options, s => Status.Text = s,
         s => Diagnostics.Text = s, ShowMapFailure, HandleMessage);
-    private async void Window_Loaded(object sender, RoutedEventArgs e) => await _host.InitializeAsync();
+    private async void Window_Loaded(object sender, RoutedEventArgs e) =>
+        await Task.WhenAll(_host.InitializeAsync(), _viewModel.LoadCompanyDepotAsync());
     private async void HandleMessage(string json)
     {
         if (_closed) return;

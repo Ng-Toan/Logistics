@@ -51,6 +51,7 @@ public sealed class ImportedCargoLot : ImportedRequestRow
     public string? Unit { get; set; }
     public decimal? Quantity { get; set; }
     public decimal? WeightKg { get; set; }
+    // Legacy deserialization only. The current parser deliberately leaves this null.
     public decimal? VolumeM3 { get; set; }
     public decimal? DeclaredValue { get; set; }
     public string? PickupStopCode { get; set; }

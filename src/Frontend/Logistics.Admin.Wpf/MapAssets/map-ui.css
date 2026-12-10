@@ -20,6 +20,7 @@
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:white}
 .warehouse{position:relative;width:64px;height:32px;color:#167c44;filter:drop-shadow(0 1px 2px #17203355);border-radius:6px}
 .warehouse.delivery{color:#dc7919}.warehouse svg{width:64px;height:32px;fill:currentColor;stroke:#fff;stroke-width:1.8;stroke-linejoin:round}
+.warehouse.depot{color:#7c3aed}.depot .warehouse-label{background:#7c3aed}
 .warehouse-label{position:absolute;left:20px;right:20px;top:10px;background:currentColor;border-radius:3px;font:bold 11px/16px "Segoe UI",sans-serif;text-align:center}
 .warehouse-label{color:white;background:#167c44}.delivery .warehouse-label{background:#b96512}
 .warehouse.selected{outline:3px solid #60a5fa;outline-offset:2px}.warehouse:hover{outline:2px solid #93c5fd;outline-offset:1px}

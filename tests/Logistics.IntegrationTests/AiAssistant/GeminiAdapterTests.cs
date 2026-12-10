@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace Logistics.IntegrationTests.AiAssistant;
 
-public sealed class GeminiAdapterTests
+public sealed partial class GeminiAdapterTests
 {
     private static GeminiModel Model(HttpMessageHandler handler, bool enabled = true) => new(new HttpClient(handler),
         Options.Create(new AiAssistantOptions { Enabled = enabled, ApiKey = "test-placeholder-not-real" }));

@@ -26,6 +26,12 @@ public partial class AiAssistantPanel : UserControl
     {
         InitializeComponent(); Model = model; this.picker = picker; this.requests = requests; DataContext = model;
         Model.FocusComposerRequested = () => Composer.Focus();
+        Model.ShowPlanRequested = id =>
+        {
+            var item = Model.Messages.OfType<AiInteractionItem>().SingleOrDefault(item => item.Card.Value.Id == id);
+            if (item is not null && ConversationItems.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement target)
+            { followingTail = false; target.BringIntoView(); }
+        };
         Model.EditProposalRequested = EditProposalAsync;
         Model.PickLocationRequested = PickLocationAsync;
         Model.OpenRequestRequested = id => new TransportRequestDetailWindow(id) { Owner = Window.GetWindow(this) }.Show();

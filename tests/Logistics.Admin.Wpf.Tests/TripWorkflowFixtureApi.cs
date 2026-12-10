@@ -61,20 +61,20 @@ internal sealed class TripWorkflowFixtureApi : ITripApiClient
         return Task.FromResult<IReadOnlyList<DriverPlanningResult>>([
             new(42,"DRV-000042","Nguyễn Minh An",1,"Xe tải 2,5 tấn",SavedPlan && id!=2 ? "Eligible" : "InsufficientData",SavedPlan && id!=2 ? [] : [new("PlanMissing","Cần lưu kế hoạch hiện hành trước khi kết luận phân công.")],11,
                 [new(9,"Previous",7200,10800,"ActualCompletion",Start.AddHours(-3),90,10.81m,106.69m,"TRIP-000005","Completed","Passed",Start,0)],Start.AddHours(-7),Start.AddHours(1),"Morning",Explanation(SavedPlan && id!=2 ? "Passed" : "InsufficientData","Kế hoạch hiện hành", "Plan"),ChainBasis:"synthetic-chain"),
-            new(43,"DRV-000043","Trần Quốc Nam",1,"Xe tải 2,5 tấn","Ineligible",[new("VolumeCapacity","Thể tích 12 m³ / tối đa 10 m³: vượt 2 m³.")],null,[],Conditions:Explanation("Failed","Thể tích 12 m³ / tối đa 10 m³: vượt 2 m³.","VolumeCapacity",true),ChainBasis:"synthetic-chain"),
+            new(43,"DRV-000043","Trần Quốc Nam",1,"Xe tải 2,5 tấn","Ineligible",[new("WeightCapacity","Khối lượng 3000 kg / tối đa 2500 kg: vượt 500 kg.")],null,[],Conditions:Explanation("Failed","Khối lượng 3000 kg / tối đa 2500 kg: vượt 500 kg.","WeightCapacity",true),ChainBasis:"synthetic-chain"),
             new(44,"DRV-000044","Lê Hải Bình",2,"Xe tải nhỏ","InsufficientData",[new("ConnectionProvider","Chưa có tuyến nối tiếp hợp lệ để kết luận.")],null,[],Conditions:Explanation("InsufficientData","Dịch vụ tuyến chưa cung cấp kết quả.","Connections"),ChainBasis:"synthetic-chain")]);
     }
     internal static IReadOnlyList<DriverCondition> Explanation(string outcome,string message,string code,bool mixed=false)
     {
-        var checks=new[]{"AccountRole","AccountStatus","PasswordChange","Employment","Vehicle","WeightCapacity","VolumeCapacity","License","Shift","Plan","Connections","RequestStatus","RequestApproval","ContractDeposit","TripState"}
+        var checks=new[]{"AccountRole","AccountStatus","PasswordChange","Employment","Vehicle","WeightCapacity","License","Shift","Plan","Connections","RequestStatus","RequestApproval","ContractDeposit","TripState"}
             .Select(c=>new DriverCondition(c,c==code ? outcome : "Passed",c==code ? message : c switch {
                 "AccountRole"=>"Tài khoản có vai trò tài xế.","AccountStatus"=>"Tài khoản đang hoạt động.","PasswordChange"=>"Tài khoản đã hoàn tất yêu cầu đổi mật khẩu.",
                 "Employment"=>"Tài xế đang làm việc.","Vehicle"=>"Loại xe đang hoạt động.","WeightCapacity"=>"Khối lượng 100 kg / tối đa 2.500 kg: đáp ứng.",
-                "VolumeCapacity"=>"Thể tích 3 m³ / tối đa 10 m³: đáp ứng.","License"=>"Giấy phép còn hạn đến sau khi hoàn tất chuyến.",
+                "License"=>"Giấy phép còn hạn đến sau khi hoàn tất chuyến.",
                 "Shift"=>"Ca công bố 06:00–14:00 bao phủ thực hiện 13:00–13:50; chưa gồm dự phòng.","Plan"=>"Kế hoạch đã lưu còn hiện hành.",
                 "Connections"=>"Kết quả di chuyển nối tiếp được trình bày theo từng chuyến liên quan.","RequestStatus"=>"Yêu cầu sẵn sàng điều phối.",
                 "RequestApproval"=>"Yêu cầu đã được duyệt.","ContractDeposit"=>"Hợp đồng/cọc đáp ứng điều kiện phân công.","TripState"=>"Chuyến đang chờ phân công.",_=>"Đã kiểm tra điều kiện."},"Kiểm tra chức năng phụ trách.",[],[])).ToList();
-        if(code=="VolumeCapacity")checks[6]=checks[6] with {Values=[new("Thể tích",12,10,"m³")]};
+        if(code=="WeightCapacity")checks[5]=checks[5] with {Values=[new("Khối lượng",3000,2500,"kg")]};
         if(mixed)checks.Add(new("OtherPlanMissing","InsufficientData","Chuyến TRP-HISTORY thiếu kế hoạch đã lưu; chưa kiểm được nối tiếp.","Mở chuyến liên quan và lập lại kế hoạch.",[],[new("Trip",9,"TRP-HISTORY","Assigned")]));
         return checks;
     }

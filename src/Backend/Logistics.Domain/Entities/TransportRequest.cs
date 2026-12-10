@@ -31,7 +31,7 @@ public class TransportRequest
     // 8. total_weight_kg
     public decimal TotalWeightKg { get; set; }
 
-    // 9. total_volume_m3
+    // Legacy archive only; new records use schema-compatible zero, not a measured business total.
     public decimal TotalVolumeM3 { get; set; }
 
     // 10. geographic_status

@@ -11,15 +11,16 @@ internal sealed record AiPlanHistory(int SchemaVersion, IReadOnlyList<AiTimePlan
     {
         if (json is null) return new(2, []);
         using var document = JsonDocument.Parse(json);
-        return document.RootElement.TryGetProperty("schemaVersion", out _)
+        var history = document.RootElement.TryGetProperty("schemaVersion", out _)
             ? AiJson.Read<AiPlanHistory>(json) : new(2, []);
+        return history with { Scenarios = history.Scenarios.Where(s => s.IsCurrentPolicy).ToArray() };
     }
     public static PlanningResult? Latest(string? json)
     {
         if (json is null) return null;
         using var document = JsonDocument.Parse(json);
         return document.RootElement.TryGetProperty("schemaVersion", out _)
-            ? Read(json).Scenarios.LastOrDefault()?.Plan : AiJson.Read<PlanningResult>(json);
+            ? Read(json).Scenarios.LastOrDefault(plan => !plan.Overrides.AreaOnly)?.Plan : null;
     }
     public static string Append(string? json, AiTimePlan scenario)
     {

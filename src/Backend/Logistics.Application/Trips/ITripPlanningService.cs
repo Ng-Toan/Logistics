@@ -5,6 +5,7 @@ namespace Logistics.Application.Trips;
 public interface ITripPlanningService
 {
     Task<PlanningResult> PreviewRequestAsync(long requestId, DateTimeOffset? start, CancellationToken token);
+    Task<RequestRouteSuggestion> SuggestRequestRouteAsync(long requestId, CancellationToken token);
     Task<IReadOnlyList<DriverPlanningResult>> RequestCandidatesAsync(long requestId, DateTimeOffset? start, CancellationToken token);
     Task<PlanningResult> PreviewTripAsync(long tripId, CancellationToken token);
     Task<TripPlanningReadResponse> ReadTripPlanAsync(long tripId, CancellationToken token);

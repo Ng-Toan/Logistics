@@ -47,26 +47,25 @@ public sealed partial class AiWorkflowTests
         var model = new McpProtocolTests.ScriptModel((_, contents) =>
         {
             rounds++;
-            if (rounds is 1 or 3)
+            if (rounds is 1 or 2)
             {
                 var argument = rounds == 1 ? JsonSerializerNode(incomplete) : JsonSerializerNode(new CreateTransportRequestDraftRequest { CustomerId = customer });
                 return new JsonObject { ["role"] = "model", ["parts"] = new JsonArray(new JsonObject { ["functionCall"] =
                     new JsonObject { ["name"] = "prepare_request_draft", ["args"] = new JsonObject { ["payload"] = argument } } }) };
             }
-            if (rounds == 2)
-                Assert.Contains("weightKg", contents[^1]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
-            if (rounds == 4) Assert.Equal("RowsRequireReview", contents[^1]!["parts"]![0]!["functionResponse"]!["response"]!["error"]!.GetValue<string>());
+            if (rounds == 3) Assert.Equal("RowsRequireReview", contents[^1]!["parts"]![0]!["functionResponse"]!["response"]!["error"]!.GetValue<string>());
             return JsonNode.Parse("""{"role":"model","parts":[{"text":"Cần bổ sung tổng kg của lô; bản xem trước vẫn giữ dòng."}]}""")!.AsObject();
         });
         await using var db = fixture.Db(); var service = fixture.Service(db, model); var c = await service.StartAsync(new(), None);
         c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Soạn nháp còn thiếu kg"), None);
         Assert.NotNull(c.Proposal); Assert.Single(c.Proposal.Payload.CargoLots); Assert.False(c.Proposal.Validation.CanCreateDraft);
-        Assert.Equal("Completed", c.Turns[^1].Details!.StopReason);
-        Assert.Contains("Cần bổ sung tổng kg", c.Turns[^1].Answer);
-        Assert.Equal(2, c.Turns[^1].Details!.ModelCalls);
+        Assert.Equal("NeedsInformation", c.Turns[^1].Details!.StopReason);
+        Assert.Contains("Tổng khối lượng (kg)", c.Turns[^1].Answer);
+        Assert.Equal(1, c.Turns[^1].Details!.ModelCalls);
         var original = c.Proposal;
         c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Tạo nháp"), None);
         Assert.Single(c.Proposal!.Payload.CargoLots); Assert.Equal(original.Version, c.Proposal.Version);
+        Assert.Contains(c.Turns[^1].Details!.Tools!, tool => tool.Code == "RowsRequireReview");
         await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmAsync(c.Id, Confirm(c.Proposal), None));
     }
     private static JsonNode JsonSerializerNode(CreateTransportRequestDraftRequest input) =>

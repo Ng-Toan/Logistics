@@ -1,5 +1,8 @@
 namespace Logistics.Contracts.Trips;
 
+// VolumeM3/TotalVolumeM3 remain in read contracts for historical compatibility only.
+// Current clients must not use these archive values to assess capacity.
+
 public sealed record CreateTripRequest(long RequestId, DateTimeOffset PlannedStartAt,
     DateTimeOffset PlannedEndAt, bool ConfirmedCustomerContact = false,
     string? CustomerContactNote = null);

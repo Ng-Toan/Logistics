@@ -58,8 +58,8 @@ public sealed partial class TransportRequestWriteService
             };
             errors = TransportRequestDraftValidator.Validate(input, timeProvider);
             if (errors.Count > 0) throw new ValidationException(errors);
-            var totals = CalculateTotals(input.CargoLots);
-            entity.TotalWeightKg = totals.WeightKg; entity.TotalVolumeM3 = totals.VolumeM3;
+            var totalWeight = CalculateTotalWeight(input.CargoLots);
+            entity.TotalWeightKg = totalWeight;
             entity.GeographicStatus = DetermineGeographicStatus(input.Stops);
             entity.GeographicOverrideReason = null;
             entity.Status = TransportRequestStatus.PendingReview;

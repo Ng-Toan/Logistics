@@ -36,7 +36,7 @@ public sealed class RequestLocationSelectionFlow
             s.LatitudeText, s.LongitudeText, s.LocationConfirmationToken, s.LocationConfirmedAt,
             s.ContactName, s.ContactPhone, s.WindowStartText, s.WindowEndText, s.Note }).ToArray(),
         Lots = _lots().Select(l => new { l.ClientKey, l.Id, l.CargoName, l.PickupStopKey, l.DeliveryStopKey,
-            l.QuantityText, l.WeightKgText, l.VolumeM3Text, l.DeclaredValueText, l.Unit, l.HandlingNote }).ToArray()
+            l.QuantityText, l.WeightKgText, l.DeclaredValueText, l.Unit, l.HandlingNote }).ToArray()
     })));
     private bool Current() => _members.SequenceEqual(_stops()) && _baseline == Fingerprint();
     public async Task<LocationSelectionOutcome> ConfirmAndApplyAsync(RequestLocationsSelection selection,

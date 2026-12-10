@@ -5,6 +5,12 @@ namespace Logistics.UnitTests.TransportRequests;
 
 public sealed class InputBoundaryTests
 {
+    [Fact]
+    public void LegacyVolumesCannotOverflowBusinessTotals()
+    {
+        var lots = new[] { Lot(volume: decimal.MaxValue), Lot(volume: decimal.MaxValue) };
+        Assert.Equal(4m, Logistics.Infrastructure.TransportRequests.TransportRequestWriteService.CalculateTotalWeight(lots));
+    }
     private static List<ValidationResult> Validate(object input)
     {
         var errors = new List<ValidationResult>();
@@ -23,9 +29,9 @@ public sealed class InputBoundaryTests
         Assert.NotEmpty(Validate(Lot(unit: new string('U', 31))));
     }
     [Fact] public void FractionalQuantity_AndBlankOptionalFields_AreAllowedBySchema() => Assert.Empty(Validate(Lot()));
-    [Fact] public void OptionalVolumeZero_DiffersFromBlank_AndDeclaredZeroIsAllowed()
+    [Fact] public void LegacyVolumeIsIgnored_AndDeclaredZeroIsAllowed()
     {
-        Assert.NotEmpty(Validate(Lot(volume: 0m)));
+        foreach (var volume in new[] { 0m, -1m, 1.123456m, decimal.MaxValue }) Assert.Empty(Validate(Lot(volume: volume)));
         Assert.Empty(Validate(Lot(declared: 0m)));
         Assert.NotEmpty(Validate(Lot(declared: -1m)));
         Assert.NotEmpty(Validate(Lot(declared: 1.001m)));

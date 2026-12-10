@@ -24,7 +24,7 @@ public sealed partial class TransportRequestWriteService(
     TimeProvider timeProvider,
     IRequestLocationConfirmationService locationConfirmation,
     IStaffWorkflowActor? actor = null)
-    : ITransportRequestWriteService
+    : ITransportRequestWriteService, ICoordinatedDraftWriter
 {
     private void WriteAudit(TransportRequestDetailResponse result, string action,
         long? beforeVersion = null, string? beforeStatus = null) =>
@@ -39,7 +39,12 @@ public sealed partial class TransportRequestWriteService(
         => await CreateDraftCoordinatedAsync(request, null, null, cancellationToken);
 
     // Callbacks participate in this service's transaction; callers never open a nested transaction.
-    internal async Task<TransportRequestDetailResponse> CreateDraftCoordinatedAsync(
+    async Task<TransportRequestDetailResponse> ICoordinatedDraftWriter.CreateDraftCoordinatedAsync(
+        CreateTransportRequestDraftRequest request, Func<CancellationToken, Task>? before,
+        Func<TransportRequestDetailResponse, CancellationToken, Task>? complete, CancellationToken cancellationToken)
+        => await CreateDraftCoordinatedAsync(request, before, complete, cancellationToken);
+
+    private async Task<TransportRequestDetailResponse> CreateDraftCoordinatedAsync(
         CreateTransportRequestDraftRequest request,
         Func<CancellationToken, Task>? before,
         Func<TransportRequestDetailResponse, CancellationToken, Task>? complete,
@@ -53,7 +58,7 @@ public sealed partial class TransportRequestWriteService(
             throw new ValidationException(errors);
         }
 
-        var totals = CalculateTotals(request.CargoLots);
+        var totalWeight = CalculateTotalWeight(request.CargoLots);
 
         // Kiểm vùng bằng thành phần hiện có.
         // Đây không phải xác nhận địa điểm giao nhận.
@@ -107,8 +112,8 @@ public sealed partial class TransportRequestWriteService(
                 RequestType = TransportRequestType.Normal,
                 SourceType = request.SourceType == "Excel" ? TransportRequestSourceType.Excel : TransportRequestSourceType.Manual,
                 Status = TransportRequestStatus.Draft,
-                TotalWeightKg = totals.WeightKg,
-                TotalVolumeM3 = totals.VolumeM3,
+                TotalWeightKg = totalWeight,
+                // TotalVolumeM3 uses the legacy schema default; it is not a measured total.
                 GeographicStatus = geographicStatus,
                 GeographicOverrideReason = null,
                 RequestedPickupAt =
@@ -173,9 +178,9 @@ public sealed partial class TransportRequestWriteService(
                     Quantity = input.Quantity!.Value,
                     Unit = input.Unit.Trim(),
 
-                    // Khối lượng và thể tích là tổng của cả lô.
+                    // Khối lượng là tổng của cả lô.
                     WeightKg = input.WeightKg!.Value,
-                    VolumeM3 = input.VolumeM3,
+                    // New records no longer collect legacy volume.
                     DeclaredValue = input.DeclaredValue,
                     HandlingNote = NormalizeOptional(input.HandlingNote),
 
@@ -294,35 +299,30 @@ public sealed partial class TransportRequestWriteService(
             : GeographicStatus.InArea;
     }
 
-    internal static (decimal WeightKg, decimal VolumeM3) CalculateTotals(
+    internal static decimal CalculateTotalWeight(
         IReadOnlyList<CargoLotInput> lots)
     {
         decimal weight = 0;
-        decimal volume = 0;
 
         foreach (var lot in lots)
         {
             weight += lot.WeightKg!.Value;
 
-            // Lô chưa khai báo thể tích không cộng vào tổng.
-            // VolumeM3 của chính lô vẫn giữ null.
-            volume += lot.VolumeM3 ?? 0m;
-
-            if (weight > MaximumTotal || volume > MaximumTotal)
+            if (weight > MaximumTotal)
             {
                 throw new ValidationException(
                     new Dictionary<string, string[]>
                     {
                         ["CargoLots"] =
                         [
-                            "Tổng khối lượng hoặc thể tích vượt " +
+                            "Tổng khối lượng vượt " +
                             "giới hạn numeric(14,3) của database."
                         ]
                     });
             }
         }
 
-        return (weight, volume);
+        return weight;
     }
 
     private static string BuildCode(string prefix, long id)

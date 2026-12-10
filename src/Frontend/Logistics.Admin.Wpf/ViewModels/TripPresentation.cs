@@ -22,7 +22,7 @@ public sealed record DriverCandidateRow(DriverPlanningResult Source)
     public bool Valid => Source.Outcome is "Eligible" or "Ineligible" or "InsufficientData"
         && !string.IsNullOrWhiteSpace(Source.ChainBasis)
         && Source.DriverId>0 && !string.IsNullOrWhiteSpace(Source.DriverCode) && Source.Issues is not null && Source.Connections is not null
-        && Source.Conditions is {Count:>0} checks && checks.All(c=>c is not null && !string.IsNullOrWhiteSpace(c.Code)
+        && Source.Conditions is {Count:>0} checks && checks.All(c=>c is not null && c.Code != "VolumeCapacity" && !string.IsNullOrWhiteSpace(c.Code)
             && !string.IsNullOrWhiteSpace(c.Message) && c.Values is not null && c.Resources is not null && c.Outcome is "Passed" or "Failed" or "InsufficientData"
             && c.Values.All(v=>v is not null && !string.IsNullOrWhiteSpace(v.Name) && !string.IsNullOrWhiteSpace(v.Unit))
             && c.Resources.All(r=>r is not null && r.Id>0 && !string.IsNullOrWhiteSpace(r.Code) && !string.IsNullOrWhiteSpace(r.Kind)))
@@ -32,7 +32,7 @@ public sealed record DriverCandidateRow(DriverPlanningResult Source)
                 && (c.Direction=="TerminalReturn" || c.AvailableSeconds is not null && double.IsFinite(c.AvailableSeconds.Value)) && c.DepartureAt is not null && c.ArrivalAt is not null))
         && (Source.Warnings is null || Source.Warnings.All(w=>w is not null && !string.IsNullOrWhiteSpace(w.Code) && !string.IsNullOrWhiteSpace(w.Message)
             && (w.ExcessSeconds is null || double.IsFinite(w.ExcessSeconds.Value) && w.ExcessSeconds>=0)))
-        && new[]{"AccountRole","AccountStatus","PasswordChange","Employment","Vehicle","WeightCapacity","VolumeCapacity","License","Shift","RequestStatus","RequestApproval","ContractDeposit","TripState"}.All(code=>checks.Any(c=>c.Code==code))
+        && new[]{"AccountRole","AccountStatus","PasswordChange","Employment","Vehicle","WeightCapacity","License","Shift","RequestStatus","RequestApproval","ContractDeposit","TripState"}.All(code=>checks.Any(c=>c.Code==code))
         && checks.Any(c=>c.Code is "Plan" or "PlanMissingOrStale")
         && checks.Any(c=>c.Code is "Connections" or "ConnectionTime" or "PreviousConnection" or "NextConnection" or "PreviousWorkAmbiguous")
         && DriverEvaluation.Aggregate(checks)==Source.Outcome && (Source.Outcome!="Eligible" || Source.Issues.Count==0);

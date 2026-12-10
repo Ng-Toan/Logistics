@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Trips;
@@ -15,7 +15,7 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
     private readonly ComboBox minute=new(){ItemsSource=Enumerable.Range(0,60).Select(x=>x.ToString("00")),SelectedIndex=0,Width=80};
     private readonly Guid command=Guid.NewGuid();
     private bool savedSuccessfully;
-    private sealed record SourceFields(StackPanel Panel,TextBlock Limits,RedeliveryField Quantity,RedeliveryField Kg,RedeliveryField Volume,RadioButton Whole,RadioButton Partial)
+    private sealed record SourceFields(StackPanel Panel,TextBlock Limits,RedeliveryField Quantity,RedeliveryField Kg,RadioButton Whole,RadioButton Partial)
     { public required WarehouseSource Source {get;set;} }
 
     public RedeliveryCreateWindow(ITripApiClient api,IReadOnlyList<WarehouseSource> sources,Func<RedeliverySaved,Task> created):base("Tạo yêu cầu giao bổ sung",860,780)
@@ -32,14 +32,13 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
             var modes=new WrapPanel();var group=Guid.NewGuid().ToString();
             var whole=new RadioButton{Content="Toàn bộ",GroupName=group,IsChecked=true,Margin=new(0,6,24,12)};
             var partial=new RadioButton{Content="Một phần",GroupName=group,Margin=new(0,6,0,12)};modes.Children.Add(whole);modes.Children.Add(partial);panel.Children.Add(modes);
-            var fields=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};panel.Children.Add(fields);
+            var fields=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};panel.Children.Add(fields);
             var q=new RedeliveryField(fields,$"Số lượng ({source.Unit})",RedeliveryPresentation.Number(source.AvailableQuantity));
             var kg=new RedeliveryField(fields,"Khối lượng (kg)",source.AvailableWeightKg is {} w?RedeliveryPresentation.Number(w):"");
-            var volume=new RedeliveryField(fields,"Thể tích (m³)",hint:"Có thể bổ sung trước khi xác nhận sẵn sàng.");
             q.Input.IsReadOnly=true;kg.Input.IsReadOnly=true;
-            var line=new SourceFields(panel,limits,q,kg,volume,whole,partial){Source=source};lines.Add(line);UpdateLimit(line);
+            var line=new SourceFields(panel,limits,q,kg,whole,partial){Source=source};lines.Add(line);UpdateLimit(line);
             whole.Checked+=(_,_)=>{q.Input.IsReadOnly=kg.Input.IsReadOnly=true;q.Input.Text=RedeliveryPresentation.Number(line.Source.AvailableQuantity);kg.Input.Text=line.Source.AvailableWeightKg is {} current?RedeliveryPresentation.Number(current):"";};
-            partial.Checked+=(_,_)=>{q.Input.IsReadOnly=kg.Input.IsReadOnly=false;kg.Input.Clear();volume.Input.Clear();};
+            partial.Checked+=(_,_)=>{q.Input.IsReadOnly=kg.Input.IsReadOnly=false;kg.Input.Clear();};
         }
         var locations=RedeliveryUi.Section(Body,"B. Điểm lấy / giao");
         locations.Children.Add(RedeliveryUi.Text("Lấy tại: Kho công ty. Giữ địa điểm đã xác minh theo nguồn hàng."));
@@ -56,9 +55,9 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
             var items=new List<RedeliveryLine>();
             foreach(var line in lines)
             {
-                var ok=line.Quantity.Decimal(out var q,line.Source.AvailableQuantity);ok=line.Kg.Decimal(out var w,line.Source.AvailableWeightKg)&&ok;ok=line.Volume.Decimal(out var v,optional:true)&&ok;valid&=ok;
+                var ok=line.Quantity.Decimal(out var q,line.Source.AvailableQuantity);ok=line.Kg.Decimal(out var w,line.Source.AvailableWeightKg)&&ok;valid&=ok;
                 if(ok)valid&=RedeliveryField.Balance(line.Quantity,line.Kg,line.Source.AvailableQuantity-q,line.Source.AvailableWeightKg-w);
-                items.Add(new(line.Source.ItemId,line.Source.RowVersion,q,w,string.IsNullOrWhiteSpace(line.Volume.Input.Text)?null:v));
+                items.Add(new(line.Source.ItemId,line.Source.RowVersion,q,w));
             }
             if(!valid){Feedback.Text="Kiểm tra các trường được đánh dấu.";return;}
             var saved=await api.CreateRedeliveryAsync(new(command,lines[0].Source.RequestId,items,RedeliveryPresentation.Desired(date.SelectedDate,hour.SelectedIndex,minute.SelectedIndex),contact.Input.Text.Trim(),phone.Input.Text.Trim()),Token);
@@ -90,8 +89,8 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
             // Preserve every entered field; validate again against the latest source on submit.
             if(line.Whole.IsChecked==true && (!RedeliveryPresentation.TryNumber(line.Quantity.Input.Text,out var q)||q!=current.AvailableQuantity||!RedeliveryPresentation.TryNumber(line.Kg.Input.Text,out var kg)||kg!=current.AvailableWeightKg))
             {
-                var enteredKg=line.Kg.Input.Text;var enteredVolume=line.Volume.Input.Text;
-                line.Partial.IsChecked=true;line.Kg.Input.Text=enteredKg;line.Volume.Input.Text=enteredVolume;
+                var enteredKg=line.Kg.Input.Text;
+                line.Partial.IsChecked=true;line.Kg.Input.Text=enteredKg;
             }
         }
         Feedback.Text=Unknown?"Chưa rõ kết quả lần tạo trước. Nguồn đã được tải lại; đối chiếu hồ sơ từ lịch sử nguồn, không gửi lại.":"Đã tải lại nguồn. Dữ liệu nhập được giữ nguyên; kiểm tra giới hạn mới trước khi tạo.";

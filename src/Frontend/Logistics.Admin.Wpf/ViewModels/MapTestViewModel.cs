@@ -20,6 +20,31 @@ public sealed partial class MapTestViewModel : BaseViewModel, IDisposable
     private string _collectionMessage = "";
     private GeocodingCandidateDto? _selectedResult;
     private MapSessionPoint? _preview, _selectedPoint;
+    private MapRenderPoint? _companyDepot;
+    private bool _loadingDepot;
+
+    public async Task LoadCompanyDepotAsync()
+    {
+        if (_disposed || _loadingDepot || _companyDepot is not null || _suggestionClient is null) return;
+        _loadingDepot = true;
+        try
+        {
+            var source = await _suggestionClient.ReadCompanyDepotAsync(_lifetime.Token);
+            if (_disposed) return;
+            if (source is not { Verified: true } || !GeoApiClient.IsValidCoordinate(source.Coordinate))
+            {
+                CollectionMessage = "Kho: chưa có vị trí đã xác minh trong cấu hình công ty.";
+                return;
+            }
+            _companyDepot = new(Guid.Empty, "Kho", source.Label, null, "Cấu hình Kho công ty",
+                source.Coordinate!.Latitude!.Value, source.Coordinate.Longitude!.Value,
+                "Depot", "Điểm xuất phát cố định", false);
+            OnPropertyChanged(nameof(MapSnapshot));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception) { if (!_disposed) CollectionMessage = "Kho: chưa tải được vị trí từ cấu hình công ty. Mở lại Map Test để thử lại."; }
+        finally { _loadingDepot = false; }
+    }
     public MapTestViewModel(IGeoApiClient apiClient, IGeoRouteSuggestionClient? suggestionClient = null)
     {
         _apiClient = apiClient;
@@ -51,7 +76,8 @@ public sealed partial class MapTestViewModel : BaseViewModel, IDisposable
         p.Kind.ToString(), p.AreaText, p.Id == SelectedPoint?.Id,
         p.IsChecking ? "Checking" : p.Area.ToString(), p.AreaMessage, p.DisplayAddress);
     public MapRenderSnapshot MapSnapshot => new(MapPickEnabled, Points.Select(RenderPoint).ToArray(),
-        Preview is null ? null : RenderPoint(Preview), RouteResult?.Geometry, _routeRevision, _focusId, _focusRevision, _draftRevision, _draftEditSequence, _draftKind, _draftError, _popupPointId, _popupRevision, _popupMode, _errorPointId, _pointError, _completedActionId);
+        Preview is null ? null : RenderPoint(Preview), RouteResult?.Geometry, _routeRevision, _focusId, _focusRevision, _draftRevision, _draftEditSequence, _draftKind, _draftError, _popupPointId, _popupRevision, _popupMode, _errorPointId, _pointError, _completedActionId,
+        Depot: _companyDepot);
     public AsyncRelayCommand SearchCommand { get; }
     public AsyncRelayCommand RetryAreaCommand { get; }
     public AsyncRelayCommand AddPickupCommand { get; }

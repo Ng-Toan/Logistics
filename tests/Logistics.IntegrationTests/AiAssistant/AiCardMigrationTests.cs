@@ -17,7 +17,7 @@ public sealed class AiCardMigrationTests
     {
         var database = await AiTestDatabase.CreateFreshAsync("cardsupgrade");
         var catalog = new MigrationCatalog();
-        var before = new MigrationCatalog(catalog.Scripts.Where(s => !s.Name.Contains("ai_conversation_cards") && !s.Name.Contains("ai_turn_workflow")), catalog.ExpectedLegacySchemaHash);
+        var before = new MigrationCatalog(catalog.Scripts.TakeWhile(s => !s.Name.Contains("ai_conversation_cards")), catalog.ExpectedLegacySchemaHash);
         var configuration = AiTestDatabase.ConfigurationFor(database);
         new DatabaseMigrationRunner(before).Run(configuration, MigrationOperation.Bootstrap);
         await using var connection = new NpgsqlConnection(AiTestDatabase.ConnectionFor(database)); await connection.OpenAsync();

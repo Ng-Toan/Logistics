@@ -14,7 +14,8 @@ public sealed record WarehouseSource(long ItemId,long RowVersion,long TripId,str
     public decimal? AvailableWeightKg=>Status=="Confirmed"?WeightKg-ReservedWeightKg:0;
 }
 public sealed record RedeliveryLink(long RequestId,string RequestCode,string Status,long? TripId,decimal Quantity,decimal WeightKg,string? TripCode=null,string? TripStatus=null);
-public sealed record RedeliveryLine(long SourceItemId,long SourceVersion,decimal Quantity,decimal WeightKg,decimal? VolumeM3);
+// VolumeM3 is optional legacy payload compatibility; current writes ignore it and preserve stored archive values.
+public sealed record RedeliveryLine(long SourceItemId,long SourceVersion,decimal Quantity,decimal WeightKg,decimal? VolumeM3 = null);
 public sealed record CreateRedelivery(Guid CommandId,long ParentRequestId,IReadOnlyList<RedeliveryLine> Items,
     DateTimeOffset? RequestedDeliveryAt=null,[WarehouseContactName] string? PickupContactName=null,string? PickupContactPhone=null);
 

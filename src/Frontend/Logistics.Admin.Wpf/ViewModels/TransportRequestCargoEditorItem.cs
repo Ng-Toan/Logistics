@@ -57,6 +57,7 @@ public sealed class TransportRequestCargoEditorItem : RequestEditorRow
         set => SetProperty(ref _weightKgText, value);
     }
 
+    // Read-only archive compatibility for older view-model consumers; no active input or validation.
     public string VolumeM3Text
     {
         get => _volumeM3Text;

@@ -16,6 +16,41 @@ public sealed class ExcelParserTests
     { using var stream = ExcelWorkbooks.Save(book); return await new TransportRequestExcelParser(new Clock()).ParseAsync(stream); }
 
     [Fact]
+    public async Task ShippedCurrentTemplateAcceptsWeightOnlyDataWithCorrectLinks()
+    {
+        using var book = new XLWorkbook(Path.Combine(AppContext.BaseDirectory, "Templates", "TransportRequest_Excel_WeightOnly.xlsx"));
+        using var data = ExcelWorkbooks.Valid();
+        Assert.Equal(ExcelTemplateV1.CurrentLotColumns, book.Worksheet("Lô hàng").Row(1).CellsUsed().Select(c => c.GetString()));
+        foreach (var name in new[] { "Yêu cầu", "Điểm", "Lô hàng" })
+        {
+            var from = data.Worksheet(name); var to = book.Worksheet(name);
+            foreach (var header in to.Row(1).CellsUsed())
+            {
+                var source = from.Row(1).CellsUsed().Single(c => c.GetString() == header.GetString()).Address.ColumnNumber;
+                for (var row = 2; row <= from.LastRowUsed()!.RowNumber(); row++)
+                    to.Cell(row, header.Address.ColumnNumber).Value = from.Cell(row, source).Value;
+            }
+        }
+        var result = await Parse(book); Assert.False(result.HasErrors);
+        Assert.Equal(200, result.CargoLots.Sum(l => l.WeightKg));
+        Assert.All(result.CargoLots, l => { Assert.Null(l.VolumeM3); Assert.NotNull(l.PickupStopKey); Assert.NotNull(l.DeliveryStopKey); });
+    }
+
+    [Fact]
+    public async Task CurrentColumnsAndLegacyGarbageVolumeKeepTheSameWeightAndStopMapping()
+    {
+        using var current = ExcelWorkbooks.Valid(); current.Worksheet("Lô hàng").Column(6).Delete();
+        var fresh = await Parse(current); Assert.False(fresh.HasErrors);
+        using var legacy = ExcelWorkbooks.Valid();
+        legacy.Worksheet("Lô hàng").Cell(2, 6).Value = "không phải số";
+        legacy.Worksheet("Lô hàng").Cell(3, 6).FormulaA1 = "1/0";
+        var old = await Parse(legacy); Assert.False(old.HasErrors);
+        Assert.Equal(fresh.CargoLots.Select(l => (l.Code, l.WeightKg, l.PickupStopCode, l.DeliveryStopCode)),
+            old.CargoLots.Select(l => (l.Code, l.WeightKg, l.PickupStopCode, l.DeliveryStopCode)));
+        Assert.All(old.CargoLots, l => Assert.Null(l.VolumeM3));
+    }
+
+    [Fact]
     public async Task MultipleRows_SharedStops_PhoneAndTotals_ArePreserved()
     {
         using var book = ExcelWorkbooks.Valid();
@@ -105,7 +140,7 @@ public sealed class ExcelParserTests
         Assert.Equal(9999999999999999.99m, result.CargoLots[0].DeclaredValue);
         Assert.Null(result.CargoLots[1].DeclaredValue);
         Assert.Contains(result.Issues, i => i.Code == "TotalOverflow" && i.FieldPath == "TotalWeightKg");
-        Assert.Contains(result.Issues, i => i.Code == "TotalOverflow" && i.FieldPath == "TotalVolumeM3");
+        Assert.DoesNotContain(result.Issues, i => i.FieldPath?.Contains("Volume") == true);
     }
 
     [Fact]
@@ -227,12 +262,12 @@ public sealed class ExcelParserTests
     }
 
     [Fact]
-    public async Task OptionalColumnsCanBeOmittedButZeroVolumeIsStillInvalid()
+    public async Task OptionalColumnsCanBeOmittedAndLegacyVolumeIsIgnored()
     {
         using var book = ExcelWorkbooks.Valid(); var lots = book.Worksheet("Lô hàng");
         lots.Cell(1, 10).Clear(); lots.Cell(1, 7).Clear(); lots.Cell(2, 6).Value = "0";
         var result = await Parse(book); Assert.Null(result.CargoLots[0].VolumeM3);
-        Assert.Contains(result.Issues, i => i.Code == "InvalidNumber" && i.FieldPath == "CargoLots[0].VolumeM3");
+        Assert.DoesNotContain(result.Issues, i => i.FieldPath?.Contains("Volume") == true);
     }
 
     [Fact]

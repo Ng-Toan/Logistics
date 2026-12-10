@@ -1,5 +1,8 @@
 namespace Logistics.Contracts.TransportRequests;
 
+// VolumeM3/TotalVolumeM3 in these read contracts are legacy archive values only.
+// They are never a measured current total or an eligibility/capacity input.
+
 public sealed record TransportRequestSummaryResponse(
     long Id, string RequestCode, long CustomerId, string CustomerName,
     string Status, string SourceType, string RequestType,

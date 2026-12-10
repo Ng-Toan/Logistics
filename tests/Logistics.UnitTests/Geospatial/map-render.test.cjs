@@ -69,6 +69,26 @@ const point = (id='one',kind='Pickup') => ({
   Id:id,Label:kind==='Pickup'?'L1':'G1',Kind:kind,Name:'<img onerror=alert(1)>',Address:null,
   Latitude:10.77,Longitude:106.69,Area:'Chưa xác minh',Selected:false
 });
+test('configured depot is a separate purple warehouse with a Kho label and a read-only popup across reloads',()=>{
+  const h=harness(), depot={...point('depot','Depot'),Label:'Kho',Name:'Chùa Vạn Đức'};
+  h.snapshot({Depot:depot});
+  const marker=[...h.layers].find(l=>l.kind==='marker');
+  assert.equal(marker.options.icon.html.textContent,'Kho');
+  assert.match(marker.options.icon.html.className,/warehouse depot/);
+  assert.deepEqual(Array.from(marker.options.icon.iconAnchor),[32,16]);
+  assert.equal(marker.options.bubblingMouseEvents,false); assert.equal(marker.handlers.click,undefined);
+  assert.match(marker.popup.textContent,/Chùa Vạn Đức/);
+  assert.equal(find(marker.popup,'form'),undefined);assert.equal(find(marker.popup,'button'),undefined);
+  const views=h.stats.views;
+  h.snapshot({Depot:depot,Points:[point()]});h.snapshot({Depot:depot,Points:[],Geometry:null});
+  assert.ok(h.layers.has(marker));assert.equal([...h.layers].filter(l=>l.kind==='marker').length,1);
+  assert.equal(h.stats.views,views);
+  const reload=harness();reload.snapshot({Depot:depot});
+  assert.equal([...reload.layers].find(l=>l.kind==='marker').options.icon.html.textContent,'Kho');
+  h.snapshot({Depot:null});assert.equal([...h.layers].filter(l=>l.kind==='marker').length,0);
+  const css=fs.readFileSync(path.resolve(__dirname,'../../../src/Frontend/Logistics.Admin.Wpf/MapAssets/map-ui.css'),'utf8');
+  assert.match(css,/\.warehouse\.depot\{color:#7c3aed\}/);
+});
 test('snapshots update markers by ID, rename, remove and recreate after reload',()=>{
   const h=harness(); h.snapshot({Points:[point(),point('two','Delivery')]});
   const one=[...h.layers].find(l=>l.kind==='marker');

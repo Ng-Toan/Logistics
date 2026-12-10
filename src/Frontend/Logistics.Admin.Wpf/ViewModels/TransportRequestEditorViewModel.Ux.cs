@@ -26,7 +26,7 @@ public sealed partial class TransportRequestEditorViewModel
     {
         get
         {
-            decimal weight = 0,volume = 0; var missingVolume = 0;
+            decimal weight = 0;
             try
             {
                 foreach(var lot in CargoLots)
@@ -34,12 +34,8 @@ public sealed partial class TransportRequestEditorViewModel
                     if (!ExactDecimalInput.TryParse(lot.WeightKgText,3,out var w) || w <= 0)
                         return $"{Stops.Count} điểm · {CargoLots.Count} lô · Kiểm tra khối lượng trước khi tính tổng";
                     weight = checked(weight+w);
-                    if (string.IsNullOrWhiteSpace(lot.VolumeM3Text)) missingVolume++;
-                    else if (ExactDecimalInput.TryParse(lot.VolumeM3Text,3,out var v) && v > 0) volume = checked(volume+v);
-                    else return $"{Stops.Count} điểm · {CargoLots.Count} lô · Kiểm tra thể tích trước khi tính tổng";
                 }
-                return string.Create(CultureInfo.InvariantCulture,$"{Stops.Count} điểm · {CargoLots.Count} lô · Tổng {weight:0.###} kg · {volume:0.###} m³")
-                    + (missingVolume > 0 ? $" đã nhập ({missingVolume} lô chưa nhập thể tích)" : "");
+                return string.Create(CultureInfo.InvariantCulture,$"{Stops.Count} điểm · {CargoLots.Count} lô · Tổng {weight:0.###} kg");
             }
             catch(OverflowException) { return "Tổng vượt phạm vi số; kiểm tra dữ liệu từng lô."; }
         }
@@ -98,7 +94,7 @@ public sealed partial class TransportRequestEditorViewModel
         SourceType,SelectedCustomerId,RequestedPickupText,RequestedDeliveryText,ImportTemplateVersionText,
         Stops = Stops.Select(s => new { s.ClientKey,s.Id,s.SequenceNumber,s.SequenceText,s.ImportCode,s.StopType,s.ContactName,s.ContactPhone,s.Address,
             s.LatitudeText,s.LongitudeText,s.WindowStartText,s.WindowEndText,s.Note,s.LocationConfirmationToken,s.LocationConfirmedAt }).ToArray(),
-        Lots = CargoLots.Select(l => new { l.ClientKey,l.Id,l.ImportCode,l.CargoName,l.CargoCode,l.QuantityText,l.Unit,l.WeightKgText,l.VolumeM3Text,
+        Lots = CargoLots.Select(l => new { l.ClientKey,l.Id,l.ImportCode,l.CargoName,l.CargoCode,l.QuantityText,l.Unit,l.WeightKgText,
             l.DeclaredValueText,l.PickupStopKey,l.DeliveryStopKey,l.HandlingNote }).ToArray()
     });
     private void MarkClean() { _cleanSnapshot = Snapshot(); NotifyUx(); }
@@ -117,7 +113,7 @@ public sealed partial class TransportRequestEditorViewModel
     private static string EditorField(string field) => field.ToLowerInvariant() switch
     {
         "latitude" => "LatitudeText", "longitude" => "LongitudeText", "windowstartat" => "WindowStartText", "windowendat" => "WindowEndText",
-        "quantity" => "QuantityText", "weightkg" => "WeightKgText", "volumem3" => "VolumeM3Text", "declaredvalue" => "DeclaredValueText",
+        "quantity" => "QuantityText", "weightkg" => "WeightKgText", "declaredvalue" => "DeclaredValueText",
         "locationconfirmedat" => "Address", "stops" => "PickupStopKey", "contactphone" => "ContactPhone", "contactname" => "ContactName",
         "address" => "Address", "cargoname" => "CargoName", "unit" => "Unit", "pickupstopkey" => "PickupStopKey", "deliverystopkey" => "DeliveryStopKey", _ => field
     };
