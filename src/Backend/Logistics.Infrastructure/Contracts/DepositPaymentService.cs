@@ -132,8 +132,7 @@ public sealed class DepositPaymentService(LogisticsDbContext db, ContractDeposit
               && fields.TryGetValue("vnp_Amount", out var queryAmount)
               && decimal.TryParse(queryAmount, NumberStyles.None, CultureInfo.InvariantCulture, out var queryMinor)
               && queryMinor == payment.ExpectedAmount * 100
-              && fields.TryGetValue("vnp_Command", out var command) && command == "querydr"
-              && fields.TryGetValue("vnp_TransactionType", out var transactionType) && transactionType == "01"
+              && VnPayProtocol.IsQueryPaymentResponse(fields)
             : VnPayProtocol.MatchesPayment(fields, options, reference, payment.ExpectedAmount));
         if (!validPayment)
             return new("04", "Invalid amount or merchant");

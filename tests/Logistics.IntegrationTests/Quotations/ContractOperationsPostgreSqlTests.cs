@@ -561,7 +561,7 @@ public sealed class ContractOperationsPostgreSqlTests
         Assert.Equal(PaymentStatus.Pending, (await db.PaymentTransactions.AsNoTracking().SingleAsync(p => p.Id == payment.Id)).Status);
         var fields = new Dictionary<string, string>
         {
-            ["vnp_ResponseId"] = Guid.NewGuid().ToString("N"), ["vnp_Command"] = "querydr",
+            ["vnp_ResponseId"] = Guid.NewGuid().ToString("N"),
             ["vnp_ResponseCode"] = "00", ["vnp_Message"] = "Success",
             ["vnp_TmnCode"] = DepositOptions.TmnCode, ["vnp_TxnRef"] = payment.MerchantReference!,
             ["vnp_Amount"] = ((long)(payment.ExpectedAmount * 100)).ToString(),

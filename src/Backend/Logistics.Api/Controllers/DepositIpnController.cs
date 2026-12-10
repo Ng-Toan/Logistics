@@ -17,8 +17,15 @@ public sealed class DepositIpnController(IDepositPaymentService payments) : Cont
     {
         Response.Headers.CacheControl = "no-store";
         DepositCallbackResult result;
-        try { result = await payments.ProcessIpnAsync(Request.Query.ToDictionary(x => x.Key, x => x.Value.ToString()), ct); }
+        try
+        {
+            var fields = Request.Query.ToDictionary(x => x.Key, x => x.Value.ToString());
+            result = fields.GetValueOrDefault("vnp_TxnRef")?.StartsWith("F34", StringComparison.Ordinal) == true
+                ? await HttpContext.RequestServices.GetRequiredService<Logistics.Infrastructure.Contracts.FinalPaymentGateway>().Apply(fields, false, ct)
+                : await payments.ProcessIpnAsync(fields, ct);
+        }
         catch (ContractUnavailableException) { result = new("99", "Service unavailable"); }
+        catch (Logistics.Application.Common.Exceptions.ConflictException) { result = new("99", "Requires reconciliation"); }
         return Ok(new VnPayIpnResponse(result.RspCode, result.Message));
     }
 }

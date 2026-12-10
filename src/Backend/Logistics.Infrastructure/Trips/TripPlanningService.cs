@@ -166,7 +166,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             throw new ForbiddenException("Chỉ Admin đang hoạt động được lưu kế hoạch.");
         var before = await db.Trips.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tripId, token)
             ?? throw new NotFoundException("Không tìm thấy chuyến.");
-        var plan = await CalculateAsync(await LoadAsync(before.RequestId, tripId, token), input.StartAt, token);
+        var plan = await CalculateAsync(await LoadAsync(before.RequestId, tripId, token), input.StartAt.ToUniversalTime(), token);
         if (plan.Outcome != "Calculated" || plan.StartAt <= clock.GetUtcNow()) throw new BadRequestException("Kế hoạch chưa đủ căn cứ hoặc giờ bắt đầu đã qua.");
         if (plan.Basis != input.Basis) throw new ConflictException("Căn cứ kế hoạch đã thay đổi. Hãy xem trước lại.");
         await using var tx = await db.Database.BeginTransactionAsync(token);
@@ -180,18 +180,23 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             || trip.ActualStartAt != null || await db.TripAssignments.AnyAsync(a => a.TripId == tripId, token)
             || (await LoadAsync(trip.RequestId, tripId, token)).Basis != plan.Basis)
             throw new ConflictException("Chuyến hoặc căn cứ đã thay đổi. Hãy tải lại.");
-        trip.ExecutionStartAt = plan.StartAt;
-        trip.ExecutionCompletionAt = plan.CompletionAt;
-        trip.OccupiedUntil = plan.OccupiedUntil;
-        trip.PlanningBasis = plan.Basis;
-        trip.PlanningSnapshot = JsonSerializer.Serialize(plan);
-        trip.PlanningPolicyVersion = plan.PolicyVersion;
+        SetPlan(trip, plan);
         db.AuditLogs.Add(new AuditLog { ActorAccountId = actorId, ActorType = AuditActorType.Admin,
             Action = "TRIP_PLAN_APPLIED", EntityType = "TRIP", EntityId = tripId,
             Description = "Lưu kế hoạch thực hiện và khoảng chiếm lịch từ bộ tính chung.", CreatedAt = clock.GetUtcNow() });
         await db.SaveChangesAsync(token);
         await tx.CommitAsync(token);
         return plan;
+    }
+
+    private static void SetPlan(Trip trip, PlanningResult plan)
+    {
+        trip.ExecutionStartAt = plan.StartAt;
+        trip.ExecutionCompletionAt = plan.CompletionAt;
+        trip.OccupiedUntil = plan.OccupiedUntil;
+        trip.PlanningBasis = plan.Basis;
+        trip.PlanningSnapshot = JsonSerializer.Serialize(plan);
+        trip.PlanningPolicyVersion = plan.PolicyVersion;
     }
 
     public async Task<IReadOnlyList<DriverPlanningResult>> CandidatesAsync(long tripId, CancellationToken token)

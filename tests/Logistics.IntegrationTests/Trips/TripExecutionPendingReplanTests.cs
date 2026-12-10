@@ -14,6 +14,90 @@ namespace Logistics.IntegrationTests.Trips;
 public sealed partial class TripExecutionPostgreSqlTests
 {
     [Log31Fact]
+    public async Task TripPlanningWritesPreserveTheSameInstantAndVietnamWorkShiftForLocalAndUtcInputs()
+    {
+        await using var fixture = await ReturnSourceFixture.CreateAsync(futurePlans: true);
+        var seed = await TripExecutionSeed.CreateAsync(fixture.Connection);
+        var vietnamOffset = TimeSpan.FromHours(7);
+        var localStart = fixture.Day.ToOffset(vietnamOffset).AddMinutes(30);
+        Assert.Equal(new TimeOnly(6, 30), TimeOnly.FromDateTime(localStart.DateTime));
+        Assert.Equal(localStart.Date.AddDays(-1), localStart.UtcDateTime.Date);
+
+        using var factory = new TripExecutionApiFactory(planningRoutes: true);
+        using var admin = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", await factory.TokenAsync(fixture.Admin));
+        using var created = await admin.PostAsJsonAsync("/api/trips", new CreateTripRequest(seed.Request, localStart,
+            localStart.AddHours(1), ConfirmedCustomerContact: true, CustomerContactNote: "Synthetic time-offset regression"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var trip = Assert.IsType<TripDetailResponse>(await created.Content.ReadFromJsonAsync<TripDetailResponse>()).Trip;
+        var path = $"/api/trips/{trip.Id}";
+        using var previewResponse = await admin.PostAsync($"{path}/planning-preview", null);
+        Assert.Equal(HttpStatusCode.OK, previewResponse.StatusCode);
+        var preview = Assert.IsType<PlanningResult>(await previewResponse.Content.ReadFromJsonAsync<PlanningResult>());
+
+        var version = trip.RowVersion;
+        foreach (var startAt in Formats(localStart))
+        {
+            using var saved = await admin.PutAsJsonAsync($"{path}/planning", new { rowVersion = version, preview.Basis, startAt });
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            version = await AssertSaved(localStart, assigned: false);
+        }
+        var candidates = await admin.GetFromJsonAsync<DriverPlanningResult[]>($"{path}/assignment-candidates");
+        var driver = Assert.Single(candidates!, candidate => candidate.DriverId == fixture.Driver);
+        Assert.Equal("Eligible", driver.Outcome);
+        using var assigned = await admin.PostAsJsonAsync($"{path}/assignments", new
+        {
+            driverId = fixture.Driver, rowVersion = version, planningBasis = preview.Basis, driver.ChainBasis
+        });
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+
+        var replannedStart = localStart.AddMinutes(5);
+        foreach (var startAt in Formats(replannedStart))
+        {
+            using var newPreviewResponse = await admin.PostAsJsonAsync($"{path}/assigned-plan-preview", new { startAt });
+            Assert.Equal(HttpStatusCode.OK, newPreviewResponse.StatusCode);
+            var replan = Assert.IsType<AssignedReplanPreview>(await newPreviewResponse.Content.ReadFromJsonAsync<AssignedReplanPreview>());
+            Assert.Equal("Eligible", replan.Driver.Outcome);
+            Assert.NotNull(driver.CoveringShiftId);
+            Assert.Equal(driver.CoveringShiftId, replan.Driver.CoveringShiftId);
+            Assert.Equal(localStart.Date, replan.Driver.CoveringShiftStartAt!.Value.ToOffset(vietnamOffset).Date);
+            Assert.Equal(replannedStart.ToUniversalTime(), replan.Plan.StartAt);
+
+            using var saved = await admin.PutAsJsonAsync($"{path}/assigned-plan", new
+            {
+                replan.RowVersion, replan.AssignmentId, replan.Plan.Basis, startAt, commandId = Guid.NewGuid(), replan.PreviewBasis
+            });
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            await AssertSaved(replannedStart, assigned: true);
+        }
+
+        static string[] Formats(DateTimeOffset instant) => [instant.ToString("O"), instant.UtcDateTime.ToString("O")];
+
+        async Task<long> AssertSaved(DateTimeOffset expectedLocal, bool assigned)
+        {
+            var expectedUtc = expectedLocal.ToUniversalTime();
+            var stored = Assert.IsType<TripPlanningReadResponse>(await admin.GetFromJsonAsync<TripPlanningReadResponse>($"{path}/planning"));
+            Assert.True(stored.IsCurrent);
+            var plan = Assert.IsType<PlanningResult>(stored.Plan);
+            var row = await fixture.Db.Trips.AsNoTracking().SingleAsync(t => t.Id == trip.Id);
+            Assert.Equal(expectedUtc, row.ExecutionStartAt);
+            Assert.Equal(expectedLocal.DateTime, row.ExecutionStartAt!.Value.ToOffset(vietnamOffset).DateTime);
+            Assert.Equal(TimeSpan.Zero, plan.StartAt!.Value.Offset);
+            Assert.Equal(expectedUtc, plan.StartAt);
+            Assert.Equal(expectedUtc.AddMinutes(50), row.ExecutionCompletionAt);
+            Assert.Equal(expectedUtc.AddMinutes(80), row.OccupiedUntil);
+            Assert.Equal(row.ExecutionCompletionAt, plan.CompletionAt);
+            Assert.Equal(row.OccupiedUntil, plan.OccupiedUntil);
+            if (assigned)
+            {
+                Assert.Equal(expectedUtc, row.PlannedStartAt);
+                Assert.Equal(row.ExecutionCompletionAt, row.PlannedEndAt);
+            }
+            return stored.RowVersion;
+        }
+    }
+
+    [Log31Fact]
     public async Task UntouchedPendingRowsSurviveAssignedReplanUpgradeAndActualWorkStillBlocksServiceAndSql()
     {
         const string correction="20261126_090000_LOG_31_allow_untouched_pending_replan.sql";

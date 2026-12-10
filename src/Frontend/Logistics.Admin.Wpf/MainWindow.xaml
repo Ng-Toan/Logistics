@@ -115,6 +115,7 @@
                                 <Button x:Name="ContractButton" Content="Hợp đồng" Tag="Document24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Contract_Click"/>
+                                <Button x:Name="FinalPaymentButton" Content="Quản lý thanh toán" Tag="Document24" Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2" Click="FinalPayment_Click"/>
                             </StackPanel>
                         </Expander>
                         <Expander IsExpanded="False" Margin="0,2" Tag="Điều hành">

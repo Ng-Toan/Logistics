@@ -116,6 +116,11 @@ public sealed partial class TripExecutionPostgreSqlTests
         var c=await Supplement(f,b.Trip);await FulfillmentRun(f,c.Trip,1);var beforeAdmin=await Progress(f,root);Assert.True(beforeAdmin.RootObligationsComplete);Assert.False(beforeAdmin.RootTripsCompleted);Assert.Equal("IN_PROGRESS",beforeAdmin.RootStatus);
         await CloseOperationally(f,c.Trip);var final=await Progress(f,root);line=Assert.Single(final.RootLines);Assert.Equal(10,line.Quantity);Assert.Equal(10,line.DeliveredQuantity);Assert.Equal(0,line.RemainingQuantity);Assert.Equal("COMPLETED",final.RootStatus);
         Assert.Equal(new[]{"Partial","Partial","Full"},final.Executions.Where(e=>e.TripId.HasValue).Select(e=>e.DeliveryOutcome));
+        await using var factory=new TripExecutionApiFactory();using var http=factory.CreateClient();
+        http.DefaultRequestHeaders.Authorization=new("Bearer",await factory.TokenAsync(f.Admin));
+        var rows=await http.GetFromJsonAsync<System.Text.Json.JsonElement[]>("/api/admin/final-payments?state=waiting");
+        Assert.Equal(root,Assert.Single(rows!).GetProperty("requestId").GetInt64());
+        Assert.Equal(HttpStatusCode.NotFound,(await http.GetAsync($"/api/admin/final-payments/{b.Request}")).StatusCode);
         var branch=await Progress(f,b.Request);Assert.True(branch.ScopeObligationsComplete);Assert.Equal(3,Assert.Single(branch.ScopeLines).Quantity);Assert.Equal(10,Assert.Single(branch.RootLines).Quantity);
     }
     [Log31Fact] public async Task FulfillmentTenSevenThenFullThreeStillWaitsForSecondAdminClose()

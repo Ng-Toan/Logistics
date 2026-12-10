@@ -18,10 +18,17 @@ namespace Logistics.IntegrationTests.Trips;
 public sealed partial class TripExecutionPostgreSqlTests
 {
     [Log31Fact]
-    public async Task FulfillmentMaintenanceMigrationRunnerBootstrapsAndUpgradesAiHistoryWithoutChangingJournal()
+    public Task FinalPaymentMigrationBootstrapsAndUpgradesWithoutChangingJournal() => VerifyForward("LOG_34_final_payment");
+
+    [Log31Fact]
+    public Task FulfillmentMaintenanceMigrationRunnerBootstrapsAndUpgradesAiHistoryWithoutChangingJournal() => VerifyForward("fulfillment_maintenance");
+
+    private async Task VerifyForward(string suffix)
     {
         await using var target=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();
-        var catalog=new MigrationCatalog();var forward=catalog.Scripts.Last();Assert.Contains("fulfillment_maintenance",forward.Name);
+        var fullCatalog=new MigrationCatalog();
+        var forward=fullCatalog.Scripts.Single(s=>s.Name.Contains(suffix));
+        var catalog=new MigrationCatalog(fullCatalog.Scripts.TakeWhile(s=>s.Name!=forward.Name).Append(forward),fullCatalog.ExpectedLegacySchemaHash);
         try
         {
             foreach(var upgrade in new[]{false,true})
@@ -42,6 +49,8 @@ public sealed partial class TripExecutionPostgreSqlTests
                 Assert.Equal("Managed",status.State);Assert.Empty(status.Pending);Assert.Equal(prior,await Journal(priorCount));
                 var complete=await Journal(catalog.Scripts.Count);runner.Run(config,MigrationOperation.Migrate);Assert.Equal(complete,await Journal(catalog.Scripts.Count));
                 Assert.Equal(true,await new NpgsqlCommand("SELECT to_regprocedure('public.log33_fulfillment_expected_status(jsonb,boolean)') IS NOT NULL AND to_regclass('public.ai_conversations') IS NOT NULL",target).ExecuteScalarAsync());
+                if(suffix=="LOG_34_final_payment")
+                    Assert.Equal(true,await new NpgsqlCommand("SELECT to_regclass('public.final_payment_emails') IS NOT NULL AND to_regclass('public.uq_final_pending') IS NOT NULL AND EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='payment_transactions' AND column_name='confirmed_by_account_id')",target).ExecuteScalarAsync());
                 output.WriteLine($"{(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], immutable journal/checksums, rerun unchanged; maintenance helper and AI conversations retained.");
             }
         }

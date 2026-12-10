@@ -5,6 +5,9 @@ namespace Logistics.Domain.Entities;
 public class PaymentTransaction
 {
     public long Id { get; set; }
+    public long? ConfirmedByAccountId { get; set; }
+    public long? CollectionRequestedBy { get; set; }
+    public Guid? CommandId { get; set; }
     public long ContractId { get; set; }
     public PaymentPurpose Purpose { get; set; }
     public string Provider { get; set; } = string.Empty;

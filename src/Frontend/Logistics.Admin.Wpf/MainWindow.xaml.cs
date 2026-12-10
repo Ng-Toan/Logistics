@@ -76,7 +76,7 @@ namespace Logistics.Admin.Wpf
         {
             if (_authenticationSession is null || !_authenticationSession.IsAuthenticated) return false;
             if(button==SimulationButton)return _simulationEnabled&&_authenticationSession.Role=="Admin";
-            if(button==RedeliveryButton)return _authenticationSession.Role=="Admin";
+            if(button==FinalPaymentButton||button==RedeliveryButton)return _authenticationSession.Role=="Admin";
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
             return !WorkspaceAccess.IsStaff(_authenticationSession)
                 || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
@@ -327,6 +327,11 @@ namespace Logistics.Admin.Wpf
                 () => new QuoteView(),
                 "Báo giá",
                 QuoteButton);
+        }
+
+        private void FinalPayment_Click(object sender,RoutedEventArgs e)
+        {
+            if(CanOpen(FinalPaymentButton))ShowPage(()=>new FinalPaymentView(),"Quản lý thanh toán",FinalPaymentButton);
         }
 
         private void Contract_Click(
