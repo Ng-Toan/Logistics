@@ -111,13 +111,30 @@ try {
     $results = @($trx.TestRun.Results.UnitTestResult)
     $expected = 0
     foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Logistics.IntegrationTests/Trips') -Filter '*Tests.cs' -File)) {
-        $expected += [regex]::Matches([IO.File]::ReadAllText($file.FullName), '\[Log31Fact\]').Count
+        $source = [IO.File]::ReadAllText($file.FullName)
+        $expected += [regex]::Matches($source, '\[Log31Fact\]').Count
+        # The Category trait belongs to every method of this partial class,
+        # including LOG-34's five InlineData cases, which do not use Log31Fact.
+        if ($source -match '\bpartial class TripExecutionPostgreSqlTests\b') {
+            $theories = [regex]::Matches($source, '\[Theory\](?<attributes>(?:\s*\[[^\]]+\])*)\s*public\b')
+            if ($theories.Count -ne [regex]::Matches($source, '\[Theory\]').Count) {
+                throw "Unrecognized LOG-31 theory declaration in $($file.Name)."
+            }
+            foreach ($theory in $theories) {
+                $attributes = $theory.Groups['attributes'].Value
+                $cases = [regex]::Matches($attributes, '\[InlineData\(').Count
+                if ($cases -lt 1 -or $attributes -match '\[(?:MemberData|ClassData)\b') {
+                    throw "LOG-31 case inventory requires explicit InlineData in $($file.Name)."
+                }
+                $expected += $cases
+            }
+        }
     }
     if ($expected -lt 1 -or $results.Count -ne $expected -or @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
         throw "LOG-31 opt-in did not execute every regression: expected=$expected, results=$($results.Count). Skips are failures in this job."
     }
     $target = if ($NativeDataDirectory) { "127.0.0.1:55433/test_log31_execution as log31_test, data_directory=$NativeDataDirectory" } else { '127.0.0.1:55431/test_log31_execution as log31_test (server port 5432)' }
-    $summary = "Verified target $target before schema reset; $expected/$expected Log31Fact passed, none skipped."
+    $summary = "Verified target $target before schema reset; $expected/$expected LOG-31 cases passed, none skipped."
     [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'verified-summary.txt'), $summary)
     Write-Output $summary
 } finally {

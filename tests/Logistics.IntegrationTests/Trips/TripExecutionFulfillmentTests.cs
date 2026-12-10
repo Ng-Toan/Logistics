@@ -233,7 +233,9 @@ public sealed partial class TripExecutionPostgreSqlTests
         await FulfillmentRun(f,trip,7);await CloseOperationally(f,trip);var ops=new TripOperationsService(f.Db,f.Clock,TestDepot);var s=Assert.Single(await ops.SourcesAsync(default));
         var draft=await ops.CreateAsync(new(Guid.NewGuid(),root,[new(s.ItemId,s.RowVersion,1,1,1)],PickupContactName:"Warehouse",PickupContactPhone:"0901234567"),f.Admin,default);
         await f.Sql($"UPDATE cargo_lots SET quantity=3,weight_kg=2 WHERE request_id={draft.RequestId}; UPDATE transport_requests SET status='COMPLETED' WHERE request_id={root}");
-        foreach(var script in new MigrationCatalog().Scripts.Where(s=>s.Name.Contains("warehouse_reservation_balance")||s.Name.Contains("service_fulfillment")))await f.ApplyAsync(script);
+        var catalog=new MigrationCatalog();
+        var boundary=Assert.Single(catalog.Scripts,s=>s.Name=="20261203_180000_LOG_33_warehouse_reservation_balance.sql");
+        foreach(var script in catalog.Scripts.SkipWhile(s=>s.Name!=boundary.Name))await f.ApplyAsync(script);
         var p=await Progress(f,root);Assert.Contains("WarehouseSourceNeedsReview",p.Issues);Assert.False(p.CanAssessFinalCollection);Assert.Equal("COMPLETED",p.RootStatus);
         Assert.Equal(3,(await ops.ReadAsync(draft.RequestId,default)).Items![0].Quantity);
         await Assert.ThrowsAsync<ConflictException>(()=>new RequestFulfillmentService(f.Db,f.Clock).ReconcileAsync(root,new(p.RequestRowVersion,Guid.NewGuid(),p.Basis,"Incomplete source"),f.Admin));

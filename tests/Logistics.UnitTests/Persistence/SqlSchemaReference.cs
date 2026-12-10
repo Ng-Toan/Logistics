@@ -290,6 +290,34 @@ internal sealed class SqlSchemaReference
         var dispatchCheck=Regex.Match(dispatch,@"ADD CONSTRAINT transport_requests_status_check\s+CHECK\s*\((.*?)\);",RegexOptions.Singleline);
         Assert.True(dispatchCheck.Success);
         result.Tables["transport_requests"].Checks["transport_requests_status_check"]=NormalizeWhitespace(dispatchCheck.Groups[1].Value);
+        var finalPayment=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261208_120000_LOG_34_final_payment.sql"));
+        var paymentAlter=Regex.Match(finalPayment,@"ALTER TABLE public\.payment_transactions\s+(.*?);",RegexOptions.Singleline);
+        Assert.True(paymentAlter.Success);
+        var payments=result.Tables["payment_transactions"];
+        foreach(var clause in SplitExpressions(paymentAlter.Groups[1].Value))
+        {
+            var column=Regex.Match(clause,@"^ADD COLUMN (\w+) (bigint|uuid)(?: REFERENCES public\.(\w+)\((\w+)\))?$");
+            if(column.Success)
+            {
+                payments.Columns.Add(column.Groups[1].Value,new Column(column.Groups[2].Value,true,null));
+                if(column.Groups[3].Success)
+                    payments.ForeignKeys.Add(new ForeignKey($"payment_transactions_{column.Groups[1].Value}_fkey",
+                        [column.Groups[1].Value],column.Groups[3].Value,[column.Groups[4].Value],"NO ACTION"));
+                continue;
+            }
+            var drop=Regex.Match(clause,@"^DROP CONSTRAINT (\w+)$");
+            if(drop.Success){Assert.True(payments.Checks.Remove(drop.Groups[1].Value));continue;}
+            var check=Regex.Match(clause,@"^ADD CONSTRAINT (\w+) CHECK \((.*)\)$",RegexOptions.Singleline);
+            if(!check.Success)throw new InvalidOperationException("Unrecognized LOG-34 payment migration clause.");
+            payments.Checks.Add(check.Groups[1].Value,NormalizeWhitespace(check.Groups[2].Value));
+        }
+        var finalIndexes=Regex.Matches(finalPayment,@"CREATE UNIQUE INDEX (\w+) ON public\.payment_transactions\((.*?)\) WHERE ([^;]+);");
+        Assert.Equal(2,finalIndexes.Count);
+        foreach(Match index in finalIndexes)
+        {
+            var columns=SplitExpressions(index.Groups[2].Value);
+            payments.Indexes.Add(new Index(index.Groups[1].Value,columns,true,index.Groups[3].Value,new bool[columns.Length]));
+        }
         return result;
     }
 

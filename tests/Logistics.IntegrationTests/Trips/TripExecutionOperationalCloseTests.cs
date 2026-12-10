@@ -218,9 +218,12 @@ public sealed partial class TripExecutionPostgreSqlTests
     [Log31Fact]public async Task Log33ForwardMigrationPreservesHistoricalConditionAndUnknownWeight()
     {
         await using var c=await Logistics.IntegrationTests.Support.Log31PostgreSql.OpenVerifiedAsync();await new NpgsqlCommand("DROP SCHEMA public CASCADE;CREATE SCHEMA public",c).ExecuteNonQueryAsync();
-        var scripts=new MigrationCatalog().Scripts;foreach(var script in scripts.Where(s=>!s.Name.Contains("LOG_33"))){await using var tx=await c.BeginTransactionAsync();await new NpgsqlCommand(script.Sql,c,tx){CommandTimeout=90}.ExecuteNonQueryAsync();await tx.CommitAsync();}
+        var scripts=new MigrationCatalog().Scripts;
+        var boundary=Assert.Single(scripts,s=>s.Name=="20261202_160000_LOG_33_operational_close_and_redelivery.sql");
+        var history=scripts.TakeWhile(s=>s.Name!=boundary.Name).ToArray();
+        foreach(var script in history){await using var tx=await c.BeginTransactionAsync();await new NpgsqlCommand(script.Sql,c,tx){CommandTimeout=90}.ExecuteNonQueryAsync();await tx.CommitAsync();}
         // An actual pre-upgrade trip can be seeded without the new EF model.
-        var seed=await TripExecutionSeed.CreateAsync(c);var forward=scripts.Where(s=>s.Name.Contains("LOG_33"));foreach(var script in forward){await using var tx=await c.BeginTransactionAsync();await new NpgsqlCommand(script.Sql,c,tx){CommandTimeout=90}.ExecuteNonQueryAsync();await tx.CommitAsync();}
+        var seed=await TripExecutionSeed.CreateAsync(c);var forward=scripts.Skip(history.Length);foreach(var script in forward){await using var tx=await c.BeginTransactionAsync();await new NpgsqlCommand(script.Sql,c,tx){CommandTimeout=90}.ExecuteNonQueryAsync();await tx.CommitAsync();}
         Assert.Equal(1L,await new NpgsqlCommand("SELECT count(*) FROM information_schema.columns WHERE table_name='return_handover_items' AND column_name='legacy_condition' AND is_nullable='YES'",c).ExecuteScalarAsync());
         Assert.Equal(1L,await new NpgsqlCommand($"SELECT count(*) FROM transport_requests WHERE request_id={seed.Request}",c).ExecuteScalarAsync());
         Assert.Equal(0L,await new NpgsqlCommand("SELECT count(*) FROM trips WHERE completed_by_account_id IS NOT NULL",c).ExecuteScalarAsync());
@@ -259,7 +262,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         f.Db.SavingChanges+=(_,_)=>{foreach(var entry in f.Db.ChangeTracker.Entries<Logistics.Domain.Entities.ReturnHandoverItem>().Where(e=>e.State==EntityState.Added))entry.Property("HistoricalCondition").CurrentValue="DAMAGED";};
         var trip=await f.AssignAsync(f.Day.AddHours(2));f.Clock.Now=f.Day.AddHours(2);var p=await Partial(f,trip,6,10,5);
         await f.Service.CommandAsync(f.Admin,trip,"confirm-handover",null,new HandoverInput(p.RowVersion,Guid.NewGuid(),p.Handover!.Items),default);
-        foreach(var migration in new MigrationCatalog().Scripts.Where(s=>s.Name.Contains("LOG_33")))await f.ApplyAsync(migration);await f.Db.DisposeAsync();f.Db=new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(Connection).Options);
+        foreach(var migration in new MigrationCatalog().Scripts.SkipWhile(s=>s.Name!="20261202_160000_LOG_33_operational_close_and_redelivery.sql"))await f.ApplyAsync(migration);await f.Db.DisposeAsync();f.Db=new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(Connection).Options);
         var service=new TripOperationsService(f.Db,f.Clock,TestDepot);var source=(await service.SourcesAsync(default)).Single();Assert.Null(source.WeightKg);
         var command=new WarehouseWeightMeasurement(source.RowVersion,Guid.NewGuid(),5,"Synthetic scale measurement, measured after upgrade");
         await Assert.ThrowsAsync<BadRequestException>(()=>service.MeasureAsync(source.ItemId,command with{CommandId=Guid.NewGuid(),WeightKg=5.0001m},f.Admin,default));

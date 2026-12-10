@@ -33,6 +33,10 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.ConfirmedByAccountId).HasColumnName("confirmed_by_account_id");
         builder.Property(e => e.CollectionRequestedBy).HasColumnName("collection_requested_by");
         builder.Property(e => e.CommandId).HasColumnName("command_id");
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.ConfirmedByAccountId)
+            .HasConstraintName("payment_transactions_confirmed_by_account_id_fkey").OnDelete(DeleteBehavior.NoAction);
+        builder.HasOne<Account>().WithMany().HasForeignKey(e => e.CollectionRequestedBy)
+            .HasConstraintName("payment_transactions_collection_requested_by_fkey").OnDelete(DeleteBehavior.NoAction);
         builder.HasIndex(e => e.CommandId).IsUnique().HasDatabaseName("uq_final_command").HasFilter("command_id IS NOT NULL");
         builder.HasIndex(e => e.ContractId, "uq_final_pending").IsUnique().HasFilter("purpose='FINAL_PAYMENT' AND status='PENDING'");
 
