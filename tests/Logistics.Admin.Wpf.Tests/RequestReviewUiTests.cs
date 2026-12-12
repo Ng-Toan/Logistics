@@ -1,4 +1,5 @@
 using System.Net;
+using System.ComponentModel.DataAnnotations;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -28,8 +29,10 @@ public sealed partial class RequestReviewUiTests
     {
         public int Calls;public long LastId,LastVersion;public Exception? Failure;public TransportRequestDetailResponse Current=Detail();
         public Func<TransportRequestListQuery,Task<TransportRequestPageResponse>>? Page;
+        public int Reads;
+        public Func<long,CancellationToken,Task<TransportRequestDetailResponse>>? Read;
         public Task<TransportRequestPageResponse> GetPageAsync(TransportRequestListQuery q,CancellationToken t=default)=>Page?.Invoke(q)??Task.FromResult(new TransportRequestPageResponse([Current.Request],1,q.Page,25));
-        public Task<TransportRequestDetailResponse> GetByIdAsync(long id,CancellationToken t=default)=>Task.FromResult(Current);
+        public Task<TransportRequestDetailResponse> GetByIdAsync(long id,CancellationToken t=default){Reads++;return Read?.Invoke(id,t)??Task.FromResult(Current);}
         public Task<IReadOnlyList<TransportRequestSummaryResponse>> GetListAsync(CancellationToken t=default)=>Task.FromResult<IReadOnlyList<TransportRequestSummaryResponse>>([Current.Request]);
         public Task<TransportRequestDetailResponse> CreateDraftAsync(CreateTransportRequestDraftRequest r,CancellationToken t=default)=>throw new NotSupportedException();
         public Task<TransportRequestDetailResponse> UpdateDraftAsync(long id,UpdateTransportRequestDraftRequest r,CancellationToken t=default)=>throw new NotSupportedException();
@@ -44,11 +47,55 @@ public sealed partial class RequestReviewUiTests
     {
         Exception? error=null;var thread=new Thread(()=>{var d=Dispatcher.CurrentDispatcher;d.InvokeAsync(async()=>{try{await action();}catch(Exception e){error=e;}finally{d.BeginInvokeShutdown(DispatcherPriority.Background);}});Dispatcher.Run();});thread.SetApartmentState(ApartmentState.STA);thread.Start();Assert.True(thread.Join(TimeSpan.FromSeconds(90)));if(error is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
-    [Theory][InlineData(" ")][InlineData("\u00a0\n")][InlineData("valid")]
+    [Theory][InlineData(" ")][InlineData("\u00a0\n")][InlineData("valid")][InlineData("1234567890")][InlineData("Lý do hợp lệ")]
     public void ReasonValidationAndUtf16Limits(string reason)=>Sta(async()=>
     {
         var api=new Api();var coordinator=new RequestReviewCoordinator(api,new Session());var vm=new RequestReviewDialogViewModel(coordinator,new(71,"REQ71",8,"PendingReview","Normal"),RequestReviewAction.Reject){Reason=reason};
-        Assert.Equal(!string.IsNullOrWhiteSpace(reason),vm.CanConfirm);vm.Reason=string.Concat(Enumerable.Repeat("😀",250));Assert.True(vm.CanConfirm);vm.Reason+="x";Assert.False(vm.CanConfirm);await vm.ConfirmAsync();Assert.Equal(0,api.Calls);
+        var input = new RejectTransportRequestRequest { Reason = reason };
+        var errors = new List<ValidationResult>();
+        var valid = Validator.TryValidateProperty(input.Reason, new ValidationContext(input) { MemberName = nameof(input.Reason) }, errors);
+        Assert.Equal(valid, vm.CanConfirm); Assert.Equal(valid, vm.ReasonError.Length == 0);
+        vm.Reason=string.Concat(Enumerable.Repeat("😀",250));Assert.False(vm.CanConfirm);
+        vm.Reason=string.Concat(Enumerable.Repeat("😀",249))+"Áa";Assert.True(vm.CanConfirm);
+        Assert.Equal("500/500", vm.ReasonCounter);
+        vm.Reason+="x";Assert.False(vm.CanConfirm);await vm.ConfirmAsync();Assert.Equal(0,api.Calls);
+    });
+    [Theory][InlineData(4,false)][InlineData(5,true)][InlineData(9,true)][InlineData(10,true)][InlineData(500,true)][InlineData(501,false)]
+    public void RejectReasonBoundariesKeepUiAndPayloadInSync(int length, bool valid)=>Sta(async()=>
+    {
+        var api=new Api();var c=new RequestReviewCoordinator(api,new Session());
+        var vm=new RequestReviewDialogViewModel(c,new(71,"REQ71",8,"PendingReview","Normal"),RequestReviewAction.Reject)
+            {Reason=" \t"+new string('Á',length)+"\n\u00a0"};
+        Assert.Equal(valid,vm.CanConfirm);Assert.Equal(valid,vm.ConfirmCommand.CanExecute(null));
+        Assert.Equal($"{length}/500",vm.ReasonCounter);
+        await vm.ConfirmAsync();Assert.Equal(valid?1:0,api.Calls);
+        if(valid)Assert.Equal(new string('Á',length),api.Current.Request.RejectionReason);
+        else Assert.NotEmpty(vm.ReasonError);
+    });
+    [Fact]public void NumericReasonCannotConfirmAndCorrectionReenablesTheButton()=>Sta(async()=>
+    {
+        var api=new Api();var c=new RequestReviewCoordinator(api,new Session());
+        var vm=new RequestReviewDialogViewModel(c,new(71,"REQ71",8,"PendingReview","Normal"),RequestReviewAction.Reject){Reason="1234567890"};
+        Assert.False(vm.CanConfirm);Assert.Contains("chữ cái",vm.ReasonError);
+        await vm.ConfirmAsync();Assert.Equal(0,api.Calls);
+        vm.Reason="Trễ hàng";Assert.True(vm.CanConfirm);Assert.Empty(vm.ReasonError);
+        await vm.ConfirmAsync();Assert.Equal(1,api.Calls);
+    });
+    [Fact]public void ReasonTextStartsNearTopLeftWithoutDoublePadding()=>Sta(async()=>
+    {
+        var api=new Api();var c=new RequestReviewCoordinator(api,new Session());
+        var vm=new RequestReviewDialogViewModel(c,new(71,"REQ71",8,"PendingReview","Normal"),RequestReviewAction.Reject){Reason="Trễ hàng"};
+        var dialog=new RequestReviewDialog(vm){Opacity=0,ShowInTaskbar=false,ShowActivated=false};
+        try
+        {
+            dialog.Show();await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);dialog.UpdateLayout();
+            var input=(System.Windows.Controls.TextBox)dialog.FindName("ReasonInput");
+            var first=input.GetRectFromCharacterIndex(0);
+            Assert.False(first.IsEmpty);Assert.InRange(first.Left,7,12);Assert.InRange(first.Top,5,12);
+            Assert.Equal(VerticalAlignment.Top,input.VerticalContentAlignment);
+            Assert.True(vm.CanConfirm);Assert.Equal(0,api.Calls);
+        }
+        finally{dialog.Close();}
     });
     [Theory][InlineData(400)][InlineData(401)][InlineData(403)][InlineData(404)][InlineData(409)][InlineData(503)]
     public void FailedActionKeepsReasonAndLocksUncertainOrStale(int status)=>Sta(async()=>
@@ -67,7 +114,7 @@ public sealed partial class RequestReviewUiTests
     {
         var api=new Api();var c=new RequestReviewCoordinator(api,new Session());var list=new TransportRequestListViewModel(api,c);list.AttachReview();await list.LoadAsync();list.SelectedRequest=list.RequestItems[0];Assert.True(list.CanReview);
         var target=new RequestReviewTarget(71,"REQ71",8,"PendingReview","Normal");Assert.True(c.TryBegin(71));Assert.False(list.CanReview);Assert.False(c.TryBegin(71));list.SelectedRequest=new(Detail(72).Request);
-        var vm=new RequestReviewDialogViewModel(c,target,RequestReviewAction.Reject){Reason="Kiểm thử"};await vm.ConfirmAsync();Assert.Equal(71,api.LastId);c.End(71);list.DetachReview();
+        var vm=new RequestReviewDialogViewModel(c,target,RequestReviewAction.Reject){Reason="Lý do kiểm thử"};await vm.ConfirmAsync();Assert.Equal(71,api.LastId);c.End(71);list.DetachReview();
         Assert.False(new RequestReviewCoordinator(api,new Session("Driver")).CanAct(71));
     });
     [Fact]public void CommittedResponseSurvivesRefreshFailureAndDetailSynchronizes()=>Sta(async()=>

@@ -5,6 +5,27 @@ using Logistics.Contracts.Quotations;
 namespace Logistics.Admin.Wpf.Tests;
 public sealed class QuotationEditorTests
 {
+    [Theory]
+    [InlineData("123",false)][InlineData("  123  ",false)][InlineData("١٢٣",false)][InlineData("---",false)]
+    [InlineData("",false)][InlineData(" \t",false)][InlineData("Phí vận chuyển",true)]
+    [InlineData("Phí bốc xếp đợt 2",true)][InlineData("3M",true)]
+    public async Task DescriptionRequiresLettersBeforeSavingAndPreservesInvalidInput(string description,bool valid)
+    {
+        var api=new Client();var vm=new QuotationEditorViewModel(api,Detail());var line=vm.Lines[0];
+        line.Description=description;await vm.SaveAsync();Assert.Equal(valid?1:0,api.Calls);
+        if(!valid)
+        {
+            Assert.NotEmpty(line.DescriptionError);Assert.Equal(description,line.Description);Assert.False(vm.Saved);
+        }
+    }
+    [Fact]public void DescriptionStartsCleanAndShowsOrClearsErrorsAsTextChanges()
+    {
+        var line=new QuotationEditorLine();Assert.Empty(line.DescriptionError);
+        line.Description="123";Assert.Contains("chữ cái",line.DescriptionError);
+        line.Description="Phí đợt 2";Assert.Empty(line.DescriptionError);
+        line.Description=new string('Á',250);Assert.Empty(line.DescriptionError);
+        line.Description+="Á";Assert.Contains("250",line.DescriptionError);
+    }
     [Fact] public async Task Pending_contract_conflict_keeps_revision_fields_and_contract_version_for_review()
     {
         var api=new Client { Write=()=>throw new AuthenticationApiException("Hợp đồng đã thay đổi",System.Net.HttpStatusCode.Conflict) };

@@ -22,6 +22,8 @@ namespace Logistics.Admin.Wpf.Views.Quotes
         {
             InitializeComponent();
             DataContext = model;
+            model.CancelReturnReview();
+            Closed += (_, _) => model.CancelReturnReview();
         }
 
         protected override void OnClosing(CancelEventArgs e)
@@ -45,6 +47,19 @@ namespace Logistics.Admin.Wpf.Views.Quotes
             if (sender is Button { Tag: string action }
                 && DataContext is QuotationListViewModel model)
                 await model.ReviewAsync(action);
+        }
+        private void BeginReturn_Click(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is QuotationListViewModel model && model.BeginReturnReview())
+            {
+                ReturnReviewPanel.UpdateLayout();
+                ReturnReasonInput.BringIntoView();
+                ReturnReasonInput.Focus();
+            }
+        }
+        private void CancelReturn_Click(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is QuotationListViewModel model) model.CancelReturnReview();
         }
 
         private async void Revision_Click(object sender, RoutedEventArgs e)

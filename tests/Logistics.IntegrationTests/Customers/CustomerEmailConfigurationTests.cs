@@ -31,7 +31,7 @@ public sealed class CustomerEmailConfigurationTests
   var service=new Service();using var factory=new GeoApiTests.GeoFactory();
   using var host=factory.WithWebHostBuilder(b=>b.ConfigureTestServices(s=>{s.RemoveAll<ICustomerService>();s.AddSingleton<ICustomerService>(service);}));using var client=host.CreateClient();
   client.DefaultRequestHeaders.Authorization=new("Bearer",host.Services.GetRequiredService<Logistics.Application.Authentication.Abstractions.IJwtTokenService>().CreateAccessToken(factory.Admin, false).Token);
-  var response=await client.PostAsJsonAsync("/api/customers",new CreateCustomerRequest{CustomerName="Synthetic customer",CustomerType="INDIVIDUAL",Phone="0909998888",Email="test@example.invalid"});
+  var response=await client.PostAsJsonAsync("/api/customers",new CreateCustomerRequest{CustomerName="Synthetic customer",CustomerType="INDIVIDUAL",Phone="0909998888",Email="tester@gmail.com"});
   Assert.Equal(HttpStatusCode.Created,response.StatusCode);Assert.Equal(1,service.Creates);
   var result=await response.Content.ReadFromJsonAsync<CreateCustomerResponse>();Assert.NotNull(result);Assert.False(result.VerificationEmailSent);
   Assert.DoesNotContain("SYNTHETIC PRIVATE",await response.Content.ReadAsStringAsync());

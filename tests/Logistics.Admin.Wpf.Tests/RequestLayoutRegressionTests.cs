@@ -3,6 +3,9 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Threading;
 using System.Windows.Media;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Views.Requests;
@@ -11,6 +14,34 @@ namespace Logistics.Admin.Wpf.Tests;
 
 public sealed partial class TransportRequestEditorValidationTests
 {
+    [Fact]
+    public void StyledDateTimeInputsKeepNativeCalendarSelectionAndClearBehavior()=>OnSta(()=>
+    {
+        var picker=new RequestDateTimePicker{Clock=new EditorClock(),Text="2026-10-20 08:00",Height=40};
+        var window=new Window{Content=picker,Width=560,Height=130,Opacity=0,ShowInTaskbar=false,ShowActivated=false};
+        try
+        {
+            window.Show();window.UpdateLayout();
+            var date=(DatePicker)picker.FindName("DatePart");var hour=(ComboBox)picker.FindName("HourPart");var minute=(ComboBox)picker.FindName("MinutePart");
+            var clear=(Button)picker.FindName("ClearTimeButton");
+            foreach(var input in new FrameworkElement[]{date,hour,minute,clear})Assert.Equal(40,input.ActualHeight);
+            var toggle=(ToggleButton)hour.Template.FindName("InputToggle",hour);
+            Assert.InRange(Math.Abs(toggle.ActualWidth-hour.ActualWidth),0,1);
+            Assert.InRange(Math.Abs(toggle.ActualHeight-hour.ActualHeight),0,1);
+            var button=(Button)date.Template.FindName("PART_Button",date);
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+            window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+            Assert.True(date.IsDropDownOpen);
+            var popup=(Popup)date.Template.FindName("PART_Popup",date);Assert.True(popup.IsOpen);Assert.IsType<Calendar>(popup.Child);
+            Assert.Equal("2026-10-20 08:00",picker.Text);
+            date.IsDropDownOpen=false;
+            hour.SelectedItem="22";minute.SelectedItem="01";Assert.Equal("2026-10-20 22:01",picker.Text);
+            clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(picker.Text);Assert.Null(date.SelectedDate);Assert.Equal(-1,hour.SelectedIndex);Assert.Equal(-1,minute.SelectedIndex);
+        }
+        finally{window.Close();}
+    });
+
     private static IEnumerable<T> Visuals<T>(DependencyObject parent) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)

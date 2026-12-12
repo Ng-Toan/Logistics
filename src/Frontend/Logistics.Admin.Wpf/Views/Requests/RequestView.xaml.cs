@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Logistics.Admin.Wpf.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 using Logistics.Admin.Wpf.Services;
@@ -63,6 +64,14 @@ public partial class RequestView : UserControl
         _loadCancellation?.Cancel();
         _viewModel.ExcelImport.Cancel();
         _viewModel.DetachReview();
+    }
+
+    private void RequestSearch_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        RequestSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        if (_viewModel.SearchCommand.CanExecute(null)) _viewModel.SearchCommand.Execute(null);
+        e.Handled = true;
     }
 
     private void ViewDetail_Click(

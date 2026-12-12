@@ -95,7 +95,7 @@ public sealed class ContractOperationsPostgreSqlTests
                 {
                     CustomerAddress = "Synthetic test address", CustomerRepresentative = "Test customer", CustomerTitle="Test role",
                     IssuerName = "Synthetic test issuer", IssuerAddress = "Synthetic issuer address",
-                    IssuerTaxCode = "TEST-ONLY", IssuerRepresentative = "Test issuer",
+                    IssuerTaxCode = "0000000000", IssuerRepresentative = "Test issuer",
                     LegalTerms = "Synthetic fixture only; not a legal contract", LegalTermsVersion = "test-v1"
                 });
                 var draft = await f.Command(null, "", input, (s, _) => s.CreateAsync(input, f.Data.Actor, default));

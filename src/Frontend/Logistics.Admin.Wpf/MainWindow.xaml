@@ -193,9 +193,10 @@
                     <TextBlock x:Name="BreadcrumbText" Margin="24,12,24,8" FontSize="12"
                                Foreground="{StaticResource WorkspaceSecondaryBrush}"/>
                     <ContentControl x:Name="MainContent" Grid.Row="1" HorizontalContentAlignment="Stretch"
-                                    VerticalContentAlignment="Stretch"/>
-                    <Button x:Name="AiAssistantButton" Grid.Row="2" Content="Trợ lý AI" Click="AiAssistant_Click"
-                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16" Padding="14,8" Panel.ZIndex="10"/>
+                                    VerticalContentAlignment="Stretch" ClipToBounds="True"/>
+                    <Button x:Name="AiAssistantButton" Grid.Row="2" Content="Trợ lý AI" Tag="Chat24" Click="AiAssistant_Click"
+                        Style="{StaticResource WorkspacePrimaryButton}" Height="38" Padding="16,0" BorderThickness="0" Cursor="Hand"
+                        AutomationProperties.Name="Mở trợ lý AI" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,10"/>
                     <ContentControl x:Name="AiAssistantHost" Grid.Column="1" Grid.RowSpan="3" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                 </Grid>
             </Border>

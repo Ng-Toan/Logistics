@@ -12,6 +12,21 @@ namespace Logistics.IntegrationTests.Quotations;
 // SMTP, application configuration, containers or database connections.
 public sealed class ContractOperationsHttpTests
 {
+ [Theory]
+ [InlineData("CustomerAddress")] [InlineData("CustomerRepresentative")] [InlineData("CustomerTitle")]
+ [InlineData("IssuerName")] [InlineData("IssuerAddress")] [InlineData("IssuerRepresentative")]
+ [InlineData("IssuerTitle")] [InlineData("LegalTerms")] [InlineData("Notes")]
+ [InlineData("IssuerTaxCode")] [InlineData("IssuerPhone")]
+ public async Task Direct_create_and_update_reject_numeric_only_contract_fields_before_transactions(string field)
+ {
+  using var factory=new GeoApiTests.GeoFactory();using var client=factory.CreateClient();
+  client.DefaultRequestHeaders.Authorization=new("Bearer",factory.Token(factory.Admin));
+  var terms=new ContractTermsInput();typeof(ContractTermsInput).GetProperty(field)!.SetValue(terms,"123123");
+  var create=await client.PostAsJsonAsync("/api/contracts",new CreateContractInput(1,terms));
+  Assert.Equal(HttpStatusCode.BadRequest,create.StatusCode);Assert.Contains("Terms."+field,await create.Content.ReadAsStringAsync());
+  var update=await client.PostAsJsonAsync("/api/contracts/1/draft",new UpdateContractInput(1,terms));
+  Assert.Equal(HttpStatusCode.BadRequest,update.StatusCode);Assert.Contains("Terms."+field,await update.Content.ReadAsStringAsync());
+ }
  [Theory][InlineData(null)][InlineData("+84901234567")][InlineData("090-1234567")][InlineData("0９01234567")][InlineData("")]
  public async Task Customer_create_phone_errors_are_field_specific_before_db_or_mail(string? phone)
  {

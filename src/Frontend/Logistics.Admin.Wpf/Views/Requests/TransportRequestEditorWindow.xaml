@@ -2,9 +2,12 @@
   <Window.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/Wpf.Ui;component/Resources/Variables.xaml" />
+        <ResourceDictionary Source="/Wpf.Ui;component/Resources/Fonts.xaml" />
+        <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml" />
         <ResourceDictionary Source="RequestEditorStyles.xaml" />
       </ResourceDictionary.MergedDictionaries>
-      <Style x:Key="EditorClearSelectionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Style x:Key="EditorClearSelectionButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
         <Setter Property="Height" Value="38"/><Setter Property="VerticalAlignment" Value="Center"/>
       </Style>
     </ResourceDictionary>
@@ -27,13 +30,17 @@
       </StackPanel>
     </DockPanel>
     <Border Grid.Row="1" Background="#EFF6FF" Padding="10" CornerRadius="6" Margin="24,0,24,12" Visibility="{Binding StatusMessage, Converter={StaticResource EditorStringVisibility}}">
-      <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Foreground="#1E3A5F" />
+      <DockPanel>
+        <Path DockPanel.Dock="Left" Data="M 8,1 A 7,7 0 1 1 7.99,1 M 8,6 L 8,11 M 8,4 L 8,4.5"
+              Stroke="#2563EB" StrokeThickness="1.6" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0" VerticalAlignment="Top"/>
+        <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Foreground="#1E3A5F" />
+      </DockPanel>
     </Border>
     <TabControl x:Name="EditorTabs" Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" IsEnabled="{Binding CanEdit}" Margin="24,14,24,0" Background="#F5F7FB" BorderThickness="0">
       <TabItem Header="1 · Thông tin chung">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="GeneralScroll" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Center" TextElement.FontWeight="Normal">
-          <StackPanel MaxWidth="1120" VerticalAlignment="Top">
-            <local:RequestEditorColumnsPanel MaxWidth="1120" Margin="0,18,0,12" VerticalAlignment="Top">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="GeneralScroll" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" TextElement.FontWeight="Normal">
+          <StackPanel MaxWidth="1600" VerticalAlignment="Top">
+            <local:RequestEditorColumnsPanel x:Name="GeneralColumns" FirstColumnRatio="0.4" MaxWidth="1600" Margin="0,18,0,12" VerticalAlignment="Top">
               <Border Style="{StaticResource RequestCard}" Margin="0">
                 <StackPanel>
                   <TextBlock Text="Khách hàng yêu cầu" Style="{StaticResource SectionTitle}" />
@@ -49,9 +56,10 @@
                   <TextBlock Text="Khách hàng *" Style="{StaticResource FieldLabel}" />
                   <WrapPanel Visibility="{Binding CustomerLookupVisibility}" Margin="0,0,0,8">
                     <TextBox Text="{Binding CustomerSearch,UpdateSourceTrigger=PropertyChanged}" MaxLength="250" Width="200" AutomationProperties.Name="Tìm khách hàng"/>
-                    <Button Content="Tra cứu" Click="SearchCustomers_Click" IsEnabled="{Binding CanChooseCustomer}" Margin="8,0,0,0"/>
+                    <Button Content="Tra cứu" Tag="Search24" Style="{StaticResource WorkspaceToolbarButton}" Height="40" Click="SearchCustomers_Click" IsEnabled="{Binding CanChooseCustomer}" Margin="8,0,0,0"/>
                   </WrapPanel>
-                  <ComboBox x:Name="CustomerInput" Tag="CustomerId" IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding Customers}" SelectedValuePath="Id" SelectedValue="{Binding SelectedCustomerId, Mode=TwoWay}" IsEnabled="{Binding CanChooseCustomer}" MinWidth="0" AutomationProperties.Name="Khách hàng">
+                  <Grid>
+                  <ComboBox x:Name="CustomerInput" Tag="CustomerId" Padding="34,0,10,0" Height="40" IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding Customers}" SelectedValuePath="Id" SelectedValue="{Binding SelectedCustomerId, Mode=TwoWay}" IsEnabled="{Binding CanChooseCustomer}" MinWidth="0" AutomationProperties.Name="Khách hàng">
                     <ComboBox.ItemTemplate>
                       <DataTemplate>
                         <TextBlock>
@@ -62,10 +70,14 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
+                    <Path Data="M 8,8 A 3,3 0 1 0 8,2 A 3,3 0 1 0 8,8 M 2,17 L 2,14 C 2,9 14,9 14,14 L 14,17"
+                          Width="16" Height="18" Stroke="#64748B" StrokeThickness="1.4" HorizontalAlignment="Left" VerticalAlignment="Center"
+                          Margin="11,0,0,0" IsHitTestVisible="False"/>
+                  </Grid>
                   <TextBlock Text="{Binding CustomerError}" Style="{StaticResource FieldError}" />
-                  <Grid Margin="0,12,0,0" Visibility="{Binding SelectedCustomer, Converter={StaticResource EditorNullVisibility}}">
+                  <Grid x:Name="CustomerSummaryPanel" Margin="0,18,0,0" Visibility="{Binding SelectedCustomer, Converter={StaticResource EditorNullVisibility}}">
                     <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="90" />
+                      <ColumnDefinition Width="120" />
                       <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
@@ -73,46 +85,91 @@
                       <RowDefinition Height="Auto" />
                       <RowDefinition Height="Auto" />
                       <RowDefinition Height="Auto" />
-                      <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock Text="Mã khách" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="0" />
+                    <TextBlock Text="Mã khách hàng" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="0" />
                     <TextBlock Text="{Binding SelectedCustomer.CustomerCode}" Foreground="#172033" TextWrapping="Wrap" Margin="0,0,0,8" Grid.Row="0" Grid.Column="1" />
-                    <TextBlock Text="Tên khách" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="1" />
+                    <TextBlock Text="Họ tên" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="1" />
                     <TextBlock Text="{Binding SelectedCustomer.CustomerName}" Foreground="#172033" TextWrapping="Wrap" Margin="0,0,0,8" Grid.Row="1" Grid.Column="1" />
                     <TextBlock Text="Điện thoại" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="2" />
                     <TextBlock Text="{Binding SelectedCustomer.Phone}" Foreground="#172033" TextWrapping="Wrap" Margin="0,0,0,8" Grid.Row="2" Grid.Column="1" />
                     <TextBlock Text="Email" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="3" />
                     <TextBlock Text="{Binding SelectedCustomer.Email}" Foreground="#172033" TextWrapping="Wrap" Margin="0,0,0,8" Grid.Row="3" Grid.Column="1" />
-                    <TextBlock Text="Trạng thái" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="4" />
-                    <TextBlock Text="{Binding CustomerStatusText}" Foreground="#172033" TextWrapping="Wrap" Margin="0,0,0,8" Grid.Row="4" Grid.Column="1" />
                   </Grid>
-                  <TextBlock Text="{Binding CustomerSelectionHint}" Style="{StaticResource Hint}" ToolTip="Bắt buộc cả khi lưu nháp: khách hàng đang hoạt động và email đã xác minh. Yêu cầu đã có lô không đổi khách hàng." />
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource RequestCard}" Margin="0">
                 <StackPanel>
                   <TextBlock Text="Thời gian khách mong muốn" Style="{StaticResource SectionTitle}" />
-                  <TextBlock Text="Tùy chọn · Giờ Việt Nam (UTC+7)." Style="{StaticResource Hint}" ToolTip="Không phải giờ đến do hệ thống tính. Có thể bỏ trống; nếu nhập cả hai thì giao sau lấy. Giờ Việt Nam (UTC+7)." />
-                  <TextBlock Text="Mong muốn lấy hàng" Style="{StaticResource FieldLabel}" />
-                  <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" Tag="RequestedPickupAt" Text="{Binding RequestedPickupText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxWidth="338" HorizontalAlignment="Left" Margin="0,0,0,4" Width="338" />
-                  <TextBlock Text="{Binding RequestedPickupError}" Style="{StaticResource FieldError}" Margin="0,0,0,16" />
-                  <TextBlock Text="Mong muốn giao hàng" Style="{StaticResource FieldLabel}" />
-                  <local:RequestDateTimePicker AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" Tag="RequestedDeliveryAt" Text="{Binding RequestedDeliveryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxWidth="338" HorizontalAlignment="Left" Width="338" />
-                  <TextBlock Text="{Binding RequestedDeliveryError}" Style="{StaticResource FieldError}" />
+                  <TextBlock Text="Không bắt buộc · Giờ Việt Nam (UTC+7)." Style="{StaticResource Hint}" ToolTip="Không phải giờ đến do hệ thống tính. Có thể bỏ trống; nếu nhập cả hai thì giao sau lấy. Giờ Việt Nam (UTC+7)." />
+                  <local:RequestEditorColumnsPanel x:Name="RequestedTimesColumns" TwoColumnMinWidth="620" ShowColumnSeparator="True" Margin="0,10,0,0">
+                    <StackPanel>
+                      <TextBlock Text="Mong muốn lấy hàng" Style="{StaticResource FieldLabel}" />
+                      <local:RequestDateTimePicker x:Name="RequestedPickupInput" DateAboveTime="True" AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" Tag="RequestedPickupAt" Text="{Binding RequestedPickupText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Stretch" />
+                      <TextBlock Text="{Binding RequestedPickupError}" Style="{StaticResource FieldError}" />
+                    </StackPanel>
+                    <StackPanel>
+                      <TextBlock Text="Mong muốn giao hàng" Style="{StaticResource FieldLabel}" />
+                      <local:RequestDateTimePicker x:Name="RequestedDeliveryInput" DateAboveTime="True" AllowRawText="{Binding DataContext.HasExcelImport, RelativeSource={RelativeSource AncestorType=Window}}" Tag="RequestedDeliveryAt" Text="{Binding RequestedDeliveryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Stretch" />
+                      <TextBlock Text="{Binding RequestedDeliveryError}" Style="{StaticResource FieldError}" />
+                    </StackPanel>
+                  </local:RequestEditorColumnsPanel>
                 </StackPanel>
               </Border>
             </local:RequestEditorColumnsPanel>
             <Border Style="{StaticResource RequestCard}" Margin="0,8,0,16">
               <StackPanel>
                 <TextBlock Text="Tóm tắt yêu cầu" Style="{StaticResource SectionTitle}" />
-                <TextBlock Text="{Binding RequestSummaryText}" TextWrapping="Wrap" Foreground="#334155" />
+                <UniformGrid x:Name="RequestSummaryColumns" Columns="3" Margin="0,4,0,0">
+                  <Border Padding="0,0,16,0">
+                    <WrapPanel VerticalAlignment="Center">
+                      <Grid MinWidth="138" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border Background="#EFF6FF" CornerRadius="8" Width="40" Height="48" VerticalAlignment="Center">
+                          <Path Data="M 10,20 C 10,20 2,12 2,8 A 8,8 0 1 1 18,8 C 18,12 10,20 10,20 M 10,5 A 3,3 0 1 0 10,11 A 3,3 0 1 0 10,5" Stroke="#2563EB" StrokeThickness="1.5" Width="20" Height="24" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Điểm lấy" Foreground="#475569"/><TextBlock x:Name="SummaryPickupCount" Text="{Binding PickupCount}" Foreground="#1D4ED8" FontSize="26" FontWeight="SemiBold"/></StackPanel>
+                      </Grid>
+                      <Button x:Name="SummaryPickupButton" CommandParameter="1" Tag="ArrowRight24" Click="SummaryTab_Click" Margin="0,8,0,8" Height="36" VerticalAlignment="Center">
+                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}"><Setter Property="Content" Value="Xem điểm lấy"/><Style.Triggers><DataTrigger Binding="{Binding PickupCount}" Value="0"><Setter Property="Content" Value="Bổ sung điểm lấy"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                      </Button>
+                    </WrapPanel>
+                  </Border>
+                  <Border Padding="16,0" BorderBrush="#DCE5F0" BorderThickness="1,0,0,0">
+                    <WrapPanel VerticalAlignment="Center">
+                      <Grid MinWidth="138" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border Background="#EFF6FF" CornerRadius="8" Width="40" Height="48" VerticalAlignment="Center">
+                          <Path Data="M 10,20 C 10,20 2,12 2,8 A 8,8 0 1 1 18,8 C 18,12 10,20 10,20 M 10,5 A 3,3 0 1 0 10,11 A 3,3 0 1 0 10,5" Stroke="#2563EB" StrokeThickness="1.5" Width="20" Height="24" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Điểm giao" Foreground="#475569"/><TextBlock x:Name="SummaryDeliveryCount" Text="{Binding DeliveryCount}" Foreground="#1D4ED8" FontSize="26" FontWeight="SemiBold"/></StackPanel>
+                      </Grid>
+                      <Button x:Name="SummaryDeliveryButton" CommandParameter="1" Tag="ArrowRight24" Click="SummaryTab_Click" Margin="0,8,0,8" Height="36" VerticalAlignment="Center">
+                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}"><Setter Property="Content" Value="Xem điểm giao"/><Style.Triggers><DataTrigger Binding="{Binding DeliveryCount}" Value="0"><Setter Property="Content" Value="Bổ sung điểm giao"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                      </Button>
+                    </WrapPanel>
+                  </Border>
+                  <Border Padding="16,0,0,0" BorderBrush="#DCE5F0" BorderThickness="1,0,0,0">
+                    <WrapPanel VerticalAlignment="Center">
+                      <Grid MinWidth="138" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border Background="#EFF6FF" CornerRadius="8" Width="40" Height="48" VerticalAlignment="Center">
+                          <Path Data="M 1,6 L 11,1 L 21,6 L 21,19 L 11,24 L 1,19 Z M 1,6 L 11,11 L 21,6 M 11,11 L 11,24 M 6,3.5 L 16,8.5" Stroke="#2563EB" StrokeThickness="1.5" Width="22" Height="26" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Lô hàng" Foreground="#475569"/><TextBlock x:Name="SummaryCargoCount" Text="{Binding CargoLots.Count}" Foreground="#1D4ED8" FontSize="26" FontWeight="SemiBold"/></StackPanel>
+                      </Grid>
+                      <Button x:Name="SummaryCargoButton" CommandParameter="2" Tag="ArrowRight24" Click="SummaryTab_Click" Margin="0,8,0,8" Height="36" VerticalAlignment="Center">
+                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}"><Setter Property="Content" Value="Xem lô hàng"/><Style.Triggers><DataTrigger Binding="{Binding NoCargos}" Value="True"><Setter Property="Content" Value="Bổ sung lô hàng"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                      </Button>
+                    </WrapPanel>
+                  </Border>
+                </UniformGrid>
               </StackPanel>
             </Border>
           </StackPanel>
         </ScrollViewer>
       </TabItem>
       <TabItem Header="2 · Điểm lấy/giao">
-        <Grid Margin="0,18,0,0" HorizontalAlignment="Center" MaxWidth="1440" Width="{Binding ActualWidth, ElementName=EditorTabs}" TextElement.FontWeight="Normal">
+        <Grid Margin="0,18,0,0" HorizontalAlignment="Center" MaxWidth="1600" Width="{Binding ActualWidth, ElementName=EditorTabs}" TextElement.FontWeight="Normal">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -228,21 +285,23 @@
                 </Border>
               </Grid>
             </ScrollViewer>
-            <Border Style="{StaticResource RequestCard}" MaxWidth="520" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28" Visibility="{Binding NoStops, Converter={StaticResource EditorBoolVisibility}}" Grid.ColumnSpan="3">
-              <StackPanel>
-                <TextBlock Text="Chưa có điểm lấy/giao" Style="{StaticResource SectionTitle}" TextAlignment="Center" />
-                <TextBlock Text="Thêm điểm đầu tiên để nhập liên hệ và địa chỉ." Style="{StaticResource Hint}" TextAlignment="Center" />
-                <WrapPanel HorizontalAlignment="Center" Margin="0,12,0,0">
-                  <Button Content="Thêm điểm lấy" Command="{Binding AddPickupCommand}" Click="AddStop_Click" Style="{StaticResource RequestPrimaryButton}" Margin="4" />
-                  <Button Content="Thêm điểm giao" Command="{Binding AddDeliveryCommand}" Click="AddStop_Click" Style="{StaticResource RequestPrimaryButton}" Margin="4" />
+            <Border x:Name="StopEmptyCard" Style="{StaticResource RequestCard}" HorizontalAlignment="Stretch" VerticalAlignment="Top" Padding="24" Visibility="{Binding NoStops, Converter={StaticResource EditorBoolVisibility}}" Grid.ColumnSpan="3">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,20,0" VerticalAlignment="Center">
+                  <TextBlock Text="Chưa có điểm lấy/giao" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                  <TextBlock Text="Thêm địa chỉ lấy hàng và nơi giao để bắt đầu lập hành trình." Style="{StaticResource Hint}" Margin="0"/>
+                </StackPanel>
+                <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                  <Button Content="Thêm điểm lấy" Tag="Add24" Command="{Binding AddPickupCommand}" Click="AddStop_Click" Style="{StaticResource WorkspacePrimaryButton}" Height="40" Margin="0,4,8,4"/>
+                  <Button Content="Thêm điểm giao" Tag="Add24" Command="{Binding AddDeliveryCommand}" Click="AddStop_Click" Style="{StaticResource WorkspaceToolbarButton}" Height="40" Margin="0,4,0,4"/>
                 </WrapPanel>
-              </StackPanel>
+              </Grid>
             </Border>
           </Grid>
         </Grid>
       </TabItem>
       <TabItem Header="3 · Lô hàng">
-        <Grid Margin="0,18,0,0" HorizontalAlignment="Center" MaxWidth="1440" Width="{Binding ActualWidth, ElementName=EditorTabs}" TextElement.FontWeight="Normal">
+        <Grid Margin="0,18,0,0" HorizontalAlignment="Center" MaxWidth="1600" Width="{Binding ActualWidth, ElementName=EditorTabs}" TextElement.FontWeight="Normal">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -361,37 +420,53 @@
                 </Border>
               </Grid>
             </ScrollViewer>
-            <Border Style="{StaticResource RequestCard}" MaxWidth="520" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28" Visibility="{Binding NoCargos, Converter={StaticResource EditorBoolVisibility}}" Grid.ColumnSpan="3">
-              <StackPanel>
-                <TextBlock Text="Chưa có lô hàng" Style="{StaticResource SectionTitle}" TextAlignment="Center" />
-                <TextBlock Text="Thêm lô đầu tiên để nhập hàng và chọn điểm lấy/giao." Style="{StaticResource Hint}" TextAlignment="Center" />
-                <WrapPanel HorizontalAlignment="Center" Margin="0,12,0,0">
-                  <Button Content="Thêm lô hàng" Command="{Binding AddCargoCommand}" Click="AddCargo_Click" Style="{StaticResource RequestPrimaryButton}" Margin="4" />
-                </WrapPanel>
-              </StackPanel>
+            <Border x:Name="CargoEmptyCard" Style="{StaticResource RequestCard}" HorizontalAlignment="Stretch" VerticalAlignment="Top" Padding="24" Visibility="{Binding NoCargos, Converter={StaticResource EditorBoolVisibility}}" Grid.ColumnSpan="3">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,20,0" VerticalAlignment="Center">
+                  <TextBlock Text="Chưa có lô hàng" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                  <TextBlock Text="Thêm hàng hóa và liên kết với các điểm lấy/giao đã nhập." Style="{StaticResource Hint}" Margin="0"/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="Thêm lô hàng" Tag="Add24" Command="{Binding AddCargoCommand}" Click="AddCargo_Click"
+                        Style="{StaticResource WorkspacePrimaryButton}" Height="40" VerticalAlignment="Center"/>
+              </Grid>
             </Border>
           </Grid>
         </Grid>
       </TabItem>
     </TabControl>
-    <ScrollViewer Grid.Row="3" MaxHeight="110" VerticalScrollBarVisibility="Auto" Margin="24,8,24,0">
-      <ItemsControl ItemsSource="{Binding ValidationIssues}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate>
-            <Button Content="{Binding Message}" Click="ValidationIssue_Click" HorizontalContentAlignment="Left" Padding="8,4" BorderThickness="0" Margin="0,1">
-              <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Foreground" Value="#B42318"/><Style.Triggers>
-                <DataTrigger Binding="{Binding Severity}" Value="Warning"><Setter Property="Foreground" Value="#92400E"/></DataTrigger>
-              </Style.Triggers></Style></Button.Style>
-              <Button.ContentTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding}" TextWrapping="Wrap" />
-                </DataTemplate>
-              </Button.ContentTemplate>
-            </Button>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
+    <Border x:Name="ValidationSummaryPanel" Grid.Row="3" Padding="14,10" CornerRadius="8" BorderThickness="1" Margin="24,8,24,0"
+            Visibility="{Binding HasValidationIssues, Converter={StaticResource EditorBoolVisibility}}">
+      <Border.Style><Style TargetType="Border">
+        <Setter Property="Background" Value="#FFFBEB"/><Setter Property="BorderBrush" Value="#FCD34D"/>
+        <Style.Triggers><DataTrigger Binding="{Binding HasValidationErrors}" Value="True">
+          <Setter Property="Background" Value="#FEF2F2"/><Setter Property="BorderBrush" Value="#FECACA"/>
+        </DataTrigger></Style.Triggers>
+      </Style></Border.Style>
+      <StackPanel>
+        <TextBlock Text="{Binding ValidationSummaryTitle}" FontWeight="SemiBold" Foreground="#92400E"/>
+        <ItemsControl x:Name="ValidationGroupLinks" ItemsSource="{Binding ValidationGroups}" Margin="0,6,0,4">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate><DataTemplate>
+            <Button Content="{Binding Label}" Tag="ArrowRight24" Click="ValidationGroup_Click" Style="{StaticResource WorkspaceToolbarButton}"
+                    MinHeight="30" Height="30" Margin="0,0,8,4" Padding="10,0"/>
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Expander x:Name="ValidationDetails" Header="{Binding ValidationDetailsLabel}" IsExpanded="False">
+          <ScrollViewer x:Name="ValidationDetailsScroll" MaxHeight="110" ClipToBounds="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding ValidationIssues}">
+              <ItemsControl.ItemTemplate><DataTemplate>
+                <Button Content="{Binding Message}" Click="ValidationIssue_Click" Margin="0,1">
+                  <Button.Style><Style TargetType="Button" BasedOn="{StaticResource EditorIssueLinkButton}"><Style.Triggers>
+                    <DataTrigger Binding="{Binding Severity}" Value="Warning"><Setter Property="Foreground" Value="#92400E"/></DataTrigger>
+                  </Style.Triggers></Style></Button.Style>
+                  <Button.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></Button.ContentTemplate>
+                </Button>
+              </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Expander>
+      </StackPanel>
+    </Border>
     <Border Grid.Row="4" Background="White" BorderBrush="#DCE4EF" BorderThickness="0,1,0,0" Padding="24,16" Margin="0,16,0,0" x:Name="RequestFooter" MinHeight="76">
       <Grid>
         <Grid.ColumnDefinitions>
@@ -402,9 +477,9 @@
           <TextBlock Text="{Binding TotalsText}" FontWeight="SemiBold" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" HorizontalAlignment="Right" x:Name="FooterActions">
-          <Button Content="Hủy" Click="Cancel_Click" Margin="0,0,10,0" Height="40" MinHeight="40" x:Name="CancelRequestButton" />
-          <Button x:Name="SaveDraftButton" Content="Lưu nháp" Click="Save_Click" IsEnabled="{Binding CanEdit}" Margin="0,0,10,0" Height="40" MinHeight="40" />
-          <Button x:Name="SubmitRequestButton" Content="Gửi duyệt" Click="Submit_Click" IsEnabled="{Binding CanEdit}" Style="{StaticResource RequestPrimaryButton}" Height="40" MinHeight="40" Margin="0" />
+          <Button Content="Hủy" Tag="Dismiss24" Style="{StaticResource WorkspaceToolbarButton}" Padding="16,0" Click="Cancel_Click" Margin="0,0,10,0" Height="40" MinHeight="40" x:Name="CancelRequestButton" />
+          <Button x:Name="SaveDraftButton" Content="Lưu nháp" Tag="Save24" Style="{StaticResource WorkspaceToolbarButton}" Padding="16,0" Click="Save_Click" IsEnabled="{Binding CanEdit}" Margin="0,0,10,0" Height="40" MinHeight="40" />
+          <Button x:Name="SubmitRequestButton" Content="Gửi duyệt" Tag="Send24" Padding="16,0" Click="Submit_Click" IsEnabled="{Binding CanEdit}" Style="{StaticResource WorkspacePrimaryButton}" Height="40" MinHeight="40" Margin="0" />
         </StackPanel>
       </Grid>
     </Border>

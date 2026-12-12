@@ -59,4 +59,56 @@ public class QuotationListViewModelTests
         Assert.True(vm.RefreshCommand.CanExecute(null));
         Assert.Contains("Không có", vm.Message);
     }
+
+    [Fact]
+    public void SearchButtonRequiresTextAndResetsPageWithoutDuplicatingPendingReads()
+    {
+        var response = new TaskCompletionSource<QuotationPageResponse>();
+        var queries = new List<QuotationListQuery>();
+        var api = new FakeClient { Read = q => { queries.Add(q); return response.Task; } };
+        var vm = new QuotationListViewModel(api);
+        Assert.False(vm.SearchCommand.CanExecute(null));
+        vm.Search = "  "; Assert.False(vm.SearchCommand.CanExecute(null));
+        vm.Search = "QUO-004"; vm.Status = "Draft";
+        Assert.True(vm.SearchCommand.CanExecute(null)); vm.SearchCommand.Execute(null);
+        Assert.False(vm.SearchCommand.CanExecute(null)); vm.SearchCommand.Execute(null);
+        Assert.Single(queries); Assert.Equal(1, queries[0].Page);
+        Assert.Equal("QUO-004", queries[0].Search); Assert.Equal("Draft", queries[0].Status);
+        response.SetResult(new([], 0, 1, 25));
+    }
+
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task SupersededStatusResponseOrFailureCannotOverwriteLatestFilter(bool fails)
+    {
+        var old = new TaskCompletionSource<QuotationPageResponse>();
+        var queries = new List<QuotationListQuery>();
+        var api = new FakeClient { Read = q =>
+        {
+            queries.Add(q);
+            return q.Status == "Rejected" ? Task.FromResult(new QuotationPageResponse([Summary() with { Status = "Rejected" }], 1, 1, 25)) : old.Task;
+        } };
+        var vm = new QuotationListViewModel(api) { Search = "Khách mẫu", Status = "Draft" };
+        var first = vm.LoadAsync(); Assert.True(vm.CanFilterStatus);
+        vm.Status = "Rejected"; await vm.ApplyStatusFilterAsync();
+        Assert.Equal("Rejected", Assert.Single(vm.Items).Status); var message = vm.Message;
+        if (fails) old.SetException(new AuthenticationApiException("Superseded request failed"));
+        else old.SetResult(new([Summary()], 60, 2, 25));
+        await first;
+        Assert.Equal("Rejected", Assert.Single(vm.Items).Status); Assert.Equal(message, vm.Message);
+        Assert.False(vm.IsBusy); Assert.False(vm.ListFailed); Assert.Contains("Trang 1", vm.PageLabel);
+        Assert.Equal("Khách mẫu", queries[^1].Search); Assert.Equal(1, queries[^1].Page);
+    }
+
+    [Fact]
+    public async Task OldResponseDoesNotUnlockControlsWhileLatestStatusIsStillLoading()
+    {
+        var old = new TaskCompletionSource<QuotationPageResponse>(); var latest = new TaskCompletionSource<QuotationPageResponse>();
+        var api = new FakeClient { Read = q => q.Status == "Accepted" ? latest.Task : old.Task };
+        var vm = new QuotationListViewModel(api) { Search = "QUO" };
+        var first = vm.LoadAsync(); vm.Status = "Accepted"; var second = vm.ApplyStatusFilterAsync();
+        old.SetResult(new([Summary()], 1, 1, 25)); await first;
+        Assert.True(vm.IsBusy); Assert.True(vm.CanFilterStatus); Assert.False(vm.SearchCommand.CanExecute(null));
+        latest.SetResult(new([Summary() with { Status = "Accepted" }], 1, 1, 25)); await second;
+        Assert.False(vm.IsBusy); Assert.True(vm.SearchCommand.CanExecute(null)); Assert.Equal("Accepted", Assert.Single(vm.Items).Status);
+    }
 }

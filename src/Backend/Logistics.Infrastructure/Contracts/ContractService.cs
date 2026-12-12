@@ -175,6 +175,7 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         Terms(input.Terms);
         var contract = await Lock(id,input.RowVersion,actor,ct,ContractStatus.Draft,allowStaff: true);
         actorContext.RequireAuthor(contract.CreatedByAccountId);
+        ContractLifecycleRules.RequireDraftEdit(contract);
         var beforeReview = InternalReviewRules.Code(contract.InternalReviewStatus);
         InternalReviewRules.PrepareEdit(contract);
         var snap=await Snapshot(id,ct);if(snap.FrozenAt.HasValue)throw new ConflictException("Snapshot đã cố định.");

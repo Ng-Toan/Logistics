@@ -1,6 +1,8 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Logistics.Contracts.Drivers;
 
-public sealed class CreateDriverRequest
+public sealed class CreateDriverRequest : IValidatableObject
 {
     public string TemporaryPassword { get; init; } = string.Empty;
     public string FullName { get; init; } = string.Empty;
@@ -10,9 +12,18 @@ public sealed class CreateDriverRequest
     public DateOnly LicenseExpiresAt { get; init; }
     public long? VehicleTypeId { get; init; }
     public DateOnly? HiredAt { get; init; }
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        foreach(var error in DriverProfileValidation.Results(DriverProfileValidation.Validate(FullName,Phone,Email,LicenseNumber,true)))yield return error;
+        if(DriverProfileValidation.NewDriverVehicleError(VehicleTypeId) is {} vehicleError)
+            yield return new ValidationResult(vehicleError,[nameof(VehicleTypeId)]);
+        var clock=context.GetService(typeof(TimeProvider)) as TimeProvider??TimeProvider.System;
+        if(DriverProfileValidation.ExpiryError(LicenseExpiresAt,DriverProfileValidation.Today(clock)) is {} message)
+            yield return new ValidationResult(message,[nameof(LicenseExpiresAt)]);
+    }
 }
 
-public sealed class UpdateDriverRequest
+public sealed class UpdateDriverRequest : IValidatableObject
 {
     public string FullName { get; init; } = string.Empty;
     public string Phone { get; init; } = string.Empty;
@@ -22,16 +33,29 @@ public sealed class UpdateDriverRequest
     public long? VehicleTypeId { get; init; }
     public string EmploymentStatus { get; init; } = "ACTIVE";
     public DateOnly? HiredAt { get; init; }
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        foreach(var error in DriverProfileValidation.Results(DriverProfileValidation.Validate(FullName,Phone,Email,LicenseNumber,false)))yield return error;
+        if(LicenseExpiresAt==default)yield return new ValidationResult("Vui lòng chọn ngày hết hạn giấy phép lái xe.",[nameof(LicenseExpiresAt)]);
+    }
 }
 
-public sealed class UnlockDriverAccountRequest
+public sealed class UnlockDriverAccountRequest : IValidatableObject
 {
     public string Reason { get; init; } = string.Empty;
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        if(DriverProfileValidation.ReasonError(Reason) is {} message)yield return new ValidationResult(message,[nameof(Reason)]);
+    }
 }
 
-public sealed class LockDriverAccountRequest
+public sealed class LockDriverAccountRequest : IValidatableObject
 {
     public string Reason { get; init; } = string.Empty;
+    public IEnumerable<ValidationResult> Validate(ValidationContext context)
+    {
+        if(DriverProfileValidation.ReasonError(Reason) is {} message)yield return new ValidationResult(message,[nameof(Reason)]);
+    }
 }
 
 public sealed record DriverListItemResponse(

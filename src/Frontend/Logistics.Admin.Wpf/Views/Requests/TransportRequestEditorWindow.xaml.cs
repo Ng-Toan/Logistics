@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.TransportRequests;
 using Microsoft.Extensions.DependencyInjection;
@@ -219,6 +220,19 @@ public partial class TransportRequestEditorWindow : Window
     private void ValidationIssue_Click(object sender,RoutedEventArgs e)
     {
         if(sender is not FrameworkElement { DataContext: RequestValidationIssue issue }) return;
+        FocusValidationIssue(issue);
+    }
+    private void ValidationGroup_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: RequestValidationGroup group }) FocusValidationIssue(group.FirstIssue);
+    }
+    private void SummaryTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && int.TryParse(button.CommandParameter?.ToString(), out var tab))
+            _viewModel.SelectedTabIndex = tab;
+    }
+    private void FocusValidationIssue(RequestValidationIssue issue)
+    {
         _viewModel.NavigateIssue(issue);
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(() =>
         {

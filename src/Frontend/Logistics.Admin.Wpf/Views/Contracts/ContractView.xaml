@@ -6,10 +6,30 @@
                 <ui:ControlsDictionary />
                 <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml" />
                 <ResourceDictionary Source="../Requests/RequestStyles.xaml" />
+                <ResourceDictionary Source="../Quotes/QuoteListStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <local:ContractStatusConverter x:Key="StatusText" />
             <vm:FulfillmentProgressConverter x:Key="FulfillmentText" />
             <vm:FulfillmentWarningConverter x:Key="FulfillmentWarning" />
+            <Style x:Key="ContractStateBadge" TargetType="Border" BasedOn="{StaticResource QuoteBadge}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Status}" Value="ACTIVE">
+                        <Setter Property="Background" Value="#DCFCE7"/><Setter Property="BorderBrush" Value="#86EFAC"/><Setter Property="TextElement.Foreground" Value="#166534"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Status}" Value="PENDING_CONFIRMATION">
+                        <Setter Property="Background" Value="#FEF3C7"/><Setter Property="BorderBrush" Value="#FCD34D"/><Setter Property="TextElement.Foreground" Value="#92400E"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Status}" Value="REVISION_REQUESTED">
+                        <Setter Property="Background" Value="#FEF3C7"/><Setter Property="BorderBrush" Value="#FCD34D"/><Setter Property="TextElement.Foreground" Value="#92400E"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Status}" Value="REJECTED">
+                        <Setter Property="Background" Value="#FEE2E2"/><Setter Property="BorderBrush" Value="#FCA5A5"/><Setter Property="TextElement.Foreground" Value="#991B1B"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Status}" Value="EXPIRED_UNPAID_DEPOSIT">
+                        <Setter Property="Background" Value="#FEE2E2"/><Setter Property="BorderBrush" Value="#FCA5A5"/><Setter Property="TextElement.Foreground" Value="#991B1B"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -34,18 +54,21 @@
         </StackPanel>
 
         <Border Grid.Row="1" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,14">
-            <Grid IsEnabled="{Binding IsIdle}">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="240" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,12,0">
                     <TextBlock Text="Tìm hợp đồng, yêu cầu hoặc khách hàng" Foreground="#667085" Margin="0,0,0,6" />
-                    <controls:FluentSearchBox Height="36" Padding="10,0" VerticalContentAlignment="Center" Style="{DynamicResource {x:Type ui:TextBox}}" ClearButtonEnabled="True" AutomationProperties.Name="Tìm hợp đồng, yêu cầu hoặc khách hàng" PlaceholderText="Nhập mã hợp đồng, mã yêu cầu hoặc tên khách hàng" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" KeyDown="Search_KeyDown" />
+                    <DockPanel>
+                        <Button x:Name="SearchContractsButton" DockPanel.Dock="Right" Content="Tìm" Tag="Search24" Style="{StaticResource WorkspaceToolbarButton}" Height="36" Margin="8,0,0,0" IsEnabled="{Binding CanSearch}" Click="Search_Click"/>
+                        <controls:FluentSearchBox x:Name="ContractSearchBox" Height="36" Padding="10,0" VerticalContentAlignment="Center" Style="{DynamicResource {x:Type ui:TextBox}}" ClearButtonEnabled="True" AutomationProperties.Name="Tìm hợp đồng, yêu cầu hoặc khách hàng" PlaceholderText="Nhập mã hợp đồng, mã yêu cầu hoặc tên khách hàng" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" KeyDown="Search_KeyDown" TextChanged="Search_TextChanged"/>
+                    </DockPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="1">
                     <TextBlock Text="Trạng thái" Foreground="#667085" Margin="0,0,0,6" />
-                    <ComboBox Style="{StaticResource RequestListStatusFilter}" ItemsSource="{x:Static vm:ContractListViewModel.StatusOptions}" SelectedValuePath="Code" SelectedValue="{Binding Status, Mode=TwoWay}" SelectionChanged="Status_Changed" />
+                    <ComboBox x:Name="ContractStatusFilter" Style="{StaticResource QuoteStatusSelector}" DisplayMemberPath="Label" ItemsSource="{x:Static vm:ContractListViewModel.StatusOptions}" SelectedValuePath="Code" SelectedValue="{Binding Status, Mode=TwoWay}" SelectionChanged="Status_Changed" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -59,15 +82,17 @@
         <TextBlock Grid.Row="3" Text="{Binding Message}" Style="{StaticResource ListFeedback}" />
 
         <Border Grid.Row="4" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8">
-            <DataGrid Style="{StaticResource WorkspaceDataGrid}" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" IsEnabled="{Binding IsIdle}" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="White" BorderThickness="0" MouseDoubleClick="Open_Click">
+            <DataGrid x:Name="ContractsGrid" Style="{StaticResource WorkspaceDataGrid}" RowStyle="{StaticResource QuoteSelectedRow}" CellStyle="{StaticResource QuoteSelectedCell}" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" IsEnabled="{Binding IsIdle}" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="White" BorderThickness="0" MouseDoubleClick="Open_Click">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Mã hợp đồng" Binding="{Binding Number}" Width="135" MinWidth="110" ElementStyle="{StaticResource CellText}" />
                     <DataGridTextColumn Header="Yêu cầu" Binding="{Binding RequestCode}" Width="130" MinWidth="100" ElementStyle="{StaticResource CellText}" />
                     <DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="155" ElementStyle="{StaticResource CellText}" />
-                    <DataGridTemplateColumn Header="Trạng thái" Width="185" MinWidth="145">
+                    <DataGridTemplateColumn Header="Trạng thái" Width="185" MinWidth="170" HeaderStyle="{StaticResource QuoteStateHeader}">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Status, Converter={StaticResource StatusText}}" Style="{StaticResource ListStatusBadge}" />
+                                <Border Style="{StaticResource ContractStateBadge}" ToolTip="{Binding Status, Converter={StaticResource StatusText}}">
+                                    <TextBlock Text="{Binding Status, Converter={StaticResource StatusText}}" Style="{StaticResource QuoteStateText}"/>
+                                </Border>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

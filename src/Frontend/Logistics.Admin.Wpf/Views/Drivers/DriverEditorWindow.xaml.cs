@@ -1,99 +1,81 @@
 using System.Globalization;
-using System.Net.Mail;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Drivers;
 
 namespace Logistics.Admin.Wpf.Views.Drivers;
 
 public partial class DriverEditorWindow : Window
 {
-    private readonly DriverDetailResponse? _driver;
-    private readonly IReadOnlyList<VehicleTypeOptionResponse> _vehicleTypes;
-
-    public DriverEditorWindow(IReadOnlyList<VehicleTypeOptionResponse> vehicleTypes, DriverDetailResponse? driver)
-    {
-        InitializeComponent();
-        _vehicleTypes = vehicleTypes;
-        _driver = driver;
-        VehicleTypeBox.ItemsSource = vehicleTypes;
-        VehicleTypeBox.SelectedValuePath = nameof(VehicleTypeOptionResponse.Id);
-        if (driver is null)
-        {
-            HeaderText.Text = "Tạo Driver và tài khoản";
-            EmailBox.TextChanged += (_, _) => UsernameBox.Text = EmailBox.Text.Trim();
-            GenerateTemporaryPassword();
-        }
-        else
-        {
-            HeaderText.Text = $"Cập nhật {driver.DriverCode}";
-            UsernameLabel.Text = "Username đăng nhập (giữ nguyên khi sửa email)";
-            PasswordPanel.Visibility = Visibility.Collapsed;
-            UsernameBox.Text = driver.Username;
-            FullNameBox.Text = driver.FullName;
-            PhoneBox.Text = driver.Phone;
-            EmailBox.Text = driver.Email ?? string.Empty;
-            LicenseBox.Text = driver.LicenseNumber;
-            LicenseExpiryBox.Text = driver.LicenseExpiresAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            VehicleTypeBox.SelectedValue = driver.VehicleTypeId;
-            foreach (ComboBoxItem item in EmploymentBox.Items)
-                if (string.Equals(item.Tag?.ToString() ?? item.Content?.ToString(), driver.EmploymentStatus, StringComparison.OrdinalIgnoreCase)) EmploymentBox.SelectedItem = item;
-        }
-    }
-
-    public string TemporaryPassword => PasswordBox.Text;
-    public CreateDriverRequest? CreateRequest { get; private set; }
-    public UpdateDriverRequest? UpdateRequest { get; private set; }
-
-    private void GeneratePassword_Click(object sender, RoutedEventArgs e) => GenerateTemporaryPassword();
-
-    private void GenerateTemporaryPassword()
-    {
-        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@$%";
-        PasswordBox.Text = string.Concat(RandomNumberGenerator.GetBytes(20).Select(value => alphabet[value % alphabet.Length]));
-    }
-
-    private void Save_Click(object sender, RoutedEventArgs e)
-    {
-        var errors = new List<string>();
-        var fullName = FullNameBox.Text.Trim();
-        var phone = PhoneBox.Text.Trim();
-        var email = EmailBox.Text.Trim();
-        var license = LicenseBox.Text.Trim();
-        if (fullName.Length is < 2 or > 200) errors.Add("Họ tên cần từ 2 đến 200 ký tự.");
-        if (!Regex.IsMatch(phone, @"^\+?[0-9]{9,15}$")) errors.Add("Điện thoại cần có 9–15 chữ số.");
-        if (email.Length == 0 || email.Length > 255 || !MailAddress.TryCreate(email, out var addr)
-            || !string.Equals(addr.Address, email, StringComparison.OrdinalIgnoreCase))
-            errors.Add("Email liên lạc là bắt buộc, phải đúng định dạng và tối đa 255 ký tự.");
-        if (_driver is null && email.Length > 100)
-            errors.Add("Email dùng làm username khi tạo Driver nên tối đa 100 ký tự.");
-        if (license.Length is < 1 or > 50) errors.Add("Số giấy phép lái xe không hợp lệ (tối đa 50 ký tự).");
-        if (!DateOnly.TryParseExact(LicenseExpiryBox.Text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry)) errors.Add("Ngày hết hạn cần theo định dạng yyyy-MM-dd.");
-        if (_driver is null && string.IsNullOrWhiteSpace(PasswordBox.Text)) errors.Add("Mật khẩu tạm không hợp lệ.");
-        if (errors.Count > 0) { ValidationText.Text = string.Join("\n", errors); return; }
-
-        var vehicleTypeId = VehicleTypeBox.SelectedValue is long id ? id : (long?)null;
-        if (_driver is null)
-            CreateRequest = new CreateDriverRequest
-            {
-                TemporaryPassword = PasswordBox.Text,
-                FullName = fullName, Phone = phone, Email = email,
-                LicenseNumber = license, LicenseExpiresAt = expiry, VehicleTypeId = vehicleTypeId,
-                HiredAt = DateOnly.FromDateTime(DateTime.Today)
-            };
-        else
-        {
-            var selectedEmployment = EmploymentBox.SelectedItem as ComboBoxItem;
-            var employment = selectedEmployment?.Tag?.ToString() ?? selectedEmployment?.Content?.ToString() ?? "ACTIVE";
-            UpdateRequest = new UpdateDriverRequest
-            {
-                FullName = fullName, Phone = phone, Email = email,
-                LicenseNumber = license, LicenseExpiresAt = expiry, VehicleTypeId = vehicleTypeId,
-                EmploymentStatus = employment, HiredAt = _driver.HiredAt
-            };
-        }
-        DialogResult = true;
-    }
+ private readonly DriverDetailResponse? _driver;
+ private readonly TimeProvider _clock;
+ private readonly HashSet<string> _touched=[];
+ private bool _validateAll;
+ public DriverEditorWindow(IReadOnlyList<VehicleTypeOptionResponse> vehicleTypes,DriverDetailResponse? driver,TimeProvider? clock=null)
+ {
+  InitializeComponent();_driver=driver;_clock=clock??TimeProvider.System;
+  var available=Math.Max(300,SystemParameters.WorkArea.Height-24);MinHeight=Math.Min(MinHeight,available);MaxHeight=available;
+  VehicleTypeBox.ItemsSource=new[]{new RequestStatusOption("",driver is null?"Chọn loại xe":"Chưa gán loại xe")}.Concat(vehicleTypes.Select(t=>new RequestStatusOption(t.Id.ToString(CultureInfo.InvariantCulture),t.Name))).ToArray();
+  VehicleTypeBox.SelectedValue=driver?.VehicleTypeId?.ToString(CultureInfo.InvariantCulture)??"";
+  EmploymentBox.ItemsSource=new RequestStatusOption[]{new("ACTIVE","Đang làm"),new("ON_LEAVE","Tạm nghỉ"),new("TERMINATED","Đã nghỉ việc")};
+  EmploymentBox.SelectedValue=driver?.EmploymentStatus??"ACTIVE";
+  if(driver is null)
+  {
+   VehicleTypeLabel.Text="Loại xe *";
+   EmploymentPanel.Visibility=Visibility.Collapsed;
+   LicenseExpiryBox.DisplayDateStart=DriverProfileValidation.Today(_clock).ToDateTime(TimeOnly.MinValue);
+   EmailBox.TextChanged+=(_,_)=>UsernameBox.Text=EmailBox.Text.Trim();GenerateTemporaryPassword();
+  }
+  else
+  {
+   HeaderText.Text=$"Cập nhật {driver.DriverCode}";SaveDriverButton.Content="Lưu thay đổi";SaveDriverButton.Tag="Save24";
+   UsernameLabel.Text="Tên đăng nhập (giữ nguyên khi sửa email)";PasswordPanel.Visibility=Visibility.Collapsed;
+   UsernameBox.Text=driver.Username;FullNameBox.Text=driver.FullName;PhoneBox.Text=driver.Phone;EmailBox.Text=driver.Email??"";
+   LicenseBox.Text=driver.LicenseNumber;LicenseExpiryBox.SelectedDate=driver.LicenseExpiresAt.ToDateTime(TimeOnly.MinValue);
+  }
+  FullNameBox.TextChanged+=(_,_)=>Changed("FullName");PhoneBox.TextChanged+=(_,_)=>Changed("Phone");
+  EmailBox.TextChanged+=(_,_)=>Changed("Email");LicenseBox.TextChanged+=(_,_)=>Changed("LicenseNumber");
+  LicenseExpiryBox.SelectedDateChanged+=(_,_)=>Changed("LicenseExpiresAt");
+  LicenseExpiryBox.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,_)=>Changed("LicenseExpiresAt")));
+  VehicleTypeBox.SelectionChanged+=(_,_)=>Changed("VehicleTypeId");
+ }
+ public string TemporaryPassword=>PasswordBox.Text;
+ public CreateDriverRequest? CreateRequest{get;private set;}
+ public UpdateDriverRequest? UpdateRequest{get;private set;}
+ private void GeneratePassword_Click(object sender,RoutedEventArgs e)=>GenerateTemporaryPassword();
+ private void GenerateTemporaryPassword()
+ {
+  const string alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@$%";
+  PasswordBox.Text=string.Concat(Enumerable.Range(0,20).Select(_=>alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)]));
+ }
+ private void Changed(string field){_touched.Add(field);RefreshErrors();}
+ private long? SelectedVehicleTypeId()=>long.TryParse(VehicleTypeBox.SelectedValue as string,out var id)?id:null;
+ private bool ReadExpiry(out DateOnly expiry)=>DateOnly.TryParseExact(LicenseExpiryBox.Text.Trim(),["d/M/yyyy","dd/MM/yyyy","yyyy-MM-dd"],CultureInfo.GetCultureInfo("vi-VN"),DateTimeStyles.None,out expiry);
+ private Dictionary<string,string[]> Errors()
+ {
+  var errors=DriverProfileValidation.Validate(FullNameBox.Text,PhoneBox.Text,EmailBox.Text,LicenseBox.Text,_driver is null).ToDictionary(p=>p.Key,p=>p.Value);
+  if(_driver is null&&DriverProfileValidation.NewDriverVehicleError(SelectedVehicleTypeId()) is {} vehicleError)errors["VehicleTypeId"]=[vehicleError];
+  if(!ReadExpiry(out var expiry))errors["LicenseExpiresAt"]=[string.IsNullOrWhiteSpace(LicenseExpiryBox.Text)?"Vui lòng chọn ngày hết hạn giấy phép lái xe.":"Ngày hết hạn cần là ngày hợp lệ, dạng dd/MM/yyyy."];
+  else if(DriverProfileValidation.ExpiryError(expiry,DriverProfileValidation.Today(_clock),_driver?.LicenseExpiresAt) is {} message)errors["LicenseExpiresAt"]=[message];
+  if(_driver is null&&PasswordBox.Text.Length is <12 or >128)errors["TemporaryPassword"]=["Mật khẩu tạm cần từ 12 đến 128 ký tự."];
+  return errors;
+ }
+ private void RefreshErrors()
+ {
+  var errors=Errors();
+  foreach(var pair in new (string Field,TextBlock Text)[]{("FullName",FullNameError),("Phone",PhoneError),("Email",EmailError),("LicenseNumber",LicenseError),("LicenseExpiresAt",LicenseExpiryError),("TemporaryPassword",PasswordError),("VehicleTypeId",VehicleTypeError)})
+   pair.Text.Text=(_validateAll||_touched.Contains(pair.Field))&&errors.TryGetValue(pair.Field,out var messages)?string.Join("\n",messages):"";
+  if(errors.Count==0)ValidationText.Text="";
+ }
+ private void Save_Click(object sender,RoutedEventArgs e)
+ {
+  _validateAll=true;RefreshErrors();if(Errors().Count>0){ValidationText.Text="Vui lòng kiểm tra các ô được đánh dấu.";return;}
+  ReadExpiry(out var expiry);
+  var vehicleId=SelectedVehicleTypeId();
+  if(_driver is null)CreateRequest=new(){TemporaryPassword=PasswordBox.Text,FullName=FullNameBox.Text.Trim(),Phone=DriverProfileValidation.NormalizePhone(PhoneBox.Text),Email=EmailBox.Text.Trim(),LicenseNumber=LicenseBox.Text.Trim(),LicenseExpiresAt=expiry,VehicleTypeId=vehicleId,HiredAt=DriverProfileValidation.Today(_clock)};
+  else UpdateRequest=new(){FullName=FullNameBox.Text.Trim(),Phone=DriverProfileValidation.NormalizePhone(PhoneBox.Text),Email=EmailBox.Text.Trim(),LicenseNumber=LicenseBox.Text.Trim(),LicenseExpiresAt=expiry,VehicleTypeId=vehicleId,EmploymentStatus=EmploymentBox.SelectedValue as string??"ACTIVE",HiredAt=_driver.HiredAt};
+  DialogResult=true;
+ }
 }

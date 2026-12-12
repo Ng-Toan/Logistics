@@ -44,20 +44,31 @@
           </DataGrid>
           <StackPanel Visibility="{Binding ReviewVisibility}" Margin="0,12,0,0">
             <TextBlock Text="{Binding ReviewStatus}" Style="{StaticResource StatusBadge}" />
+            <TextBlock x:Name="ResubmissionNoticeText" Text="{Binding ResubmissionNotice}" TextWrapping="Wrap" Foreground="#9A3412" Margin="0,8,0,4"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
             <TextBlock Text="{Binding ReturnedReason}" TextWrapping="Wrap" />
-            <StackPanel Visibility="{Binding CanDecideReview, Converter={StaticResource BoolVisibility}}" Margin="0,8,0,0">
-              <TextBlock Text="Lý do trả lại" />
-              <TextBox Text="{Binding ReviewReason, UpdateSourceTrigger=PropertyChanged}" MaxLength="4000" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="44" />
-            </StackPanel>
+            <Border x:Name="ReturnReviewPanel" Visibility="{Binding IsReturnReviewOpen, Converter={StaticResource BoolVisibility}}" Margin="0,12,0,0" Padding="16" Background="#F8FAFC" BorderBrush="#DCE5F1" BorderThickness="1" CornerRadius="8">
+              <StackPanel>
+                <TextBlock Text="Trả lại báo giá để sửa" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,10"/>
+                <TextBlock Text="Lý do trả lại *" Margin="0,0,0,6"/>
+                <TextBox x:Name="ReturnReasonInput" Text="{Binding ReviewReason, UpdateSourceTrigger=PropertyChanged}" MaxLength="4000" TextWrapping="Wrap" AcceptsReturn="True" Height="100" VerticalContentAlignment="Top" Padding="10,8" IsEnabled="{Binding CanSelect}" AutomationProperties.Name="Lý do trả lại báo giá">
+                  <TextBox.Template><ControlTemplate TargetType="TextBox"><Border x:Name="Field" Background="White" BorderBrush="#CBD8E8" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost" VerticalScrollBarVisibility="Auto"/></Border><ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#2563EB"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers></ControlTemplate></TextBox.Template>
+                </TextBox>
+                <DockPanel Margin="0,5,0,0"><TextBlock Text="{Binding ReviewReason.Length, StringFormat='{}{0}/4000'}" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource Hint}"/><TextBlock Text="{Binding ReviewReasonError}" Foreground="#B42318" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style></TextBlock></DockPanel>
+                <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
+                  <Button x:Name="CancelReturnButton" Content="Hủy trả lại" Click="CancelReturn_Click" IsEnabled="{Binding CanSelect}" Margin="0,0,8,0"/>
+                  <Button x:Name="ConfirmReturnButton" Content="Xác nhận trả lại" Tag="return" Click="Review_Click" IsEnabled="{Binding CanConfirmReturnReview}" Style="{StaticResource Primary}"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
           </StackPanel>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button Content="Sửa nháp" Click="Edit_Click" IsEnabled="{Binding CanEditDetail}" />
-            <Button Content="Gửi duyệt" Tag="submit" Click="Review_Click" IsEnabled="{Binding CanSubmitReview}" Visibility="{Binding ReviewVisibility}" Style="{StaticResource Primary}" Margin="8,0,0,0" />
+            <Button x:Name="SubmitReviewButton" Content="{Binding SubmitReviewLabel}" Tag="submit" Click="Review_Click" IsEnabled="{Binding CanSubmitReview}" Visibility="{Binding ReviewVisibility}" Style="{StaticResource Primary}" Margin="8,0,0,0" ToolTip="{Binding ResubmissionNotice}" />
           </StackPanel>
           <WrapPanel Visibility="{Binding ReviewVisibility}" HorizontalAlignment="Right">
-            <StackPanel Orientation="Horizontal" Visibility="{Binding AdminVisibility}" Margin="0,8,0,0">
-              <Button Content="Duyệt" Tag="approve" Click="Review_Click" IsEnabled="{Binding CanDecideReview}" Margin="0,0,8,0" />
-              <Button Content="Trả lại để sửa" Tag="return" Click="Review_Click" IsEnabled="{Binding CanDecideReview}" />
+            <StackPanel Orientation="Horizontal" Visibility="{Binding ReviewDecisionVisibility}" Margin="0,8,0,0">
+              <Button x:Name="ApproveReviewButton" Content="Duyệt" Tag="approve" Click="Review_Click" IsEnabled="{Binding CanDecideReview}" Margin="0,0,8,0" />
+              <Button x:Name="BeginReturnButton" Content="Trả lại để sửa" Click="BeginReturn_Click" IsEnabled="{Binding CanDecideReview}" />
             </StackPanel>
           </WrapPanel>
           <WrapPanel Visibility="{Binding AdminVisibility}" Margin="0,12,0,0">

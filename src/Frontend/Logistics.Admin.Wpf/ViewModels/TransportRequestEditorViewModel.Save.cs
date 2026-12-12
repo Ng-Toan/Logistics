@@ -401,6 +401,7 @@ public sealed partial class TransportRequestEditorViewModel
             new ValidationContext(input),
             results,
             validateAllProperties: true);
+        results.AddRange(EditorNameResults(input));
 
         foreach (var result in results)
         {

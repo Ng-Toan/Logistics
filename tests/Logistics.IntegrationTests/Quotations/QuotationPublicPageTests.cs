@@ -66,9 +66,19 @@ public sealed class QuotationPublicPageTests
 
     [Theory]
     [InlineData("ACCEPTED", "", 200, 1)]
+    [InlineData("ACCEPTED", " \t\n", 200, 1)]
+    [InlineData("ACCEPTED", "Cần sửa giá", 400, 0)]
     [InlineData("REJECTED", "   ", 400, 0)]
     [InlineData("REVISION_REQUESTED", "Cần sửa", 200, 1)]
     [InlineData("REJECTED", "Không đồng ý", 200, 1)]
+    [InlineData("ACCEPTED", "123456", 400, 0)]
+    [InlineData("REJECTED", "123456", 400, 0)]
+    [InlineData("REVISION_REQUESTED", "123456", 400, 0)]
+    [InlineData("REJECTED", "١٢٣٤٥٦", 400, 0)]
+    [InlineData("REJECTED", "--- !!!", 400, 0)]
+    [InlineData("REVISION_REQUESTED", "😀😀", 400, 0)]
+    [InlineData("REJECTED", "Sai giá 10%", 200, 1)]
+    [InlineData("REVISION_REQUESTED", "Cần sửa\nphí bốc xếp", 200, 1)]
     [InlineData("INVALID", "abc", 400, 0)]
     public async Task Post_validates_decision_reason_with_real_csrf(string decision, string comment, int status, int writes)
     {
@@ -88,6 +98,78 @@ public sealed class QuotationPublicPageTests
             Assert.Contains("<form method=\"post\"", body);
             Assert.Contains(">" + comment.Trim() + "</textarea>", body);
         }
+    }
+
+    [Fact]
+    public async Task Response_form_has_compact_autogrowing_field_clear_actions_and_a_unique_authorized_script()
+    {
+        var service=new Replies();await using var app=await Start(service);using var client=app.GetTestClient();
+        string? previousNonce=null;
+        for(var i=0;i<2;i++)
+        {
+            using var response=await client.GetAsync("/quotation-response?token="+Token);
+            var html=WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+            var csp=response.Headers.GetValues("Content-Security-Policy").Single();
+            var nonce=Regex.Match(csp,"script-src 'nonce-([^']+)'").Groups[1].Value;
+            Assert.NotEmpty(nonce);Assert.NotEqual(previousNonce,nonce);previousNonce=nonce;
+            Assert.Contains("<script nonce=\""+nonce+"\">",html);
+            var scriptPolicy=Regex.Match(csp,"script-src ([^;]+)").Groups[1].Value;
+            Assert.DoesNotContain("unsafe-inline",scriptPolicy);Assert.DoesNotContain("unsafe-eval",scriptPolicy);
+            Assert.Contains("form-action 'self'",csp);Assert.Contains("frame-ancestors 'none'",csp);
+            Assert.Contains("rows=\"1\"",html);Assert.Contains("resize:none",html);
+            Assert.Contains("field.scrollHeight",html);Assert.Contains("window.addEventListener('resize', grow)",html);
+            Assert.Contains("aria-describedby=\"comment-help comment-error\"",html);
+            Assert.Contains("Chấp nhận báo giá",html);Assert.Contains("Từ chối báo giá",html);Assert.Contains("Yêu cầu chỉnh sửa",html);
+            Assert.DoesNotContain("Xác nhận chấp nhận",html);Assert.DoesNotContain("Xác nhận từ chối",html);
+            Assert.Contains("class=\"reply-primary\"",html);Assert.Contains(".quotation-reply .reply-danger",html);
+            Assert.Contains("1. Chọn cách phản hồi",html);Assert.Contains("2. Kiểm tra và gửi phản hồi",html);
+            Assert.Equal(3,Regex.Matches(html,"type=\"radio\" name=\"Decision\"").Count);
+            Assert.Single(Regex.Matches(html,"type=\"submit\""));
+            Assert.Contains("id=\"reply-details\" class=\"reply-details\" hidden",html);
+            Assert.Contains("id=\"reason-section\" hidden",html);
+            Assert.Contains("id=\"reply-submit\" type=\"submit\" class=\"reply-primary\" disabled",html);
+            Assert.DoesNotContain(" checked",html);
+            Assert.Equal(0,service.Writes);
+        }
+    }
+
+    [Theory][InlineData("REJECTED","")][InlineData("REVISION_REQUESTED","123456")][InlineData("ACCEPTED","Cần sửa phí")]
+    public async Task Invalid_post_restores_relevant_step_without_accepting_or_discarding_reason(string decision,string comment)
+    {
+        var service=new Replies();await using var app=await Start(service);using var client=app.GetTestClient();
+        using var get=await client.GetAsync("/quotation-response?token="+Token);
+        var csrf=WebUtility.HtmlDecode(Regex.Match(await get.Content.ReadAsStringAsync(),"name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value);
+        client.DefaultRequestHeaders.Add("Cookie",string.Join("; ",get.Headers.GetValues("Set-Cookie").Select(c=>c.Split(';')[0])));
+        using var post=await client.PostAsync("/quotation-response",new FormUrlEncodedContent(new Dictionary<string,string>
+        { ["token"]=Token,["Decision"]=decision,["Comment"]=comment,["__RequestVerificationToken"]=csrf }));
+        Assert.Equal(HttpStatusCode.BadRequest,post.StatusCode);Assert.Equal(0,service.Writes);
+        var html=WebUtility.HtmlDecode(await post.Content.ReadAsStringAsync());
+        Assert.Contains(">"+comment+"</textarea>",html);
+        Assert.DoesNotContain("id=\"reply-details\" class=\"reply-details\" hidden",html);
+        Assert.DoesNotContain("id=\"reason-section\" hidden",html);
+        if(decision=="ACCEPTED")
+        {
+            Assert.Contains("không kèm lý do",html);
+            Assert.DoesNotContain("value=\"ACCEPTED\" checked",html);
+        }
+        else Assert.Contains("value=\""+decision+"\" checked",html);
+    }
+
+    [Fact]
+    public async Task Invalid_reply_preserves_and_encodes_comment_without_creating_an_extra_script()
+    {
+        var service=new Replies();await using var app=await Start(service);using var client=app.GetTestClient();
+        using var get=await client.GetAsync("/quotation-response?token="+Token);
+        var html=await get.Content.ReadAsStringAsync();
+        var csrf=WebUtility.HtmlDecode(Regex.Match(html,"name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value);
+        client.DefaultRequestHeaders.Add("Cookie",string.Join("; ",get.Headers.GetValues("Set-Cookie").Select(c=>c.Split(';')[0])));
+        const string comment="Cần sửa </textarea><script>alert(1)</script>";
+        using var post=await client.PostAsync("/quotation-response",new FormUrlEncodedContent(new Dictionary<string,string>
+        { ["token"]=Token,["Decision"]="INVALID",["Comment"]=comment,["__RequestVerificationToken"]=csrf }));
+        var body=await post.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.BadRequest,post.StatusCode);Assert.Equal(0,service.Writes);
+        Assert.Contains(WebUtility.HtmlEncode(comment),body);Assert.DoesNotContain("<script>alert(1)",body);
+        Assert.Single(Regex.Matches(body,"<script nonce="));
     }
 
     [Fact]

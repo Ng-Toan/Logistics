@@ -33,12 +33,12 @@ namespace Logistics.Admin.Wpf.Views.Quotes
             finally { _openingDetail = false; }
         }
 
-        private async void Search_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        private void Search_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key != System.Windows.Input.Key.Enter) return;
             e.Handled = true;
-            if (DataContext is Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model)
-                await model.LoadAsync();
+            if (DataContext is Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model && model.SearchCommand.CanExecute(null))
+                model.SearchCommand.Execute(null);
         }
 
         private async void Status_Changed(object sender, SelectionChangedEventArgs e)
@@ -46,7 +46,7 @@ namespace Logistics.Admin.Wpf.Views.Quotes
             if (!IsLoaded || sender is not ComboBox { SelectedItem: Logistics.Admin.Wpf.ViewModels.RequestStatusOption option }
                 || DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model) return;
             model.Status = option.Code ?? "";
-            await model.LoadAsync();
+            await model.ApplyStatusFilterAsync();
         }
 
         private async void Create_Click(object sender, System.Windows.RoutedEventArgs e)

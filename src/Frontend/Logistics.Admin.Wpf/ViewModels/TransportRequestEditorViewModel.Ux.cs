@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text.Json;
 using Logistics.Contracts.TransportRequests;
@@ -8,12 +9,22 @@ namespace Logistics.Admin.Wpf.ViewModels;
 
 public sealed record RequestValidationIssue(string Message,int TabIndex,RequestEditorRow? Row,string Field,
     string Severity = "Error", bool FromImport = false);
+public sealed record RequestValidationGroup(string Label, RequestValidationIssue FirstIssue);
 
 public sealed partial class TransportRequestEditorViewModel
 {
     private string? _cleanSnapshot;
     private readonly HashSet<RequestEditorRow> _observedRows = [];
     public ObservableCollection<RequestValidationIssue> ValidationIssues { get; } = [];
+    private const string MissingPickupMessage = "Điểm lấy: cần ít nhất một điểm lấy để gửi duyệt.";
+    private const string MissingDeliveryMessage = "Điểm giao: cần ít nhất một điểm giao để gửi duyệt.";
+    private const string MissingCargoMessage = "Lô hàng: cần ít nhất một lô để gửi duyệt.";
+    public bool HasValidationIssues => ValidationIssues.Count > 0;
+    public bool HasValidationErrors => ValidationIssues.Any(i => i.Severity == "Error");
+    public string ValidationSummaryTitle => $"Cần kiểm tra thông tin · {ValidationIssues.Count} mục";
+    public string ValidationDetailsLabel => $"Xem chi tiết ({ValidationIssues.Count})";
+    public IReadOnlyList<RequestValidationGroup> ValidationGroups => ValidationIssues.GroupBy(i => i.TabIndex).OrderBy(g => g.Key)
+        .Select(g => new RequestValidationGroup($"{(g.Key == 1 ? "Điểm lấy/giao" : g.Key == 2 ? "Lô hàng" : "Thông tin chung")} · {g.Count()} mục", g.First())).ToArray();
     public string CustomerError { get; private set; } = "";
     public bool HasUnsavedChanges => _initialized && _cleanSnapshot is not null && Snapshot() != _cleanSnapshot;
     public string SaveStateText => HasUnsavedChanges ? "● Có thay đổi chưa lưu" : _requestId.HasValue
@@ -42,6 +53,11 @@ public sealed partial class TransportRequestEditorViewModel
     }
     private void InitializeUx()
     {
+        ValidationIssues.CollectionChanged += (_, _) =>
+        {
+            foreach (var name in new[] { nameof(HasValidationIssues), nameof(HasValidationErrors), nameof(ValidationSummaryTitle), nameof(ValidationDetailsLabel), nameof(ValidationGroups) })
+                OnPropertyChanged(name);
+        };
         Customers.CollectionChanged += (_,_) => NotifyLayout();
         Stops.CollectionChanged += (_,_) => ObserveRows(); CargoLots.CollectionChanged += (_,_) => ObserveRows();
         PropertyChanged += (_,e) =>
@@ -64,6 +80,7 @@ public sealed partial class TransportRequestEditorViewModel
         var current = Stops.Cast<RequestEditorRow>().Concat(CargoLots).ToHashSet();
         foreach(var row in _observedRows.Except(current).ToArray()) { row.PropertyChanged -= RowEdited; _observedRows.Remove(row); }
         foreach(var row in current.Except(_observedRows)) { row.PropertyChanged += RowEdited; _observedRows.Add(row); }
+        RemoveResolvedRequirements();
         NotifyUx();
         RefreshExcelIssues();
     }
@@ -74,7 +91,19 @@ public sealed partial class TransportRequestEditorViewModel
         if (e.PropertyName is nameof(TransportRequestStopEditorItem.StopType) or nameof(TransportRequestStopEditorItem.StopTypeText))
         { PickupStops.Refresh(); DeliveryStops.Refresh(); }
         if (e.PropertyName != nameof(RequestEditorRow.HasErrors)) RefreshExcelIssues();
+        RemoveResolvedRequirements();
         NotifyUx();
+    }
+    private void RemoveResolvedRequirements()
+    {
+        foreach (var issue in ValidationIssues.Where(i => !i.FromImport && i.Row is null &&
+            (i.Message == MissingPickupMessage && PickupCount > 0
+             || i.Message == MissingDeliveryMessage && DeliveryCount > 0
+             || i.Message == MissingCargoMessage && HasCargos)).ToArray())
+        {
+            ValidationIssues.Remove(issue);
+            if (!ValidationIssues.Any(i => i.Message == issue.Message)) ValidationMessages.Remove(issue.Message);
+        }
     }
     private void RemoveIssues(RequestEditorRow? row,string field)
     {
@@ -139,18 +168,46 @@ public sealed partial class TransportRequestEditorViewModel
         if(!ValidationIssues.Any(i=>i.Message==message && ReferenceEquals(i.Row,row) && i.Field==field)) ValidationIssues.Add(new(message,tab,row,field));
         if(ValidationMessages.Count==0) NavigateIssue(ValidationIssues.Last());
     }
-    // Reuse DTO validators after a field loses focus; do not mark every empty field on a new form.
+    private static string? EditorNameError(string? value, bool contact)
+    {
+        var text = value?.Trim() ?? "";
+        if (text.Length == 0) return contact ? "Vui lòng nhập người liên hệ." : "Vui lòng nhập tên hàng.";
+        if (new StringInfo(text).LengthInTextElements < 2 || !text.Any(char.IsLetter))
+            return contact ? "Người liên hệ phải có ít nhất 2 ký tự và chứa chữ cái." : "Tên hàng phải có ít nhất 2 ký tự và chứa chữ cái.";
+        return null;
+    }
+    // Form-only rules, shared by blur, save/submit and the Excel preview.
+    private static IEnumerable<ValidationResult> EditorNameResults(object input)
+    {
+        var (field, value, contact) = input switch
+        {
+            RequestStopInput stop => (nameof(stop.ContactName), stop.ContactName, true),
+            CargoLotInput lot => (nameof(lot.CargoName), lot.CargoName, false),
+            _ => (null, null, false)
+        };
+        // Required errors already come from the DTO validators.
+        if (field is not null && !string.IsNullOrWhiteSpace(value) && EditorNameError(value, contact) is { } error)
+            yield return new ValidationResult(error, [field]);
+    }
+    // Validate only the field being left; a new form starts without errors.
     public void ValidateField(RequestEditorRow row,string field)
     {
+        var nameError = row switch
+        {
+            TransportRequestStopEditorItem s when field == nameof(s.ContactName) => EditorNameError(s.ContactName, true),
+            TransportRequestCargoEditorItem l when field == nameof(l.CargoName) => EditorNameError(l.CargoName, false),
+            _ => null
+        };
+        if (nameError is not null) row.AddError(field, nameError);
         if(row is TransportRequestStopEditorItem stop && field==nameof(stop.ContactPhone)
             && !string.IsNullOrWhiteSpace(stop.ContactPhone) && !VietnamContactPhone.IsValid(stop.ContactPhone))
             stop.AddError(field,VietnamContactPhone.Message);
     }
     private void ValidateForSubmission()
     {
-        if(!Stops.Any(s=>s.StopType=="PICKUP")) AddValidationMessage("Điểm lấy: cần ít nhất một điểm lấy để gửi duyệt.","Stops");
-        if(!Stops.Any(s=>s.StopType=="DELIVERY")) AddValidationMessage("Điểm giao: cần ít nhất một điểm giao để gửi duyệt.","Stops.Delivery");
-        if(CargoLots.Count==0) AddValidationMessage("Lô hàng: cần ít nhất một lô để gửi duyệt.","CargoLots");
+        if(!Stops.Any(s=>s.StopType=="PICKUP")) AddValidationMessage(MissingPickupMessage,"Stops");
+        if(!Stops.Any(s=>s.StopType=="DELIVERY")) AddValidationMessage(MissingDeliveryMessage,"Stops.Delivery");
+        if(CargoLots.Count==0) AddValidationMessage(MissingCargoMessage,"CargoLots");
         for(var i=0;i<Stops.Count;i++)
             if(string.IsNullOrWhiteSpace(Stops[i].LocationConfirmationToken) && !Stops[i].LocationConfirmedAt.HasValue)
                 AddValidationMessage($"Điểm {Stops[i].SequenceNumber}: mở bản đồ và xác nhận vị trí trước khi gửi duyệt.",$"Stops[{i}].LocationConfirmedAt");

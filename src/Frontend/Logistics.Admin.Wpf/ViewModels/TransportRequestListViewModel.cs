@@ -21,6 +21,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
     private bool _filtersPending;
     private long _filterRevision;
     private long _totalCount;
+    private bool _hasLoaded;
     public string PageText => $"Trang {_page} · Tổng {_totalCount} yêu cầu";
     public AsyncRelayCommand PreviousPageCommand { get; }
     public AsyncRelayCommand NextPageCommand { get; }
@@ -39,6 +40,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
         RefreshCommand = new AsyncRelayCommand(
             () => LoadAsync(),
             () => !IsBusy);
+        SearchCommand = new AsyncRelayCommand(() => SearchAsync(), () => !IsBusy && !string.IsNullOrWhiteSpace(SearchText));
 
         _selectedStatus = StatusOptions[0];
     }
@@ -51,6 +53,11 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
     public ICollectionView RequestsView { get; }
 
     public AsyncRelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand SearchCommand { get; }
+    public bool ShowEmptyState => _hasLoaded && !IsBusy && _dataCurrent && !_filtersPending && RequestItems.Count == 0;
+    public string EmptyStateText => string.IsNullOrWhiteSpace(SearchText) && string.IsNullOrEmpty(SelectedStatus?.Code)
+        ? "Chưa có yêu cầu vận chuyển."
+        : "Không có yêu cầu phù hợp với từ khóa và trạng thái đã chọn.";
     public RequestExcelImportSession ExcelImport { get; }
 
     public IReadOnlyList<RequestStatusOption> StatusOptions { get; } =
@@ -76,9 +83,12 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             if (SetProperty(ref _isBusy, value))
             {
                 RefreshCommand.NotifyCanExecuteChanged();
+                SearchCommand.NotifyCanExecuteChanged();
                 PreviousPageCommand.NotifyCanExecuteChanged();
                 NextPageCommand.NotifyCanExecuteChanged();
                 OnPropertyChanged(nameof(RefreshButtonText));
+                OnPropertyChanged(nameof(ShowEmptyState));
+                OnPropertyChanged(nameof(EmptyStateText));
                 NotifyReviewState();
             }
         }
@@ -102,6 +112,11 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             {
                 _filtersPending = true;
                 _filterRevision++;
+                OnPropertyChanged(nameof(ShowEmptyState));
+                SearchCommand.NotifyCanExecuteChanged();
+                if (!IsBusy) StatusMessage = string.IsNullOrWhiteSpace(value)
+                    ? "Bấm Làm mới để áp dụng danh sách không có từ khóa."
+                    : "Bấm Tìm hoặc nhấn Enter để áp dụng từ khóa.";
                 NotifyReviewState();
                 PreviousPageCommand.NotifyCanExecuteChanged(); NextPageCommand.NotifyCanExecuteChanged();
             }
@@ -117,6 +132,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             {
                 _filtersPending = true;
                 _filterRevision++;
+                OnPropertyChanged(nameof(ShowEmptyState));
                 NotifyReviewState();
                 PreviousPageCommand.NotifyCanExecuteChanged(); NextPageCommand.NotifyCanExecuteChanged();
                 _requestedPage = 1;
@@ -130,6 +146,12 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
     {
         get => _selectedRequest;
         set { if(SetProperty(ref _selectedRequest, value))NotifyReviewState(); }
+    }
+
+    public Task SearchAsync(CancellationToken cancellationToken = default)
+    {
+        _requestedPage = 1;
+        return LoadAsync(cancellationToken);
     }
 
     public async Task LoadAsync(
@@ -152,7 +174,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             if(loadRevision!=_loadRevision)return;
             if(filterRevision!=_filterRevision)
             {
-                StatusMessage = "Tiêu chí đã thay đổi. Bấm Làm mới để áp dụng; đang giữ kết quả cũ.";
+                StatusMessage = "Tiêu chí đã thay đổi. Bấm Tìm hoặc nhấn Enter để áp dụng; đang giữ kết quả cũ.";
                 return;
             }
             if(page.Items.Count==0&&page.Page>1)
@@ -162,12 +184,13 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             if(loadRevision!=_loadRevision)return;
             if (filterRevision != _filterRevision)
             {
-                StatusMessage = "Tiêu chí đã thay đổi. Bấm Làm mới để áp dụng; đang giữ kết quả cũ.";
+                StatusMessage = "Tiêu chí đã thay đổi. Bấm Tìm hoặc nhấn Enter để áp dụng; đang giữ kết quả cũ.";
                 return;
             }
             _totalCount = page.TotalCount;
             _page = page.Page;
             _dataCurrent=true;
+            _hasLoaded = true;
             _filtersPending = false;
             OnPropertyChanged(nameof(PageText));
 
@@ -187,7 +210,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
                 : null;
 
             StatusMessage = RequestItems.Count == 0
-                ? "Chưa có yêu cầu vận chuyển."
+                ? EmptyStateText
                 : $"Đã tải {RequestItems.Count} yêu cầu vận chuyển.";
         }
         catch (OperationCanceledException)

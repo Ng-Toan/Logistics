@@ -4,8 +4,9 @@ namespace Logistics.Contracts.Customers;
 
 public sealed class CreateCustomerRequest : IValidatableObject
 {
-    [Required]
-    [StringLength(200, MinimumLength = 2)]
+    [Required(ErrorMessage = "Vui lòng nhập tên khách hàng.")]
+    [StringLength(200, MinimumLength = 2, ErrorMessage = CustomerValidation.NameRequirement)]
+    [CustomValidation(typeof(CustomerValidation), nameof(CustomerValidation.ValidateName))]
     public string CustomerName { get; init; } = string.Empty;
 
     [Required]
@@ -14,21 +15,21 @@ public sealed class CreateCustomerRequest : IValidatableObject
         ErrorMessage = "Loại khách hàng phải là INDIVIDUAL hoặc BUSINESS.")]
     public string CustomerType { get; init; } = string.Empty;
 
-    [StringLength(13)]
+    [StringLength(13, ErrorMessage = "Mã số thuế không được vượt quá 13 chữ số.")]
     public string? TaxCode { get; init; }
 
+    [CustomValidation(typeof(CustomerValidation), nameof(CustomerValidation.ValidatePhone))]
     public string? Phone { get; init; } = string.Empty;
 
-    [Required]
-    [EmailAddress]
-    [StringLength(255)]
+    [Required(ErrorMessage = "Vui lòng nhập email khách hàng.")]
+    [EmailAddress(ErrorMessage = "Email không đúng định dạng. Ví dụ: tenban@gmail.com.")]
+    [StringLength(255, ErrorMessage = "Email khách hàng không được vượt quá 255 ký tự.")]
+    [CustomValidation(typeof(CustomerValidation), nameof(CustomerValidation.ValidateEmail))]
     public string Email { get; init; } = string.Empty;
 
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {
-        if (CustomerValidation.PhoneError(Phone) is {} error)
-            yield return new ValidationResult(error, [nameof(Phone)]);
         foreach (var result in ValidateProfile()) yield return result;
     }
     internal IEnumerable<ValidationResult> ValidateProfile()
@@ -37,7 +38,7 @@ public sealed class CreateCustomerRequest : IValidatableObject
             || CustomerName.Trim().Length < 2)
         {
             yield return new ValidationResult(
-                "Tên khách hàng phải có ít nhất 2 ký tự sau khi bỏ khoảng trắng.",
+                CustomerValidation.NameRequirement,
                 new[] { nameof(CustomerName) });
         }
 

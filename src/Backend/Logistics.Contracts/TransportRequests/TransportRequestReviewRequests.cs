@@ -17,7 +17,8 @@ public sealed class ApproveTransportRequestRequest : TransportRequestVersionRequ
 public sealed class RejectTransportRequestRequest : TransportRequestVersionRequest
 {
     [Required(ErrorMessage = "Vui lòng nhập lý do từ chối.")]
-    [StringLength(500, ErrorMessage = "Lý do từ chối tối đa 500 ký tự UTF-16.")]
+    [StringLength(500, MinimumLength = 5, ErrorMessage = "Lý do từ chối phải từ 5 đến 500 ký tự.")]
+    [RegularExpression(@"[\s\S]*\p{L}[\s\S]*", ErrorMessage = "Lý do từ chối phải có ít nhất một chữ cái.")]
     public string Reason { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;
 }
 
