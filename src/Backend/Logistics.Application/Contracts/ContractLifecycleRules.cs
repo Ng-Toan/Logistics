@@ -1,11 +1,21 @@
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Contracts.Quotations;
+using Logistics.Application.Common.Exceptions;
 
 namespace Logistics.Application.Contracts;
 
 public static class ContractLifecycleRules
 {
+    public static void RequireDraftEdit(Contract contract)
+    {
+        if(contract.Status!=ContractStatus.Draft)
+            throw new ConflictException("Chỉ sửa hợp đồng nháp hiện hành.");
+        if(contract.InternalReviewStatus==InternalReviewStatus.PendingReview)
+            throw new ConflictException("Hợp đồng đang chờ duyệt nội bộ; chưa được chỉnh sửa.");
+        if(contract.InternalReviewStatus==InternalReviewStatus.Approved)
+            throw new ConflictException("Hợp đồng đã duyệt nội bộ; thông tin được khóa. Xuất PDF chính thức để ký, không lưu lại nháp.");
+    }
     // WPF captures minute precision. Do not invent seconds or reject a genuine
     // signing in the same displayed minute as the fixed PDF export.
     public static bool IsSigningTimeValid(DateTimeOffset completed,DateTimeOffset exported,DateTimeOffset now)

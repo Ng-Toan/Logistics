@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -13,6 +14,34 @@ namespace Logistics.Admin.Wpf.Tests;
 
 public sealed partial class TransportRequestEditorValidationTests
 {
+    [Fact]
+    public void GeneralTabUsesStyledFieldsAndToolbarButtonsWithoutCustomerStatusBadges()=>OnSta(()=>
+    {
+        var requests=new Requests();var vm=Editor(requests);vm.SelectedCustomerId=1;
+        var window=new TransportRequestEditorWindow(vm,confirmDiscard:()=>true){Width=1280,Height=800,Opacity=0,ShowInTaskbar=false,ShowActivated=false};
+        try
+        {
+            window.Show();window.UpdateLayout();
+            var summary=(Grid)window.FindName("CustomerSummaryPanel");
+            Assert.Equal(4,summary.RowDefinitions.Count);
+            var labels=Visuals<TextBlock>(summary).Select(t=>t.Text).ToArray();
+            Assert.Contains("CUS000001",labels);Assert.Contains("Email",labels);
+            Assert.DoesNotContain(labels,t=>t.Contains("Đang hoạt động")||t.Contains("Email đã xác minh")||t=="Trạng thái");
+            var customer=(ComboBox)window.FindName("CustomerInput");Assert.Equal(40,customer.ActualHeight);
+            var toggle=(ToggleButton)customer.Template.FindName("InputToggle",customer);
+            Assert.InRange(Math.Abs(toggle.ActualWidth-customer.ActualWidth),0,1);
+            Assert.InRange(Math.Abs(toggle.ActualHeight-customer.ActualHeight),0,1);
+            foreach(var name in new[]{"CancelRequestButton","SaveDraftButton","SubmitRequestButton"})
+            {
+                var button=(Button)window.FindName(name);Assert.Equal(40,button.ActualHeight);Assert.NotNull(button.Tag);
+                Assert.NotNull(button.Template.FindName("Surface",button));
+            }
+            Assert.Same(window.FindResource("WorkspacePrimaryButton"),((Button)window.FindName("SubmitRequestButton")).Style);
+            Assert.Equal(0,requests.Calls);
+        }
+        finally{window.Close();}
+    });
+
     [Fact]public void ClearSelectionButtonsOnlyClearSelectionAndDisableWhenEmpty()=>OnSta(()=>
     {
         var requests=new Requests();var vm=Editor(requests);ApprovedSample(vm);var lots=vm.CargoLots.ToArray();var stops=vm.Stops.ToArray();var weight=vm.CargoLots.Sum(l=>decimal.Parse(l.WeightKgText,System.Globalization.CultureInfo.InvariantCulture));

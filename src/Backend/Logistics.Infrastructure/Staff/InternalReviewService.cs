@@ -35,6 +35,8 @@ internal sealed class InternalReviewService(LogisticsDbContext db, IStaffWorkflo
         InternalReviewAction action, string? reason, CancellationToken ct)
     {
         var accountId = await RequireActor(action, ct);
+        if(action==InternalReviewAction.Return && ContractReviewValidation.ReasonError(reason) is { } error)
+            throw new ValidationException(new Dictionary<string,string[]> { ["Reason"]=[error] });
         var requestId = await db.Contracts.Where(c => c.Id == id).Select(c => (long?)c.RequestId)
             .SingleOrDefaultAsync(ct) ?? throw new NotFoundException("Không tìm thấy hợp đồng.");
         await LockRequest(requestId, ct);
@@ -77,6 +79,8 @@ internal sealed class InternalReviewService(LogisticsDbContext db, IStaffWorkflo
         if (action == InternalReviewAction.Submit) actor.RequireAuthor(document.CreatedByAccountId);
         if (version != document.RowVersion)
             throw new ConflictException("Phiên bản đã thay đổi. Hãy tải lại dữ liệu.");
+        if (action == InternalReviewAction.Submit && document is Quotation quote)
+            QuotationResubmissionRules.RequireSubmission(quote);
 
         var before = document.InternalReviewStatus;
         var now = clock.GetUtcNow();

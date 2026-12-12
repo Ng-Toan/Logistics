@@ -4,8 +4,9 @@ namespace Logistics.Contracts.Customers;
 
 public sealed class UpdateCustomerRequest : IValidatableObject
 {
-    [Required]
-    [StringLength(200, MinimumLength = 2)]
+    [Required(ErrorMessage = "Vui lòng nhập tên khách hàng.")]
+    [StringLength(200, MinimumLength = 2, ErrorMessage = CustomerValidation.NameRequirement)]
+    [CustomValidation(typeof(CustomerValidation), nameof(CustomerValidation.ValidateName))]
     public string CustomerName { get; init; } = string.Empty;
 
     [Required]
@@ -14,14 +15,15 @@ public sealed class UpdateCustomerRequest : IValidatableObject
         ErrorMessage = "Loại khách hàng phải là INDIVIDUAL hoặc BUSINESS.")]
     public string CustomerType { get; init; } = string.Empty;
 
-    [StringLength(13)]
+    [StringLength(13, ErrorMessage = "Mã số thuế không được vượt quá 13 chữ số.")]
     public string? TaxCode { get; init; }
 
     public string? Phone { get; init; } = string.Empty;
 
-    [Required]
-    [EmailAddress]
-    [StringLength(255)]
+    [Required(ErrorMessage = "Vui lòng nhập email khách hàng.")]
+    [EmailAddress(ErrorMessage = "Email không đúng định dạng. Ví dụ: tenban@gmail.com.")]
+    [StringLength(255, ErrorMessage = "Email khách hàng không được vượt quá 255 ký tự.")]
+    [CustomValidation(typeof(CustomerValidation), nameof(CustomerValidation.ValidateEmail))]
     public string Email { get; init; } = string.Empty;
 
     public bool? IsActive { get; init; }

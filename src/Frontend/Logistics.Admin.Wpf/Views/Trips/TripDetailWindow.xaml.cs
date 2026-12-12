@@ -4,16 +4,81 @@ using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Runtime.CompilerServices;
+using System.Windows.Threading;
 
 namespace Logistics.Admin.Wpf.Views.Trips;
 
 public partial class TripDetailWindow : Window
 {
     private TripAssignmentViewModel? operations;
+    internal long TripId { get; }
+    private static readonly ConditionalWeakTable<Dispatcher, Dictionary<long, TripDetailWindow>> OpenWindows = new();
+    private static Dictionary<long, TripDetailWindow> CurrentWindows => OpenWindows.GetValue(Dispatcher.CurrentDispatcher, _ => []);
+
+    public static TripDetailWindow OpenOrActivate(ITripApiClient api, long tripId, bool isAdmin, Window? owner = null)
+        => OpenOrActivate(tripId, owner, id => new TripDetailWindow(api, id, isAdmin));
+
+    internal static TripDetailWindow OpenOrActivate(long tripId, Window? owner, Func<long, TripDetailWindow> create)
+    {
+        owner?.Dispatcher.VerifyAccess();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tripId);
+        if (CurrentWindows.TryGetValue(tripId, out var existing))
+        {
+            ActivateExisting(existing);
+            return existing;
+        }
+        var window = create(tripId);
+        // Register before Show/Loaded so repeated clicks also reuse a pending read.
+        CurrentWindows.Add(tripId, window);
+        window.Closed += (_, _) => ForgetWindow(tripId, window);
+        try
+        {
+            var maximize=false;
+            if (owner is { IsLoaded: true })
+            {
+                window.Owner = owner;
+                maximize=owner.WindowState==WindowState.Maximized;
+            }
+            window.Show();
+            if(maximize)window.WindowState=WindowState.Maximized;
+            return window;
+        }
+        catch
+        {
+            ForgetWindow(tripId, window);
+            window.Close();
+            throw;
+        }
+    }
+
+    private static void ForgetWindow(long id, TripDetailWindow window)
+    {
+        if (CurrentWindows.GetValueOrDefault(id) == window) CurrentWindows.Remove(id);
+    }
+    private static void ActivateExisting(TripDetailWindow window)
+    {
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        var target = window.OwnedWindows.Cast<Window>().LastOrDefault(w => w.IsVisible && w.IsEnabled) ?? window;
+        target.Activate();
+    }
+    private bool RegisterWindow(long id)
+    {
+        if (CurrentWindows.TryGetValue(id, out var existing) && existing != this)
+        {
+            ActivateExisting(existing);
+            Close();
+            return false;
+        }
+        CurrentWindows[id] = this;
+        return true;
+    }
     internal TripDetailWindow(ITripApiClient api,long id,bool isAdmin)
     {
-        InitializeComponent(); MaxHeight=Math.Max(480,SystemParameters.WorkArea.Height-24);
-        AddFulfillmentTab(isAdmin);
+        TripId=id;
+        InitializeComponent(); ConfigureLayout();
+        OperationalPanel.UseEmbeddedLayout();
+        AddFulfillmentTab(isAdmin,id);
         var execution = new TripExecutionPanel(api, id, isAdmin);
         if(isAdmin)
         {
@@ -30,22 +95,34 @@ public partial class TripDetailWindow : Window
         DetailFeedback.SetBinding(TextBlock.TextProperty,new Binding(nameof(TripAssignmentViewModel.Message)){Source=operations});
         operations.PropertyChanged+=(_,e)=>
         { if(e.PropertyName is "" or nameof(TripAssignmentViewModel.Detail)) DataContext=operations.Detail is { } detail ? new DetailViewModel(detail) : null; };
-        Loaded+=async(_,_)=>await operations.SelectTripAsync(id);
-        Closed+=(_,_)=>operations.Dispose();
+        Loaded+=async(_,_)=>{if(RegisterWindow(id))await operations.SelectTripAsync(id);};
+        Closed+=(_,_)=>{ForgetWindow(id,this);operations.Dispose();};
     }
     internal TripDetailWindow(TripDetailResponse detail)
     {
+        TripId=detail.Trip.Id;
         InitializeComponent();
-        AddFulfillmentTab(false);
+        ConfigureLayout();
+        AddFulfillmentTab(false,detail.Trip.Id);
         OperationsTab.Visibility=Visibility.Collapsed;
         DataContext = new DetailViewModel(detail);
     }
     private async void Reload_Click(object sender,RoutedEventArgs e) {if(operations is not null)await operations.ReloadAsync();}
-    private void AddFulfillmentTab(bool admin)
+    private void Close_Click(object sender,RoutedEventArgs e)=>Close();
+    private void ConfigureLayout()
     {
-        var panel=new Requests.FulfillmentPanel{AllowTripNavigation=admin};
+        // Limit only the initial size. A permanent MaxHeight also clips maximized
+        // windows and exposes the owner's toolbar underneath this window.
+        Height=Math.Min(Height,Math.Max(MinHeight,SystemParameters.WorkArea.Height-24));
+        Width=Math.Min(Width,Math.Max(MinWidth,SystemParameters.WorkArea.Width-24));
+        void Reflow()=>OverviewFields.Columns=(ActualWidth>0?ActualWidth:Width)<960?2:3;
+        SizeChanged+=(_,e)=>{if(e.WidthChanged)Reflow();};Reflow();
+    }
+    private void AddFulfillmentTab(bool admin,long tripId)
+    {
+        var panel=new Requests.FulfillmentPanel{AllowTripNavigation=admin,CurrentTripId=tripId};
         panel.SetBinding(Requests.FulfillmentPanel.ProgressProperty,new Binding(nameof(DetailViewModel.Fulfillment)));
-        ((TabControl)OperationsTab.Parent).Items.Add(new TabItem{Header="Hồ sơ dịch vụ gốc",Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
+        ((TabControl)OperationsTab.Parent).Items.Add(new TabItem{Header="Hồ sơ dịch vụ gốc",Content=new ScrollViewer{Content=new Border{Style=(Style)FindResource("TripDetailCard"),Margin=new Thickness(22,18,22,18),Child=panel},VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled}});
     }
 
     public sealed class DetailViewModel

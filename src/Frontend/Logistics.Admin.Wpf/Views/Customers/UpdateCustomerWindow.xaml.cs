@@ -17,12 +17,13 @@ public partial class UpdateCustomerWindow : Window
 
     public CustomerResponse? UpdatedCustomer { get; private set; }
 
-    public UpdateCustomerWindow(CustomerResponse customer)
+    public UpdateCustomerWindow(CustomerResponse customer) : this(customer, App.Services.GetRequiredService<ICustomerApiClient>()) { }
+
+    public UpdateCustomerWindow(CustomerResponse customer, ICustomerApiClient customerApiClient)
     {
         InitializeComponent();
 
-        _customerApiClient =
-            App.Services.GetRequiredService<ICustomerApiClient>();
+        _customerApiClient = customerApiClient;
 
         _originalCustomer = customer;
 
@@ -38,6 +39,11 @@ public partial class UpdateCustomerWindow : Window
         PhoneBox.Text = customer.Phone;
         EmailBox.Text = customer.Email;
         ActivityStatusBox.SelectedIndex = customer.IsActive ? 0 : 1;
+        EmailBox.LostFocus += (_, _) => EmailErrorText.Text = CustomerValidation.EmailError(EmailBox.Text) ?? "";
+        CustomerNameBox.TextChanged += (_, _) => { if (CustomerNameErrorText.Text.Length > 0) CustomerNameErrorText.Text = CustomerValidation.NameError(CustomerNameBox.Text) ?? ""; };
+        PhoneBox.TextChanged += (_, _) => { if (PhoneErrorText.Text.Length > 0) PhoneErrorText.Text = PhoneError() ?? ""; };
+        EmailBox.TextChanged += (_, _) => { if (EmailErrorText.Text.Length > 0) EmailErrorText.Text = CustomerValidation.EmailError(EmailBox.Text) ?? ""; };
+        TaxCodeBox.TextChanged += (_, _) => { if (TaxCodeErrorText.Text.Length > 0) TaxCodeErrorText.Text = CustomerValidation.TaxCodeError(CustomerType(), TaxCodeBox.Text) ?? ""; };
     }
 
     private void CustomerType_Changed(
@@ -58,6 +64,22 @@ public partial class UpdateCustomerWindow : Window
         {
             TaxCodeBox.Clear();
         }
+        if (TaxCodeErrorText != null) TaxCodeErrorText.Text = "";
+    }
+
+    private string CustomerType() => (CustomerTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "INDIVIDUAL";
+    private string? PhoneError() => CustomerValidation.PhoneChanged(_originalCustomer.Phone, PhoneBox.Text)
+        ? CustomerValidation.PhoneError(PhoneBox.Text) : null;
+    private bool ValidateFields()
+    {
+        CustomerNameErrorText.Text = CustomerValidation.NameError(CustomerNameBox.Text) ?? "";
+        TaxCodeErrorText.Text = CustomerValidation.TaxCodeError(CustomerType(), TaxCodeBox.Text) ?? "";
+        PhoneErrorText.Text = PhoneError() ?? "";
+        EmailErrorText.Text = CustomerValidation.EmailError(EmailBox.Text) ?? "";
+        var first = new[] { (CustomerNameBox, CustomerNameErrorText), (TaxCodeBox, TaxCodeErrorText), (PhoneBox, PhoneErrorText), (EmailBox, EmailErrorText) }
+            .FirstOrDefault(pair => pair.Item2.Text.Length > 0);
+        if (first.Item1 == null) return true;
+        first.Item1.BringIntoView(); first.Item1.Focus(); return false;
     }
 
     private async void Save_Click(
@@ -69,9 +91,7 @@ public partial class UpdateCustomerWindow : Window
             return;
         }
 
-        PhoneErrorText.Text = CustomerValidation.PhoneChanged(_originalCustomer.Phone, PhoneBox.Text)
-            ? CustomerValidation.PhoneError(PhoneBox.Text) ?? "" : "";
-        if (PhoneErrorText.Text.Length > 0) return;
+        if (!ValidateFields()) return;
 
         var selected = CustomerTypeBox.SelectedItem as ComboBoxItem;
         var customerType = selected?.Tag?.ToString() ?? "INDIVIDUAL";
@@ -83,7 +103,8 @@ public partial class UpdateCustomerWindow : Window
             TaxCode = customerType == "BUSINESS"
                 ? TaxCodeBox.Text.Trim()
                 : null,
-            Phone = PhoneBox.Text,
+            Phone = CustomerValidation.PhoneChanged(_originalCustomer.Phone, PhoneBox.Text)
+                ? CustomerValidation.NormalizePhone(PhoneBox.Text) : _originalCustomer.Phone,
             Email = EmailBox.Text.Trim(),
             IsActive = ActivityStatusBox.SelectedIndex == 0,
             RowVersion = _originalCustomer.RowVersion

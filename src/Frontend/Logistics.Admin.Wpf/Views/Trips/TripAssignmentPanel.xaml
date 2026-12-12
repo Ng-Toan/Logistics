@@ -1,7 +1,7 @@
 <UserControl x:Class="Logistics.Admin.Wpf.Views.Trips.TripAssignmentPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml" Background="#F5F7FB">
- <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ui:ThemesDictionary Theme="Light"/><ui:ControlsDictionary/><ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/><ResourceDictionary Source="../Requests/RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+ <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ui:ThemesDictionary Theme="Light"/><ui:ControlsDictionary/><ResourceDictionary Source="TripDetailStyles.xaml"/></ResourceDictionary.MergedDictionaries>
   <BooleanToVisibilityConverter x:Key="VisibleIf"/>
-  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#E1E7F0"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,0,0,14"/></Style>
+  <Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource TripDetailCard}"/>
   <Style x:Key="Heading" TargetType="TextBlock"><Setter Property="FontSize" Value="17"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#172033"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
   <Style x:Key="Caption" TargetType="TextBlock"><Setter Property="Foreground" Value="#64748B"/><Setter Property="FontSize" Value="12"/><Setter Property="Margin" Value="0,0,0,6"/></Style>
   <Style x:Key="Metric" TargetType="TextBlock"><Setter Property="Foreground" Value="#172033"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="16"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
@@ -9,7 +9,7 @@
  </ResourceDictionary></UserControl.Resources>
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <Border Background="#EFF5FF" BorderBrush="#D7E5FC" BorderThickness="0,0,0,1" Padding="22,12"><StackPanel><TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="#244573"/><ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0" Visibility="{Binding IsBusy, Converter={StaticResource VisibleIf}}"/></StackPanel></Border>
+  <Border x:Name="AssignmentStatusStrip" Background="#EFF5FF" BorderBrush="#D7E5FC" BorderThickness="0,0,0,1" Padding="22,12"><StackPanel><TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="#244573"/><ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0" Visibility="{Binding IsBusy, Converter={StaticResource VisibleIf}}"/></StackPanel></Border>
   <ScrollViewer x:Name="WorkspaceScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel Margin="22,18">
     <Border Style="{StaticResource Card}"><StackPanel>
@@ -59,11 +59,11 @@
     </StackPanel></Border>
     <Border Style="{StaticResource Card}"><StackPanel>
      <TextBlock Text="Phân công hiện tại và lịch sử" Style="{StaticResource Heading}"/><TextBlock Text="{Binding CurrentAssignment}" Foreground="#1D4ED8" Margin="0,0,0,12" TextWrapping="Wrap"/>
-     <DataGrid ItemsSource="{Binding History}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" Style="{StaticResource WorkspaceDataGrid}" Height="145" Visibility="{Binding ShowAdmin, Converter={StaticResource VisibleIf}}"><DataGrid.Columns><DataGridTextColumn Header="Phân công" Binding="{Binding Id}" Width="90"/><DataGridTextColumn Header="Tài xế" Binding="{Binding Driver}" Width="*" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Thời điểm phân công" Binding="{Binding Assigned}" Width="190"/><DataGridTextColumn Header="Hiệu lực" Binding="{Binding Status}" Width="160"/></DataGrid.Columns></DataGrid>
+     <DataGrid ItemsSource="{Binding History}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" Style="{StaticResource WorkspaceDataGrid}" MaxHeight="260" Visibility="{Binding ShowAdmin, Converter={StaticResource VisibleIf}}"><DataGrid.Columns><DataGridTextColumn Header="Phân công" Binding="{Binding Id}" Width="90"/><DataGridTextColumn Header="Tài xế" Binding="{Binding Driver}" Width="*" ElementStyle="{StaticResource Line}"/><DataGridTextColumn Header="Thời điểm phân công" Binding="{Binding Assigned}" Width="190"/><DataGridTextColumn Header="Hiệu lực" Binding="{Binding Status}" Width="160"/></DataGrid.Columns></DataGrid>
     </StackPanel></Border>
    </StackPanel>
   </ScrollViewer>
-  <Border Grid.Row="2" Background="White" BorderBrush="#E1E7F0" BorderThickness="0,1,0,0" Padding="22,12"><StackPanel>
+  <Border x:Name="AssignmentFooter" Grid.Row="2" Background="White" BorderBrush="#E1E7F0" BorderThickness="0,1,0,0" Padding="22,12"><StackPanel>
    <TextBlock Text="{Binding AssignmentHint}" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,9"/>
    <WrapPanel><Button Content="Làm mới" Command="{Binding ReloadCommand}" Style="{StaticResource RequestListToolbarButton}"/>
     <Button Content="Sửa giờ" Click="Edit_Click" ToolTip="{Binding PlanningHint}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding CanEditTime}" Visibility="{Binding ShowManagement, Converter={StaticResource VisibleIf}}" Style="{StaticResource RequestListToolbarButton}"/>

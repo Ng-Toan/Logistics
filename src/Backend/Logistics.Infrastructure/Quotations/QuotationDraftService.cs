@@ -117,6 +117,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             var old = await db.QuotationChargeItems.Where(i => i.QuotationId == id).ToListAsync(ct);
             var byId = old.ToDictionary(i => i.Id);
             var plan = QuotationDraftUpdatePlan.Build(id, old, input.Items);
+            var correctedAfterReturn = QuotationResubmissionRules.ApplySavedEdit(quote, old, input);
 
             quote.PricingRuleId = input.PricingRuleId;
             quote.ValidUntil = input.ValidUntil!.Value;
@@ -142,7 +143,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             await db.SaveChangesAsync(ct);
             var result = await read.GetByIdAsync(id, ct);
             StaffScope.Audit(db, actor, clock.GetUtcNow(), "QUOTATION", id, "QUOTATION_DRAFT_UPDATED",
-                new { quote.VersionNumber, beforeVersion, afterVersion = result.Quotation.RowVersion, status = result.Quotation.Status, beforeReview, afterReview = InternalReviewRules.Code(quote.InternalReviewStatus) });
+                new { quote.VersionNumber, beforeVersion, afterVersion = result.Quotation.RowVersion, status = result.Quotation.Status, beforeReview, afterReview = InternalReviewRules.Code(quote.InternalReviewStatus), correctedAfterReturn });
             await db.SaveChangesAsync(ct);
             if (tx is not null) await tx.CommitAsync(ct);
             return result;

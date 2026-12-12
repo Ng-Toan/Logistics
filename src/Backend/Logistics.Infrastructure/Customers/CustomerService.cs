@@ -122,7 +122,7 @@ public sealed class CustomerService : ICustomerService
             CustomerName = request.CustomerName.Trim(),
             Type = type,
             TaxCode = taxCode,
-            Phone = request.Phone!.Trim(),
+            Phone = CustomerValidation.NormalizePhone(request.Phone),
             Email = email,
             EmailVerifiedAt = null,
             IsActive = true
@@ -250,7 +250,7 @@ public sealed class CustomerService : ICustomerService
         customer.CustomerName = request.CustomerName.Trim();
         customer.Type = type;
         customer.TaxCode = taxCode;
-        if (phoneChanged) customer.Phone = request.Phone!.Trim();
+        if (phoneChanged) customer.Phone = CustomerValidation.NormalizePhone(request.Phone);
         customer.Email = email;
 
         if (request.IsActive.HasValue)

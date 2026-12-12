@@ -21,14 +21,14 @@ public sealed class CustomerContractTests
         Assert.Equal(expected, IsValid(new CreateCustomerRequest
         {
             CustomerName = "Customer test", CustomerType = type, TaxCode = taxCode,
-            Phone = "0901234567", Email = "customer@example.invalid"
+            Phone = "0901234567", Email = "customer@gmail.com"
         }));
     }
 
     [Theory]
-    [InlineData(" ", "0901234567", "a@example.invalid")]
-    [InlineData("A", "0901234567", "a@example.invalid")]
-    [InlineData("Customer", "123", "a@example.invalid")]
+    [InlineData(" ", "0901234567", "a@gmail.com")]
+    [InlineData("A", "0901234567", "a@gmail.com")]
+    [InlineData("Customer", "123", "a@gmail.com")]
     [InlineData("Customer", "0901234567", "invalid-email")]
     public void Create_RejectsInvalidNamePhoneOrEmail(string name, string phone, string email) =>
         Assert.False(IsValid(new CreateCustomerRequest
@@ -82,7 +82,7 @@ public sealed class CustomerContractTests
     private static UpdateCustomerRequest Update(bool? active, long? version) => new()
     {
         CustomerName = "Customer test", CustomerType = "INDIVIDUAL", Phone = "0901234567",
-        Email = "customer@example.invalid", IsActive = active, RowVersion = version
+        Email = "customer@gmail.com", IsActive = active, RowVersion = version
     };
 
     private static bool IsValid(object value) => Validator.TryValidateObject(

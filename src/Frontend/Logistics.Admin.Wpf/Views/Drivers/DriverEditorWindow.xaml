@@ -1,16 +1,28 @@
-<Window x:Class="Logistics.Admin.Wpf.Views.Drivers.DriverEditorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Thông tin Driver" Width="540" Height="760" WindowStartupLocation="CenterOwner" ResizeMode="CanResize" Background="#F5F7FB">
-    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="24">
-        <TextBlock x:Name="HeaderText" Text="Thông tin Driver" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,18"/>
-        <TextBlock Text="Họ và tên"/><TextBox x:Name="FullNameBox" Margin="0,4,0,10" Padding="8"/>
-        <TextBlock Text="Điện thoại"/><TextBox x:Name="PhoneBox" Margin="0,4,0,10" Padding="8"/>
-        <TextBlock Text="Email liên lạc (bắt buộc, không dùng để khôi phục mật khẩu)"/><TextBox x:Name="EmailBox" Margin="0,4,0,10" Padding="8"/>
-        <TextBlock x:Name="UsernameLabel" Text="Username đăng nhập (tự lấy từ email, giữ nguyên về sau)"/><TextBox x:Name="UsernameBox" IsReadOnly="True" Margin="0,4,0,10" Padding="8" Background="#EEF2F8"/>
-        <StackPanel x:Name="PasswordPanel"><TextBlock Text="Mật khẩu tạm (hệ thống sinh)"/><DockPanel Margin="0,4,0,10"><TextBox x:Name="PasswordBox" IsReadOnly="True" Padding="8"/><Button Content="Tạo ngẫu nhiên" Margin="8,0,0,0" Padding="10,5" Click="GeneratePassword_Click"/></DockPanel></StackPanel>
-        <TextBlock Text="Số giấy phép lái xe"/><TextBox x:Name="LicenseBox" Margin="0,4,0,10" Padding="8"/>
-        <TextBlock Text="Ngày hết hạn giấy phép (yyyy-MM-dd)"/><TextBox x:Name="LicenseExpiryBox" Margin="0,4,0,10" Padding="8"/>
-        <TextBlock Text="Loại xe"/><ComboBox x:Name="VehicleTypeBox" Margin="0,4,0,10" Padding="6" DisplayMemberPath="Name"/>
-        <StackPanel x:Name="EmploymentPanel"><TextBlock Text="Trạng thái việc làm"/><ComboBox x:Name="EmploymentBox" Margin="0,4,0,10" Padding="6"><ComboBoxItem Content="Đang làm" Tag="ACTIVE"/><ComboBoxItem Content="Tạm nghỉ" Tag="ON_LEAVE"/><ComboBoxItem Content="Đã nghỉ việc" Tag="TERMINATED"/></ComboBox></StackPanel>
-        <TextBlock x:Name="ValidationText" Foreground="#B42318" TextWrapping="Wrap" Margin="0,0,0,10"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="Hủy" IsCancel="True" Padding="16,8" Margin="0,0,8,0"/><Button Content="Lưu" IsDefault="True" Padding="18,8" Click="Save_Click"/></StackPanel>
-    </StackPanel></ScrollViewer>
+<Window x:Class="Logistics.Admin.Wpf.Views.Drivers.DriverEditorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Thông tin tài xế" Width="660" SizeToContent="Height" MinWidth="540" MinHeight="420" WindowStartupLocation="CenterOwner" ResizeMode="CanResize" Background="#F5F7FB" FontFamily="Segoe UI" FontSize="14" Language="vi-VN">
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../Quotes/QuoteStyles.xaml"/><ResourceDictionary Source="../Quotes/QuoteListStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+  <Style x:Key="DriverFieldError" TargetType="TextBlock"><Setter Property="Foreground" Value="#B42318"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,4,0,0"/><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
+ </ResourceDictionary></Window.Resources>
+ <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel Margin="24,22,24,16"><TextBlock x:Name="HeaderText" Text="Tạo tài xế và tài khoản" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="Nhập thông tin tài xế và chọn loại xe." Style="{StaticResource Hint}" Margin="0,6,0,0"/></StackPanel>
+  <ScrollViewer x:Name="DriverFormScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Border x:Name="DriverFormCard" Style="{StaticResource Card}" Margin="24,0,24,16" VerticalAlignment="Top"><StackPanel>
+   <StackPanel Margin="0,0,0,12"><TextBlock Text="Họ và tên *"/><TextBox x:Name="FullNameBox" Margin="0,5,0,0"/><TextBlock x:Name="FullNameError" Style="{StaticResource DriverFieldError}"/></StackPanel>
+   <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <StackPanel><TextBlock Text="Điện thoại *"/><TextBox x:Name="PhoneBox" Margin="0,5,0,0"/><TextBlock x:Name="PhoneError" Style="{StaticResource DriverFieldError}"/></StackPanel>
+    <StackPanel Grid.Column="2"><TextBlock Text="Số giấy phép lái xe *"/><TextBox x:Name="LicenseBox" Margin="0,5,0,0"/><TextBlock x:Name="LicenseError" Style="{StaticResource DriverFieldError}"/></StackPanel>
+   </Grid>
+   <StackPanel Margin="0,0,0,12"><TextBlock Text="Email liên lạc *"/><TextBox x:Name="EmailBox" Margin="0,5,0,0"/><TextBlock x:Name="EmailError" Style="{StaticResource DriverFieldError}"/></StackPanel>
+   <StackPanel Margin="0,0,0,12"><TextBlock x:Name="UsernameLabel" Text="Tên đăng nhập (tự lấy từ email, giữ nguyên về sau)"/><TextBox x:Name="UsernameBox" IsReadOnly="True" Margin="0,5,0,0" Background="#EEF2F8"/></StackPanel>
+   <StackPanel x:Name="PasswordPanel" Margin="0,0,0,12"><TextBlock Text="Mật khẩu tạm (hệ thống sinh)"/>
+    <DockPanel Margin="0,5,0,0"><Button x:Name="GeneratePasswordButton" DockPanel.Dock="Right" Content="Tạo lại" Tag="ArrowClockwise24" Style="{StaticResource WorkspaceToolbarButton}" Margin="8,0,0,0" Click="GeneratePassword_Click"/><TextBox x:Name="PasswordBox" IsReadOnly="True"/></DockPanel>
+    <TextBlock x:Name="PasswordError" Style="{StaticResource DriverFieldError}"/>
+   </StackPanel>
+   <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <StackPanel><TextBlock Text="Ngày hết hạn giấy phép *"/><DatePicker x:Name="LicenseExpiryBox" SelectedDateFormat="Short" Margin="0,5,0,0"/><TextBlock x:Name="LicenseExpiryError" Style="{StaticResource DriverFieldError}"/></StackPanel>
+    <StackPanel Grid.Column="2"><TextBlock x:Name="VehicleTypeLabel" Text="Loại xe"/><ComboBox x:Name="VehicleTypeBox" Style="{StaticResource QuoteStatusSelector}" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,5,0,0"/><TextBlock x:Name="VehicleTypeError" Style="{StaticResource DriverFieldError}"/></StackPanel>
+   </Grid>
+   <StackPanel x:Name="EmploymentPanel"><TextBlock Text="Trạng thái việc làm"/><ComboBox x:Name="EmploymentBox" Style="{StaticResource QuoteStatusSelector}" DisplayMemberPath="Label" SelectedValuePath="Code" Margin="0,5,0,0"/></StackPanel>
+   <TextBlock x:Name="ValidationText" Style="{StaticResource DriverFieldError}" Margin="0,10,0,0"/>
+  </StackPanel></Border></ScrollViewer>
+  <Border x:Name="DriverFormFooter" Grid.Row="2" Background="White" BorderBrush="#DCE5F1" BorderThickness="0,1,0,0" Padding="24,14"><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="CancelDriverButton" Content="Hủy" Tag="Dismiss24" Style="{StaticResource WorkspaceToolbarButton}" IsCancel="True" Height="40" Margin="0,0,8,0"/><Button x:Name="SaveDriverButton" Content="Tạo tài xế" Tag="Add24" Style="{StaticResource WorkspacePrimaryButton}" IsDefault="True" Height="40" Click="Save_Click"/></StackPanel></Border>
+ </Grid>
 </Window>

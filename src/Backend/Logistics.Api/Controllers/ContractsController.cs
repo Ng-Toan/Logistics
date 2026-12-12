@@ -35,8 +35,13 @@ public sealed class ContractsController(IContractService service,IQuotationComma
     [HttpPost("{id:long:min(1)}/internal-review/return")]
     public Task<ContractDetail> ReturnReview(long id, ReturnInternalReviewRequest input,
         [FromServices] IInternalReviewService reviews, CancellationToken ct)
-        => commands.RunAsync(Actor(), "POST", $"/api/contracts/{id}/internal-review/return", Key(), input,
-            _ => reviews.ReviewContractAsync(id, input.RowVersion, InternalReviewAction.Return, input.Reason, ct), ct);
+    {
+        if(ContractReviewValidation.ReasonError(input.Reason) is { } error)
+            throw new Logistics.Application.Common.Exceptions.ValidationException(
+                new Dictionary<string,string[]> { [nameof(input.Reason)]=[error] });
+        return commands.RunAsync(Actor(), "POST", $"/api/contracts/{id}/internal-review/return", Key(), input,
+            _ => reviews.ReviewContractAsync(id, input.RowVersion, InternalReviewAction.Return, input.Reason.Trim(), ct), ct);
+    }
 
     private string Key() => Request.Headers["Idempotency-Key"].ToString();
     private Task<ContractDetail> Run(long? id,string action,object input,Func<Task<ContractDetail>> command,CancellationToken ct)

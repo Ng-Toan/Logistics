@@ -16,6 +16,7 @@ public partial class ContractEditorWindow : Window
  public ContractEditorWindow(ContractEditorViewModel model)
  {
   InitializeComponent();_model=model;DataContext=model;Language=System.Windows.Markup.XmlLanguage.GetLanguage("vi-VN");
+  model.CancelReturnReview();Closed+=(_,_)=>model.CancelReturnReview();
   SignedHour.ItemsSource=Enumerable.Range(0,24).Select(i=>i.ToString("00"));SignedMinute.ItemsSource=Enumerable.Range(0,60).Select(i=>i.ToString("00"));
   QuotePicker.Visibility=model.Detail is null?Visibility.Visible:Visibility.Collapsed;
   Loaded+=async(_,_)=>
@@ -77,6 +78,12 @@ public partial class ContractEditorWindow : Window
  {
   if(sender is Button {Tag:string action})await _model.ReviewAsync(action);
  }
+ private void BeginReturn_Click(object sender,RoutedEventArgs e)
+ {
+  if(!_model.BeginReturnReview())return;
+  ReturnReviewPanel.UpdateLayout();ReturnReasonInput.Focus();Keyboard.Focus(ReturnReasonInput);
+ }
+ private void CancelReturn_Click(object sender,RoutedEventArgs e)=>_model.CancelReturnReview();
  private async void Export_Click(object sender,RoutedEventArgs e)=>await _model.ActionAsync("export");
  private async void Revision_Click(object sender,RoutedEventArgs e){if(MessageBox.Show(this,"Bản chờ ký hiện tại sẽ ngừng sử dụng. Tạo nháp mới giữ nguyên giá?","Thay phiên bản",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await _model.ActionAsync("revisions");}
  private bool _openingPriceRevision;
@@ -127,8 +134,8 @@ public partial class ContractEditorWindow : Window
  }
  private async void Download_Click(object sender,RoutedEventArgs e)
  {
-  if(_model.IsStaff)return;
-  if((FilesGrid.SelectedItem??ExportedFilesGrid.SelectedItem) is not ContractFileInfo file)return;var dialog=new SaveFileDialog{FileName=file.Name,Filter="Tài liệu|*.*"};if(dialog.ShowDialog(this)!=true)return;
+  if(!_model.CanDownloadDocument||_model.SelectedDocument is not {} file)return;
+  var dialog=new SaveFileDialog{FileName=file.Name,Filter="Tài liệu|*.*"};if(dialog.ShowDialog(this)!=true)return;
   try{await File.WriteAllBytesAsync(dialog.FileName,await _model.DownloadAsync(file));}catch(Exception ex){MessageBox.Show(this,ex.Message,"Không tải được file");}
  }
  private void DocumentGrid_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -154,15 +161,20 @@ public partial class ContractEditorWindow : Window
  }
  private void DocumentSelectionChanged(object sender,SelectionChangedEventArgs e)
  {
-  if(e.AddedItems.Count==0)return;
-  if(ReferenceEquals(sender,FilesGrid)){if(ExportedFilesGrid is not null)ExportedFilesGrid.SelectedItem=null;}
-  else if(FilesGrid is not null)FilesGrid.SelectedItem=null;
+  if(_model is null)return;
+  if(e.AddedItems.Count>0)
+  {
+   if(ReferenceEquals(sender,FilesGrid)){if(ExportedFilesGrid is not null)ExportedFilesGrid.SelectedItem=null;}
+   else if(FilesGrid is not null)FilesGrid.SelectedItem=null;
+  }
+  _model.SelectedDocument=(FilesGrid?.SelectedItem??ExportedFilesGrid?.SelectedItem) as ContractFileInfo;
  }
- private async void Delete_Click(object sender,RoutedEventArgs e){if(FilesGrid.SelectedItem is ContractFileInfo {Purpose:"SIGNED_EVIDENCE"} file)await _model.DeleteAsync(file.Id);}
+ private async void Delete_Click(object sender,RoutedEventArgs e){if(_model.CanDeleteEvidence&&_model.SelectedDocument is {} file)await _model.DeleteAsync(file.Id);}
  private async Task Move(int delta)
  {
-  if(FilesGrid.SelectedItem is not ContractFileInfo {Purpose:"SIGNED_EVIDENCE"} file)return;
+  if(delta is not (-1 or 1)||delta<0&&!_model.CanMoveEvidenceUp||delta>0&&!_model.CanMoveEvidenceDown||_model.SelectedDocument is not {Purpose:"SIGNED_EVIDENCE"} file)return;
   var ids=_model.Files.Where(f=>f.Purpose=="SIGNED_EVIDENCE").OrderBy(f=>f.Position).Select(f=>f.Id).ToList();var i=ids.IndexOf(file.Id);var target=i+delta;if(i<0||target<0||target>=ids.Count)return;(ids[i],ids[target])=(ids[target],ids[i]);await _model.ReorderAsync(ids);
+  FilesGrid.SelectedItem=_model.EvidenceFiles.FirstOrDefault(f=>f.Id==file.Id);
  }
  private async void Up_Click(object sender,RoutedEventArgs e)=>await Move(-1);
  private async void Down_Click(object sender,RoutedEventArgs e)=>await Move(1);

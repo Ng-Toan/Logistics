@@ -189,6 +189,7 @@ public sealed partial class TransportRequestEditorViewModel
                 var results = new List<ValidationResult>();
                 Validator.TryValidateObject(input, new(input), results, true);
                 if (input is IValidatableObject custom) results.AddRange(custom.Validate(new(input)));
+                results.AddRange(EditorNameResults(input));
                 foreach (var result in results)
                     foreach (var member in result.MemberNames.DefaultIfEmpty(""))
                     {

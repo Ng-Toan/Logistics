@@ -84,11 +84,25 @@ public sealed class ContractOperationsTests
  }
  internal static (ContractSnapshotData Snapshot,ContractTermsInput Terms) PdfFixture(int lines=1)
  {
-  var terms=new ContractTermsInput{CustomerAddress="Địa chỉ dữ liệu kiểm thử",CustomerRepresentative="Đại diện khách thử nghiệm",IssuerName="BÊN CUNG CẤP - DỮ LIỆU KIỂM THỬ",IssuerAddress="Địa chỉ giả lập, không dùng ký thực tế",IssuerTaxCode="TEST-ONLY",IssuerRepresentative="Đại diện thử nghiệm",LegalTerms="NỘI DUNG KIỂM THỬ BỐ CỤC, KHÔNG PHẢI ĐIỀU KHOẢN PHÁP LÝ ĐỂ KÝ.\n"+new string('a',200),LegalTermsVersion="test-v1"};
+  var terms=new ContractTermsInput{CustomerAddress="Địa chỉ dữ liệu kiểm thử",CustomerRepresentative="Đại diện khách thử nghiệm",IssuerName="BÊN CUNG CẤP - DỮ LIỆU KIỂM THỬ",IssuerAddress="Địa chỉ giả lập, không dùng ký thực tế",IssuerTaxCode="0000000000",IssuerRepresentative="Đại diện thử nghiệm",LegalTerms="NỘI DUNG KIỂM THỬ BỐ CỤC, KHÔNG PHẢI ĐIỀU KHOẢN PHÁP LÝ ĐỂ KÝ.\n"+new string('a',200),LegalTermsVersion="test-v1"};
   var data=new ContractSnapshotData(1,1,1,1,new(1,"Khách hàng kiểm thử","Địa chỉ kiểm thử",null,"test@example.invalid","0901234567","INDIVIDUAL"),new(null,terms.IssuerName,terms.IssuerAddress,terms.IssuerTaxCode,null,null),
    [new(1,"PICKUP",1,"Điểm lấy thử nghiệm ở Thành phố Hồ Chí Minh & <ký tự>",10,106),new(2,"DELIVERY",2,"Điểm giao kiểm thử",11,107)],
    [new(1,"Hàng thử nghiệm",1,2,.125m,"kiện")],Enumerable.Range(1,lines).Select(i=>new SnapshotCharge($"Khoản phí số {i}: tiếng Việt có dấu, mô tả dài để kiểm tra xuống dòng & <ký tự>",.125m,800m,100m)).ToArray(),new(lines*100m,30,lines*30m,lines*70m),terms.LegalTerms,terms.LegalTermsVersion,new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true));
   return(data,terms);
+ }
+ [Theory][InlineData(null)][InlineData("")][InlineData("test-v1")]
+ public async Task Export_accepts_complete_terms_without_version_and_keeps_historical_metadata(string? version)
+ {
+  var f=PdfFixture();
+  var terms=f.Terms with {LegalTermsVersion=version!};
+  var snapshot=f.Snapshot with {LegalTermsVersion=version};
+  Assert.Empty(ContractInputValidation.Validate(terms,true,"INDIVIDUAL"));
+  Assert.Empty(ContractSnapshotValidator.Validate(snapshot));
+  var bytes=await new ContractPdfRenderer().RenderAsync("CON-TERMS-TEST",snapshot,terms,default);
+  using var stream=new MemoryStream(bytes);using var doc=PdfReader.Open(stream,PdfDocumentOpenMode.Import);
+  Assert.True(doc.PageCount>0);
+  Assert.Equal(version,terms.LegalTermsVersion);
+  Assert.Equal(version,snapshot.LegalTermsVersion);
  }
  [Fact]public async Task Pdf_is_real_multipage_with_vietnamese_font_and_can_be_reopened()
  {

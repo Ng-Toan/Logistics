@@ -19,14 +19,16 @@ public sealed class ContractListViewModel(IContractApiClient api) : BaseViewMode
     ];
 
     public ObservableCollection<ContractSummary> Items { get; } = [];
-    public string Search { get; set; } = "";
-    public string Status { get; set; } = "";
+    private string _search="",_status="";
+    public string Search { get=>_search;set{if(SetProperty(ref _search,value??""))OnPropertyChanged(nameof(CanSearch));} }
+    public string Status { get=>_status;set=>SetProperty(ref _status,value??""); }
     public int Page { get; private set; } = 1;
     public int Total { get; private set; }
     public string PageLabel => $"Trang {Page} · Tổng {Total} hợp đồng";
     public bool CanPrevious => IsIdle && Page > 1;
     public bool CanNext => IsIdle && (long)Page * 25 < Total;
     public bool CanOpenDetail => IsIdle && Selected is not null;
+    public bool CanSearch => IsIdle && !string.IsNullOrWhiteSpace(Search);
 
     private ContractSummary? _selected;
     public ContractSummary? Selected
@@ -49,6 +51,7 @@ public sealed class ContractListViewModel(IContractApiClient api) : BaseViewMode
             OnPropertyChanged(nameof(CanPrevious));
             OnPropertyChanged(nameof(CanNext));
             OnPropertyChanged(nameof(CanOpenDetail));
+            OnPropertyChanged(nameof(CanSearch));
         }
     }
 
@@ -57,18 +60,20 @@ public sealed class ContractListViewModel(IContractApiClient api) : BaseViewMode
     public string Message { get => _message; private set => SetProperty(ref _message, value); }
     private string? _appliedSearch;
     private string? _appliedStatus;
+    private long _readRevision;
 
     public async Task LoadAsync(int page = 1)
     {
-        if (IsBusy) return;
-        var search = Search;
-        var status = Status;
+        var revision=++_readRevision;
+        var search = Search.Trim();
+        var status = Status.Trim();
         if (search != _appliedSearch || status != _appliedStatus) page = 1;
         IsBusy = true;
         Message = "Đang tải hợp đồng…";
         try
         {
             var result = await api.ListAsync(search, page, status);
+            if(revision!=_readRevision)return;
             Items.Clear();
             Selected = null;
             foreach (var row in result.Items) Items.Add(row);
@@ -80,6 +85,7 @@ public sealed class ContractListViewModel(IContractApiClient api) : BaseViewMode
         }
         catch (Exception e)
         {
+            if(revision!=_readRevision)return;
             Items.Clear();
             Selected = null;
             Page = 1;
@@ -88,14 +94,21 @@ public sealed class ContractListViewModel(IContractApiClient api) : BaseViewMode
         }
         finally
         {
-            OnPropertyChanged(nameof(PageLabel));
-            IsBusy = false;
+            if(revision==_readRevision)
+            {
+                OnPropertyChanged(nameof(PageLabel));
+                IsBusy = false;
+            }
         }
     }
 }
 
-public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider? clock=null,IAuthenticationSession? session=null) : BaseViewModel
+public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider? clock=null,IAuthenticationSession? session=null) : BaseViewModel, System.ComponentModel.IDataErrorInfo
 {
+ private bool _validateCompleteTerms;
+ public string Error=>"";
+ public string this[string field]=>ContractTermsValidation.Validate(Input(),_validateCompleteTerms,Detail?.Snapshot?.Customer.CustomerType)
+  .TryGetValue("Terms."+field,out var errors)?string.Join("\n",errors):"";
  private readonly TimeProvider _clock=clock??TimeProvider.System;
  public ContractDetail? Detail{get;private set;}public long? NewQuotationId{get;set;}
  public ContractTermsInput Terms{get;private set;}=new();
@@ -113,16 +126,33 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  public ObservableCollection<ContractFileInfo> Files{get;}=[];
  public IEnumerable<ContractFileInfo> ExportedFiles=>Files.Where(f=>f.Purpose=="EXPORTED_FOR_SIGNATURE");
  public IEnumerable<ContractFileInfo> EvidenceFiles=>Files.Where(f=>f.Purpose=="SIGNED_EVIDENCE").OrderBy(f=>f.Position);
+ private ContractFileInfo? _selectedDocument;
+ public ContractFileInfo? SelectedDocument
+ {
+  get=>_selectedDocument;
+  set{if(SetProperty(ref _selectedDocument,value))NotifyDocumentActions();}
+ }
+ private int SelectedEvidenceIndex=>SelectedDocument is {Purpose:"SIGNED_EVIDENCE"} file
+  ?EvidenceFiles.ToList().FindIndex(f=>f.Id==file.Id):-1;
+ private bool ContainsDocument(ContractFileInfo file)=>Files.Any(f=>f.Id==file.Id&&f.Purpose==file.Purpose);
+ public bool CanDownloadDocument=>!IsStaff&&!IsBusy&&Detail is not null&&SelectedDocument is {} file&&ContainsDocument(file);
+ public bool CanDeleteEvidence=>CanPending&&SelectedEvidenceIndex>=0;
+ public bool CanMoveEvidenceUp=>CanDeleteEvidence&&SelectedEvidenceIndex>0;
+ public bool CanMoveEvidenceDown=>CanDeleteEvidence&&SelectedEvidenceIndex<EvidenceFiles.Count()-1;
+ private void NotifyDocumentActions()
+ {
+  foreach(var name in new[]{nameof(CanDownloadDocument),nameof(CanDeleteEvidence),nameof(CanMoveEvidenceUp),nameof(CanMoveEvidenceDown)})OnPropertyChanged(name);
+ }
  public string EvidenceWarning=>EvidenceFiles.Any(e=>!string.IsNullOrWhiteSpace(e.Sha256)&&ExportedFiles.Any(p=>string.Equals(p.Sha256,e.Sha256,StringComparison.OrdinalIgnoreCase)))
   ?"Có bằng chứng trùng nguyên nội dung với PDF xuất để ký. Kiểm tra lại bản đã ký; việc upload lại PDF ban đầu không chứng minh đã ký. Không có tài liệu nào bị tự xóa."
   :"";
  private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}public bool IsIdle=>!IsBusy;
  private bool _unknown;public bool OutcomeUnknown{get=>_unknown;private set{SetProperty(ref _unknown,value);Notify();}}
  private string _message="Nhập thông tin từ nguồn đã kiểm tra. Không tự điền dữ liệu pháp lý.";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
- public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||WorkspaceAccess.CanEdit(session,Detail.Contract.InternalReview))&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
+ public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||Detail.Contract.InternalReview?.Status!="APPROVED"&&WorkspaceAccess.CanEdit(session,Detail.Contract.InternalReview))&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
  public string EditAvailability=>IsBusy?"Đang xử lý…":OutcomeUnknown?"Đang khóa sửa vì kết quả thao tác trước chưa rõ. Tải lại trạng thái để kiểm tra."
   :Detail is null?"Chưa lưu hợp đồng.":$"{Detail.Contract.Number} · {Detail.Contract.Status} · {(Detail.Contract.IsCurrent?"Bản hiện hành":"Không phải bản hiện hành")} · "
-   +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản DRAFT hiện hành mới được sửa.");
+   +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":Detail.Contract.InternalReview?.Status=="APPROVED"?"Đã duyệt nội bộ; thông tin được khóa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản nháp hiện hành được phép sửa mới có thể lưu.");
  public bool IsStaff=>WorkspaceAccess.IsStaff(session);
  public bool CanOpenTrips=>!IsStaff;
  public string ReceivedSummary=>Detail is null?"":$"Đã thu theo giao dịch thành công hợp lệ: {Detail.Contract.ValidPaidAmount:N0} VND · Còn phải thu theo thực thu: {Math.Max(0,Detail.Contract.Total-Detail.Contract.ValidPaidAmount):N0} VND."
@@ -134,11 +164,48 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  public string ReviewStatus=>WorkspaceAccess.ReviewLabel(Detail?.Contract.InternalReview);
  public string? ReturnedReason=>Detail?.Contract.InternalReview?.ReturnReason;
  private string _reviewReason="";
- public string ReviewReason{get=>_reviewReason;set=>SetProperty(ref _reviewReason,value);}
- public bool CanExport=>CanEdit&&Detail is not null&&WorkspaceAccess.CanPublish(session,Detail.Contract.InternalReview);
+ private bool _returnReviewOpen,_validateReviewReason;
+ public string ReviewReason
+ {
+  get=>_reviewReason;
+  set{if(SetProperty(ref _reviewReason,value??"")){_validateReviewReason=true;NotifyReturnReview();}}
+ }
+ public bool IsReturnReviewOpen=>_returnReviewOpen;
+ public bool CanConfirmReturnReview=>IsReturnReviewOpen&&CanDecideReview&&ContractReviewValidation.ReasonError(ReviewReason) is null;
+ public string ReviewReasonError=>_validateReviewReason?ContractReviewValidation.ReasonError(ReviewReason)??"":"";
+ public System.Windows.Visibility ReviewDecisionVisibility=>!IsStaff&&!IsReturnReviewOpen&&Detail?.Contract is {Status:"DRAFT",IsCurrent:true,InternalReview.Status:"PENDING_REVIEW"}
+  ?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
+ public System.Windows.Visibility SubmitReviewVisibility=>Detail?.Contract is {Status:"DRAFT",IsCurrent:true,InternalReview.Status:"NOT_SUBMITTED" or "RETURNED"}
+  ?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
+ public bool BeginReturnReview()
+ {
+  if(!CanDecideReview||IsReturnReviewOpen)return false;
+  _returnReviewOpen=true;NotifyReturnReview();return true;
+ }
+ public void CancelReturnReview(){if(!IsBusy)ResetReturnReview();}
+ private void ResetReturnReview()
+ {
+  _returnReviewOpen=false;_validateReviewReason=false;_reviewReason="";
+  OnPropertyChanged(nameof(ReviewReason));NotifyReturnReview();
+ }
+ private void NotifyReturnReview()
+ {
+  foreach(var name in new[]{nameof(IsReturnReviewOpen),nameof(CanConfirmReturnReview),nameof(ReviewReasonError),nameof(ReviewDecisionVisibility),nameof(SubmitReviewVisibility)})OnPropertyChanged(name);
+ }
+ public bool CanExport=>!IsBusy&&!OutcomeUnknown&&Detail?.Contract is {Status:"DRAFT",IsCurrent:true}
+  &&Detail.Resolution!="NEEDS_REVIEW"&&WorkspaceAccess.CanPublish(session,Detail.Contract.InternalReview);
+ public string ExportAvailability=>IsBusy?"Đang xử lý…":OutcomeUnknown?"Kết quả thao tác trước chưa rõ. Tải lại trạng thái trước khi xuất PDF."
+  :Detail is null?"Lưu nháp trước khi xuất PDF để ký."
+  :IsStaff?"Admin thực hiện xuất PDF chính thức để ký."
+  :!Detail.Contract.IsCurrent?"Chỉ xuất PDF cho hợp đồng hiện hành."
+  :Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu hợp đồng cần đối soát trước khi xuất PDF."
+  :Detail.Contract.Status=="PENDING_CONFIRMATION"?"PDF chính thức đã được tạo. Chọn file trong bảng bên dưới để tải."
+  :Detail.Contract.Status!="DRAFT"?"Chỉ xuất PDF từ hợp đồng nháp hiện hành."
+  :session?.StaffWorkflowEnabled==true&&Detail.Contract.InternalReview?.Status!="APPROVED"?"Hợp đồng cần được duyệt nội bộ trước khi xuất PDF."
+  :"Có thể xuất PDF chính thức để ký; không cần bấm Lưu nháp lại sau khi duyệt.";
  public bool CanPending=>!IsStaff&&!IsBusy&&!OutcomeUnknown&&Detail?.Contract is {Status:"PENDING_CONFIRMATION",IsCurrent:true};
  public ContractEvidenceLimits? Limits{get;private set;}
- public bool CanUpload=>CanPending&&Limits is not null;
+ public bool CanUpload=>CanPending&&Limits is {} limits&&EvidenceFiles.Count()<limits.MaxFiles&&EvidenceFiles.Sum(f=>f.ByteLength)<limits.MaxTotalBytes;
  public string EvidenceHint=>Limits is {} l?$"PDF/JPG/PNG · tối đa {l.MaxFiles} file · {l.MaxFileBytes:N0} byte/file · tổng {l.MaxTotalBytes:N0} byte. Upload không tự ACTIVE; bản ký giữ nguyên bytes.":"Chưa tải được giới hạn bằng chứng từ server. Chưa cho upload để tránh dùng sai cấu hình.";
  public async Task LoadLimitsAsync()
  {
@@ -161,12 +228,15 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  private ContractTermsInput Input()=>new(){CustomerAddress=CustomerAddress,CustomerRepresentative=Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?Detail.Snapshot.Customer.Name:CustomerRepresentative,CustomerTitle=Detail?.Snapshot?.Customer.CustomerType=="INDIVIDUAL"?"":CustomerTitle,IssuerName=IssuerName,IssuerAddress=IssuerAddress,IssuerTaxCode=IssuerTaxCode,IssuerRepresentative=IssuerRepresentative,IssuerTitle=IssuerTitle,IssuerPhone=IssuerPhone.Trim(),LegalTerms=LegalTerms,LegalTermsVersion=LegalTermsVersion,Notes=Notes};
  private void Apply(ContractDetail d)
  {
+  _validateCompleteTerms=false;
+  if(Detail?.Contract.Id!=d.Contract.Id||Detail?.Contract.RowVersion!=d.Contract.RowVersion||Detail?.Contract.InternalReview?.Status!=d.Contract.InternalReview?.Status)
+   ResetReturnReview();
   Detail=d;Terms=d.Terms??new();CustomerAddress=Terms.CustomerAddress;CustomerRepresentative=Terms.CustomerRepresentative;CustomerTitle=Terms.CustomerTitle;
   IssuerName=Terms.IssuerName;IssuerAddress=Terms.IssuerAddress;IssuerTaxCode=Terms.IssuerTaxCode;IssuerRepresentative=Terms.IssuerRepresentative;IssuerTitle=Terms.IssuerTitle;IssuerPhone=Terms.IssuerPhone;
   LegalTerms=Terms.LegalTerms;LegalTermsVersion=Terms.LegalTermsVersion;Notes=Terms.Notes;
-  Files.Clear();foreach(var f in d.Files)Files.Add(f);OnPropertyChanged("");Notify();
+  SelectedDocument=null;Files.Clear();foreach(var f in d.Files)Files.Add(f);OnPropertyChanged("");Notify();
  }
- private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary),nameof(ReviewVisibility),nameof(CanSubmitReview),nameof(CanDecideReview),nameof(ReviewStatus),nameof(ReturnedReason)})OnPropertyChanged(n);}
+ private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(ExportAvailability),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary),nameof(ReviewVisibility),nameof(CanSubmitReview),nameof(CanDecideReview),nameof(ReviewStatus),nameof(ReturnedReason)})OnPropertyChanged(n);NotifyReturnReview();NotifyDocumentActions();}
  public async Task LoadAsync(long id)
  {
   if(IsBusy)return;IsBusy=true;
@@ -186,22 +256,28 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  public async Task SaveAsync()
  {
   if(!CanEdit)return;
+  _validateCompleteTerms=false;OnPropertyChanged("");
   var terms=Input();var errors=ContractTermsValidation.Validate(terms);
   if(errors.Count>0){Message=string.Join("\n",errors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));return;}
+  terms=ContractTermsValidation.Normalize(terms);
   if(Detail is null&&NewQuotationId is not >0){Message="Chọn báo giá đã được khách chấp nhận trước.";return;}
   await Execute(key=>Detail is null?api.WriteAsync(null,"",new CreateContractInput(NewQuotationId!.Value,terms),key):api.WriteAsync(Detail.Contract.Id,"draft",new UpdateContractInput(Detail.Contract.RowVersion,terms),key),"Đã lưu nháp; chưa xuất PDF hoặc gửi email.");
  }
  public async Task ReviewAsync(string action)
  {
+  if(action is not ("submit" or "approve" or "return"))return;
   if(Detail is not {} detail||(action=="submit"?!CanSubmitReview:!CanDecideReview))return;
+  if(action=="return"&&!IsReturnReviewOpen){BeginReturnReview();return;}
+  if(IsReturnReviewOpen&&action!="return")return;
   if(action=="submit"&&Input()!=Terms){Message="Lưu nội dung nháp trước khi gửi duyệt.";return;}
-  if(action=="return"&&string.IsNullOrWhiteSpace(ReviewReason)){Message="Nhập lý do trả lại.";return;}
+  if(action=="return"&&ContractReviewValidation.ReasonError(ReviewReason) is {} error)
+  {_validateReviewReason=true;NotifyReturnReview();Message=error;return;}
   object input=action=="return"
    ?new ReturnInternalReviewRequest{RowVersion=detail.Contract.RowVersion,Reason=ReviewReason.Trim()}
    :new InternalReviewVersionRequest{RowVersion=detail.Contract.RowVersion};
   var previousVersion=detail.Contract.RowVersion;
   await Execute(key=>api.WriteAsync(detail.Contract.Id,$"internal-review/{action}",input,key),"Đã cập nhật duyệt nội bộ.");
-  if(Detail?.Contract.RowVersion!=previousVersion)ReviewReason="";
+  if(Detail?.Contract.RowVersion!=previousVersion)ResetReturnReview();
  }
  public Task ActionAsync(string action,bool confirmPossibleDuplicate=false)
  {
@@ -210,6 +286,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(action=="export")
   {
    var type=Detail.Snapshot?.Customer.CustomerType;
+   _validateCompleteTerms=true;OnPropertyChanged("");
    if(type=="BUSINESS"&&!Logistics.Contracts.Customers.CustomerValidation.IsBusinessTaxCode(Detail.Snapshot?.Customer.TaxCode)){Message="Customer.TaxCode: Khách hàng doanh nghiệp cần mã số thuế gồm 10 hoặc 13 chữ số.";return Task.CompletedTask;}
    var errors=ContractTermsValidation.Validate(Input(),true,type);
    if(errors.Count>0){Message=string.Join("\n",errors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));return Task.CompletedTask;}
@@ -259,7 +336,7 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  }
  public Task DeleteAsync(long fileId)
  {
-  if(!CanPending||Detail is null)return Task.CompletedTask;
+  if(!CanPending||Detail is null||!EvidenceFiles.Any(f=>f.Id==fileId))return Task.CompletedTask;
   return Execute(key=>api.WriteAsync(Detail.Contract.Id,$"evidence/{fileId}/delete",new ContractVersionInput(Detail.Contract.RowVersion),key),"Đã bỏ file khỏi bộ bằng chứng.");
  }
  public Task ReorderAsync(IReadOnlyList<long> ids)
@@ -267,7 +344,12 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(!CanPending||Detail is null)return Task.CompletedTask;
   return Execute(key=>api.WriteAsync(Detail.Contract.Id,"evidence/order",new ContractFileOrderInput(Detail.Contract.RowVersion,ids),key),"Đã lưu thứ tự bằng chứng.");
  }
- public Task<byte[]> DownloadAsync(ContractFileInfo file)=>!IsStaff&&Detail is not null?api.DownloadAsync(Detail.Contract.Id,file.Id):throw new InvalidOperationException();
+ public async Task<byte[]> DownloadAsync(ContractFileInfo file)
+ {
+  if(IsStaff||IsBusy||Detail is null||!ContainsDocument(file))throw new InvalidOperationException("Chọn file thuộc hợp đồng trước khi tải.");
+  IsBusy=true;
+  try{return await api.DownloadAsync(Detail.Contract.Id,file.Id);}finally{IsBusy=false;}
+ }
  public async Task ReadDepositAsync(){if(Detail is null||IsBusy)return;try{DepositSummary="Trạng thái cọc từ module thanh toán: "+await api.DepositAsync(Detail.Contract.Id);}catch(Exception e){DepositSummary="Chưa xác minh: "+e.Message;}}
  public async Task CheckDepositAsync()
  {

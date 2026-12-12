@@ -121,17 +121,17 @@ public sealed partial class TransportRequestPostgreSqlTests
             await using var db=Db();
             await Assert.ThrowsAsync<ConflictException>(()=>action=="approve"
                 ? (Task)Reviewer(db).ApproveAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion+99},actor)
-                : action=="reject" ? Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion+99,Reason="valid"},actor)
+                : action=="reject" ? Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion+99,Reason="Lý do kiểm thử"},actor)
                 : Reviewer(db).DeleteDraftAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion},actor));
         }
-        await using(var db=Db())await Assert.ThrowsAsync<ForbiddenException>(()=>Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="valid"},long.MaxValue));
+        await using(var db=Db())await Assert.ThrowsAsync<ForbiddenException>(()=>Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="Lý do kiểm thử"},long.MaxValue));
         await using(var setup=Db())await setup.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.accounts SET status='LOCKED' WHERE account_id={actor}");
-        try { await using var db=Db();await Assert.ThrowsAsync<ForbiddenException>(()=>Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="valid"},actor)); }
+        try { await using var db=Db();await Assert.ThrowsAsync<ForbiddenException>(()=>Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="Lý do kiểm thử"},actor)); }
         finally {await using var setup=Db();await setup.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.accounts SET status='ACTIVE' WHERE account_id={actor}");}
         await using(var db=Db())
         {
-            var result=await Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="valid"},actor);
-            await Assert.ThrowsAsync<ConflictException>(()=>Reviewer(db).RejectAsync(result.Request.Id,new(){RowVersion=result.Request.RowVersion,Reason="again"},actor));
+            var result=await Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="Lý do kiểm thử"},actor);
+            await Assert.ThrowsAsync<ConflictException>(()=>Reviewer(db).RejectAsync(result.Request.Id,new(){RowVersion=result.Request.RowVersion,Reason="Lý do kiểm thử lần hai"},actor));
             await Assert.ThrowsAsync<ConflictException>(()=>Reviewer(db).ApproveAsync(result.Request.Id,new(){RowVersion=result.Request.RowVersion},actor));
         }
     }
@@ -156,7 +156,7 @@ public sealed partial class TransportRequestPostgreSqlTests
     public async Task AuditOrResponseFailureRollsBackDecisionAndVersion()
     {
         var actor=await ReviewActor();var pending=await PendingReview();
-        await using(var db=Intercepted(new FailAudit()))await Assert.ThrowsAsync<IOException>(()=>Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="valid"},actor));
+        await using(var db=Intercepted(new FailAudit()))await Assert.ThrowsAsync<IOException>(()=>Reviewer(db).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="Lý do kiểm thử"},actor));
         await using(var db=Db())await Assert.ThrowsAsync<IOException>(()=>Reviewer(db,read:new FailingRead()).ApproveAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion},actor));
         await using var check=Db();var root=await check.TransportRequests.SingleAsync(r=>r.Id==pending.Request.Id);
         Assert.Equal(TransportRequestStatus.PendingReview,root.Status);Assert.Equal(pending.Request.RowVersion,root.RowVersion);
@@ -189,7 +189,7 @@ public sealed partial class TransportRequestPostgreSqlTests
         // Fresh contexts for each failed operation; an old Map receipt cannot bypass active root lookup.
         await using(var db=Db())await Assert.ThrowsAsync<NotFoundException>(()=>Service(db).UpdateDraftAsync(draft.Request.Id,Update(draft)));
         await using(var db=Db())await Assert.ThrowsAsync<NotFoundException>(()=>Service(db).SubmitAsync(draft.Request.Id,new(){RowVersion=draft.Request.RowVersion}));
-        await using(var db=Db())await Assert.ThrowsAsync<NotFoundException>(()=>Reviewer(db).RejectAsync(draft.Request.Id,new(){RowVersion=draft.Request.RowVersion,Reason="valid"},actor));
+        await using(var db=Db())await Assert.ThrowsAsync<NotFoundException>(()=>Reviewer(db).RejectAsync(draft.Request.Id,new(){RowVersion=draft.Request.RowVersion,Reason="Lý do kiểm thử"},actor));
         await using(var db=Db())await Assert.ThrowsAsync<NotFoundException>(()=>Reviewer(db).ApproveAsync(draft.Request.Id,new(){RowVersion=draft.Request.RowVersion},actor));
         await using(var db=Db())await Assert.ThrowsAsync<NotFoundException>(()=>Reviewer(db).DeleteDraftAsync(draft.Request.Id,new(){RowVersion=draft.Request.RowVersion},actor));
     }
@@ -229,7 +229,7 @@ public sealed partial class TransportRequestPostgreSqlTests
         await using var first=Intercepted(gate);await using var second=Db();await second.Database.OpenConnectionAsync();
         var approve=Decision(Reviewer(first).ApproveAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion},actor));
         await gate.Locked.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var reject=Decision(Reviewer(second).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="valid"},actor));
+        var reject=Decision(Reviewer(second).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="Lý do kiểm thử"},actor));
         try{await WaitForBlocked(((NpgsqlConnection)second.Database.GetDbConnection()).ProcessID);}finally{gate.Release.TrySetResult();}
         Assert.Equal(new[]{true,false},await Task.WhenAll(approve,reject));
         await using var check=Db();Assert.Equal(1,await check.AuditLogs.CountAsync(a=>a.EntityType=="TRANSPORT_REQUEST"&&a.EntityId==pending.Request.Id));
@@ -257,7 +257,7 @@ public sealed partial class TransportRequestPostgreSqlTests
         await holder.TransportRequests.FromSqlInterpolated($"SELECT * FROM public.transport_requests WHERE request_id={pending.Request.Id} FOR UPDATE").ToListAsync();
         await using(var db=Db())await Assert.ThrowsAsync<ConflictException>(()=>Reviewer(db).ApproveAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion},actor));
         await tx.RollbackAsync();
-        await using var fresh=Db();var result=await Reviewer(fresh).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="valid"},actor);
+        await using var fresh=Db();var result=await Reviewer(fresh).RejectAsync(pending.Request.Id,new(){RowVersion=pending.Request.RowVersion,Reason="Lý do kiểm thử"},actor);
         Assert.Equal("Rejected",result.Request.Status);
     }
 

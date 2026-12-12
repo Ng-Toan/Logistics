@@ -3,10 +3,34 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Cập nhật khách hàng"
         Width="480"
-        Height="650"
-        ResizeMode="NoResize"
+        Height="720"
+        MinWidth="420" MinHeight="420"
+        MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width, Mode=OneWay}"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height, Mode=OneWay}"
+        ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterOwner"
         Closing="Window_Closing">
+    <Window.Resources>
+        <Style TargetType="TextBox">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="10,0"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="8,0"/>
+        </Style>
+        <Style x:Key="FieldError" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#B91C1C"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="LineHeight" Value="14"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}, Mode=OneWay}"/>
+            <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Hidden"/></Trigger></Style.Triggers>
+        </Style>
+    </Window.Resources>
 
     <Grid Margin="24">
         <Grid.RowDefinitions>
@@ -20,12 +44,14 @@
                    FontWeight="SemiBold"
                    Margin="0,0,0,18"/>
 
-        <StackPanel x:Name="FormPanel" Grid.Row="1">
+        <ScrollViewer x:Name="FormViewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="FormPanel">
             <TextBlock Text="Tên khách hàng"/>
             <TextBox x:Name="CustomerNameBox"
                      Height="30"
-                     Margin="0,5,0,12"
+                     Margin="0,5,0,2"
                      MaxLength="200"/>
+            <TextBlock x:Name="CustomerNameErrorText" Style="{StaticResource FieldError}"/>
 
             <TextBlock Text="Loại khách hàng"/>
             <ComboBox x:Name="CustomerTypeBox"
@@ -39,21 +65,23 @@
             <TextBlock Text="Mã số thuế — dành cho doanh nghiệp"/>
             <TextBox x:Name="TaxCodeBox"
                      Height="30"
-                     Margin="0,5,0,12"
+                     Margin="0,5,0,2"
                      MaxLength="13"/>
+            <TextBlock x:Name="TaxCodeErrorText" Style="{StaticResource FieldError}"/>
 
             <TextBlock Text="Điện thoại"/>
             <TextBox x:Name="PhoneBox"
                      Height="30"
-                     Margin="0,5,0,12"
+                     Margin="0,5,0,2"
                      />
-            <TextBlock x:Name="PhoneErrorText" Foreground="#B91C1C" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock x:Name="PhoneErrorText" Style="{StaticResource FieldError}"/>
 
             <TextBlock Text="Email"/>
             <TextBox x:Name="EmailBox"
                      Height="30"
-                     Margin="0,5,0,12"
+                     Margin="0,5,0,2"
                      MaxLength="255"/>
+            <TextBlock x:Name="EmailErrorText" Style="{StaticResource FieldError}"/>
             <TextBlock Text="Trạng thái hoạt động"/>
 
             <ComboBox x:Name="ActivityStatusBox"
@@ -66,6 +94,7 @@
                        TextWrapping="Wrap"
                        Foreground="#B54708"/>
         </StackPanel>
+        </ScrollViewer>
 
         <StackPanel Grid.Row="2"
                     Orientation="Horizontal"

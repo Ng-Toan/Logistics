@@ -146,6 +146,21 @@ public sealed class CustomerApiClientTests
         Assert.Equal("Hồ sơ đã thay đổi.", error.Message);
     }
 
+    [Fact]
+    public async Task CreateConflictPreservesDuplicateEmailDetailForInlineFeedback()
+    {
+        var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+        {
+            Content = JsonContent.Create(new { detail = "Email đã được sử dụng." })
+        }));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Client(handler).CreateAsync(new()
+        {
+            CustomerName = "Test customer", CustomerType = "INDIVIDUAL", Phone = "0901234567", Email = "existing@gmail.com"
+        }));
+        Assert.Equal("Email đã được sử dụng.", error.Message);
+        Assert.Equal(1, handler.Calls);
+    }
+
     private static Task Call(ICustomerApiClient client, string operation) => operation switch
     {
         "list" => client.GetListAsync(),

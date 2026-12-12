@@ -46,8 +46,10 @@ public sealed class PaginationTests
         Assert.Equal(4, page.TotalCount);
         Assert.Equal(new long[] { 2, 1 }, page.Items.Select(r => r.Id));
         Assert.Empty((await service.GetPageAsync(new() { Page = int.MaxValue, PageSize = 100 })).Items);
-        // Characterize existing InMemory behavior; this is not a new search policy or a PG collation test.
-        Assert.Empty((await service.GetPageAsync(new() { Search = "FIXTURE" })).Items);
+        Assert.Equal(5, (await service.GetPageAsync(new() { Search = "  FIXTURE  " })).TotalCount);
+        Assert.Equal(3, Assert.Single((await service.GetPageAsync(new() { Search = "req000003" })).Items).Id);
+        Assert.Equal(4, (await service.GetPageAsync(new() { Search = "CUSTOMER", Status = "Draft" })).TotalCount);
+        Assert.Empty((await service.GetPageAsync(new() { Search = "no match", Status = "Draft" })).Items);
         await Assert.ThrowsAsync<Logistics.Application.Common.Exceptions.BadRequestException>(() => service.GetPageAsync(new() { Status = "invalid" }));
     }
 }

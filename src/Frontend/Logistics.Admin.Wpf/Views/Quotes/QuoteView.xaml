@@ -4,8 +4,8 @@
             <ResourceDictionary.MergedDictionaries>
                 <ui:ThemesDictionary Theme="Light" />
                 <ui:ControlsDictionary />
-                <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml" />
                 <ResourceDictionary Source="../Requests/RequestStyles.xaml" />
+                <ResourceDictionary Source="QuoteListStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <local:QuoteStatusConverter x:Key="StatusText" />
             <local:QuoteReviewStatusConverter x:Key="ReviewStatusText" />
@@ -32,18 +32,23 @@
         </StackPanel>
 
         <Border Grid.Row="1" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,14">
-            <Grid IsEnabled="{Binding CanSelect}">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="240" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,12,0">
                     <TextBlock Text="Tìm báo giá, yêu cầu hoặc khách hàng" Foreground="#667085" Margin="0,0,0,6" />
-                    <controls:FluentSearchBox Height="36" Padding="10,0" VerticalContentAlignment="Center" Style="{DynamicResource {x:Type ui:TextBox}}" ClearButtonEnabled="True" AutomationProperties.Name="Tìm báo giá, yêu cầu hoặc khách hàng" PlaceholderText="Nhập mã báo giá, mã yêu cầu hoặc tên khách hàng" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" KeyDown="Search_KeyDown" />
+                    <DockPanel>
+                        <Button x:Name="SearchQuotesButton" DockPanel.Dock="Right" Content="Tìm" Tag="Search24" Style="{StaticResource WorkspaceToolbarButton}"
+                                Height="36" Margin="8,0,0,0" Command="{Binding SearchCommand}"/>
+                        <controls:FluentSearchBox x:Name="QuoteSearchBox" Height="36" Padding="10,0" VerticalContentAlignment="Center" Style="{DynamicResource {x:Type ui:TextBox}}" ClearButtonEnabled="True" AutomationProperties.Name="Tìm báo giá, yêu cầu hoặc khách hàng" PlaceholderText="Nhập mã báo giá, mã yêu cầu hoặc tên khách hàng" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" KeyDown="Search_KeyDown" />
+                    </DockPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="1">
                     <TextBlock Text="Trạng thái" Foreground="#667085" Margin="0,0,0,6" />
-                    <ComboBox Style="{StaticResource RequestListStatusFilter}" ItemsSource="{Binding StatusOptions}" SelectedValuePath="Code" SelectedValue="{Binding Status, Mode=TwoWay}" SelectionChanged="Status_Changed" />
+                    <ComboBox x:Name="QuoteStatusFilter" Style="{StaticResource QuoteStatusSelector}" DisplayMemberPath="Label" ItemsSource="{Binding StatusOptions}"
+                              IsEnabled="{Binding CanFilterStatus}" SelectedValuePath="Code" SelectedValue="{Binding Status, Mode=TwoWay}" SelectionChanged="Status_Changed" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -57,22 +62,26 @@
         <TextBlock Grid.Row="3" Text="{Binding Message}" Style="{StaticResource ListFeedback}" />
 
         <Border Grid.Row="4" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8">
-            <DataGrid Style="{StaticResource WorkspaceDataGrid}" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" IsEnabled="{Binding CanSelect}" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="White" BorderThickness="0">
+            <DataGrid x:Name="QuotesGrid" Style="{StaticResource WorkspaceDataGrid}" RowStyle="{StaticResource QuoteSelectedRow}" CellStyle="{StaticResource QuoteSelectedCell}" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" IsEnabled="{Binding CanSelect}" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="White" BorderThickness="0">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Mã báo giá" Binding="{Binding QuotationNumber}" Width="135" MinWidth="110" ElementStyle="{StaticResource CellText}" />
                     <DataGridTextColumn Header="Yêu cầu" Binding="{Binding RequestCode}" Width="130" MinWidth="100" ElementStyle="{StaticResource CellText}" />
                     <DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="155" ElementStyle="{StaticResource CellText}" />
-                    <DataGridTemplateColumn Header="Trạng thái" Width="185" MinWidth="145">
+                    <DataGridTemplateColumn Header="Trạng thái" Width="185" MinWidth="170" HeaderStyle="{StaticResource QuoteStateHeader}">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Status, Converter={StaticResource StatusText}}" Style="{StaticResource ListStatusBadge}" />
+                                <Border Style="{StaticResource QuoteStateBadge}" ToolTip="{Binding Status, Converter={StaticResource StatusText}}">
+                                    <TextBlock Text="{Binding Status, Converter={StaticResource StatusText}}" Style="{StaticResource QuoteStateText}"/>
+                                </Border>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn x:Name="ReviewColumn" Header="Duyệt nội bộ" Width="150" MinWidth="125">
+                    <DataGridTemplateColumn x:Name="ReviewColumn" Header="Duyệt nội bộ" Width="175" MinWidth="170" HeaderStyle="{StaticResource QuoteStateHeader}">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding InternalReview, Converter={StaticResource ReviewStatusText}}" Style="{StaticResource ListStatusBadge}"/>
+                                <Border Style="{StaticResource QuoteReviewBadge}" ToolTip="{Binding InternalReview, Converter={StaticResource ReviewStatusText}}">
+                                    <TextBlock Text="{Binding InternalReview, Converter={StaticResource ReviewStatusText}}" Style="{StaticResource QuoteStateText}"/>
+                                </Border>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

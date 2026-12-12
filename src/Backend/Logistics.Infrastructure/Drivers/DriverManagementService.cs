@@ -16,7 +16,6 @@ namespace Logistics.Infrastructure.Drivers;
 
 internal sealed class DriverManagementService : IDriverManagementService
 {
-    private static readonly Regex PhonePattern = new(@"^\+?[0-9]{9,15}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private readonly LogisticsDbContext _db;
     private readonly IPasswordHasher _passwordHasher;
     private readonly TimeProvider _timeProvider;
@@ -62,7 +61,7 @@ internal sealed class DriverManagementService : IDriverManagementService
         if (vehicleTypeId is not null)
             query = query.Where(driver => driver.VehicleTypeId == vehicleTypeId);
 
-        var rows = await query.OrderBy(driver => driver.DriverCode).ToListAsync(cancellationToken);
+        var rows = await query.OrderByDescending(driver => driver.Id).ToListAsync(cancellationToken);
         var ids = rows.Select(driver => driver.Id).ToArray();
         var assignedIds = await GetDriversWithUnfinishedTripsAsync(ids, cancellationToken);
         var assigned = assignedIds.ToHashSet();
@@ -147,7 +146,7 @@ internal sealed class DriverManagementService : IDriverManagementService
                 VehicleTypeId = request.VehicleTypeId,
                 DriverCode = $"TMP-{Guid.NewGuid():N}"[..24],
                 FullName = request.FullName.Trim(),
-                Phone = request.Phone.Trim(),
+                Phone = DriverProfileValidation.NormalizePhone(request.Phone),
                 Email = request.Email.Trim(),
                 LicenseNumber = request.LicenseNumber.Trim(),
                 LicenseExpiresAt = request.LicenseExpiresAt,
@@ -191,6 +190,8 @@ internal sealed class DriverManagementService : IDriverManagementService
         try
         {
             var driver = await LockDriverAsync(driverId, cancellationToken);
+            if(DriverProfileValidation.ExpiryError(request.LicenseExpiresAt,DriverProfileValidation.Today(_timeProvider),driver.LicenseExpiresAt) is {} expiryError)
+                throw FieldValidation(nameof(request.LicenseExpiresAt),expiryError);
             var account = await LockAccountAsync(driver.AccountId, cancellationToken);
             var hasUnfinishedTrip = await HasUnfinishedTripAsync(driver.Id, cancellationToken);
             var operationalChange = driver.VehicleTypeId != request.VehicleTypeId
@@ -203,7 +204,7 @@ internal sealed class DriverManagementService : IDriverManagementService
 
             var wasTerminated = driver.EmploymentStatus == DriverEmploymentStatus.Terminated;
             driver.FullName = request.FullName.Trim();
-            driver.Phone = request.Phone.Trim();
+            driver.Phone = DriverProfileValidation.NormalizePhone(request.Phone);
             driver.Email = request.Email.Trim();
             driver.LicenseNumber = request.LicenseNumber.Trim();
             driver.LicenseExpiresAt = request.LicenseExpiresAt;
@@ -345,38 +346,24 @@ internal sealed class DriverManagementService : IDriverManagementService
             throw FieldValidation("VehicleTypeId", "Loại xe không tồn tại hoặc đã ngừng hoạt động.");
     }
 
-    private static void ValidateCreateRequest(CreateDriverRequest request)
+    private void ValidateCreateRequest(CreateDriverRequest request)
     {
-        var errors = new Dictionary<string, string[]>();
+        var errors = DriverProfileValidation.Validate(request.FullName,request.Phone,request.Email,request.LicenseNumber,true).ToDictionary(p=>p.Key,p=>p.Value);
+        if(DriverProfileValidation.NewDriverVehicleError(request.VehicleTypeId) is {} vehicleError)
+            errors[nameof(request.VehicleTypeId)]=[vehicleError];
         AddStringError(errors, nameof(request.TemporaryPassword), request.TemporaryPassword, 12, 128, "Mật khẩu tạm phải có từ 12 đến 128 ký tự.");
-        ValidateProfileFields(request.FullName, request.Phone, request.Email, request.LicenseNumber, errors);
-        if (request.Email?.Trim().Length > 100 && !errors.ContainsKey(nameof(Driver.Email)))
-            errors[nameof(Driver.Email)] = ["Email dùng làm username khi tạo Driver nên tối đa 100 ký tự."];
+        if(DriverProfileValidation.ExpiryError(request.LicenseExpiresAt,DriverProfileValidation.Today(_timeProvider)) is {} expiryError)
+            errors[nameof(request.LicenseExpiresAt)]=[expiryError];
         if (errors.Count > 0)
             throw new ValidationException(errors);
     }
 
     private static void ValidateUpdateRequest(UpdateDriverRequest request)
     {
-        var errors = new Dictionary<string, string[]>();
-        ValidateProfileFields(request.FullName, request.Phone, request.Email, request.LicenseNumber, errors);
+        var errors = DriverProfileValidation.Validate(request.FullName,request.Phone,request.Email,request.LicenseNumber,false).ToDictionary(p=>p.Key,p=>p.Value);
+        if(request.LicenseExpiresAt==default)errors[nameof(request.LicenseExpiresAt)]=["Vui lòng chọn ngày hết hạn giấy phép lái xe."];
         if (errors.Count > 0)
             throw new ValidationException(errors);
-    }
-
-    private static void ValidateProfileFields(string fullName, string phone, string? email, string licenseNumber, Dictionary<string, string[]> errors)
-    {
-        AddStringError(errors, nameof(Driver.FullName), fullName, 2, 200, "Họ tên phải có từ 2 đến 200 ký tự.");
-        var normalizedPhone = phone.Trim();
-        if (!PhonePattern.IsMatch(normalizedPhone))
-            errors[nameof(Driver.Phone)] = ["Số điện thoại phải có 9–15 chữ số và chỉ có thể bắt đầu bằng dấu +."];
-        var normalizedEmail = email?.Trim();
-        if (string.IsNullOrWhiteSpace(normalizedEmail) || normalizedEmail.Length > 255
-            || !MailAddress.TryCreate(normalizedEmail, out var address)
-            || !string.Equals(address.Address, normalizedEmail, StringComparison.OrdinalIgnoreCase))
-            errors[nameof(Driver.Email)] = ["Email liên lạc là bắt buộc, phải đúng định dạng và tối đa 255 ký tự."];
-        if (string.IsNullOrWhiteSpace(licenseNumber) || licenseNumber.Trim().Length > 50)
-            errors[nameof(Driver.LicenseNumber)] = ["Số giấy phép lái xe là bắt buộc và tối đa 50 ký tự."];
     }
 
     private static void AddStringError(Dictionary<string, string[]> errors, string field, string? value, int min, int max, string message)
@@ -404,9 +391,9 @@ internal sealed class DriverManagementService : IDriverManagementService
     private static string ValidateActionReason(string? value)
     {
         var reason = value?.Trim();
-        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
-            throw FieldValidation("Reason", "Vui lòng nhập lý do (tối đa 500 ký tự).");
-        return reason;
+        if (DriverProfileValidation.ReasonError(reason) is {} error)
+            throw FieldValidation("Reason", error);
+        return reason!;
     }
 
     private static string GenerateTemporaryPassword()

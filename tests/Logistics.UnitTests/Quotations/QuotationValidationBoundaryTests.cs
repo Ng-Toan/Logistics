@@ -9,6 +9,8 @@ public sealed class QuotationValidationBoundaryTests
  {ClientKey=Guid.NewGuid(),ChargeType="ADJUSTMENT",Description=description!,Quantity=quantity,UnitPrice=price,SequenceNumber=1};
  private static IReadOnlyDictionary<string,string[]> Check(QuotationChargeInput line)=>QuotationDraftValidator.Validate(new CreateQuotationDraftRequest{RequestId=1,Items=[line]});
  [Theory][InlineData("",false)][InlineData(" \t\r\n",false)][InlineData(null,false)][InlineData(" Phí có dấu ",true)]
+ [InlineData("123",false)][InlineData("١٢٣",false)][InlineData("---",false)]
+ [InlineData("Phí bốc xếp đợt 2",true)][InlineData("3M",true)][InlineData("Phí\nvận chuyển",true)]
  public void Description_is_required_and_trimmed(string? value,bool valid)
   =>Assert.Equal(valid,!Check(Line(description:value)).ContainsKey("Items[0].Description"));
  [Fact]public void Description_exact_boundary_and_quantity_numeric_boundaries()

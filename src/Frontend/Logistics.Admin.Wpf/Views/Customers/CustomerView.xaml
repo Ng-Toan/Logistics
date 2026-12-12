@@ -7,6 +7,27 @@
                 <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml" />
                 <ResourceDictionary Source="../Requests/RequestStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="CustomerBadge" TargetType="Border">
+                <Setter Property="Height" Value="28" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Background" Value="#F1F5F9" />
+                <Setter Property="BorderBrush" Value="#CBD5E1" />
+                <Setter Property="TextElement.Foreground" Value="#475569" />
+            </Style>
+            <Style x:Key="CustomerBadgeText" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="CustomerStatusHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource WorkspaceGridHeader}">
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid Background="#F5F7FB">
@@ -40,6 +61,36 @@
             <Border Grid.Row="3" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8">
                 <Grid>
                     <DataGrid x:Name="CustomersGrid" Style="{StaticResource WorkspaceDataGrid}" ItemsSource="{Binding Customers}" SelectionChanged="CustomersGrid_SelectionChanged" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="White" BorderThickness="0">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow" BasedOn="{StaticResource WorkspaceGridRow}">
+                                <Setter Property="MinHeight" Value="44" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="#BFDBFE" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell" BasedOn="{StaticResource WorkspaceGridCell}">
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="DataGridCell">
+                                            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter VerticalAlignment="Center" />
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="#BFDBFE" />
+                                        <Setter Property="Foreground" Value="#172033" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.CellStyle>
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Mã khách hàng" Binding="{Binding CustomerCode}" Width="120" MinWidth="95" ElementStyle="{StaticResource CellText}" />
                             <DataGridTextColumn Header="Tên khách hàng" Binding="{Binding CustomerName}" Width="2*" MinWidth="140" ElementStyle="{StaticResource CellText}" />
@@ -62,13 +113,24 @@
                             </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Điện thoại" Binding="{Binding Phone}" Width="115" MinWidth="100" ElementStyle="{StaticResource CellText}" />
                             <DataGridTextColumn Header="Email" Binding="{Binding Email}" Width="2*" MinWidth="155" ElementStyle="{StaticResource CellText}" />
-                            <DataGridTemplateColumn Header="Hoạt động" Width="135" MinWidth="130">
+                            <DataGridTemplateColumn Header="Hoạt động" Width="155" MinWidth="150" HeaderStyle="{StaticResource CustomerStatusHeader}">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock>
+                                        <Border>
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CustomerBadge}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                            <Setter Property="Background" Value="#DCFCE7" />
+                                                            <Setter Property="BorderBrush" Value="#86EFAC" />
+                                                            <Setter Property="TextElement.Foreground" Value="#166534" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock>
                                             <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource ListStatusBadge}">
-                                                    <Setter Property="TextWrapping" Value="NoWrap" />
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CustomerBadgeText}">
                                                     <Setter Property="Text" Value="Ngừng sử dụng" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
@@ -77,16 +139,32 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </TextBlock.Style>
-                                        </TextBlock>
+                                            </TextBlock>
+                                        </Border>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Xác minh email" Width="130" MinWidth="110">
+                            <DataGridTemplateColumn Header="Xác minh email" Width="155" MinWidth="150" HeaderStyle="{StaticResource CustomerStatusHeader}">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock>
+                                        <Border>
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CustomerBadge}">
+                                                    <Setter Property="Background" Value="#FEF3C7" />
+                                                    <Setter Property="BorderBrush" Value="#FCD34D" />
+                                                    <Setter Property="TextElement.Foreground" Value="#92400E" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsEmailVerified}" Value="True">
+                                                            <Setter Property="Background" Value="#DCFCE7" />
+                                                            <Setter Property="BorderBrush" Value="#86EFAC" />
+                                                            <Setter Property="TextElement.Foreground" Value="#166534" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock>
                                             <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource ListWarningBadge}">
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CustomerBadgeText}">
                                                     <Setter Property="Text" Value="Chưa xác minh" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsEmailVerified}" Value="True">
@@ -95,7 +173,8 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </TextBlock.Style>
-                                        </TextBlock>
+                                            </TextBlock>
+                                        </Border>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

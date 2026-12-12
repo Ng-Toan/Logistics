@@ -33,7 +33,7 @@ public sealed class CustomerPhonePostgreSqlTests
   Assert.Equal(CustomerEmailVerificationResult.Verified,await service.ProcessEmailVerificationAsync(new(){Token=token.Token,Decision="ACCEPT"}));db.ChangeTracker.Clear();
   c=await service.GetByIdAsync(c.Id);Assert.Equal("+84901234567",c.Phone);
   await service.DeactivateAsync(c.Id,c.RowVersion);db.ChangeTracker.Clear();c=await service.GetByIdAsync(c.Id);Assert.False(c.IsActive);Assert.Equal("+84901234567",c.Phone);
-  await Assert.ThrowsAsync<ValidationException>(()=>service.UpdateAsync(c.Id,Input("090-1234567","Must not persist")));db.ChangeTracker.Clear();
+  await Assert.ThrowsAsync<ValidationException>(()=>service.UpdateAsync(c.Id,Input("+85901234567","Must not persist")));db.ChangeTracker.Clear();
   var after=await service.GetByIdAsync(c.Id);Assert.Equal(c.CustomerName,after.CustomerName);Assert.Equal(c.RowVersion,after.RowVersion);
   c=await service.UpdateAsync(c.Id,Input(" 0909998888 ",c.CustomerName));Assert.Equal("0909998888",c.Phone);
  }

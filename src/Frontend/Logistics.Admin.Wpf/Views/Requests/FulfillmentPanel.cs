@@ -12,28 +12,79 @@ namespace Logistics.Admin.Wpf.Views.Requests;
 public sealed class FulfillmentPanel:UserControl
 {
     private readonly StackPanel body=new(){Margin=new(12)};
+    private readonly HashSet<long> openingRequests = [];
+    private readonly Dictionary<long,List<Button>> requestLinks = [];
     public static readonly DependencyProperty ProgressProperty=DependencyProperty.Register(nameof(Progress),typeof(RequestFulfillment),typeof(FulfillmentPanel),new PropertyMetadata(null,Changed));
     public static readonly DependencyProperty ShowProgressProperty=DependencyProperty.Register(nameof(ShowProgress),typeof(bool),typeof(FulfillmentPanel),new PropertyMetadata(true,Changed));
     public bool ShowProgress{get=>(bool)GetValue(ShowProgressProperty);set=>SetValue(ShowProgressProperty,value);}
     public static readonly DependencyProperty AllowTripNavigationProperty=DependencyProperty.Register(nameof(AllowTripNavigation),typeof(bool),typeof(FulfillmentPanel),new PropertyMetadata(false,Changed));
     public RequestFulfillment? Progress{get=>(RequestFulfillment?)GetValue(ProgressProperty);set=>SetValue(ProgressProperty,value);}
     public bool AllowTripNavigation{get=>(bool)GetValue(AllowTripNavigationProperty);set=>SetValue(AllowTripNavigationProperty,value);}
+    public static readonly DependencyProperty CurrentRequestIdProperty=DependencyProperty.Register(nameof(CurrentRequestId),typeof(long),typeof(FulfillmentPanel),new PropertyMetadata(0L,Changed));
+    public long CurrentRequestId{get=>(long)GetValue(CurrentRequestIdProperty);set=>SetValue(CurrentRequestIdProperty,value);}
+    public static readonly DependencyProperty CurrentTripIdProperty=DependencyProperty.Register(nameof(CurrentTripId),typeof(long),typeof(FulfillmentPanel),new PropertyMetadata(0L,Changed));
+    public long CurrentTripId{get=>(long)GetValue(CurrentTripIdProperty);set=>SetValue(CurrentTripIdProperty,value);}
     internal Action<long>? RequestNavigation {get;set;}
+    internal Func<long,Task>? RequestNavigationAsync {get;set;}
     internal Action<long>? TripNavigation {get;set;}
-    public FulfillmentPanel(){Content=body;Build();}
+    public FulfillmentPanel()
+    {
+        Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Logistics.Admin.Wpf;component/Resources/FluentWorkspace.xaml",UriKind.Relative)});
+        Content=body;Build();
+    }
     private static void Changed(DependencyObject target,DependencyPropertyChangedEventArgs args)=>((FulfillmentPanel)target).Build();
     private void Text(string text,bool heading=false)=>body.Children.Add(new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,8),FontWeight=heading?FontWeights.SemiBold:FontWeights.Normal,FontSize=heading?16:13,Foreground=new SolidColorBrush(Color.FromRgb(51,65,85))});
-    private static Button Link(string text,Action open)
-    {var b=new Button{Content=text,Margin=new(0,0,8,6),Padding=new(10,5,10,5)};b.Click+=(_,_)=>open();return b;}
-    private void Request(long id){if(RequestNavigation is {} open)open(id);else new TransportRequestDetailWindow(id){Owner=Window.GetWindow(this)}.Show();}
-    private void Trip(long id){if(TripNavigation is {} open)open(id);else new Trips.TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(),id,true){Owner=Window.GetWindow(this)}.Show();}
+    private Button Link(string text,Func<Task> open)
+    {
+        var b=new Button{Content=text,Tag="Open24",Style=(Style)FindResource("WorkspaceToolbarButton"),Height=38,
+            HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,0,8,6),Padding=new(12,0,12,0)};
+        b.Click+=async(_,_)=>
+        {
+            if(!b.IsEnabled)return;
+            b.IsEnabled=false;
+            try{await open();}
+            catch(Exception error) when(error is not OutOfMemoryException){Text("Không mở được chi tiết. Vui lòng thử lại.");}
+            finally{b.IsEnabled=true;}
+        };
+        return b;
+    }
+    private Button RequestLink(string text,long id)
+    {
+        var button=Link(text,()=>Request(id));
+        button.ToolTip="Xem chi tiết yêu cầu vận chuyển";
+        if(!requestLinks.TryGetValue(id,out var links))requestLinks[id]=links=[];
+        links.Add(button);button.IsEnabled=!openingRequests.Contains(id);
+        return button;
+    }
+    private async Task Request(long id)
+    {
+        if(id==CurrentRequestId || !openingRequests.Add(id))return;
+        SetRequestLinksEnabled(id,false);
+        try
+        {
+            if(RequestNavigationAsync is {} asyncOpen)await asyncOpen(id);
+            else if(RequestNavigation is {} open)open(id);
+            else await TransportRequestDetailWindow.OpenOrActivate(id,Window.GetWindow(this)).InitialLoad;
+        }
+        finally{openingRequests.Remove(id);SetRequestLinksEnabled(id,true);}
+    }
+    private void SetRequestLinksEnabled(long id,bool enabled)
+    {if(requestLinks.TryGetValue(id,out var links))foreach(var link in links)link.IsEnabled=enabled;}
+    private void Trip(long id)
+    {
+        if(id==CurrentTripId)return;
+        if(TripNavigation is {} open)open(id);
+        else if(Window.GetWindow(this) is TransportRequestDetailWindow request&&request.TryReturnToTrip(id))return;
+        else Trips.TripDetailWindow.OpenOrActivate(App.Services.GetRequiredService<ITripApiClient>(),id,true,Window.GetWindow(this));
+    }
     private void Build()
     {
-        body.Children.Clear();var p=Progress;if(ShowProgress)Text(FulfillmentPresentation.Label(p),true);if(p==null){if(!ShowProgress)Text("Chưa có căn cứ nghĩa vụ vận chuyển.");return;}
+        body.Children.Clear();requestLinks.Clear();var p=Progress;if(ShowProgress)Text(FulfillmentPresentation.Label(p),true);if(p==null){if(!ShowProgress)Text("Chưa có căn cứ nghĩa vụ vận chuyển.");return;}
         if(p.RootRequestId is {} root)
         {
             Text(p.RequestId==root?$"Yêu cầu gốc {p.RootRequestCode}":$"Hồ sơ giao bổ sung · Thuộc yêu cầu gốc {p.RootRequestCode}",true);
-            body.Children.Add(Link($"Mở yêu cầu gốc {p.RootRequestCode}",()=>Request(root)));
+            if(root==CurrentRequestId)Text($"Đang xem yêu cầu gốc {p.RootRequestCode}");
+            else body.Children.Add(RequestLink($"Mở yêu cầu gốc {p.RootRequestCode}",root));
         }
         if(ShowProgress)Text($"Trạng thái hồ sơ đang xem: {FulfillmentPresentation.Status(p.RequestStatus)} · Trạng thái yêu cầu gốc: {FulfillmentPresentation.Status(p.RootStatus)}");
         foreach(var issue in p.Issues)Text(FulfillmentPresentation.Issue(issue));
@@ -43,7 +94,7 @@ public sealed class FulfillmentPanel:UserControl
         if(TryFindResource("WorkspaceDataGrid") is Style gridStyle)grid.Style=gridStyle;
         var cell=new Style(typeof(TextBlock));cell.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));
         foreach(var (title,path,width) in new[]{("Lô hàng","Cargo",190d),("Nghĩa vụ gốc","Obligation",160d),("Đã giao lũy kế","Delivered",160d),("Còn lại","Remaining",160d),("Phần chưa giao","Breakdown",310d)})
-            grid.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(path),Width=width,ElementStyle=cell});
+            grid.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(path),Width=CurrentTripId>0&&path=="Breakdown"?new DataGridLength(1,DataGridLengthUnitType.Star):new DataGridLength(width),MinWidth=path=="Breakdown"?240:100,ElementStyle=cell});
         body.Children.Add(grid);
         if(p.RequestId!=p.RootRequestId&&p.RequestStatus=="CANCELLED")Text("Hồ sơ giao bổ sung đã hủy; nghĩa vụ của yêu cầu gốc vẫn được giữ.");
         else if(p.RequestId!=p.RootRequestId)
@@ -57,8 +108,16 @@ public sealed class FulfillmentPanel:UserControl
             var title=$"{(e.IsSupplement?"Hồ sơ giao bổ sung":"Yêu cầu gốc")} {e.RequestCode} · {FulfillmentPresentation.Status(e.RequestStatus)}";
             Text(title);
             if(e.TripId.HasValue)Text($"{e.TripCode} · {FulfillmentPresentation.TripStatus(e.TripStatus)} · {TripOutcome.Label(e.DeliveryOutcome)}");
-            var links=new WrapPanel();links.Children.Add(Link("Mở hồ sơ",()=>Request(e.RequestId)));
-            if(AllowTripNavigation&&e.TripId is {} trip)links.Children.Add(Link($"Mở chuyến {e.TripCode}",()=>Trip(trip)));
+            var links=new WrapPanel();
+            if(e.RequestId==CurrentRequestId)links.Children.Add(new TextBlock{Text="Đang xem",Foreground=new SolidColorBrush(Color.FromRgb(29,78,216)),FontWeight=FontWeights.SemiBold,Margin=new(0,6,12,8)});
+            else if(CurrentTripId==0||e.RequestId!=p.RootRequestId)links.Children.Add(RequestLink("Mở hồ sơ",e.RequestId));
+            if(AllowTripNavigation&&e.TripId is {} trip&&trip!=CurrentTripId)
+            {
+                var back=Window.GetWindow(this) is TransportRequestDetailWindow request&&request.CanReturnToTrip(trip);
+                var link=Link($"{(back?"Quay lại chuyến":"Mở chuyến")} {e.TripCode}",()=>{Trip(trip);return Task.CompletedTask;});
+                link.ToolTip=back?"Đóng chi tiết yêu cầu và quay lại cửa sổ chuyến đang mở":"Xem chi tiết chuyến vận chuyển";links.Children.Add(link);
+            }
+            else if(e.TripId==CurrentTripId&&CurrentTripId>0)links.Children.Add(new TextBlock{Text="Đang xem chuyến này",Foreground=new SolidColorBrush(Color.FromRgb(100,116,139)),Margin=new(0,8,8,6)});
             body.Children.Add(links);
         }
         Text("Hoàn tất vận chuyển chưa đồng nghĩa đã thanh toán đủ hoặc đã đóng hồ sơ.");

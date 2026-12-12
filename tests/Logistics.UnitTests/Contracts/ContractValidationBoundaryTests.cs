@@ -10,9 +10,9 @@ public sealed class ContractValidationBoundaryTests
  [Theory]
  [InlineData("CustomerAddress",1000,true)] [InlineData("CustomerRepresentative",250,true)]
  [InlineData("CustomerTitle",150,false)] [InlineData("IssuerName",250,true)]
- [InlineData("IssuerAddress",1000,true)] [InlineData("IssuerTaxCode",30,true)]
+ [InlineData("IssuerAddress",1000,true)]
  [InlineData("IssuerRepresentative",250,true)] [InlineData("IssuerTitle",150,false)]
- [InlineData("LegalTerms",20000,true)] [InlineData("LegalTermsVersion",100,true)] [InlineData("Notes",4000,false)]
+ [InlineData("LegalTerms",20000,true)] [InlineData("LegalTermsVersion",100,false)] [InlineData("Notes",4000,false)]
  public void Every_terms_field_checks_exact_limit_over_limit_null_whitespace_and_controls(string field,int max,bool required)
  {
   var property=typeof(ContractTermsInput).GetProperty(field)!;

@@ -12,13 +12,30 @@ namespace Logistics.IntegrationTests.Quotations;
 // SMTP, application configuration, containers or database connections.
 public sealed class ContractOperationsHttpTests
 {
- [Theory][InlineData(null)][InlineData("+84901234567")][InlineData("090-1234567")][InlineData("0９01234567")][InlineData("")]
+ [Theory]
+ [InlineData("CustomerAddress")] [InlineData("CustomerRepresentative")] [InlineData("CustomerTitle")]
+ [InlineData("IssuerName")] [InlineData("IssuerAddress")] [InlineData("IssuerRepresentative")]
+ [InlineData("IssuerTitle")] [InlineData("LegalTerms")] [InlineData("Notes")]
+ [InlineData("IssuerTaxCode")] [InlineData("IssuerPhone")]
+ public async Task Direct_create_and_update_reject_numeric_only_contract_fields_before_transactions(string field)
+ {
+  using var factory=new GeoApiTests.GeoFactory();using var client=factory.CreateClient();
+  client.DefaultRequestHeaders.Authorization=new("Bearer",factory.Token(factory.Admin));
+  var terms=new ContractTermsInput();typeof(ContractTermsInput).GetProperty(field)!.SetValue(terms,"123123");
+  var create=await client.PostAsJsonAsync("/api/contracts",new CreateContractInput(1,terms));
+  Assert.Equal(HttpStatusCode.BadRequest,create.StatusCode);Assert.Contains("Terms."+field,await create.Content.ReadAsStringAsync());
+  var update=await client.PostAsJsonAsync("/api/contracts/1/draft",new UpdateContractInput(1,terms));
+  Assert.Equal(HttpStatusCode.BadRequest,update.StatusCode);Assert.Contains("Terms."+field,await update.Content.ReadAsStringAsync());
+ }
+ [Theory][InlineData(null)][InlineData("+840901234567")][InlineData("0401234567")][InlineData("0９01234567")][InlineData("")]
  public async Task Customer_create_phone_errors_are_field_specific_before_db_or_mail(string? phone)
  {
   using var factory=new GeoApiTests.GeoFactory();using var client=factory.CreateClient();client.DefaultRequestHeaders.Authorization=new("Bearer",factory.Token(factory.Admin));
-  var response=await client.PostAsJsonAsync("/api/customers",new Logistics.Contracts.Customers.CreateCustomerRequest{CustomerName="Test customer",CustomerType="INDIVIDUAL",Phone=phone,Email="test@example.invalid"});
-  Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);Assert.Contains("Phone",await response.Content.ReadAsStringAsync());
-  if(string.IsNullOrEmpty(phone)){using var json=System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());Assert.Equal("Vui lòng nhập số điện thoại khách hàng.",json.RootElement.GetProperty("errors").GetProperty("Phone")[0].GetString());}
+  var response=await client.PostAsJsonAsync("/api/customers",new Logistics.Contracts.Customers.CreateCustomerRequest{CustomerName="Test customer",CustomerType="INDIVIDUAL",Phone=phone,Email="test.customer@gmail.com"});
+  Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+  using var json=System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());var errors=json.RootElement.GetProperty("errors");
+  Assert.Single(errors.EnumerateObject());Assert.True(errors.TryGetProperty("Phone",out var messages));
+  if(string.IsNullOrEmpty(phone))Assert.Equal("Vui lòng nhập số điện thoại khách hàng.",messages[0].GetString());
  }
  [Fact]public async Task Removed_customer_snapshot_write_endpoint_is_not_available()
  {

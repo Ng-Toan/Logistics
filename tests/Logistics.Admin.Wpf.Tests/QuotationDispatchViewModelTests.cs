@@ -40,6 +40,8 @@ public sealed class QuotationDispatchViewModelTests
     [InlineData("Admin", true, 2, "PENDING_REVIEW", false, false, true, false)]
     [InlineData("Admin", true, 2, "APPROVED", true, false, false, true)]
     [InlineData("Admin", false, 2, "NOT_SUBMITTED", true, false, false, true)]
+    [InlineData("Staff", true, 1, "RETURNED", true, false, false, false)]
+    [InlineData("Admin", true, 2, "RETURNED", true, false, false, false)]
     public async Task Review_actions_follow_role_ownership_and_server_flag(string role, bool enabled,
         long author, string status, bool edit, bool submit, bool decide, bool publish)
     {
@@ -83,6 +85,7 @@ public sealed class QuotationDispatchViewModelTests
             throw new AuthenticationApiException("Phiên bản đã thay đổi.", HttpStatusCode.Conflict);
         } };
         var vm = await Loaded(api, session);
+        Assert.True(vm.BeginReturnReview());
         vm.ReviewReason = "  Xem lại giá  ";
         await vm.ReviewAsync("return");
         Assert.Equal("  Xem lại giá  ", vm.ReviewReason);
