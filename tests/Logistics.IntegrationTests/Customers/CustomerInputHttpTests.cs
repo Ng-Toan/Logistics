@@ -72,6 +72,7 @@ public sealed class CustomerInputHttpTests
     [InlineData(false, "a@gmail.com", "+84901234567")]
     [InlineData(true, "abc12@gmail.com", "+84 901 234 567")]
     [InlineData(false, "ten.ban+test@gmail.com", "0901234567")]
+    [InlineData(false, "abcde@gmail.com", "090-1234567")]
     public async Task GmailAndInternationalVietnamPhoneReachOnlyTheFakeBoundary(bool update, string email, string phone)
     {
         var service = new Service(); using var factory = Factory(service); using var client = factory.CreateClient();
