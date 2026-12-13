@@ -9,8 +9,13 @@ public partial class QuotationEditorWindow : Window
     {
         InitializeComponent(); _model = model; DataContext = model;
         Closing += (_, e) => { if (model.IsBusy) e.Cancel = true; };
-        Loaded += async (_, _) => { if (model.IsNew && model.SelectedRequest is null) await model.LoadRequestsAsync(); };
+        Loaded += async (_, _) =>
+        {
+            if (model.IsNew && model.SelectedRequest is null) await model.LoadRequestsAsync();
+            await model.LoadPricingAsync();
+        };
     }
+    private async void PreviewRoute_Click(object sender, RoutedEventArgs e) => await _model.PreviewRouteAsync();
     private async Task SearchRequestsAsync()
     {
         await _model.LoadRequestsAsync();

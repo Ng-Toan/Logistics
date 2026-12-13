@@ -33,6 +33,17 @@ public static class QuotationSheetTemplate
                 .Append(data.ValidUntil.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)).Append("</p>");
             return body.ToString();
         }
+        if (data.Route is { } route)
+        {
+            body.Append("<section><h2>Tuyến tính cước</h2><p>")
+                .Append(E(route.VehicleName)).Append(" · ")
+                .Append(E(route.DistanceKm.ToString("0.###", CultureInfo.GetCultureInfo("vi-VN"))))
+                .Append(" km dự kiến</p><ol>");
+            foreach (var stop in route.Stops)
+                body.Append("<li>").Append(stop.Type == "Pickup" ? "Lấy hàng · " : "Giao hàng · ")
+                    .Append(E(stop.Address)).Append("</li>");
+            body.Append("</ol></section>");
+        }
         body.Append("<p>Trân trọng gửi quý khách bảng báo giá dịch vụ vận chuyển như sau:</p>")
             .Append("<div style=\"overflow-x:auto\"><table cellpadding=\"10\" cellspacing=\"0\" style=\"width:100%;border-collapse:collapse;table-layout:fixed\"><thead><tr style=\"background:#eff6ff\">");
         string[] labels = ["STT", "Nội dung khoản phí", "Số lượng", "Đơn giá (VND)", "Thành tiền (VND)"];

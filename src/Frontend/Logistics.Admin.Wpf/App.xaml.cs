@@ -117,6 +117,11 @@ namespace Logistics.Admin.Wpf
             .AddHttpMessageHandler<AuthenticatedHttpHandler>()
             .RemoveAllLoggers();
             services.AddSingleton<RequestReviewCoordinator>();
+            services.AddHttpClient<Log37ApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(30);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddHttpClient<IQuotationApiClient, QuotationApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;

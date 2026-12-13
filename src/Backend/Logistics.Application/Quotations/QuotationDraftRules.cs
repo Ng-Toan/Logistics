@@ -61,6 +61,7 @@ public sealed class QuotationDraftRules(TimeProvider clock)
                 {
                     QuotationChargeType.OutsideArea => "OUTSIDE_AREA",
                     QuotationChargeType.ExtraStop => "EXTRA_STOP",
+                    QuotationChargeType.TripFare => "TRIP_FARE",
                     QuotationChargeType.SpecialHandling => "SPECIAL_HANDLING",
                     _ => i.ChargeType.ToString().ToUpperInvariant()
                 },

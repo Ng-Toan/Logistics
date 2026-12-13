@@ -8,7 +8,7 @@ public sealed class QuotationChargeInput : IValidatableObject
 {
     public Guid ClientKey { get; init; }
     [Range(typeof(long), "1", "9223372036854775807")] public long? Id { get; init; }
-    [Required, RegularExpression("^(WEIGHT|MINIMUM|OUTSIDE_AREA|EXTRA_STOP|SPECIAL_HANDLING|DISCOUNT|ADJUSTMENT)$")]
+    [Required, RegularExpression("^(WEIGHT|MINIMUM|OUTSIDE_AREA|EXTRA_STOP|SPECIAL_HANDLING|DISCOUNT|ADJUSTMENT|TRIP_FARE)$")]
     public string ChargeType { get; init => field = value?.Trim() ?? ""; } = "";
     [Required, StringLength(250)] public string Description { get; init => field = value?.Trim() ?? ""; } = "";
     [Required, JsonConverter(typeof(ThreeDecimalJsonConverter))] public decimal? Quantity { get; init; }

@@ -27,6 +27,7 @@ public partial class RequestDateTimePicker : UserControl
         }
     }
     private bool _updating;
+    private DateTime? _calendarStart;
 
     public RequestDateTimePicker()
     {
@@ -63,8 +64,24 @@ public partial class RequestDateTimePicker : UserControl
         RefreshCalendar();
     }
 
+    internal void LimitCalendar(DateTime start, DateTime end)
+    {
+        _calendarStart = start.Date;
+        DatePart.BlackoutDates.Clear();
+        DatePart.ClearValue(DatePicker.CalendarStyleProperty);
+        DatePart.DisplayDateStart = start.Date;
+        DatePart.DisplayDateEnd = end.Date;
+        RefreshCalendar();
+    }
+
     private void RefreshCalendar()
     {
+        if (_calendarStart is { } start)
+        {
+            DatePart.DisplayDate = DatePart.SelectedDate ?? start;
+            return;
+        }
+
         // Exclude an existing old draft date from blackouts so merely opening it cannot change data.
         var today = Clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).Date;
         ((RequestCalendarDay)Resources["CalendarDay"]).Today = today;

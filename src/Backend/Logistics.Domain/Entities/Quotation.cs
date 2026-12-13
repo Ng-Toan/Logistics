@@ -16,6 +16,7 @@ public class Quotation : IInternalReviewDocument
     public string QuotationNumber { get; set; } = string.Empty;
     public long RequestId { get; set; }
     public long? PricingRuleId { get; set; }
+    public string? RoutePriceBasisJson { get; set; }
     public int VersionNumber { get; set; }
     public QuotationStatus Status { get; set; } = QuotationStatus.Draft;
     public decimal SubtotalAmount { get; set; }

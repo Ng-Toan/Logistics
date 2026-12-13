@@ -14,6 +14,7 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
         {
             table.HasCheckConstraint("ck_quotation_whole_vnd", "subtotal_amount = trunc(subtotal_amount) AND total_amount = trunc(total_amount) AND discount_amount = 0");
             table.HasCheckConstraint("ck_quotation_total", "(total_amount = (subtotal_amount - discount_amount))");
+            table.HasCheckConstraint("ck_quotation_route_price_basis", "route_price_basis IS NULL OR jsonb_typeof(route_price_basis) = 'object'");
             table.HasCheckConstraint("ck_quotation_valid", "(valid_until > created_at)");
             table.HasCheckConstraint("quotations_discount_amount_check", "(discount_amount >= (0)::numeric)");
             table.HasCheckConstraint("quotations_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'SENT'::character varying, 'ACCEPTED'::character varying, 'REJECTED'::character varying, 'REVISION_REQUESTED'::character varying, 'SUPERSEDED'::character varying])::text[]))");
@@ -45,6 +46,8 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
         builder.Property(e => e.PricingRuleId)
             .HasColumnName("pricing_rule_id")
             .IsRequired(false);
+
+        builder.Property(e => e.RoutePriceBasisJson).HasColumnName("route_price_basis").HasColumnType("jsonb");
 
         builder.Property(e => e.VersionNumber)
             .HasColumnName("version_number");

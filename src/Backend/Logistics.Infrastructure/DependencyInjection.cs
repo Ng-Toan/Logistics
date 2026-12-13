@@ -117,6 +117,8 @@ public static class DependencyInjection
             .Validate(options => options.IsValid, "ContractBusiness limits or deposit configuration are invalid.");
         services.AddScoped<IQuotationReadService, QuotationReadService>();
         services.AddScoped<IQuotationDraftService, QuotationDraftService>();
+        services.AddScoped<QuotationPricingService>();
+        services.AddScoped<Logistics.Infrastructure.Payroll.DriverPayrollService>();
         services.AddScoped<IQuotationRevisionService, QuotationRevisionService>();
         services.AddScoped<IQuotationPublicReplyService, QuotationPublicReplyService>();
         services.AddScoped<IQuotationCommandRunner, QuotationCommandRunner>();
