@@ -45,23 +45,23 @@ public sealed class ContractExportReviewTests
   session.Update(new(1,"fixture",role,false){StaffWorkflowEnabled=true});
   var vm=new ContractEditorViewModel(api,session:session);await vm.LoadAsync(1);return vm;
  }
- [Fact]public void Approved_contract_locks_fields_and_save_but_enables_export_button()=>TripPlanningWorkflowTests.Sta(async()=>
+ [Fact]public void Approved_contract_allows_repair_and_explains_reapproval()=>TripPlanningWorkflowTests.Sta(async()=>
  {
   var api=new Client();var vm=await Loaded(api);var window=new ContractEditorWindow(vm){Opacity=0,ShowActivated=false,ShowInTaskbar=false};
   try
   {
    window.Show();await Idle();window.UpdateLayout();
-   Assert.False(((TextBox)window.FindName("IssuerNameInput")).IsEnabled);
-   Assert.False(((Button)window.FindName("SaveDraftButton")).IsEnabled);
+   Assert.True(((TextBox)window.FindName("IssuerNameInput")).IsEnabled);
+   Assert.True(((Button)window.FindName("SaveDraftButton")).IsEnabled);
    Assert.True(((Button)window.FindName("ExportPdfButton")).IsEnabled);
-   await vm.SaveAsync();Assert.Empty(api.Calls);Assert.Equal("APPROVED",vm.Detail!.Contract.InternalReview!.Status);
+   Assert.Contains("duyệt lại",vm.EditAvailability);
    await vm.ActionAsync("export");Assert.Equal("export",Assert.Single(api.Calls));
    Assert.Equal("PENDING_CONFIRMATION",vm.Detail!.Contract.Status);Assert.Single(vm.ExportedFiles);Assert.False(vm.CanExport);Assert.Contains("đã được tạo",vm.ExportAvailability);
   }
   finally{window.Close();}
  });
  [Theory][InlineData("NOT_SUBMITTED",true,false)][InlineData("RETURNED",true,false)]
- [InlineData("PENDING_REVIEW",false,false)][InlineData("APPROVED",false,true)]
+ [InlineData("PENDING_REVIEW",false,false)][InlineData("APPROVED",true,true)]
  public async Task Editing_and_exporting_use_separate_review_conditions(string review,bool editable,bool exportable)
  {
   var api=new Client{Current=Detail(review)};var vm=await Loaded(api);

@@ -1,0 +1,42 @@
+using Logistics.Contracts.TransportRequests;
+using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Dashboard;
+using Logistics.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Logistics.Infrastructure.TransportRequests;
+
+public sealed record RequestDeliveryTiming(long RootId, string RequestCode, long? TripId, string TripCode,
+    DateTimeOffset? RequestedAt, DateTimeOffset? FinishedAt, bool Started)
+{
+    public bool? OnTime => RequestedAt is { } deadline && FinishedAt is { } finished ? finished <= deadline : null;
+}
+
+public sealed class RequestDeliveryTimingReader(LogisticsDbContext db, IDashboardCompletionReader? completion = null)
+{
+    public async Task<IReadOnlyList<RequestDeliveryTiming>> ReadAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var roots = await db.TransportRequests.AsNoTracking().Where(r => r.DeletedAt == null &&
+            r.ParentRequestId == null && r.RequestType == TransportRequestType.Normal && r.Status != TransportRequestStatus.Cancelled)
+            .Select(r => new { r.Id, r.RequestCode, r.RequestedDeliveryAt }).ToArrayAsync(ct);
+        var rootIds = roots.Select(r => r.Id).ToArray();
+        var rootTrips = await db.Trips.AsNoTracking().Where(t => rootIds.Contains(t.RequestId)).ToArrayAsync(ct);
+        var result = new List<RequestDeliveryTiming>();
+        foreach (var batch in roots.Chunk(100))
+        {
+            var ids = batch.Select(r => r.Id).ToArray();
+            var evidence = completion == null ? await RequestFulfillmentService.LoadAsync(db, ids, null, ct)
+                : await completion.ReadAsync(ids, ct);
+            foreach (var root in batch)
+            {
+                evidence.TryGetValue(root.Id, out var progress);
+                var dates = progress == null ? null : await FulfillmentCompletionEvidence.ReadAsync(db, progress, now, ct);
+                var trip = progress?.Executions.LastOrDefault(e => e.TripId != null);
+                var rootTrip = rootTrips.FirstOrDefault(t => t.RequestId == root.Id);
+                result.Add(new(root.Id, root.RequestCode, trip?.TripId ?? rootTrip?.Id, trip?.TripCode ?? rootTrip?.TripCode ?? root.RequestCode,
+                    root.RequestedDeliveryAt, dates?.CustomerFinishedAt, progress?.RootStarted == true || rootTrip?.ActualStartAt != null));
+            }
+        }
+        return result;
+    }
+}

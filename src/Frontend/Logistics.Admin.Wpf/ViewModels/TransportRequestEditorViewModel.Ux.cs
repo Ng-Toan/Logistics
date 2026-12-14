@@ -168,34 +168,13 @@ public sealed partial class TransportRequestEditorViewModel
         if(!ValidationIssues.Any(i=>i.Message==message && ReferenceEquals(i.Row,row) && i.Field==field)) ValidationIssues.Add(new(message,tab,row,field));
         if(ValidationMessages.Count==0) NavigateIssue(ValidationIssues.Last());
     }
-    private static string? EditorNameError(string? value, bool contact)
-    {
-        var text = value?.Trim() ?? "";
-        if (text.Length == 0) return contact ? "Vui lòng nhập người liên hệ." : "Vui lòng nhập tên hàng.";
-        if (new StringInfo(text).LengthInTextElements < 2 || !text.Any(char.IsLetter))
-            return contact ? "Người liên hệ phải có ít nhất 2 ký tự và chứa chữ cái." : "Tên hàng phải có ít nhất 2 ký tự và chứa chữ cái.";
-        return null;
-    }
-    // Form-only rules, shared by blur, save/submit and the Excel preview.
-    private static IEnumerable<ValidationResult> EditorNameResults(object input)
-    {
-        var (field, value, contact) = input switch
-        {
-            RequestStopInput stop => (nameof(stop.ContactName), stop.ContactName, true),
-            CargoLotInput lot => (nameof(lot.CargoName), lot.CargoName, false),
-            _ => (null, null, false)
-        };
-        // Required errors already come from the DTO validators.
-        if (field is not null && !string.IsNullOrWhiteSpace(value) && EditorNameError(value, contact) is { } error)
-            yield return new ValidationResult(error, [field]);
-    }
     // Validate only the field being left; a new form starts without errors.
     public void ValidateField(RequestEditorRow row,string field)
     {
         var nameError = row switch
         {
-            TransportRequestStopEditorItem s when field == nameof(s.ContactName) => EditorNameError(s.ContactName, true),
-            TransportRequestCargoEditorItem l when field == nameof(l.CargoName) => EditorNameError(l.CargoName, false),
+            TransportRequestStopEditorItem s when field == nameof(s.ContactName) => RequestNameAttribute.Error(s.ContactName, true),
+            TransportRequestCargoEditorItem l when field == nameof(l.CargoName) => RequestNameAttribute.Error(l.CargoName, false),
             _ => null
         };
         if (nameError is not null) row.AddError(field, nameError);

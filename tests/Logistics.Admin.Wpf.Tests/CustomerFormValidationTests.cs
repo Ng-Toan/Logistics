@@ -143,7 +143,7 @@ public sealed class CustomerFormValidationTests
             email.Text = "abc12@gmail.com"; email.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
             Assert.Empty(Find<TextBlock>(window, "EmailErrorText").Text);
             email.Text = "abcde@outlook.com"; email.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
-            Assert.Contains("@gmail.com", Find<TextBlock>(window, "EmailErrorText").Text);
+            Assert.Empty(Find<TextBlock>(window, "EmailErrorText").Text);
             email.Text = "abcde@gmail.com"; Assert.Empty(Find<TextBlock>(window, "EmailErrorText").Text);
         }
         finally { window.Close(); }

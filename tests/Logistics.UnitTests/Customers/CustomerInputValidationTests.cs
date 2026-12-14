@@ -20,14 +20,14 @@ public sealed class CustomerInputValidationTests
         Assert.Equal(valid, CustomerValidation.NameError(value) == null);
 
     [Theory]
-    [InlineData("a@gmail.com", true)] [InlineData("abcd@gmail.com", true)] [InlineData("abc12@gmail.com", true)]
+    [InlineData("contact@company.vn", true)] [InlineData("a@gmail.com", true)] [InlineData("abcd@gmail.com", true)] [InlineData("abc12@gmail.com", true)]
     [InlineData("12345@gmail.com", true)] [InlineData("abcd.e@gmail.com", true)] [InlineData("ABCDE1@gmail.com", true)]
     [InlineData("abcde@gmail.com", true)] [InlineData("khachhang+test@gmail.com", true)] [InlineData("abcde", false)]
-    [InlineData("a@GMAIL.COM", true)] [InlineData("a@outlook.com", false)] [InlineData("a@gmail.com.evil", false)]
-    [InlineData("a@gmial.com", false)] [InlineData("a_b@gmail.com", false)] [InlineData("a..b@gmail.com", false)]
+    [InlineData("a@GMAIL.COM", true)] [InlineData("a@outlook.com", true)] [InlineData("a@gmail.com.evil", true)]
+    [InlineData("a@gmial.com", true)] [InlineData("a_b@gmail.com", true)] [InlineData("a..b@gmail.com", false)]
     [InlineData(".abc@gmail.com", false)] [InlineData("abc.@gmail.com", false)] [InlineData("a b@gmail.com", false)]
     [InlineData("abcde@@gmail.com", false)] [InlineData(null, false)] [InlineData("", false)] [InlineData(" ", false)]
-    public void EmailChecksGmailSyntaxWithoutAnArbitraryFiveLetterMinimum(string? value, bool valid) =>
+    public void EmailChecksSyntaxWithoutProviderAllowlist(string? value, bool valid) =>
         Assert.Equal(valid, CustomerValidation.EmailError(value) == null);
 
     [Theory]
@@ -63,10 +63,10 @@ public sealed class CustomerInputValidationTests
 
     [Theory]
     [InlineData(false)] [InlineData(true)]
-    public void BothDtosRejectNumericNamesAndNonGmailAndUseVietnameseRequiredMessages(bool update)
+    public void BothDtosRejectNumericNamesAndInvalidEmailAndUseVietnameseRequiredMessages(bool update)
     {
-        object bad = update ? new UpdateCustomerRequest { CustomerName = "123", CustomerType = "INDIVIDUAL", Phone = "0901234567", Email = "a@outlook.com", RowVersion = 1 }
-            : new CreateCustomerRequest { CustomerName = "123", CustomerType = "INDIVIDUAL", Phone = "0901234567", Email = "a@outlook.com" };
+        object bad = update ? new UpdateCustomerRequest { CustomerName = "123", CustomerType = "INDIVIDUAL", Phone = "0901234567", Email = "a@@outlook.com", RowVersion = 1 }
+            : new CreateCustomerRequest { CustomerName = "123", CustomerType = "INDIVIDUAL", Phone = "0901234567", Email = "a@@outlook.com" };
         var errors = new List<ValidationResult>(); Assert.False(Validator.TryValidateObject(bad, new(bad), errors, true));
         Assert.Contains(errors, e => e.MemberNames.Contains("CustomerName")); Assert.Contains(errors, e => e.MemberNames.Contains("Email"));
         object empty = update ? new UpdateCustomerRequest { CustomerName = "Khách hàng", CustomerType = "INDIVIDUAL", Phone = "0901234567", Email = "", RowVersion = 1 }

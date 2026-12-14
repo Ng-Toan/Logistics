@@ -12,7 +12,14 @@ public sealed record DashboardTripResponse(
 public sealed record DashboardInsightsResponse(decimal? CompletedValueToday, int FinanceExcluded,
     int OnTimeDeliveries, int EvaluatedDeliveries, int ExcludedDeliveries,
     IReadOnlyList<DashboardDailyValue> DailyValues, IReadOnlyList<DashboardAlertResponse> Alerts,
-    IReadOnlyList<DashboardLiveTrip> LiveTrips);
+    IReadOnlyList<DashboardLiveTrip> LiveTrips)
+{
+    // Existing count properties remain wire-compatible; their unit is one original request.
+    public decimal? CustomerOnTimePercentage { get; init; }
+    public string TimingBasis { get; init; } = "REQUEST_CUSTOMER_DELIVERY_COMPLETION";
+    public IReadOnlyList<DashboardFinanceExclusion> FinanceExclusions { get; init; } = [];
+}
+public sealed record DashboardFinanceExclusion(long RootRequestId, string Reason);
 
 public sealed record DashboardDailyValue(DateOnly Date, decimal Amount);
 public sealed record DashboardAlertResponse(string Kind, string Title, string Description, int Count, long? TripId = null);

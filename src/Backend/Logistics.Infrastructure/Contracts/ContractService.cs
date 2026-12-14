@@ -116,7 +116,7 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
     }
     private async Task<ContractSnapshot> Snapshot(long id,CancellationToken ct)
         =>await db.ContractSnapshotRecords.SingleOrDefaultAsync(s=>s.ContractId==id,ct)??throw new ConflictException("Thiếu snapshot lịch sử; cần đối soát, không tự tạo lại từ dữ liệu mới.");
-    private static ContractDocumentSnapshot Decode(ContractSnapshot row)
+    internal static ContractDocumentSnapshot Decode(ContractSnapshot row)
     {
         try
         {
@@ -124,6 +124,13 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
                 ?value:throw new ConflictException("Snapshot chưa đủ cấu trúc; cần đối soát.");
         }
         catch(JsonException){throw new ConflictException("Snapshot lịch sử không đúng cấu trúc; cần đối soát, không tự thay dữ liệu.");}
+    }
+    internal static void RequireIssuable(ContractDocumentSnapshot document)
+    {
+        var errors = ContractSnapshotValidator.Validate(document.Data).ToDictionary(p => p.Key, p => p.Value);
+        foreach (var error in ContractInputValidation.Validate(document.Terms, true, document.Data.Customer.CustomerType))
+            errors[error.Key] = error.Value;
+        if (errors.Count > 0) throw new ValidationException(errors);
     }
     private void Audit(long id,long actor,string action,string? reason=null)=>db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=actorContext.IsStaff()?AuditActorType.Staff:AuditActorType.Admin,Action=action,Description=action,EntityType="CONTRACT",EntityId=id,Reason=reason,CreatedAt=clock.GetUtcNow()});
 
@@ -236,7 +243,7 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         if(staffWorkflow?.Value.Enabled == true && before.Contract.InternalReview?.Status != "APPROVED")
             throw new ConflictException("Phiên bản này phải được Admin duyệt nội bộ trước khi xuất PDF để ký.");
         if(before.Resolution=="NEEDS_REVIEW")throw new ConflictException("Nháp cần đối soát snapshot/loại khách trước khi xuất PDF; không tự sửa dữ liệu lịch sử.");
-        Terms(before.Terms,true,before.Snapshot.Customer.CustomerType);var errors=ContractSnapshotValidator.Validate(before.Snapshot);if(errors.Count>0)throw new ValidationException(errors);
+        RequireIssuable(new(before.Snapshot, before.Terms));
         var bytes=await renderer.RenderAsync(before.Contract.Number,before.Snapshot,before.Terms,ct);
         if(bytes.Length is <=0 or >20_000_000)throw new ContractUnavailableException("PDF xuất không hợp lệ hoặc vượt giới hạn.");
         var storage=await files.PutAsync(bytes,ct);var hash=Convert.ToHexStringLower(SHA256.HashData(bytes));

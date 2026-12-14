@@ -149,10 +149,10 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}public bool IsIdle=>!IsBusy;
  private bool _unknown;public bool OutcomeUnknown{get=>_unknown;private set{SetProperty(ref _unknown,value);Notify();}}
  private string _message="Nhập thông tin từ nguồn đã kiểm tra. Không tự điền dữ liệu pháp lý.";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
- public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||Detail.Contract.InternalReview?.Status!="APPROVED"&&WorkspaceAccess.CanEdit(session,Detail.Contract.InternalReview))&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
+ public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||WorkspaceAccess.CanEdit(session,Detail.Contract.InternalReview))&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
  public string EditAvailability=>IsBusy?"Đang xử lý…":OutcomeUnknown?"Đang khóa sửa vì kết quả thao tác trước chưa rõ. Tải lại trạng thái để kiểm tra."
   :Detail is null?"Chưa lưu hợp đồng.":$"{Detail.Contract.Number} · {Detail.Contract.Status} · {(Detail.Contract.IsCurrent?"Bản hiện hành":"Không phải bản hiện hành")} · "
-   +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":Detail.Contract.InternalReview?.Status=="APPROVED"?"Đã duyệt nội bộ; thông tin được khóa.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản nháp hiện hành được phép sửa mới có thể lưu.");
+   +(Detail.Resolution=="NEEDS_REVIEW"?"Dữ liệu cần đối soát; chưa cho chỉnh sửa.":Detail.Contract.InternalReview?.Status=="APPROVED"?"Sửa nội dung đã duyệt sẽ hủy phê duyệt cũ; cần gửi duyệt lại trước khi xuất PDF.":CanEdit?"Có thể sửa và lưu nháp.":"Chỉ đọc; chỉ bản nháp hiện hành được phép sửa mới có thể lưu.");
  public bool IsStaff=>WorkspaceAccess.IsStaff(session);
  public bool CanOpenTrips=>!IsStaff;
  public string ReceivedSummary=>Detail is null?"":$"Đã thu theo giao dịch thành công hợp lệ: {Detail.Contract.ValidPaidAmount:N0} VND · Còn phải thu theo thực thu: {Math.Max(0,Detail.Contract.Total-Detail.Contract.ValidPaidAmount):N0} VND."

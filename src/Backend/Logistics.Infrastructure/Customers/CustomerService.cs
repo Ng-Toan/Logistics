@@ -73,6 +73,8 @@ public sealed class CustomerService : ICustomerService
         CreateCustomerRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (CustomerValidation.EmailError(request.Email) is {} emailError)
+            throw new ValidationException(new Dictionary<string,string[]> { ["Email"] = [emailError] });
         if (CustomerValidation.PhoneError(request.Phone) is {} phoneError)
             throw new ValidationException(new Dictionary<string,string[]> { ["Phone"] = [phoneError] });
         var email = request.Email.Trim().ToLowerInvariant();
@@ -169,6 +171,8 @@ public sealed class CustomerService : ICustomerService
     UpdateCustomerRequest request,
     CancellationToken cancellationToken = default)
     {
+        if (CustomerValidation.EmailError(request.Email) is {} emailError)
+            throw new ValidationException(new Dictionary<string,string[]> { ["Email"] = [emailError] });
         if (request.RowVersion is null)
         {
             throw new BadRequestException(
@@ -259,7 +263,6 @@ public sealed class CustomerService : ICustomerService
         }
 
         if (emailChanged)
-            if (emailChanged)
         {
             customer.EmailVerifiedAt = null;
 

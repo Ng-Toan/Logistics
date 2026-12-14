@@ -80,6 +80,7 @@ public sealed class NotificationReadTests
         var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>(); Driver(db);
         var working = SeedTrip(db, 1, Now.AddDays(-1), TripStatus.InProgress);
         working.ActualStartAt = Now.AddHours(-1); working.CurrentDriverId = 10;
+        db.TransportRequests.Local.Single(r => r.Id == working.RequestId).RequestedDeliveryAt = Now.AddMinutes(-10);
         var missing = SeedTrip(db, 2, Now, TripStatus.Paused); missing.ActualStartAt = Now.AddMinutes(-10); missing.CurrentDriverId = 10;
         SeedTrip(db, 3, Now);
         SeedTrip(db, 4, Now.AddDays(1)); // future waiting trip excluded
@@ -100,6 +101,7 @@ public sealed class NotificationReadTests
         db.GpsLocations.Add(new() { Id = 3, TripId = 1, DriverId = 10, RecordedAt = Now.AddSeconds(-90), Latitude = 10, Longitude = 106 });
         db.TripStops.Local.Single().Status = TripStopStatus.Completed;
         missing.WorkCompletedAt = Now;
+        db.TransportRequests.Local.Single(r => r.Id == working.RequestId).Status = TransportRequestStatus.Cancelled;
         await db.SaveChangesAsync(); db.ChangeTracker.Clear();
         var refreshed = await Reader(db).ReadAsync(new());
         Assert.Equal(NotificationKinds.WaitingAssignment, Assert.Single(refreshed.Items).Kind);

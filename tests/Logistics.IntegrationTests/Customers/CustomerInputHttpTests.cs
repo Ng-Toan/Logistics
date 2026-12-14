@@ -37,9 +37,9 @@ public sealed class CustomerInputHttpTests
     [InlineData(false, "CustomerName", "123")]
     [InlineData(true, "CustomerName", "123")]
     [InlineData(false, "CustomerName", "---")]
-    [InlineData(true, "Email", "a@outlook.com")]
-    [InlineData(false, "Email", "abc12@gmial.com")]
-    [InlineData(false, "Email", "a@gmail.com.evil")]
+    [InlineData(true, "Email", "a@@outlook.com")]
+    [InlineData(false, "Email", "a b@company.vn")]
+    [InlineData(false, "Email", "a@@outlook.com")]
     [InlineData(false, "Email", "")]
     [InlineData(true, "Email", "")]
     [InlineData(false, "Email", "invalid")]
@@ -69,6 +69,8 @@ public sealed class CustomerInputHttpTests
     }
 
     [Theory]
+    [InlineData(true, "contact@company.vn", "0901234567")]
+    [InlineData(false, "a@outlook.com", "0901234567")]
     [InlineData(false, "a@gmail.com", "+84901234567")]
     [InlineData(true, "abc12@gmail.com", "+84 901 234 567")]
     [InlineData(false, "ten.ban+test@gmail.com", "0901234567")]

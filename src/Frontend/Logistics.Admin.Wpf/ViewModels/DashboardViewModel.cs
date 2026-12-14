@@ -159,9 +159,9 @@ public sealed class DashboardViewModel : BaseViewModel
         Stats.Add(new() { Title = "Driver đang làm việc",
             Value = result == null ? "—" : result.WorkingDrivers.ToString("N0", Vi) + " / " + result.ActiveDrivers.ToString("N0", Vi),
             SubValue = "Đang thực hiện / đang hoạt động", Icon = "♙" });
-        Stats.Add(new() { Title = "Điểm giao thành công đúng hạn",
-            Value = insight?.EvaluatedDeliveries > 0 ? (100m * insight.OnTimeDeliveries / insight.EvaluatedDeliveries).ToString("0.#", Vi) + "%" : "—",
-            SubValue = insight == null ? "Chưa tải kết quả giao" : $"{insight.OnTimeDeliveries}/{insight.EvaluatedDeliveries} điểm đủ căn cứ · {insight.ExcludedDeliveries} thiếu dữ liệu",
+        Stats.Add(new() { Title = "Yêu cầu hoàn tất đúng giờ khách",
+            Value = insight?.CustomerOnTimePercentage is decimal percentage ? percentage.ToString("0.#", Vi) + "%" : "—",
+            SubValue = insight == null ? "Chưa tải kết quả giao" : $"{insight.OnTimeDeliveries}/{insight.EvaluatedDeliveries} yêu cầu đủ căn cứ theo giờ khách · {insight.ExcludedDeliveries} thiếu dữ liệu",
             Icon = "▥" });
     }
 }

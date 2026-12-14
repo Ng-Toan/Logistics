@@ -180,7 +180,7 @@ public sealed class DashboardTests
         return Snapshot with { Insights = new DashboardInsightsResponse(250000m, 0, 3, 4, 2,
             Enumerable.Range(0, 7).Select(i => new DashboardDailyValue(Snapshot.Date.AddDays(i - 6), i == 6 ? 250000 : 0)).ToArray(),
             [new("StaleGps", "1 chuyến có GPS đã cũ", "GPS quá 90 giây.", 1, 21)],
-            [new(21, "TRIP-21", 5, "Driver fixture", now.AddHours(-1), new(1, 10, 106, now.AddSeconds(-10), false))]) };
+            [new(21, "TRIP-21", 5, "Driver fixture", now.AddHours(-1), new(1, 10, 106, now.AddSeconds(-10), false))]) { CustomerOnTimePercentage = 75m } };
     }
     private sealed class Clock(DateTimeOffset now) : TimeProvider
     {
@@ -211,7 +211,7 @@ public sealed class DashboardTests
     {
         var data = CompleteSnapshot();
         var insight = data.Insights! with { CompletedValueToday = null, FinanceExcluded = 2,
-            OnTimeDeliveries = 0, EvaluatedDeliveries = 0, ExcludedDeliveries = 3,
+            OnTimeDeliveries = 0, EvaluatedDeliveries = 0, ExcludedDeliveries = 3, CustomerOnTimePercentage = null,
             DailyValues = data.Insights!.DailyValues.Select(d => d with { Amount = 0 }).ToArray(), Alerts = [], LiveTrips = [] };
         var vm = new DashboardViewModel(new Api { Read = _ => Task.FromResult(data with { Insights = insight }) });
         await vm.RefreshAsync();

@@ -46,6 +46,15 @@ internal sealed class InternalReviewService(LogisticsDbContext db, IStaffWorkflo
         if (document.Status != ContractStatus.Draft || selection.State != CurrentContractState.Resolved
             || selection.ContractId != id)
             throw new ConflictException("Chỉ duyệt nội bộ hợp đồng nháp hiện hành.");
+        if (action == InternalReviewAction.Approve)
+        {
+            var snapshot = await db.ContractSnapshotRecords.AsNoTracking().SingleOrDefaultAsync(s => s.ContractId == id, ct)
+                ?? throw new ConflictException("Thiếu snapshot hợp đồng; cần đối soát.");
+            if (snapshot.FrozenAt.HasValue || snapshot.SchemaVersion != ContractSnapshotValidator.CurrentSchemaVersion)
+                throw new ConflictException("Snapshot đã cố định hoặc cần đối soát phiên bản.");
+            Logistics.Infrastructure.Contracts.ContractService.RequireIssuable(
+                Logistics.Infrastructure.Contracts.ContractService.Decode(snapshot));
+        }
         await Apply(document, version, action, reason, accountId, "CONTRACT", ct);
         return await contracts.ReadAsync(id, ct);
     }

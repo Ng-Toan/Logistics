@@ -1,3 +1,5 @@
+using Logistics.Infrastructure.TransportRequests;
+using Logistics.Infrastructure.Dashboard;
 using Logistics.Contracts.Notifications;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
@@ -11,7 +13,7 @@ public sealed record OperatingLocation(long TripId, string TripCode, long? Drive
 public sealed record OperationalAlerts(IReadOnlyList<NotificationFeedItem> Items, IReadOnlyList<OperatingLocation> Locations);
 
 // Shared read rules keep Dashboard totals and the detailed notification feed consistent.
-public sealed class OperationalAlertReader(LogisticsDbContext db)
+public sealed class OperationalAlertReader(LogisticsDbContext db, IDashboardCompletionReader? completion = null)
 {
     public const int GpsStaleSeconds = 90;
     public async Task<OperationalAlerts> ReadAsync(DateTimeOffset now, DateOnly date, CancellationToken ct)
@@ -33,18 +35,16 @@ public sealed class OperationalAlertReader(LogisticsDbContext db)
         var waiting = await db.Trips.AsNoTracking().Where(t => t.Request.DeletedAt == null &&
             t.Status == TripStatus.WaitingAssignment && (t.ExecutionStartAt ?? t.PlannedStartAt) < end)
             .Select(t => new { t.Id, t.TripCode, Start = t.ExecutionStartAt ?? t.PlannedStartAt }).ToArrayAsync(ct);
-        var overdue = await db.TripStops.AsNoTracking().Where(s => s.StopType == StopType.Delivery &&
-            !s.SkippedNoCargo && s.Status != TripStopStatus.Completed && s.Status != TripStopStatus.Partial &&
-            s.Status != TripStopStatus.Failed && s.RequestStop.WindowEndAt < now &&
-            s.Trip.Request.DeletedAt == null && s.Trip.ActualStartAt != null && s.Trip.WorkCompletedAt == null &&
-            (s.Trip.Status == TripStatus.InProgress || s.Trip.Status == TripStatus.Paused))
-            .Select(s => new { s.Id, s.TripId, s.Trip.TripCode, DriverName = s.Trip.CurrentDriver == null ? null : s.Trip.CurrentDriver.FullName,
-                s.PlannedSequence, Deadline = s.RequestStop.WindowEndAt!.Value }).ToArrayAsync(ct);
+        var timing = await new RequestDeliveryTimingReader(db, completion).ReadAsync(now, ct);
+        var overdue = timing.Where(r => r.RequestedAt < now && r.Started &&
+            r.FinishedAt == null).ToArray();
         var items = new List<NotificationFeedItem>();
         foreach (var t in waiting) items.Add(new($"waiting:{t.Id:D20}", NotificationKinds.WaitingAssignment, t.Id, t.TripCode, null,
             "Chuyến chờ phân công", $"{t.TripCode}: chưa phân công, dự kiến bắt đầu trước hết hôm nay.", t.Start));
-        foreach (var s in overdue) items.Add(new($"overdue:{s.Id:D20}", NotificationKinds.OverdueDelivery, s.TripId, s.TripCode, s.DriverName,
-            "Điểm giao quá hạn", $"{s.TripCode} · điểm giao thứ {s.PlannedSequence}: đã qua hạn giao và chưa xử lý xong.", s.Deadline));
+        foreach (var r in overdue.Where(r => r.TripId != null)) items.Add(new($"overdue:{r.RootId:D20}", NotificationKinds.OverdueDelivery,
+            r.TripId!.Value, r.TripCode, null, "Yêu cầu quá giờ khách cần kiểm tra",
+            $"{r.RequestCode}: đã qua giờ giao khách mong muốn; " + (r.FinishedAt == null
+                ? "chưa đủ căn cứ xác nhận hoàn tất giao/dỡ." : "đã hoàn tất giao/dỡ sau giờ mong muốn."), r.RequestedAt!.Value));
         foreach (var t in locations.Where(t => t.DriverId != null))
         {
             if (t.Position == null) items.Add(new($"missing:{t.TripId:D20}:{t.DriverId}", NotificationKinds.MissingGps, t.TripId, t.TripCode,

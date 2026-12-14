@@ -19,12 +19,9 @@ public static class CustomerValidation
         if (email.Length > 255) return "Email khách hàng không được vượt quá 255 ký tự.";
         if (!new EmailAddressAttribute().IsValid(email) || email.Any(char.IsWhiteSpace))
             return "Email không đúng định dạng. Ví dụ: tenban@gmail.com.";
-        if (!email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase))
-            return "Vui lòng nhập địa chỉ Gmail có đuôi @gmail.com.";
-        // Validate Gmail address syntax only. Existence/ownership still requires the confirmation link.
         var localPart = email[..email.LastIndexOf('@')];
-        return Regex.IsMatch(localPart, @"\A[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*(?:\+[A-Za-z0-9._+-]+)?\z") ? null
-            : "Tên Gmail không đúng định dạng. Dùng chữ, số và dấu chấm; không đặt dấu chấm ở đầu, cuối hoặc liên tiếp.";
+        return localPart.StartsWith('.') || localPart.EndsWith('.') || localPart.Contains("..")
+            || email.Any(char.IsControl) ? "Email không đúng định dạng." : null;
     }
     public static string NormalizePhone(string? phone) => VietnamContactPhone.Normalize(phone);
     public static string? PhoneError(string? phone) => string.IsNullOrWhiteSpace(phone)
