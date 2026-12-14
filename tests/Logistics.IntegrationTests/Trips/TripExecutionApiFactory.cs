@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 namespace Logistics.IntegrationTests.Trips;
 
 // Real HTTP middleware/controllers/JWT and PostgreSQL services. No product configuration, seeder, workers or email.
-internal sealed class TripExecutionApiFactory(bool planningRoutes = false) : WebApplicationFactory<Program>
+internal sealed class TripExecutionApiFactory(bool planningRoutes = false,string? storageRoot=null) : WebApplicationFactory<Program>
 {
     private static readonly Dictionary<string,string?> Settings=new()
     {
@@ -44,6 +44,7 @@ internal sealed class TripExecutionApiFactory(bool planningRoutes = false) : Web
             s.RemoveAll<LogisticsDbContext>();s.RemoveAll<DbContextOptions<LogisticsDbContext>>();s.RemoveAll<IDbContextOptionsConfiguration<LogisticsDbContext>>();
             s.AddDbContext<LogisticsDbContext>(o=>o.UseNpgsql(Settings["ConnectionStrings:DefaultConnection"]));
             s.RemoveAll<IHostedService>();
+            if(storageRoot!=null)s.Configure<Logistics.Infrastructure.Trips.ExecutionStorageOptions>(o=>o.RootPath=storageRoot);
             s.Configure<Logistics.Application.Trips.CompanyHandoverOptions>(o=>{
                 o.Latitude=10.9m;o.Longitude=106.7m;o.VerificationSource="synthetic depot fixture only";
             });

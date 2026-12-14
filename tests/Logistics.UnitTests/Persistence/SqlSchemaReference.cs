@@ -318,6 +318,10 @@ internal sealed class SqlSchemaReference
             var columns=SplitExpressions(index.Groups[2].Value);
             payments.Indexes.Add(new Index(index.Groups[1].Value,columns,true,index.Groups[3].Value,new bool[columns.Length]));
         }
+        var failureSql=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261211_090000_LOG_39_incident_failed_trip.sql"));
+        var statusCheck=Regex.Match(failureSql,@"ADD CONSTRAINT trips_status_check CHECK\s*\((.*?)\);",RegexOptions.Singleline);
+        Assert.True(statusCheck.Success);
+        result.Tables["trips"].Checks["trips_status_check"]=NormalizeWhitespace(statusCheck.Groups[1].Value);
         return result;
     }
 

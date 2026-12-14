@@ -38,6 +38,8 @@ public sealed record RequestFulfillment
     // Business progress and data warnings are separate. Keep ProgressCode for existing consumers.
     public string ExecutionProgressCode => RootRequestId is null||NeedsStatusReconciliation ? "Unknown"
         : RootStatus is "COMPLETED" or "CLOSED" && TransportCompleted ? "Completed"
+        : RootStatus=="IN_PROGRESS"&&Executions.Any(e=>e.IsSupplement&&e.Started&&!e.OperationallyCompleted&&e.TripStatus is "IN_PROGRESS" or "PAUSED")?"RedeliveryInProgress"
+        : RootStatus=="IN_PROGRESS"&&Executions.Any(e=>e.TripStatus=="FAILED")&&!RootObligationsComplete?"IncidentInterrupted"
         : RootStatus=="IN_PROGRESS"&&RootStarted ? Issues.Count==0&&RootLines.Any(l=>l.RemainingQuantity>0||l.RemainingWeightKg>0) ? "OutstandingCargo" : "InProgress"
         : RootStatus=="DISPATCHED"&&RootDispatched ? "Dispatched"
         : RootStatus=="READY_FOR_DISPATCH"&&!RootStarted&&!RootDispatched&&Issues.Count==0 ? "NotStarted" : "Unknown";

@@ -4,6 +4,7 @@ using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
 using System.Windows.Controls;
 using System.Windows.Data;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Logistics.Admin.Wpf.Views.Trips;
 
@@ -17,6 +18,13 @@ public partial class TripDetailWindow : Window
         var execution = new TripExecutionPanel(api, id, isAdmin);
         if(isAdmin)
         {
+            var failure=new TripFailurePanel(api,id,incidentId=>
+            {
+                var view=new Incidents.IncidentView(App.Services.GetRequiredService<IIncidentApiClient>(),api,incidentId);
+                new Window{Owner=this,Title="Chi tiết sự cố",Width=1200,Height=760,Content=view}.Show();
+            },async()=>{if(operations!=null)await operations.ReloadAsync();});
+            ((TabControl)OperationsTab.Parent).Items.Add(new TabItem{Header="Kết thúc do sự cố",Content=failure});
+            Closed+=(_,_)=>failure.Dispose();
             var completion=new TripCompletionPanel(api,id);
             ((TabControl)OperationsTab.Parent).Items.Add(new TabItem{Header="Kiểm tra kết quả / hoàn tất",Content=completion});
             Closed+=(_,_)=>completion.Dispose();
@@ -62,6 +70,7 @@ public partial class TripDetailWindow : Window
                 "Assigned" => "Đã phân công",
                 "InProgress" => "Đang thực hiện",
                 "Completed" => "Đã hoàn thành",
+                "Failed" => "Giao thất bại",
                 "Paused" => "Tạm dừng",
                 "AwaitingReconciliation" => "Chờ đối soát",
                 _ => detail.Trip.Status

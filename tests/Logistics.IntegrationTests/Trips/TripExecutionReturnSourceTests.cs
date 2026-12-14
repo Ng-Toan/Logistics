@@ -183,8 +183,12 @@ public sealed partial class TripExecutionPostgreSqlTests
         var ready = await f.Service.ReadAsync(f.DriverAccount, a, default);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        f.Routes.BeforeRoute = async () => { Assert.Null(f.Db.Database.CurrentTransaction); entered.SetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(15)); };
+        // The provider must stay suspended until the competing commands finish.
+        // Their completion signal, rather than an independent wall-clock deadline,
+        // defines this interleaving; finally releases and drains the pending call.
+        f.Routes.BeforeRoute = async () => { Assert.Null(f.Db.Database.CurrentTransaction); entered.SetResult(); await release.Task; };
         var pending = f.Service.CommandAsync(f.DriverAccount, a, "depot-return-start", null, new ExecutionCommand(ready.RowVersion, Guid.NewGuid()), default);
+        Exception? error = null;
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -192,8 +196,11 @@ public sealed partial class TripExecutionPostgreSqlTests
             f.Clock.Now += TimeSpan.FromMinutes(10);
             await f.CompleteAsync(b, context: side);
         }
-        finally { release.TrySetResult(); }
-        var error = await Record.ExceptionAsync(() => pending);
+        finally
+        {
+            release.TrySetResult();
+            error = await Record.ExceptionAsync(() => pending);
+        }
         Assert.IsType<ConflictException>(error); Assert.Contains("nguồn", error!.Message);
         Assert.Null((await f.Db.Trips.AsNoTracking().SingleAsync(t => t.Id == a)).DepotReturnStartedAt);
         Assert.Equal(0, await f.Db.AuditLogs.CountAsync(x => x.EntityId == a && x.Action == "EXECUTION_DEPOT_RETURN_START"));
@@ -275,7 +282,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             new(db, Clock, TestDepot, new ExecutionFileStore(Options.Create(new ExecutionStorageOptions()), new ContractEvidenceInspector()), routes ?? Routes);
         public async Task Sql(string sql) => await new NpgsqlCommand(sql, Connection) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
         public async Task<long> Id(string sql) => Convert.ToInt64(await new NpgsqlCommand(sql, Connection).ExecuteScalarAsync());
-        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false,bool beforeOperations=false, bool beforeRemainder=false, bool precisionDatabase=false,bool beforeWarehouseBalance=false,bool beforeFulfillment=false,bool beforeDispatched=false, bool beforeLog35=false)
+        public static async Task<ReturnSourceFixture> CreateAsync(bool beforeForward = false, bool futurePlans = false, bool beforeSimulation = false,bool beforeOperations=false, bool beforeRemainder=false, bool precisionDatabase=false,bool beforeWarehouseBalance=false,bool beforeFulfillment=false,bool beforeDispatched=false, bool beforeLog35=false,bool beforeLog39=false,bool beforeAdminHandover=false)
         {
             var f = new ReturnSourceFixture { Connection = precisionDatabase
                 ? await Logistics.IntegrationTests.Support.DepotPrecisionPostgreSql.OpenVerifiedAsync()
@@ -289,7 +296,9 @@ public sealed partial class TripExecutionPostgreSqlTests
                 && (!beforeWarehouseBalance || !s.Name.Contains("warehouse_reservation_balance"))
                 && (!beforeFulfillment || !s.Name.Contains("service_fulfillment"))
                 && (!beforeDispatched || !s.Name.Contains("request_dispatched_status"))
-                && (!beforeLog35 || !s.Name.Contains("LOG_35_incident_reporting"))))
+                && (!beforeLog35 || !s.Name.Contains("LOG_35_incident_reporting"))
+                && (!beforeLog39 || !s.Name.Contains("LOG_39_incident_failed_trip"))
+                && (!beforeAdminHandover||!s.Name.Contains("LOG_39_admin_failed_handover"))))
                 await f.ApplyAsync(script);
             f.LegacyProgress.Enabled=beforeForward||beforeSimulation||beforeOperations||beforeRemainder||beforeWarehouseBalance||beforeFulfillment;
             f.Db = new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(f.Connection).AddInterceptors(f.LegacyProgress).Options);

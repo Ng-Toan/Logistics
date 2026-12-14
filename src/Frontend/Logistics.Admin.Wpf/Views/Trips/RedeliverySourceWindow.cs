@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Trips;
@@ -20,7 +20,7 @@ public sealed class RedeliverySourceWindow : RedeliveryWindow
     private async Task Refresh()
     {
         var rows=await api.WarehouseSourcesAsync(Token);if(ClosedAlready)return;
-        var current=rows.SingleOrDefault(s=>s.ItemId==source.ItemId);
+        var current=rows.SingleOrDefault(s=>s.ItemId==source.ItemId&&s.SourceKind==source.SourceKind);
         if(current==null){source=source with{Status="Unavailable"};UpdateActions();Feedback.Text="Nguồn không còn trong danh sách. Đóng và tải lại danh sách.";Body.IsEnabled=false;return;}
         source=current;Render();UpdateActions();await changed();
     }
@@ -29,10 +29,10 @@ public sealed class RedeliverySourceWindow : RedeliveryWindow
         Body.Children.Clear();
         var goods=RedeliveryUi.Section(Body,"Hàng và nơi giao");
         goods.Children.Add(RedeliveryUi.Text($"{source.CargoName} · {source.CargoCode}",16,true));
-        goods.Children.Add(RedeliveryUi.Text($"Khách hàng: {source.Customer}\nĐơn vị: {source.Unit}\nLấy tại: Kho công ty\nGiao đến: {source.DeliveryAddress}"));
+        goods.Children.Add(RedeliveryUi.Text($"Khách hàng: {source.Customer}\nĐơn vị: {source.Unit}\nLấy tại: {(source.SourceKind=="Uncollected"?source.PickupAddress:"Kho công ty")}\nGiao đến: {source.DeliveryAddress}"));
         var numbers=RedeliveryUi.Section(Body,"Số liệu nguồn");
         string Amount(decimal? value,string unit)=>value is {} n?$"{RedeliveryPresentation.Number(n)} {unit}":"Chưa có thông tin";
-        numbers.Children.Add(RedeliveryUi.Text($"Tài xế bàn giao: {Amount(source.Quantity,source.Unit)}\nKho xác nhận: {Amount(source.ConfirmedQuantity,source.Unit)}\nKhối lượng nguồn có căn cứ: {Amount(source.WeightKg,"kg")}\nĐã đưa vào hồ sơ bổ sung: {Amount(source.ReservedQuantity,source.Unit)} / {Amount(source.ReservedWeightKg,"kg")}\nCòn có thể lập yêu cầu: {(source.Status=="Confirmed"?Amount(source.AvailableQuantity,source.Unit)+" / "+Amount(source.AvailableWeightKg,"kg"):"Chờ xác nhận Kho")}"));
+        numbers.Children.Add(RedeliveryUi.Text(source.SourceKind=="Uncollected"?$"Hàng chưa lấy tại nguồn gốc: {Amount(source.Quantity,source.Unit)} / {Amount(source.WeightKg,"kg")}\nĐã tổ chức bổ sung: {Amount(source.ReservedQuantity,source.Unit)} / {Amount(source.ReservedWeightKg,"kg")}\nCòn có thể lập: {Amount(source.AvailableQuantity,source.Unit)} / {Amount(source.AvailableWeightKg,"kg")}":$"Hàng đã bàn giao: {Amount(source.Quantity,source.Unit)}\nKho xác nhận: {Amount(source.ConfirmedQuantity,source.Unit)}\nKhối lượng nguồn có căn cứ: {Amount(source.WeightKg,"kg")}\nĐã đưa vào hồ sơ bổ sung: {Amount(source.ReservedQuantity,source.Unit)} / {Amount(source.ReservedWeightKg,"kg")}\nCòn có thể lập yêu cầu: {(source.Status=="Confirmed"?Amount(source.AvailableQuantity,source.Unit)+" / "+Amount(source.AvailableWeightKg,"kg"):"Chờ xác nhận Kho")}"));
         if(source.Status=="Confirmed"&&source.WeightKg==null)
         {
             var legacy=RedeliveryUi.Section(Body,"Cần bổ sung khối lượng nguồn");

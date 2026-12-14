@@ -4,6 +4,9 @@ namespace Logistics.Admin.Wpf.Services;
 
 public interface ITripApiClient
 {
+    Task<IReadOnlyList<RedeliveryRecord>> RedeliveryRecordsAsync(CancellationToken token=default)=>Task.FromResult<IReadOnlyList<RedeliveryRecord>>([]);
+    Task<TripFailureCheck> FailureCheckAsync(long id,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<TripFailureCheck> FailAsync(long id,FailTripCommand input,CancellationToken token=default)=>throw new NotSupportedException();
     Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)=>throw new NotSupportedException();
     Task<TripCompletionCheck> CompleteAsync(long id,ExecutionCommand input,CancellationToken token=default)=>throw new NotSupportedException();
     Task<IReadOnlyList<WarehouseSource>> WarehouseSourcesAsync(CancellationToken token=default)=>throw new NotSupportedException();
@@ -30,6 +33,8 @@ public interface ITripApiClient
     Task AssignAsync(long id, long driverId, long rowVersion, string basis, string chainBasis, CancellationToken token = default)
         => AssignAsync(id,driverId,rowVersion,basis,token);
     Task<ExecutionProgress> ExecutionAsync(long id, CancellationToken token = default) => throw new NotSupportedException();
+    Task<ExecutionProgress> AdminHandoverAsync(long id,bool prepare,AdminHandoverInput input,CancellationToken token=default)=>throw new NotSupportedException();
+    Task<ExecutionFile> AdminHandoverEvidenceAsync(long id,string name,string mime,byte[] bytes,CancellationToken token=default)=>throw new NotSupportedException();
     Task<ExecutionProgress> ConfirmHandoverAsync(long id, HandoverInput input, CancellationToken token = default) => throw new NotSupportedException();
     Task<byte[]> ExecutionEvidenceAsync(long id, long file, CancellationToken token = default) => throw new NotSupportedException();
     Task<Logistics.Contracts.Realtime.TripRealtimeSnapshot> ExecutionGpsAsync(long id, CancellationToken token = default) => throw new NotSupportedException();

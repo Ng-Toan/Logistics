@@ -13,12 +13,14 @@ public partial class IncidentView : UserControl
     private readonly IIncidentApiClient incidents;
     private readonly ITripApiClient trips;
     private IReadOnlyList<IncidentRow> rows = [];
+    private readonly long? initialIncidentId;
 
-    internal IncidentView(IIncidentApiClient incidents, ITripApiClient trips)
+    internal IncidentView(IIncidentApiClient incidents, ITripApiClient trips,long? initialIncidentId=null)
     {
         InitializeComponent();
         this.incidents = incidents;
         this.trips = trips;
+        this.initialIncidentId=initialIncidentId;
         Loaded += async (_, _) => await LoadAsync();
     }
 
@@ -28,6 +30,7 @@ public partial class IncidentView : UserControl
         {
             rows = (await incidents.ListAsync()).Select(item => new IncidentRow(item)).ToArray();
             ApplyFilter();
+            if(initialIncidentId is {} selected)IncidentGrid.SelectedItem=rows.FirstOrDefault(r=>r.Item.Id==selected);
         }
         catch (Exception error) { MessageBox.Show(error.Message, "Không thể tải sự cố", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }

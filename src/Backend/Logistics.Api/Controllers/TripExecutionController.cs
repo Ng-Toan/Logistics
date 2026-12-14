@@ -34,6 +34,14 @@ public sealed class TripExecutionController(ITripExecutionService service) : Con
     [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
     public Task<ExecutionProgress> Handover(long trip, HandoverInput input, CancellationToken ct)
         => service.CommandAsync(Actor, trip, "handover", null, input, ct);
+    [HttpPost("{trip:long:min(1)}/{operation:regex(^(admin-company-arrive|admin-handover)$)}")]
+    [Authorize(Policy=AuthorizationPolicies.AdminOnly)]
+    public Task<ExecutionProgress> AdminHandover(long trip,string operation,AdminHandoverInput input,CancellationToken ct)
+        =>service.CommandAsync(Actor,trip,operation,null,input,ct);
+    [HttpPost("{trip:long:min(1)}/admin-evidence")]
+    [Authorize(Policy=AuthorizationPolicies.AdminOnly)]
+    [RequestSizeLimit(5_100_000)] [RequestFormLimits(MultipartBodyLengthLimit=5_100_000)]
+    public Task<ExecutionFile> AdminUpload(long trip,IFormFile file,CancellationToken ct)=>Upload(trip,null,file,ct);
     [HttpPost("{trip:long:min(1)}/confirm-handover")]
     [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     public Task<ExecutionProgress> Confirm(long trip, HandoverInput input, CancellationToken ct)

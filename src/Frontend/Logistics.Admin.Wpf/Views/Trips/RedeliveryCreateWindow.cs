@@ -14,6 +14,7 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
     private readonly ComboBox hour=new(){ItemsSource=Enumerable.Range(0,24).Select(x=>x.ToString("00")),SelectedIndex=8,Width=80};
     private readonly ComboBox minute=new(){ItemsSource=Enumerable.Range(0,60).Select(x=>x.ToString("00")),SelectedIndex=0,Width=80};
     private readonly Guid command=Guid.NewGuid();
+    private readonly CheckBox originalStock=new(){Content="Đã xác minh hàng chưa lấy còn tại nguồn gốc",Margin=new(0,10,0,10)};
     private bool savedSuccessfully;
     private sealed record SourceFields(StackPanel Panel,TextBlock Limits,RedeliveryField Quantity,RedeliveryField Kg,RadioButton Whole,RadioButton Partial)
     { public required WarehouseSource Source {get;set;} }
@@ -41,26 +42,35 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
             partial.Checked+=(_,_)=>{q.Input.IsReadOnly=kg.Input.IsReadOnly=false;kg.Input.Clear();};
         }
         var locations=RedeliveryUi.Section(Body,"B. Điểm lấy / giao");
-        locations.Children.Add(RedeliveryUi.Text("Lấy tại: Kho công ty. Giữ địa điểm đã xác minh theo nguồn hàng."));
+        locations.Children.Add(RedeliveryUi.Text(sources[0].SourceKind=="Uncollected"?"Lấy tại nguồn gốc: "+sources[0].PickupAddress:"Lấy tại: Kho công ty. Giữ địa điểm đã xác minh theo nguồn hàng."));
+        if(sources[0].SourceKind=="Uncollected")locations.Children.Add(originalStock);
         foreach(var source in sources)locations.Children.Add(RedeliveryUi.Text($"{source.CargoCode} → {source.DeliveryAddress}"));
         var contacts=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};locations.Children.Add(contacts);
-        contact=new RedeliveryField(contacts,"Người liên hệ tại Kho *");phone=new RedeliveryField(contacts,"Điện thoại tại Kho *");
+        var original=sources[0].SourceKind=="Uncollected";
+        contact=new RedeliveryField(contacts,original?"Người liên hệ tại điểm lấy gốc":"Người liên hệ tại Kho *");
+        phone=new RedeliveryField(contacts,original?"Điện thoại tại điểm lấy gốc":"Điện thoại tại Kho *");
+        if(original)
+        {
+            contact.Input.Text=sources[0].OriginalPickupContactName??"";phone.Input.Text=sources[0].OriginalPickupContactPhone??"";
+            contact.Input.IsReadOnly=phone.Input.IsReadOnly=true;
+        }
         var time=RedeliveryUi.Section(Body,"C. Giờ giao mong muốn (không bắt buộc)");
         var picker=new WrapPanel();time.Children.Add(picker);picker.Children.Add(date);picker.Children.Add(RedeliveryUi.Text("  Giờ  "));picker.Children.Add(hour);picker.Children.Add(RedeliveryUi.Text(" : "));picker.Children.Add(minute);
         time.Children.Add(RedeliveryUi.Text("Giờ Việt Nam (UTC+7). Bỏ trống ngày nếu chưa có giờ mong muốn; đây chưa phải giờ kế hoạch.",12));
         Action("Tạo yêu cầu giao bổ sung",async()=>
         {
             var reason=RedeliveryPresentation.SelectionReason(lines.Select(l=>l.Source).ToArray());if(reason!=null){Feedback.Text=reason;return;}
+            if(lines[0].Source.SourceKind=="Uncollected"&&originalStock.IsChecked!=true){Feedback.Text="Cần xác minh hàng còn tại nguồn gốc.";return;}
             var valid=contact.Check(WarehouseRedeliveryRules.ValidContactName(contact.Input.Text),WarehouseRedeliveryRules.ContactNameMessage);valid=phone.Check(Logistics.Contracts.TransportRequests.VietnamContactPhone.IsValid(phone.Input.Text),Logistics.Contracts.TransportRequests.VietnamContactPhone.Message)&&valid;
             var items=new List<RedeliveryLine>();
             foreach(var line in lines)
             {
                 var ok=line.Quantity.Decimal(out var q,line.Source.AvailableQuantity);ok=line.Kg.Decimal(out var w,line.Source.AvailableWeightKg)&&ok;valid&=ok;
                 if(ok)valid&=RedeliveryField.Balance(line.Quantity,line.Kg,line.Source.AvailableQuantity-q,line.Source.AvailableWeightKg-w);
-                items.Add(new(line.Source.ItemId,line.Source.RowVersion,q,w));
+                items.Add(new(line.Source.ItemId,line.Source.RowVersion,q,w,SourceKind:line.Source.SourceKind));
             }
             if(!valid){Feedback.Text="Kiểm tra các trường được đánh dấu.";return;}
-            var saved=await api.CreateRedeliveryAsync(new(command,lines[0].Source.RequestId,items,RedeliveryPresentation.Desired(date.SelectedDate,hour.SelectedIndex,minute.SelectedIndex),contact.Input.Text.Trim(),phone.Input.Text.Trim()),Token);
+            var saved=await api.CreateRedeliveryAsync(new(command,lines[0].Source.RequestId,items,RedeliveryPresentation.Desired(date.SelectedDate,hour.SelectedIndex,minute.SelectedIndex),contact.Input.Text.Trim(),phone.Input.Text.Trim(),originalStock.IsChecked==true),Token);
             savedSuccessfully=true;
             if(ClosedAlready)return;
             Feedback.Text=$"Đã tạo yêu cầu {saved.RequestCode} · {RedeliveryPresentation.RequestStatus(saved.Status)}.";
@@ -83,7 +93,7 @@ public sealed class RedeliveryCreateWindow : RedeliveryWindow
         var sources=await api.WarehouseSourcesAsync(Token);if(ClosedAlready)return;
         foreach(var line in lines)
         {
-            var current=sources.SingleOrDefault(s=>s.ItemId==line.Source.ItemId);
+            var current=sources.SingleOrDefault(s=>s.ItemId==line.Source.ItemId&&s.SourceKind==line.Source.SourceKind);
             if(current==null){line.Limits.Text="Nguồn không còn khả dụng. Giữ dữ liệu để đối chiếu.";line.Source=line.Source with{Status="Unavailable"};continue;}
             line.Source=current;UpdateLimit(line);
             // Preserve every entered field; validate again against the latest source on submit.

@@ -8,6 +8,9 @@ namespace Logistics.Api.Controllers;
 public sealed class TripOperationsController(ITripOperationsService service):ControllerBase
 {
     private long Actor=>long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier)??User.FindFirstValue("sub"),out var id)&&id>0?id:throw new UnauthorizedAccessException();
+    [HttpGet("redeliveries")] public Task<IReadOnlyList<RedeliveryRecord>> Records(CancellationToken ct)=>service.RecordsAsync(ct);
+    [HttpGet("{id:long}/failure-check")] public Task<TripFailureCheck> FailureCheck(long id,CancellationToken ct)=>service.FailureCheckAsync(id,ct);
+    [HttpPost("{id:long}/fail")] public Task<TripFailureCheck> Fail(long id,FailTripCommand input,CancellationToken ct)=>service.FailAsync(id,input,Actor,ct);
     [HttpGet("{id:long}/check")] public Task<TripCompletionCheck> Check(long id,CancellationToken ct)=>service.CheckAsync(id,ct);
     [HttpPost("{id:long}/complete")] public Task<TripCompletionCheck> Complete(long id,ExecutionCommand input,CancellationToken ct)=>service.CompleteAsync(id,input,Actor,ct);
     [HttpGet("warehouse-sources")] public Task<IReadOnlyList<WarehouseSource>> Sources(CancellationToken ct)=>service.SourcesAsync(ct);

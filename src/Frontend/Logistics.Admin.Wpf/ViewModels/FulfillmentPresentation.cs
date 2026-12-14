@@ -10,6 +10,8 @@ public static class FulfillmentPresentation
     {
         "Completed"=>"Đã hoàn thành vận chuyển","NotStarted"=>"Chưa thực hiện",
         "Dispatched"=>"Đã điều phối","OutstandingCargo"=>"Đang thực hiện · Còn hàng chưa giao",
+        "IncidentInterrupted"=>"Đang thực hiện · Gián đoạn do sự cố, chờ xử lý hàng/giao bổ sung",
+        "RedeliveryInProgress"=>"Đang thực hiện · Đang giao bổ sung",
         "InProgress"=>"Đang thực hiện",_=>"Chưa xác định được tiến độ"
     };
     public static string Warning(RequestFulfillment? value)=>value is null?"Chưa có căn cứ tiến độ."
@@ -35,7 +37,7 @@ public static class FulfillmentPresentation
     public static string TripStatus(string? value)=>value switch
     {
         "WAITING_ASSIGNMENT"=>"Chờ phân công","ASSIGNED"=>"Đã phân công","AWAITING_RECONCILIATION"=>"Chờ đối soát",
-        "PAUSED"=>"Tạm dừng",null=>"Chưa có chuyến",_=>Status(value)
+        "PAUSED"=>"Tạm dừng","FAILED"=>"Giao thất bại",null=>"Chưa có chuyến",_=>Status(value)
     };
 }
 

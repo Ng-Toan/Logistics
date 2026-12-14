@@ -9,6 +9,7 @@ namespace Logistics.Admin.Wpf.Services;
 internal sealed class TripApiClient(HttpClient http, IAuthenticationSession session) : ITripApiClient, IDirectAssignmentApiClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    public Task<IReadOnlyList<RedeliveryRecord>> RedeliveryRecordsAsync(CancellationToken token=default)=>SendAsync<IReadOnlyList<RedeliveryRecord>>(HttpMethod.Get,"api/trip-operations/redeliveries",null,token);
     public Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)=>SendAsync<TripCompletionCheck>(HttpMethod.Get,$"api/trip-operations/{id}/check",null,token);
     public Task<TripCompletionCheck> CompleteAsync(long id,ExecutionCommand input,CancellationToken token=default)=>SendAsync<TripCompletionCheck>(HttpMethod.Post,$"api/trip-operations/{id}/complete",input,token,true);
     public Task<IReadOnlyList<WarehouseSource>> WarehouseSourcesAsync(CancellationToken token=default)=>SendAsync<IReadOnlyList<WarehouseSource>>(HttpMethod.Get,"api/trip-operations/warehouse-sources",null,token);
@@ -19,6 +20,10 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
     public Task<RedeliverySaved> ResizeRedeliveryAsync(long id,ResizeRedelivery input,CancellationToken token=default)=>SendAsync<RedeliverySaved>(HttpMethod.Put,$"api/trip-operations/redeliveries/{id}",input,token,true);
     public async Task MeasureSourceAsync(long id,WarehouseWeightMeasurement input,CancellationToken token=default)=>_ = await SendAsync<JsonElement>(HttpMethod.Post,$"api/trip-operations/warehouse-sources/{id}/measure",input,token,true);
 
+    public Task<TripFailureCheck> FailureCheckAsync(long id,CancellationToken token=default)
+        =>SendAsync<TripFailureCheck>(HttpMethod.Get,$"api/trip-operations/{id}/failure-check",null,token);
+    public Task<TripFailureCheck> FailAsync(long id,FailTripCommand input,CancellationToken token=default)
+        =>SendAsync<TripFailureCheck>(HttpMethod.Post,$"api/trip-operations/{id}/fail",input,token,true);
     public Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token = default)
         => SendAsync<IReadOnlyList<EligibleTripRequestResponse>>(HttpMethod.Get, "api/trips/eligible-requests", null, token);
     public Task<TripCreatePreviewResponse> PreviewAsync(long requestId, CancellationToken token = default)
@@ -29,6 +34,18 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
         => SendAsync<TripDetailResponse>(HttpMethod.Get, $"api/trips/{id}", null, token);
     public Task<ExecutionProgress> ExecutionAsync(long id, CancellationToken token = default)
         => SendAsync<ExecutionProgress>(HttpMethod.Get, $"api/trip-execution/{id}", null, token);
+    public Task<ExecutionProgress> AdminHandoverAsync(long id,bool prepare,AdminHandoverInput input,CancellationToken token=default)
+        =>SendAsync<ExecutionProgress>(HttpMethod.Post,$"api/trip-execution/{id}/{(prepare?"admin-company-arrive":"admin-handover")}",input,token,true);
+    public async Task<ExecutionFile> AdminHandoverEvidenceAsync(long id,string name,string mime,byte[] bytes,CancellationToken token=default)
+    {
+        using var request=new HttpRequestMessage(HttpMethod.Post,$"api/trip-execution/{id}/admin-evidence");
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",session.AccessToken);
+        using var form=new MultipartFormDataContent();var data=new ByteArrayContent(bytes);data.Headers.ContentType=new MediaTypeHeaderValue(mime);
+        form.Add(data,"file",name);request.Content=form;
+        using var response=await http.SendAsync(request,token);
+        if(!response.IsSuccessStatusCode)throw new AuthenticationApiException("Không tải được ảnh bàn giao. Tải lại để đối chiếu trạng thái trước khi gửi lại.",response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<ExecutionFile>(JsonOptions,token))!;
+    }
     public Task<Logistics.Contracts.Realtime.TripRealtimeSnapshot> ExecutionGpsAsync(long id, CancellationToken token = default)
         => SendAsync<Logistics.Contracts.Realtime.TripRealtimeSnapshot>(HttpMethod.Get, $"api/realtime/trips/{id}/snapshot", null, token);
     public Task<ExecutionProgress> ConfirmHandoverAsync(long id, HandoverInput input, CancellationToken token = default)

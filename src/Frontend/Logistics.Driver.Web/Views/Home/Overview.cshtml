@@ -1,32 +1,65 @@
+@using System.Security.Claims
 @{
     ViewData["Title"] = "Tổng quan";
+    var currentAccountId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+    var currentUsername = User.Identity?.Name ?? "";
 }
-<section class="driver-panel" data-driver-page="overview">
-    <p class="driver-eyebrow">KHÔNG GIAN TÀI XẾ</p>
-    <h1>Tổng quan</h1>
-    <p class="driver-muted">Công việc được điều phối viên phân công theo ca và kế hoạch chuyến.</p>
+<section class="driver-panel driver-overview-shell" data-driver-page="overview"
+         data-current-account-id="@currentAccountId"
+         data-current-username="@currentUsername">
     <div data-execution>
-        <button type="button" id="executionRefresh" class="btn btn-outline-secondary">Tải lại tiến trình</button>
-        <p id="executionMessage" role="status" aria-live="polite">Đang tải công việc…</p>
-        <label for="executionTrip">Chuyến được giao</label>
-        <select id="executionTrip" class="form-select mb-3"></select>
-        <p id="executionGps" role="status">Chưa chia sẻ GPS.</p>
-        <p class="driver-muted">GPS có thể dừng khi trang ẩn, đóng hoặc khóa màn hình. GPS không tự xác nhận đến điểm.</p>
-        <div class="execution-layout">
-            <div id="executionDetail"></div>
-            <aside id="executionGpsPanel" class="execution-card simulation-panel" aria-label="Nguồn vị trí GPS"></aside>
+        <div id="overviewWorkspace" class="driver-workspace-view">
+            <header class="exec-page-bar">
+                <div class="exec-page-heading">
+                    <p class="driver-eyebrow">KHÔNG GIAN TÀI XẾ</p>
+                    <h1 id="overviewTitle">Tổng quan tác nghiệp</h1>
+                </div>
+                <div class="exec-sync-bar">
+                    <span id="executionMessage" class="exec-sync-status" role="status" aria-live="polite">Đang tải công việc…</span>
+                    <button type="button" id="executionRefresh" class="btn btn-outline-secondary btn-sm exec-refresh-btn">↻ Tải lại</button>
+                </div>
+            </header>
+
+            <div class="exec-trip-bar">
+                <div class="exec-trip-picker">
+                    <label for="executionTrip" class="exec-trip-picker-label">Chuyến được giao</label>
+                    <select id="executionTrip" class="form-select"></select>
+                </div>
+                <div class="exec-trip-quick-actions">
+                    <button type="button" id="executionIncidentShortcut" class="btn btn-outline-warning exec-incident-shortcut">
+                        ⚠ Báo cáo sự cố
+                    </button>
+                    <span id="executionIncidentHint" class="exec-incident-hint" hidden></span>
+                </div>
+            </div>
+
+            <div class="execution-layout">
+                <div id="executionDetail" class="execution-main-column"></div>
+                <aside class="execution-side-column" aria-label="Nguồn vị trí GPS">
+                    <div class="execution-card gps-card">
+                        <p id="executionGps" class="gps-summary-line" role="status">Chưa chia sẻ GPS.</p>
+                        <div id="executionGpsPanel" class="simulation-panel"></div>
+                    </div>
+                </aside>
+            </div>
         </div>
-        <section id="incidentSection" class="incident-section" aria-labelledby="incidentTitle">
+
+        <section id="incidentSection" class="incident-section driver-workspace-view" aria-labelledby="incidentTitle" hidden>
             <header class="incident-header">
-                <div><p class="incident-eyebrow">HỖ TRỢ HÀNH TRÌNH</p><h2 id="incidentTitle">Báo cáo sự cố</h2>
-                    <p class="incident-subtitle">Gửi thông tin cho điều phối viên và theo dõi kết quả xử lý.</p></div>
-                <button type="button" id="incidentRefresh" class="btn btn-outline-secondary">↻ &nbsp;Tải lại</button>
+                <div class="incident-header-copy">
+                    <button type="button" id="incidentBackToTrip" class="btn btn-link incident-back-btn">← Quay lại Tổng quan chuyến</button>
+                    <p class="incident-eyebrow">HỖ TRỢ HÀNH TRÌNH</p>
+                    <h2 id="incidentTitle">Báo cáo sự cố</h2>
+                    <p class="incident-subtitle">Gửi báo cáo gắn đúng chuyến đang mở và theo dõi lịch sử xử lý.</p>
+                </div>
+                <button type="button" id="incidentRefresh" class="btn btn-outline-secondary">↻ Tải lại</button>
             </header>
             <div class="incident-layout">
                 <div class="incident-panel incident-new"><div id="incidentForm"></div></div>
                 <div class="incident-panel incident-history"><div id="incidentList" aria-live="polite"></div></div>
             </div>
         </section>
+
         <dialog id="nextWorkDialog" aria-labelledby="nextWorkTitle" closedby="none">
             <h2 id="nextWorkTitle">Đã hoàn tất nhiệm vụ</h2>
             <p id="nextWorkDescription"></p>
@@ -38,6 +71,7 @@
 </section>
 @section Scripts {
     <link rel="stylesheet" href="~/css/driver-execution.css" asp-append-version="true" />
+    <script src="~/js/driver-ui-shared.js" asp-append-version="true"></script>
     <script src="~/js/driver-execution-gps.js" asp-append-version="true"></script>
     <script src="~/js/driver-gps-simulation.js" asp-append-version="true"></script>
     <script src="~/js/driver-gps-panel.js" asp-append-version="true"></script>

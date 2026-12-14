@@ -14,6 +14,16 @@ namespace Logistics.Admin.Wpf.Tests;
 
 public sealed partial class RequestReviewUiTests
 {
+    [Fact]
+    public void RootScopeSurvivesPaginationAndFallbackToLastRemainingPage()=>Sta(async()=>
+    {
+        var queries=new List<TransportRequestListQuery>();var shrink=false;
+        var api=new Api{Page=q=>{queries.Add(q);return Task.FromResult(new TransportRequestPageResponse(q.Page>1?[]:[Detail().Request],shrink?1:60,q.Page,25));}};
+        var vm=new TransportRequestListViewModel(api){SearchText="sticky"};await vm.LoadAsync();shrink=true;
+        vm.NextPageCommand.Execute(null);await FilterFinished(vm);
+        Assert.Equal(new[]{1,2,1},queries.Select(q=>q.Page));Assert.All(queries,q=>{Assert.Equal("Roots",q.Scope);Assert.Equal("sticky",q.Search);});
+        Assert.Contains("Trang 1",vm.PageText);Assert.Contains("Tổng 1",vm.PageText);
+    });
     private static async Task FilterFinished(TransportRequestListViewModel vm)
     {
         var until=DateTime.UtcNow.AddSeconds(5);
@@ -66,6 +76,13 @@ public sealed partial class RequestReviewUiTests
 
 public sealed partial class TransportRequestApiClientTests
 {
+    [Fact]
+    public async Task RootScopeIsExplicitlySerializedAndDefaultSharedScopeRemainsUnchanged()
+    {
+        var handler=new Handler(request=>
+        {Assert.Contains("scope=Roots",request.RequestUri!.Query);return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new TransportRequestPageResponse([],0,1,25))});});
+        await Client(handler).GetPageAsync(new(){Scope="Roots"});Assert.Equal(1,handler.Calls);
+    }
     [Theory][InlineData(null)][InlineData("")][InlineData(" ")][InlineData("Cancelled")]
     public async Task StatusQueryOmitsAllAndEncodesActualStatus(string? status)
     {

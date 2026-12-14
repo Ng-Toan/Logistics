@@ -7,5 +7,6 @@ public enum TripStatus
     InProgress = 4,
     Paused = 5,
     AwaitingReconciliation = 6,
-    Completed = 7
+    Completed = 7,
+    Failed = 8
 }

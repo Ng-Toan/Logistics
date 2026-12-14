@@ -13,7 +13,7 @@ async function setup() {
         handover:{id:1,status:'Pending',arrivedAt:'2026-11-25T00:00:00Z',items:[],evidence:[]},companyAddress:'Company'};
     const all=[p,structuredClone({...p,tripId:32,tripCode:'TRIP-000032'})]; let writes=0, loseResponse=false;
     const context={document:{hidden:false,getElementById:id=>ids[id],querySelector:s=>s==='[data-execution]'?{}:{value:'synthetic-csrf'},createElement:tag=>new Element(tag),addEventListener(){}},navigator:{},window:{addEventListener(){}},
-        crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000001'},AbortController,AbortSignal,setTimeout,clearTimeout,setInterval,clearInterval,
+        crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000001'},AbortController,AbortSignal,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const timer=setInterval(fn,ms);timer.unref();return timer;},clearInterval,
         fetch:async(url,options={})=>{
             if(options.method==='POST'){writes++;if(loseResponse){loseResponse=false;throw new TypeError('network timeout');}return {status:503,ok:false,json:async()=>({message:'uncertain save'})};}
             return {status:200,ok:true,json:async()=>url.endsWith('/limits')?{maxFiles:10,maxFileBytes:5000000,maxTotalBytes:10000000}:url.endsWith('/execution')?all:all.find(p=>url.endsWith('/'+p.tripId))};
