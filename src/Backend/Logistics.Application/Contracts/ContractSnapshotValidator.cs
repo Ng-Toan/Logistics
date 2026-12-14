@@ -15,7 +15,7 @@ public static class ContractSnapshotValidator
   foreach(var (party,name) in new[] { (value.Customer,"Customer"), (value.Issuer,"Issuer") }) {
    if (party is null || string.IsNullOrWhiteSpace(party.Name) || string.IsNullOrWhiteSpace(party.Address))
     Error(name, "Thiếu tên/địa chỉ bên tham gia đã được xác minh.");
-   if (name=="Issuer" && QuotationValidation.PhoneError(party?.Phone, false) is { } phoneError)
+   if (name=="Issuer" && ContractTermsValidation.PhoneError(party?.Phone) is { } phoneError)
     Error(name + ".Phone", phoneError);
    if (name=="Customer" && (party?.Phone?.Length>20 || party?.Phone?.Any(char.IsControl)==true))
     Error("Customer.Phone", "Số điện thoại lịch sử vượt giới hạn hoặc chứa ký tự điều khiển.");
@@ -56,8 +56,8 @@ public static class ContractSnapshotValidator
       || a.DepositAmount != ContractBusinessPolicy.CalculateDeposit(a.TotalAmount, a.DepositPercentage).Deposit
       || a.RemainingAmount != a.TotalAmount - a.DepositAmount)
    Error("Amounts", "Tổng/cọc/còn lại phải khớp dữ liệu nghiệp vụ và precision.");
-  if (string.IsNullOrWhiteSpace(value.ApprovedLegalTerms) || string.IsNullOrWhiteSpace(value.LegalTermsVersion))
-   Error("LegalTerms", "Cần nội dung và phiên bản điều khoản được duyệt trước khi xuất PDF; không tự sinh.");
+  if (string.IsNullOrWhiteSpace(value.ApprovedLegalTerms))
+   Error("LegalTerms", "Cần nội dung điều khoản trước khi xuất PDF; không tự sinh.");
   if (value.DepositTerms is not { DeadlineHours: 48, StartsFrom: "FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS", StopsEffectAfterUnpaidExpiry: true })
    Error("DepositTerms", "Snapshot cần điều khoản 48 giờ từ email thành công đầu và ngừng hiệu lực khi quá hạn chưa thanh toán sau đối soát.");
   return errors;

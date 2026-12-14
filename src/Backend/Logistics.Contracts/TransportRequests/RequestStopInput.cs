@@ -29,6 +29,7 @@ public sealed class RequestStopInput : IValidatableObject
     [StringLength(
         150,
         ErrorMessage = "Tên người liên hệ tối đa 150 ký tự.")]
+    [RequestName(true)]
     public string ContactName { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;
 
     [Required(ErrorMessage = "Vui lòng nhập số điện thoại.")]

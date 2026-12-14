@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
@@ -14,8 +15,21 @@ public sealed class QuotationEditorLine : BaseViewModel
     public Guid ClientKey { get; } = Guid.NewGuid();
     public long? Id { get; init; }
     private string _description = "", _quantity = "", _price = "", _error = "";
+    private bool _validateDescription;
     public string ChargeType { get; init; } = "ADJUSTMENT";
-    public string Description { get => _description; set => SetProperty(ref _description, value ?? ""); }
+    public string Description { get => _description; set { if (SetProperty(ref _description, value ?? "")) ValidateDescription(); } }
+    public string DescriptionError
+    {
+        get
+        {
+            if (!_validateDescription) return "";
+            var input = new QuotationChargeInput { Description = Description };
+            var errors = new List<ValidationResult>();
+            Validator.TryValidateProperty(input.Description, new ValidationContext(input) { MemberName = nameof(input.Description) }, errors);
+            return errors.FirstOrDefault()?.ErrorMessage ?? "";
+        }
+    }
+    public void ValidateDescription() { _validateDescription = true; OnPropertyChanged(nameof(DescriptionError)); }
     public string Quantity { get => _quantity; set { if (SetProperty(ref _quantity, value ?? "")) OnPropertyChanged(nameof(Amount)); } }
     public string UnitPrice { get => _price; set { if (SetProperty(ref _price, value ?? "")) OnPropertyChanged(nameof(Amount)); } }
     public string Amount
@@ -155,10 +169,9 @@ public sealed class QuotationEditorViewModel : BaseViewModel
                 line.Error = "Số lượng phải dương, dùng dấu chấm và tối đa 3 số lẻ, trong giới hạn numeric(14,3).";
             if (!ExactDecimalInput.TryParse(line.UnitPrice, 0, out var price) || price < 0 || price > QuotationMoney.MaximumVnd)
                 line.Error += " Đơn giá phải là số nguyên VND không âm, tối đa 9999999999999999; không dùng dấu phân cách nghìn.";
-            if (string.IsNullOrWhiteSpace(line.Description) || line.Description.Trim().Length > 250)
-                line.Error += " Mô tả bắt buộc, tối đa 250 ký tự.";
+            line.ValidateDescription();
             if (line.ChargeType == "DISCOUNT") line.Error += " Đợt này không áp dụng chiết khấu.";
-            if (line.Error.Length == 0)
+            if (line.Error.Length == 0 && line.DescriptionError.Length == 0)
             {
                 try
                 {
@@ -169,7 +182,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
                 }
                 catch (OverflowException) { line.Error = "Thành tiền vượt giới hạn."; }
             }
-            invalid |= line.Error.Length > 0;
+            invalid |= line.Error.Length > 0 || line.DescriptionError.Length > 0;
             items.Add(new() { ClientKey = line.ClientKey, Id = line.Id, SequenceNumber = i + 1,
                 Description = line.Description, ChargeType = line.ChargeType, Quantity = quantity, UnitPrice = price });
         }

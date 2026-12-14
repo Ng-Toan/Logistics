@@ -13,15 +13,23 @@ public partial class CreateCustomerWindow : Window
 {
     private readonly ICustomerApiClient _customerApiClient;
     private bool _isSaving;
+    private string? _emailInUse;
+    private const string DuplicateEmailMessage = "Email này đã được sử dụng cho khách hàng khác. Vui lòng nhập email khác.";
 
     public CustomerResponse? CreatedCustomer { get; private set; }
 
-    public CreateCustomerWindow()
+    public CreateCustomerWindow() : this(App.Services.GetRequiredService<ICustomerApiClient>()) { }
+
+    public CreateCustomerWindow(ICustomerApiClient customerApiClient)
     {
         InitializeComponent();
 
-        _customerApiClient =
-            App.Services.GetRequiredService<ICustomerApiClient>();
+        _customerApiClient = customerApiClient;
+        EmailBox.LostFocus += (_, _) => EmailErrorText.Text = EmailError() ?? "";
+        CustomerNameBox.TextChanged += (_, _) => { if (CustomerNameErrorText.Text.Length > 0) CustomerNameErrorText.Text = CustomerValidation.NameError(CustomerNameBox.Text) ?? ""; };
+        PhoneBox.TextChanged += (_, _) => { if (PhoneErrorText.Text.Length > 0) PhoneErrorText.Text = CustomerValidation.PhoneError(PhoneBox.Text) ?? ""; };
+        EmailBox.TextChanged += (_, _) => { if (EmailErrorText.Text.Length > 0) EmailErrorText.Text = EmailError() ?? ""; };
+        TaxCodeBox.TextChanged += (_, _) => { if (TaxCodeErrorText.Text.Length > 0) TaxCodeErrorText.Text = CustomerValidation.TaxCodeError(CustomerType(), TaxCodeBox.Text) ?? ""; };
     }
 
     private void CustomerType_Changed(
@@ -43,6 +51,25 @@ public partial class CreateCustomerWindow : Window
         {
             TaxCodeBox.Clear();
         }
+        if (TaxCodeErrorText != null) TaxCodeErrorText.Text = "";
+    }
+
+    private string CustomerType() => (CustomerTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "INDIVIDUAL";
+
+    private string? EmailError() => CustomerValidation.EmailError(EmailBox.Text)
+        ?? (_emailInUse != null && string.Equals(_emailInUse, EmailBox.Text.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? DuplicateEmailMessage : null);
+
+    private bool ValidateFields()
+    {
+        CustomerNameErrorText.Text = CustomerValidation.NameError(CustomerNameBox.Text) ?? "";
+        TaxCodeErrorText.Text = CustomerValidation.TaxCodeError(CustomerType(), TaxCodeBox.Text) ?? "";
+        PhoneErrorText.Text = CustomerValidation.PhoneError(PhoneBox.Text) ?? "";
+        EmailErrorText.Text = EmailError() ?? "";
+        var first = new[] { (CustomerNameBox, CustomerNameErrorText), (TaxCodeBox, TaxCodeErrorText), (PhoneBox, PhoneErrorText), (EmailBox, EmailErrorText) }
+            .FirstOrDefault(pair => pair.Item2.Text.Length > 0);
+        if (first.Item1 == null) return true;
+        first.Item1.BringIntoView(); first.Item1.Focus(); return false;
     }
 
     private async void Save_Click(
@@ -54,8 +81,7 @@ public partial class CreateCustomerWindow : Window
             return;
         }
 
-        PhoneErrorText.Text = CustomerValidation.PhoneError(PhoneBox.Text) ?? "";
-        if (PhoneErrorText.Text.Length > 0) return;
+        if (!ValidateFields()) return;
 
         var selected = CustomerTypeBox.SelectedItem as ComboBoxItem;
         var customerType = selected?.Tag?.ToString() ?? "INDIVIDUAL";
@@ -67,7 +93,7 @@ public partial class CreateCustomerWindow : Window
             TaxCode = customerType == "BUSINESS"
                 ? TaxCodeBox.Text.Trim()
                 : null,
-            Phone = PhoneBox.Text.Trim(),
+            Phone = CustomerValidation.NormalizePhone(PhoneBox.Text),
             Email = EmailBox.Text.Trim()
         };
 
@@ -105,13 +131,7 @@ public partial class CreateCustomerWindow : Window
 
             CreatedCustomer = result.Customer;
 
-            MessageBox.Show(
-                result.Message,
-                $"Khách hàng {result.Customer.CustomerCode}",
-                MessageBoxButton.OK,
-                result.VerificationEmailSent
-                    ? MessageBoxImage.Information
-                    : MessageBoxImage.Warning);
+            new CustomerCreatedWindow(result) { Owner = this }.ShowDialog();
 
             _isSaving = false;
             DialogResult = true;
@@ -145,11 +165,23 @@ public partial class CreateCustomerWindow : Window
             SaveButton.IsEnabled = true;
             CancelButton.IsEnabled = true;
             SaveButton.Content = "Tạo khách hàng";
+            if (_emailInUse != null && EmailErrorText.Text.Length > 0)
+            {
+                EmailBox.BringIntoView();
+                EmailBox.Focus();
+                EmailBox.SelectAll();
+            }
         }
     }
 
     private void ShowError(string message)
     {
+        if (string.Equals(message.Trim(), "Email đã được sử dụng.", StringComparison.OrdinalIgnoreCase))
+        {
+            _emailInUse = EmailBox.Text.Trim();
+            EmailErrorText.Text = DuplicateEmailMessage;
+            return;
+        }
         if(message.Contains("Số điện thoại") || message.Contains("số điện thoại khách hàng")) PhoneErrorText.Text=message;
         MessageBox.Show(
             message,

@@ -91,8 +91,13 @@ public sealed class QuotationsController(IQuotationReadService service, IQuotati
     [HttpPost("{id:long:min(1)}/internal-review/return")]
     public Task<QuotationDetailResponse> ReturnReview(long id, ReturnInternalReviewRequest input,
         [FromServices] IInternalReviewService reviews, CancellationToken ct)
-        => commands.RunAsync(Actor(), "POST", $"/api/quotations/{id}/internal-review/return", Key(), input,
-            _ => reviews.ReviewQuotationAsync(id, input.RowVersion, InternalReviewAction.Return, input.Reason, ct), ct);
+    {
+        if (QuotationReviewValidation.ReasonError(input.Reason) is { } error)
+            throw new Logistics.Application.Common.Exceptions.ValidationException(
+                new Dictionary<string, string[]> { [nameof(input.Reason)] = [error] });
+        return commands.RunAsync(Actor(), "POST", $"/api/quotations/{id}/internal-review/return", Key(), input,
+            _ => reviews.ReviewQuotationAsync(id, input.RowVersion, InternalReviewAction.Return, input.Reason.Trim(), ct), ct);
+    }
 
     private string Key() => Request.Headers["Idempotency-Key"].ToString();
     private long Actor()

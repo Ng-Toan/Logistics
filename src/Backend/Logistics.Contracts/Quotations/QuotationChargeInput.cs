@@ -10,7 +10,10 @@ public sealed class QuotationChargeInput : IValidatableObject
     [Range(typeof(long), "1", "9223372036854775807")] public long? Id { get; init; }
     [Required, RegularExpression("^(WEIGHT|MINIMUM|OUTSIDE_AREA|EXTRA_STOP|SPECIAL_HANDLING|DISCOUNT|ADJUSTMENT)$")]
     public string ChargeType { get; init => field = value?.Trim() ?? ""; } = "";
-    [Required, StringLength(250)] public string Description { get; init => field = value?.Trim() ?? ""; } = "";
+    [Required(ErrorMessage = "Vui lòng nhập mô tả khoản phí.")]
+    [StringLength(250, ErrorMessage = "Mô tả khoản phí tối đa 250 ký tự.")]
+    [RegularExpression(@"[\s\S]*\p{L}[\s\S]*", ErrorMessage = "Mô tả khoản phí phải có ít nhất một chữ cái.")]
+    public string Description { get; init => field = value?.Trim() ?? ""; } = "";
     [Required, JsonConverter(typeof(ThreeDecimalJsonConverter))] public decimal? Quantity { get; init; }
     [Required, JsonConverter(typeof(WholeVndJsonConverter))] public decimal? UnitPrice { get; init; }
     [Range(1, int.MaxValue)] public int SequenceNumber { get; init; }

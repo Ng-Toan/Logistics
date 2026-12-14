@@ -7,10 +7,13 @@ using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 
 namespace Logistics.Infrastructure.TransportRequests;
 
-public sealed class TransportRequestReadService(LogisticsDbContext dbContext, TimeProvider? timeProvider = null, IStaffWorkflowActor? actor = null)
+public sealed class TransportRequestReadService(LogisticsDbContext dbContext, TimeProvider? timeProvider = null, IStaffWorkflowActor? actor = null,
+    ILogger<TransportRequestReadService>? logger = null)
     : ITransportRequestReadService
 {
     public async Task<TransportRequestPageResponse> GetPageAsync(
@@ -18,7 +21,12 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
     {
         if (query.Page < 1 || query.PageSize is < 1 or > 100)
             throw new BadRequestException("Phân trang không hợp lệ.");
+        var elapsed = Stopwatch.StartNew();
         await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(dbContext,cancellationToken);
+        // The fulfillment evidence query incurs seconds of JIT compilation even for a tiny page.
+        // Only tune this owned read transaction; disposal restores the pooled connection's setting.
+        if (snapshot is not null)
+            await dbContext.Database.ExecuteSqlRawAsync("SET LOCAL jit = off", cancellationToken);
         var source = dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking();
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
@@ -27,10 +35,11 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
             source = source.Where(r => r.Status == status);
         }
         if (query.CustomerId.HasValue) source = source.Where(r => r.CustomerId == query.CustomerId.Value);
-        var search = query.Search?.Trim();
+        var search = query.Search?.Trim().ToLowerInvariant();
         if (!string.IsNullOrEmpty(search))
-            source = source.Where(r => r.RequestCode.Contains(search) || r.Customer.CustomerName.Contains(search));
+            source = source.Where(r => r.RequestCode.ToLower().Contains(search) || r.Customer.CustomerName.ToLower().Contains(search));
         var total = await source.LongCountAsync(cancellationToken);
+        var countMs = elapsed.ElapsedMilliseconds;
         var offset = (long)(query.Page - 1) * query.PageSize;
         if (offset > int.MaxValue) return new([], total, query.Page, query.PageSize);
         var rows = await source.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
@@ -40,7 +49,10 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
                 Pickups = r.Stops.Count(s => s.StopType == StopType.Pickup),
                 Deliveries = r.Stops.Count(s => s.StopType == StopType.Delivery), Lots = r.CargoLots.Count()
             }).ToListAsync(cancellationToken);
+        var pageMs = elapsed.ElapsedMilliseconds - countMs;
         var progress=await RequestFulfillmentService.LoadAsync(dbContext,rows.Select(r=>r.Request.Id).ToArray(),actor,cancellationToken);
+        logger?.LogInformation("Transport request list read: {ElapsedMs} ms; count/snapshot {CountMs} ms; page {PageMs} ms; fulfillment {FulfillmentMs} ms; rows {RowCount}.",
+            elapsed.ElapsedMilliseconds, countMs, pageMs, elapsed.ElapsedMilliseconds - countMs - pageMs, rows.Count);
         return new(rows.Select(r => Summary(r.Request, r.CustomerName, r.Pickups, r.Deliveries, r.Lots,progress.GetValueOrDefault(r.Request.Id))).ToArray(),
             total, query.Page, query.PageSize);
     }

@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:Logistics.Admin.Wpf.Views.Requests" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="RequestStyles.xaml" />
+    <ResourceDictionary Source="RequestEditorInputStyles.xaml" />
   </ResourceDictionary.MergedDictionaries>
   <local:RequestEditorBoolVisibilityConverter x:Key="EditorBoolVisibility" />
   <local:RequestEditorNullVisibilityConverter x:Key="EditorNullVisibility" />
@@ -29,7 +30,7 @@
   <Style TargetType="TabItem">
     <Setter Property="Padding" Value="20,13" />
     <Setter Property="FontSize" Value="15" />
-    <Setter Property="Background" Value="#EEF2F8" />
+    <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="#475569" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="Template">
@@ -40,7 +41,7 @@
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsSelected" Value="True">
-              <Setter Property="Background" Value="White" />
+              <Setter Property="Background" Value="Transparent" />
               <Setter Property="Foreground" Value="#1D4ED8" />
               <Setter Property="FontWeight" Value="SemiBold" />
               <Setter Property="BorderBrush" Value="#2563EB" />
@@ -96,8 +97,25 @@
     <Setter Property="Foreground" Value="White" />
     <Setter Property="BorderBrush" Value="#2563EB" />
   </Style>
-  <Style TargetType="TextBox">
-    <Setter Property="MinHeight" Value="38" />
+  <Style x:Key="EditorIssueLinkButton" TargetType="Button">
+    <Setter Property="MinHeight" Value="24"/><Setter Property="Padding" Value="4,3"/>
+    <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    <Setter Property="Foreground" Value="#B42318"/><Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="IssueLink" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}"
+              BorderBrush="Transparent" BorderThickness="1">
+        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="IssueLink" Property="Background" Value="#FFF1F2"/></Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="IssueLink" Property="BorderBrush" Value="#2563EB"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TextBox" BasedOn="{StaticResource EditorInputTextBox}">
+    <Setter Property="MinHeight" Value="40" />
     <Setter Property="Padding" Value="10,7" />
     <Setter Property="FontSize" Value="14.5" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -118,13 +136,13 @@
       </Trigger>
     </Style.Triggers>
   </Style>
-  <Style TargetType="ComboBox">
-    <Setter Property="MinHeight" Value="38" />
+  <Style TargetType="ComboBox" BasedOn="{StaticResource EditorInputComboBox}">
+    <Setter Property="MinHeight" Value="40" />
     <Setter Property="FontSize" Value="14.5" />
     <Setter Property="Background" Value="White" />
     <Setter Property="BorderBrush" Value="#CBD5E1" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="Padding" Value="10,0" />
   </Style>
   <Style x:Key="CellEditor" TargetType="TextBox">
     <Setter Property="Padding" Value="10,7" />

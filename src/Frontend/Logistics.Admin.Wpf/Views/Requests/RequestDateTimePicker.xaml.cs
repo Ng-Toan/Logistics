@@ -7,6 +7,10 @@ namespace Logistics.Admin.Wpf.Views.Requests;
 /// <summary>Edits Vietnam wall time; never supplies missing date/hour/minute automatically.</summary>
 public partial class RequestDateTimePicker : UserControl
 {
+    public static readonly DependencyProperty DateAboveTimeProperty = DependencyProperty.Register(
+        nameof(DateAboveTime), typeof(bool), typeof(RequestDateTimePicker),
+        new PropertyMetadata(false, (d, _) => ((RequestDateTimePicker)d).UpdateLayoutMode()));
+    public bool DateAboveTime { get => (bool)GetValue(DateAboveTimeProperty); set => SetValue(DateAboveTimeProperty, value); }
     public static readonly DependencyProperty AllowRawTextProperty = DependencyProperty.Register(nameof(AllowRawText), typeof(bool), typeof(RequestDateTimePicker),
         new PropertyMetadata(false, (d, _) => ((RequestDateTimePicker)d).ReadText()));
     public bool AllowRawText { get => (bool)GetValue(AllowRawTextProperty); set => SetValue(AllowRawTextProperty, value); }
@@ -36,6 +40,29 @@ public partial class RequestDateTimePicker : UserControl
         MinutePart.ItemsSource = Enumerable.Range(0, 60).Select(n => n.ToString("D2")).ToArray();
         _updating = false;
         ReadText();
+    }
+
+    private void UpdateLayoutMode()
+    {
+        if (PickerLayout is null) return;
+        var stacked = DateAboveTime;
+        var widths = stacked ? new[] { double.NaN, 12d, double.NaN, 0d, 44d }
+            : new[] { double.NaN, 64d, 12d, 64d, 36d };
+        for (var i = 0; i < widths.Length; i++)
+        {
+            PickerLayout.ColumnDefinitions[i].Width = double.IsNaN(widths[i]) ? new GridLength(1, GridUnitType.Star) : new GridLength(widths[i]);
+            PickerLayout.ColumnDefinitions[i].MinWidth = i == 0 && !stacked ? 130 : 0;
+        }
+        Grid.SetColumnSpan(DatePart, stacked ? 5 : 1);
+        DatePart.Margin = stacked ? new Thickness(0) : new Thickness(0, 0, 8, 0);
+        var timeParts = new FrameworkElement[] { HourPart, TimeSeparator, MinutePart, ClearTimeButton };
+        var columns = stacked ? new[] { 0, 1, 2, 4 } : new[] { 1, 2, 3, 4 };
+        for (var i = 0; i < timeParts.Length; i++)
+        {
+            Grid.SetRow(timeParts[i], stacked ? 1 : 0);
+            Grid.SetColumn(timeParts[i], columns[i]);
+            timeParts[i].Margin = new Thickness(i == 3 ? 6 : 0, stacked ? 12 : 0, 0, 0);
+        }
     }
 
     private void ReadText()

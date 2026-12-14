@@ -65,7 +65,8 @@ public sealed class ContractPdfRenderer : IContractPdfRenderer
         Heading("Điều 3. Hạn thanh toán cọc");
         section.AddParagraph("Hạn bắt đầu thanh toán cọc là 48 giờ từ lần đầu hệ thống ghi nhận gửi thành công email hợp đồng đã ký kèm liên kết thanh toán. Gửi lại không gia hạn. Quá hạn mà chưa thanh toán cọc thì hợp đồng ngừng hiệu lực sau khi đối soát kết quả thanh toán; giao dịch bắt đầu trong hạn vẫn được xác minh. Trạng thái thanh toán do hệ thống thanh toán xác định.");
         Heading("Điều 4. Điều khoản đã được kiểm tra");section.AddParagraph(WrapTokens(terms.LegalTerms));
-        section.AddParagraph($"Phiên bản điều khoản: {terms.LegalTermsVersion}");
+        if(!string.IsNullOrWhiteSpace(terms.LegalTermsVersion))
+            section.AddParagraph($"Phiên bản điều khoản: {terms.LegalTermsVersion}");
         if(!string.IsNullOrWhiteSpace(terms.Notes)){Heading("Ghi chú");section.AddParagraph(WrapTokens(terms.Notes));}
         Heading("ĐẠI DIỆN CÁC BÊN");
         var sign=section.AddTable();sign.AddColumn(Unit.FromCentimeter(8.5));sign.AddColumn(Unit.FromCentimeter(8.5));var signatures=sign.AddRow();signatures.KeepWith=0;

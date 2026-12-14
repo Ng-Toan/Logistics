@@ -24,11 +24,12 @@ public sealed partial class RequestReviewUiTests
             Assert.Equal("Đã điều phối",vm.RequestItems.Single().StatusText);
             Assert.DoesNotContain(All<DataGrid>(view).SelectMany(g=>g.Columns),c=>Equals(c.Header,"Tiến độ hồ sơ gốc"));
             Assert.DoesNotContain(All<TabItem>(detail),t=>Equals(t.Header,"Tiến độ dịch vụ gốc"));
-            var explanation=All<Expander>(detail).Single(e=>Equals(e.Header,"Nghĩa vụ và các lần thực hiện"));
-            explanation.IsExpanded=true;await Idle();
+            Assert.DoesNotContain(All<Expander>(detail),e=>Equals(e.Header,"Nghĩa vụ và các lần thực hiện"));
+            Assert.Contains(All<TextBlock>(detail),t=>t.Text=="Nghĩa vụ và các lần thực hiện");await Idle();
             var panel=All<FulfillmentPanel>(detail).Single();Assert.False(panel.ShowProgress);
             Capture(owner,"request-dispatched-list");Capture(detail,"request-dispatched-detail");
-            Assert.Contains(All<Button>(panel),b=>Equals(b.Content,"Mở yêu cầu gốc REQ-71"));
+            Assert.Contains(All<TextBlock>(panel),t=>t.Text=="Đang xem yêu cầu gốc REQ-71");
+            Assert.DoesNotContain(All<Button>(panel),b=>Equals(b.Content,"Mở yêu cầu gốc REQ-71"));
             Assert.DoesNotContain(All<TextBlock>(panel),t=>t.Text=="Đã điều phối");
             api.Current=api.Current with{Request=api.Current.Request with{Status="InProgress"}};
             await vm.LoadAsync();await detailVm.LoadAsync(71);Assert.Equal("Đang thực hiện",vm.RequestItems.Single().StatusText);

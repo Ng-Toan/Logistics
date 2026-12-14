@@ -1,15 +1,40 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Logistics.Admin.Wpf.ViewModels;
 namespace Logistics.Admin.Wpf.Views.Quotes;
 public partial class QuotationEditorWindow : Window
 {
     private readonly QuotationEditorViewModel _model;
+    private bool _initialFitDone;
     public QuotationEditorWindow(QuotationEditorViewModel model)
     {
         InitializeComponent(); _model = model; DataContext = model;
+        // Keep the same controls in place after the first save; the bindings make them read-only.
+        RequestSelectionPanel.Visibility = DefaultValidityCheckBox.Visibility = model.IsNew ? Visibility.Visible : Visibility.Collapsed;
         Closing += (_, e) => { if (model.IsBusy) e.Cancel = true; };
-        Loaded += async (_, _) => { if (model.IsNew && model.SelectedRequest is null) await model.LoadRequestsAsync(); };
+        Loaded += async (_, _) =>
+        {
+            if (_initialFitDone) return;
+            _initialFitDone = true;
+            if (model.IsNew && model.SelectedRequest is null) await model.LoadRequestsAsync();
+            await Dispatcher.InvokeAsync(FitToContent, DispatcherPriority.Loaded);
+        };
+    }
+    private void FitToContent()
+    {
+        // Never restore a window the user explicitly maximized. Saving does not call this method.
+        if (!IsVisible || WindowState != WindowState.Normal) return;
+        UpdateLayout();
+        var workArea = SystemParameters.WorkArea;
+        var maximumHeight = Math.Max(MinHeight, workArea.Height - 24);
+        var chromeHeight = Math.Max(0, ActualHeight - EditorLayout.ActualHeight);
+        var heightOutsideTable = EditorLayout.NaturalHeight - LinesGrid.ActualHeight;
+        LinesGrid.MaxHeight = Math.Max(100, maximumHeight - chromeHeight - heightOutsideTable);
+        UpdateLayout();
+        Height = Math.Clamp(EditorLayout.NaturalHeight + chromeHeight, MinHeight, maximumHeight);
+        Top = Math.Clamp(Top, workArea.Top + 12, Math.Max(workArea.Top + 12, workArea.Bottom - Height - 12));
+        UpdateLayout();
     }
     private async Task SearchRequestsAsync()
     {
@@ -25,15 +50,24 @@ public partial class QuotationEditorWindow : Window
     }
     private async void PreviousRequests_Click(object sender, RoutedEventArgs e) => await _model.PreviousRequestsAsync();
     private async void NextRequests_Click(object sender, RoutedEventArgs e) => await _model.NextRequestsAsync();
-    private void Add_Click(object sender, RoutedEventArgs e)
+    private async void Add_Click(object sender, RoutedEventArgs e)
     {
         var line = new QuotationEditorLine();
         _model.Lines.Add(line);
         _model.Selected = line;
-        LinesGrid.ScrollIntoView(line);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            FitToContent();
+            LinesGrid.ScrollIntoView(line);
+            LinesGrid.BringIntoView();
+        }, DispatcherPriority.Loaded);
     }
-    private void Remove_Click(object sender, RoutedEventArgs e)
-    { if (_model.Selected is { } line) _model.Lines.Remove(line); }
+    private async void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        if (_model.Selected is not { } line) return;
+        _model.Lines.Remove(line);
+        await Dispatcher.InvokeAsync(FitToContent, DispatcherPriority.Loaded);
+    }
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         LinesGrid.CommitEdit(DataGridEditingUnit.Cell, true);

@@ -39,7 +39,13 @@ public sealed class TripExecutionPanelTests
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             window.UpdateLayout();
             var text=string.Join("\n",Descendants<TextBlock>(panel).Select(t=>t.Text));
-            Assert.Contains("Về Kho",text);Assert.Contains("Dự kiến tới:",text);Assert.Contains("Đã về thực tế: —",text);
+            Assert.Contains("Về Kho",text);
+            string Value(string label)
+            {
+                var caption=Descendants<TextBlock>(panel).Single(t=>t.Text==label);var row=Grid.GetRow(caption);var grid=Assert.IsType<Grid>(caption.Parent);
+                return grid.Children.OfType<TextBlock>().Single(t=>Grid.GetRow(t)==row&&Grid.GetColumn(t)==1).Text;
+            }
+            Assert.Equal("27/11/2026 09:40:00",Value("Dự kiến tới"));Assert.Equal("—",Value("Đã về thực tế"));
             Assert.DoesNotContain(Descendants<Button>(panel),b=>Equals(b.Content,"Xác nhận lượng kho thực nhận"));
             var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap(1000,650,96,96,PixelFormats.Pbgra32);
             var background=new DrawingVisual();using(var drawing=background.RenderOpen())drawing.DrawRectangle(Brushes.White,null,new Rect(0,0,1000,650));

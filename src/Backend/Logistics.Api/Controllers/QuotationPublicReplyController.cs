@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using Logistics.Api.Quotations;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Quotations;
 using Microsoft.AspNetCore.Antiforgery;
@@ -14,6 +16,7 @@ namespace Logistics.Api.Controllers;
 [Route("quotation-response")]
 public sealed class QuotationPublicReplyController(IAntiforgery antiforgery) : ControllerBase
 {
+    private readonly string _scriptNonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
     private static string E(string? value) => WebUtility.HtmlEncode(value ?? "");
     private static bool ValidToken(string? value) => value is not null && Regex.IsMatch(value, @"\A[A-Za-z0-9_-]{43}\z");
 
@@ -30,7 +33,7 @@ public sealed class QuotationPublicReplyController(IAntiforgery antiforgery) : C
         return Render(data, token!);
     }
 
-    private ContentResult Render(QuotationPublicPage data, string token, string? comment = null, string? error = null)
+    private ContentResult Render(QuotationPublicPage data, string token, string? comment = null, string? error = null, string? commentError = null, string? decision = null)
     {
         var body = new StringBuilder(QuotationSheetTemplate.Body(data))
             .Append("<p>").Append(E(data.Notice)).Append("</p>");
@@ -38,14 +41,8 @@ public sealed class QuotationPublicReplyController(IAntiforgery antiforgery) : C
         if (data.CanReply)
         {
             var csrf = antiforgery.GetAndStoreTokens(HttpContext);
-            body.Append("<form method=\"post\" class=\"review-action\" action=\"").Append(E(Request.PathBase + "/quotation-response"))
-                .Append("\"><input type=\"hidden\" name=\"token\" value=\"").Append(E(token))
-                .Append("\"><input type=\"hidden\" name=\"").Append(E(csrf.FormFieldName)).Append("\" value=\"")
-                .Append(E(csrf.RequestToken)).Append("\"><label for=\"comment\">Lý do (bắt buộc khi từ chối/yêu cầu sửa)</label>")
-                .Append("<textarea id=\"comment\" name=\"Comment\" rows=\"4\">").Append(E(comment)).Append("</textarea>")
-                .Append("<button name=\"Decision\" value=\"ACCEPTED\">Xác nhận chấp nhận</button> ")
-                .Append("<button name=\"Decision\" value=\"REJECTED\">Xác nhận từ chối</button> ")
-                .Append("<button name=\"Decision\" value=\"REVISION_REQUESTED\">Yêu cầu chỉnh sửa</button></form>");
+            body.Append(QuotationPublicReplyForm.Render(Request.PathBase + "/quotation-response", token,
+                csrf.FormFieldName, csrf.RequestToken, _scriptNonce, comment, commentError, decision));
         }
         return Html(body.ToString(), error is null ? 200 : 400);
     }
@@ -65,7 +62,8 @@ public sealed class QuotationPublicReplyController(IAntiforgery antiforgery) : C
         {
             var data = await service.ReadAsync(token!, ct);
             var message = "Dữ liệu không hợp lệ. " + string.Join(" ", errors.Select(e => e.ErrorMessage));
-            return data is null ? Page(message, 400) : Render(data, token!, input.Comment, message);
+            var commentError = string.Join(" ", errors.Where(e => e.MemberNames.Contains(nameof(input.Comment))).Select(e => e.ErrorMessage));
+            return data is null ? Page(message, 400) : Render(data, token!, input.Comment, message, commentError, input.Decision);
         }
         var result = await service.ReplyAsync(token!, input, ct);
         return result switch
@@ -83,7 +81,7 @@ public sealed class QuotationPublicReplyController(IAntiforgery antiforgery) : C
         Response.Headers.Pragma = "no-cache";
         Response.Headers["Referrer-Policy"] = "no-referrer";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
-        Response.Headers["Content-Security-Policy"] = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+        Response.Headers["Content-Security-Policy"] = $"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-{_scriptNonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
     }
     private ContentResult Page(string message, int status) => Html("<h1>Phản hồi báo giá</h1><p>" + E(message) + "</p>", status);
     private static ContentResult Html(string body, int status) => new()

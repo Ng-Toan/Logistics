@@ -157,8 +157,10 @@ internal sealed class WorkScheduleWriteService(
         if (request.AllDrivers == request.DriverId.HasValue || request.DriverId is <= 0)
             throw new BadRequestException("Hãy chọn một tài xế hoặc tất cả tài xế chưa nghỉ việc.");
         var holidayName = request.HolidayName?.Trim();
-        if (string.IsNullOrEmpty(holidayName) || holidayName.Length > 500)
-            throw new BadRequestException("Tên ngày lễ phải có từ 1 đến 500 ký tự.");
+        if (ScheduleTextValidation.HolidayNameError(holidayName) is {} holidayError)
+            throw new BadRequestException(holidayError);
+        if (ScheduleTextValidation.ReasonError(request.Reason) is {} reasonError)
+            throw new BadRequestException(reasonError);
 
         var segments = new List<(DateOnly Week, DateTimeOffset Start, DateTimeOffset End)>();
         var current = request.StartDate;
@@ -403,8 +405,8 @@ internal sealed class WorkScheduleWriteService(
     private static string? ValidateReason(WorkSchedule schedule, string? reason)
     {
         var value = reason?.Trim();
-        if (value?.Length > 500 || (schedule.Status == WorkScheduleStatus.Published && string.IsNullOrEmpty(value)))
-            throw new BadRequestException("Sửa lịch đã công bố phải nhập lý do, tối đa 500 ký tự.");
+        if (ScheduleTextValidation.ReasonError(value, schedule.Status == WorkScheduleStatus.Published) is {} error)
+            throw new BadRequestException(error);
         return string.IsNullOrEmpty(value) ? null : value;
     }
 

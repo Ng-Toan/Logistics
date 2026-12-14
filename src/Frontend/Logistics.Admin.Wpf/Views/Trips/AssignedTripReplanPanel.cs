@@ -25,13 +25,19 @@ internal sealed class AssignedTripReplanPanel : ScrollViewer
     internal AssignedTripReplanPanel(ITripApiClient api, long trip)
     {
         this.api = api; this.trip = trip;
-        var panel = new StackPanel { Margin = new Thickness(16) }; Content = panel;
-        panel.Children.Add(new TextBlock { Text = "Admin đổi kế hoạch sau khi đã trao đổi và thống nhất với khách. Giữ nguyên tài xế đã phân công.", TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = "Bắt đầu thực hiện mới (giờ Việt Nam)" });
-        panel.Children.Add(day);
-        var inputs = new StackPanel { Orientation = Orientation.Horizontal };
-        inputs.Children.Add(hour); inputs.Children.Add(new TextBlock { Text = " : " }); inputs.Children.Add(minute); panel.Children.Add(inputs);
-        panel.Children.Add(previewButton); panel.Children.Add(feedback); panel.Children.Add(saveButton);
+        TripDetailUi.Install(this);VerticalScrollBarVisibility=ScrollBarVisibility.Auto;HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
+        var panel = new StackPanel { Margin = new Thickness(22,18,22,18) }; Content = panel;
+        var form=TripDetailUi.Section(panel,"Đổi kế hoạch đã phân công");
+        form.Children.Add(TripDetailUi.Text("Chỉ đổi kế hoạch sau khi đã trao đổi và thống nhất với khách. Giữ nguyên tài xế đã phân công.",true));
+        form.Children.Add(TripDetailUi.Text("Bắt đầu thực hiện mới · Giờ Việt Nam (UTC+7)"));
+        var inputs = new WrapPanel { Margin=new Thickness(0,4,0,14) };
+        day.Width=230;day.Margin=new(0,0,10,6);hour.Width=70;minute.Width=70;hour.MaxLength=minute.MaxLength=2;
+        hour.Margin=new(0,0,0,6);minute.Margin=new(0,0,0,6);
+        inputs.Children.Add(day);inputs.Children.Add(hour);inputs.Children.Add(new TextBlock { Text = ":",VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,8,6) });inputs.Children.Add(minute);form.Children.Add(inputs);
+        TripDetailUi.Button(previewButton,"Eye24");TripDetailUi.Button(saveButton,"Save24",true);
+        previewButton.Margin=new(0,0,8,0);saveButton.Margin=new(0);
+        var actions=new WrapPanel();actions.Children.Add(previewButton);actions.Children.Add(saveButton);form.Children.Add(actions);
+        feedback.SetResourceReference(StyleProperty,"TripDetailHint");form.Children.Add(feedback);
         day.SelectedDateChanged += (_, _) => Invalidate(); hour.TextChanged += (_, _) => Invalidate(); minute.TextChanged += (_, _) => Invalidate();
         previewButton.Click += async (_, _) => await PreviewAsync();
         saveButton.Click += async (_, _) => await SaveAsync();
@@ -68,7 +74,7 @@ internal sealed class AssignedTripReplanPanel : ScrollViewer
         SetBusy(true);
         try {
             await api.ReplanAssignedAsync(trip, new(p.RowVersion, p.AssignmentId, p.Plan.Basis, start, Guid.NewGuid(), p.PreviewBasis));
-            feedback.Text = "Đã lưu kế hoạch mới trên backend. Tải lại chi tiết chuyến để xem các mốc mới.";
+            feedback.Text = "Đã lưu kế hoạch mới. Tải lại chi tiết chuyến để xem các mốc mới.";
         } catch (Exception e) { feedback.Text = e.Message + " Xem trước lại để đối chiếu backend trước khi lưu tiếp."; }
         finally { Invalidate(); SetBusy(false); }
     }

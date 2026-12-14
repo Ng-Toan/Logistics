@@ -1,4 +1,5 @@
 using System.Net;
+using System.ComponentModel.DataAnnotations;
 using Logistics.Admin.Wpf.Commands;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.TransportRequests;
@@ -24,13 +25,25 @@ public sealed class RequestReviewDialogViewModel : BaseViewModel
     public string Heading=>$"{Title} {Target.Code}";
     public string Description=>Action switch {
         RequestReviewAction.Approve=>"Yêu cầu sẽ chuyển sang Đã duyệt. Hãy xem các cảnh báo trước khi xác nhận.",
-        RequestReviewAction.Reject=>"Nhập lý do từ chối để lưu cùng quyết định.",
+        RequestReviewAction.Reject=>"Nhập lý do từ chối từ 5–500 ký tự, có chữ cái, để lưu cùng quyết định.",
         _=>"Yêu cầu sẽ được xóa khỏi danh sách; dữ liệu vẫn được giữ trong hệ thống."+(Target.RequestType=="Redelivery"?" Lượng giữ chỗ nguồn sẽ được giải phóng.":"")};
     public string ConfirmText=>Action==RequestReviewAction.Reject?"Xác nhận từ chối":Action==RequestReviewAction.Approve?"Xác nhận chấp nhận":"Xóa nháp";
     public bool IsReject=>Action==RequestReviewAction.Reject;
     public string Reason {get=>_reason;set{if(SetProperty(ref _reason,value)){if(IsReject)_coordinator.RememberReason(Target.Id,value);OnPropertyChanged(nameof(ReasonCounter));OnPropertyChanged(nameof(ReasonError));Notify();}}}
     public string ReasonCounter=>$"{Reason.Trim().Length}/500";
-    public string ReasonError=>!IsReject?"":string.IsNullOrWhiteSpace(Reason)?"Vui lòng nhập lý do từ chối.":Reason.Trim().Length>500?"Lý do tối đa 500 ký tự theo giới hạn nhập liệu.":"";
+    public string ReasonError
+    {
+        get
+        {
+            if (!IsReject) return "";
+            // Use the API contract's property validators, including its trim normalization.
+            var input = new RejectTransportRequestRequest { Reason = Reason };
+            var errors = new List<ValidationResult>();
+            Validator.TryValidateProperty(input.Reason,
+                new ValidationContext(input) { MemberName = nameof(input.Reason) }, errors);
+            return errors.FirstOrDefault()?.ErrorMessage ?? "";
+        }
+    }
     public bool IsBusy {get=>_busy;private set{if(SetProperty(ref _busy,value)){OnPropertyChanged(nameof(CanCancel));Notify();}}}
     public bool CanCancel=>!IsBusy;
     public string Error {get=>_error;private set=>SetProperty(ref _error,value);}

@@ -32,6 +32,9 @@ namespace Logistics.Admin.Wpf
     {
         private readonly IAuthenticationApiClient _authenticationApiClient;
         private readonly IAuthenticationSession _authenticationSession;
+        private readonly IDashboardApiClient? _dashboardApiClient;
+        private readonly DashboardLiveServices? _dashboardLiveServices;
+        private readonly INotificationApiClient? _notificationApiClient;
         private Button? _activeMenu;
         private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
         private bool _simulationEnabled;
@@ -41,12 +44,18 @@ namespace Logistics.Admin.Wpf
 
         public MainWindow(
             IAuthenticationApiClient authenticationApiClient,
-            IAuthenticationSession authenticationSession)
+            IAuthenticationSession authenticationSession,
+            IDashboardApiClient? dashboardApiClient = null,
+            DashboardLiveServices? dashboardLiveServices = null,
+            INotificationApiClient? notificationApiClient = null)
         {
             InitializeComponent();
 
             _authenticationApiClient = authenticationApiClient;
             _authenticationSession = authenticationSession;
+            _dashboardApiClient = dashboardApiClient;
+            _dashboardLiveServices = dashboardLiveServices;
+            _notificationApiClient = notificationApiClient;
             AiAssistantButton.Visibility = authenticationSession.Role == "Admin" ? Visibility.Visible : Visibility.Collapsed;
             Closed += (_, _) => ClearAiAssistant();
             SizeChanged += (_, _) => { if (AiPanelColumn.Width.Value > 0) AiPanelColumn.Width = new GridLength(Math.Min(480, ActualWidth * 0.42)); };
@@ -257,7 +266,14 @@ namespace Logistics.Admin.Wpf
         private void ShowDashboard()
         {
             ShowPage(
-                () => new DashboardView(),
+                () =>
+                {
+                    var view = new DashboardView(_dashboardApiClient, _dashboardLiveServices);
+                    view.OpenTrips += () => Trip_Click(this, new RoutedEventArgs());
+                    view.OpenTrip += id => new TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(), id, true) { Owner = this }.Show();
+                    view.CreateRequest += () => new TransportRequestEditorWindow { Owner = this }.ShowDialog();
+                    return view;
+                },
                 "Tổng quan",
                 DashboardButton);
         }
@@ -284,7 +300,12 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                () => new NotificationView(),
+                () =>
+                {
+                    var view = new NotificationView(_notificationApiClient);
+                    view.OpenTrip += id => new TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(), id, true) { Owner = this }.Show();
+                    return view;
+                },
                 "Thông báo",
                 NotificationButton);
         }

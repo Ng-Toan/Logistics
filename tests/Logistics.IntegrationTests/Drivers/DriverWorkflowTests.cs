@@ -17,14 +17,21 @@ namespace Logistics.IntegrationTests.Drivers;
 [Collection(Logistics.IntegrationTests.Support.PostgreSqlCollection.Name)]
 public sealed class DriverWorkflowTests
 {
-    private static CreateDriverRequest Request(WeekOneDatabase fixture, string? email = null, string? phone = null, string? license = null) => new()
+    private static async Task<CreateDriverRequest> Request(WeekOneDatabase fixture, string? email = null, string? phone = null, string? license = null)
     {
-        Email = email ?? fixture.Prefix + "@example.invalid", FullName = "  Test Driver  ",
-        Phone = phone ?? Random.Shared.NextInt64(100000000000, 999999999999).ToString(),
-        LicenseNumber = license ?? Guid.NewGuid().ToString("N"), TemporaryPassword = WeekOneDatabase.Password,
-        LicenseExpiresAt = DateOnly.FromDateTime(fixture.Clock.GetUtcNow().AddYears(1).DateTime),
-        HiredAt = DateOnly.FromDateTime(fixture.Clock.GetUtcNow().DateTime)
-    };
+        await using var scope = fixture.Scope();
+        var options = await scope.ServiceProvider.GetRequiredService<IDriverManagementService>().GetVehicleTypeOptionsAsync();
+        var vehicle = options.FirstOrDefault() ?? throw new InvalidOperationException("Dedicated test database requires an active vehicle type.");
+        return new()
+        {
+            VehicleTypeId = vehicle.Id,
+            Email = email ?? fixture.Prefix + "@example.invalid", FullName = "  Test Driver  ",
+            Phone = phone ?? "09"+Random.Shared.Next(0,100000000).ToString("D8",System.Globalization.CultureInfo.InvariantCulture),
+            LicenseNumber = license ?? Random.Shared.NextInt64(100000000000,999999999999).ToString(System.Globalization.CultureInfo.InvariantCulture), TemporaryPassword = WeekOneDatabase.Password,
+            LicenseExpiresAt = DateOnly.FromDateTime(fixture.Clock.GetUtcNow().AddYears(1).DateTime),
+            HiredAt = DateOnly.FromDateTime(fixture.Clock.GetUtcNow().DateTime)
+        };
+    }
 
     [PostgreSqlFact]
     public async Task CreateProducesDriverCodeAndRestrictedAccount_ListsBySearchAndFilters()
@@ -33,7 +40,7 @@ public sealed class DriverWorkflowTests
         var adminId = await fixture.AdminIdAsync();
         await using var scope = fixture.Scope();
         var service = scope.ServiceProvider.GetRequiredService<IDriverManagementService>();
-        var created = (await service.CreateDriverAsync(Request(fixture), adminId)).Driver;
+        var created = (await service.CreateDriverAsync(await Request(fixture), adminId)).Driver;
         Assert.Equal($"DRV{created.Id:D6}", created.DriverCode);
         Assert.Equal("Test Driver", created.FullName);
         Assert.True(created.MustChangePassword); Assert.Equal(fixture.Clock.GetUtcNow().AddHours(24), created.TemporaryPasswordExpiresAt);
@@ -50,6 +57,7 @@ public sealed class DriverWorkflowTests
     [InlineData("email")]
     [InlineData("license")]
     [InlineData("password")]
+    [InlineData("vehicle")]
     public async Task InvalidCreateIsRejectedBeforeDatabaseWrite(string field)
     {
         // No DB needed: real production validation must finish before any query/transaction.
@@ -59,11 +67,12 @@ public sealed class DriverWorkflowTests
         var request = new CreateDriverRequest
         {
             FullName = field == "name" ? "x" : "Test Driver", Phone = field == "phone" ? "abc" : "0901234567",
-            Email = field == "email" ? "bad" : "valid@example.invalid", LicenseNumber = field == "license" ? "" : "TEST-LICENSE",
-            TemporaryPassword = field == "password" ? "short" : WeekOneDatabase.Password
+            Email = field == "email" ? "bad" : "valid@example.invalid", LicenseNumber = field == "license" ? "" : "123456789012",
+            TemporaryPassword = field == "password" ? "short" : WeekOneDatabase.Password,
+            LicenseExpiresAt = DateOnly.MaxValue, VehicleTypeId = field == "vehicle" ? null : 10
         };
         var error = await Assert.ThrowsAsync<ValidationException>(() => scope.ServiceProvider.GetRequiredService<IDriverManagementService>().CreateDriverAsync(request, 1));
-        var expected = field switch { "name" => "FullName", "phone" => "Phone", "email" => "Email", "license" => "LicenseNumber", _ => "TemporaryPassword" };
+        var expected = field switch { "name" => "FullName", "phone" => "Phone", "email" => "Email", "license" => "LicenseNumber", "vehicle" => "VehicleTypeId", _ => "TemporaryPassword" };
         Assert.Contains(expected, error.Errors.Keys);
     }
 
@@ -71,10 +80,10 @@ public sealed class DriverWorkflowTests
     public async Task DuplicateLicenseRollsBackNewAccount_NoPartialDriver()
     {
         await using var fixture = await WeekOneDatabase.CreateAsync();
-        var adminId = await fixture.AdminIdAsync(); var original = Request(fixture);
+        var adminId = await fixture.AdminIdAsync(); var original = await Request(fixture);
         await using (var scope = fixture.Scope())
             await scope.ServiceProvider.GetRequiredService<IDriverManagementService>().CreateDriverAsync(original, adminId);
-        var duplicate = Request(fixture, fixture.Prefix + "-other@example.invalid", license: original.LicenseNumber);
+        var duplicate = await Request(fixture, fixture.Prefix + "-other@example.invalid", license: original.LicenseNumber);
         await using (var scope = fixture.Scope())
             await Assert.ThrowsAsync<ConflictException>(() => scope.ServiceProvider.GetRequiredService<IDriverManagementService>().CreateDriverAsync(duplicate, adminId));
         await using var read = fixture.Scope(); var db = read.ServiceProvider.GetRequiredService<LogisticsDbContext>();
@@ -89,7 +98,7 @@ public sealed class DriverWorkflowTests
         long driverId, accountId;
         await using (var scope = fixture.Scope())
         {
-            var created = (await scope.ServiceProvider.GetRequiredService<IDriverManagementService>().CreateDriverAsync(Request(fixture), adminId)).Driver;
+            var created = (await scope.ServiceProvider.GetRequiredService<IDriverManagementService>().CreateDriverAsync(await Request(fixture), adminId)).Driver;
             driverId = created.Id; accountId = created.AccountId;
             await scope.ServiceProvider.GetRequiredService<IAuthenticationService>().ChangeTemporaryPasswordAsync(accountId,
                 new ChangePasswordRequest { CurrentPassword = WeekOneDatabase.Password, NewPassword = "Changed-test-password-456!", ConfirmNewPassword = "Changed-test-password-456!" }, new(null, null, null));
@@ -118,7 +127,13 @@ public sealed class DriverWorkflowTests
     {
         await using var fixture = await WeekOneDatabase.CreateAsync(); var adminId = await fixture.AdminIdAsync();
         await using var scope = fixture.Scope(); var service = scope.ServiceProvider.GetRequiredService<IDriverManagementService>();
-        var driver = (await service.CreateDriverAsync(Request(fixture), adminId)).Driver;
+        var driver = (await service.CreateDriverAsync(await Request(fixture), adminId)).Driver;
+        // Existing profiles may lose their vehicle assignment; creation may not omit it.
+        await service.UpdateDriverAsync(driver.Id, new UpdateDriverRequest
+        {
+            FullName = driver.FullName, Phone = driver.Phone, Email = driver.Email!, LicenseNumber = driver.LicenseNumber,
+            LicenseExpiresAt = driver.LicenseExpiresAt, HiredAt = driver.HiredAt, VehicleTypeId = null
+        }, adminId);
         await scope.ServiceProvider.GetRequiredService<IAuthenticationService>().ChangeTemporaryPasswordAsync(driver.AccountId,
             new ChangePasswordRequest { CurrentPassword = WeekOneDatabase.Password, NewPassword = "Changed-test-password-456!", ConfirmNewPassword = "Changed-test-password-456!" }, new(null, null, null));
         var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
@@ -136,7 +151,7 @@ public sealed class DriverWorkflowTests
     {
         await using var fixture = await WeekOneDatabase.CreateAsync(); var adminId = await fixture.AdminIdAsync();
         await using var scope = fixture.Scope(); var service = scope.ServiceProvider.GetRequiredService<IDriverManagementService>();
-        var driver = (await service.CreateDriverAsync(Request(fixture), adminId)).Driver;
+        var driver = (await service.CreateDriverAsync(await Request(fixture), adminId)).Driver;
         await Assert.ThrowsAsync<ValidationException>(() => service.LockDriverAccountAsync(driver.Id, new() { Reason = " " }, adminId));
         Assert.Equal("ACTIVE", (await service.GetDriverAsync(driver.Id)).AccountStatus);
     }
