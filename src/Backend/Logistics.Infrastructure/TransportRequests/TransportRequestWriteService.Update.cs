@@ -111,6 +111,26 @@ public sealed partial class TransportRequestWriteService
                 }
             }
 
+            // Giữ tương thích null cho điểm lịch sử chưa có Bốc/dỡ,
+            // nhưng không cho xóa lựa chọn đã được xác định trước đó.
+            var handlingErrors = new Dictionary<string, string[]>();
+            for (var index = 0; index < request.Stops.Count; index++)
+            {
+                var input = request.Stops[index];
+                if (input.Id.HasValue
+                    && stopsById.TryGetValue(input.Id.Value, out var existingStop)
+                    && !string.IsNullOrEmpty(existingStop.HandlingProvider)
+                    && Logistics.Contracts.Quotations.HandlingProviderValidation.Error(input.HandlingProvider, required: true) is { } handlingError)
+                {
+                    handlingErrors[$"Stops[{index}].HandlingProvider"] = [handlingError];
+                }
+            }
+
+            if (handlingErrors.Count > 0)
+            {
+                throw new ValidationException(handlingErrors);
+            }
+
             var customerId = request.CustomerId!.Value;
 
             // Giữ đúng guard SQL: Request đã có lô hoặc Request con

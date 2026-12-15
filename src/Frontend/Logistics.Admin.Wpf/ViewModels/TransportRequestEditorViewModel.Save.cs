@@ -229,7 +229,7 @@ public sealed partial class TransportRequestEditorViewModel
             };
 
             ValidateInput(input, label,prefix);
-            if (Logistics.Contracts.Quotations.HandlingProviderValidation.Error(input.HandlingProvider, stop.Id is null) is {} handlingError)
+            if (Logistics.Contracts.Quotations.HandlingProviderValidation.Error(input.HandlingProvider, RequiresHandling(stop)) is {} handlingError)
                 AddValidationMessage($"{label}: {handlingError}",prefix+".HandlingProvider");
             stopInputs.Add(input);
         }

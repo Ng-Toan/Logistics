@@ -168,12 +168,16 @@ public sealed partial class TransportRequestEditorViewModel
         if(!ValidationIssues.Any(i=>i.Message==message && ReferenceEquals(i.Row,row) && i.Field==field)) ValidationIssues.Add(new(message,tab,row,field));
         if(ValidationMessages.Count==0) NavigateIssue(ValidationIssues.Last());
     }
+    private bool RequiresHandling(TransportRequestStopEditorItem stop) =>
+        stop.Id is null
+        || !string.IsNullOrEmpty(_loadedDetail?.Stops.FirstOrDefault(item => item.Id == stop.Id.Value)?.HandlingProvider);
+
     // Validate only the field being left; a new form starts without errors.
     public void ValidateField(RequestEditorRow row,string field)
     {
         var nameError = row switch
         {
-            TransportRequestStopEditorItem s when field == nameof(s.HandlingProvider) => Logistics.Contracts.Quotations.HandlingProviderValidation.Error(s.HandlingProvider, s.Id is null),
+            TransportRequestStopEditorItem s when field == nameof(s.HandlingProvider) => Logistics.Contracts.Quotations.HandlingProviderValidation.Error(s.HandlingProvider, RequiresHandling(s)),
             TransportRequestStopEditorItem s when field == nameof(s.ContactName) => RequestNameAttribute.Error(s.ContactName, true),
             TransportRequestCargoEditorItem l when field == nameof(l.CargoName) => RequestNameAttribute.Error(l.CargoName, false),
             _ => null

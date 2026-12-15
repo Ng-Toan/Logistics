@@ -99,4 +99,53 @@ public sealed partial class RoutePricingTests
         database.Run(catalog,MigrationOperation.Migrate);Assert.Equal(journal,database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history"));
         Assert.Equal(0L,(long)database.Scalar("SELECT count(*) FROM public.request_stops WHERE handling_provider IS NOT NULL")!);
     }
+    [DbUpFact] public async Task DefinedHandlingCannotBeClearedToNullOnUpdateWhileHistoricalNullIsPreserved()
+    {
+        using var database=new DatabaseMigrationTests.OwnedDatabase("test_log25_");var fixture=await CreateAsync(database);await using var db=await fixture.Data.Db();
+        var customerId=await db.TransportRequests.Where(r=>r.Id==fixture.Data.RequestId).Select(r=>r.CustomerId).SingleAsync();
+        var (_,writer)=new Logistics.IntegrationTests.AiAssistant.AiPostgreSqlFixture().Services(db,
+            new Logistics.IntegrationTests.AiAssistant.McpProtocolTests.ScriptModel((_,_)=>throw new InvalidOperationException()),
+            new Logistics.IntegrationTests.AiAssistant.AiPostgreSqlFixture.Actor(fixture.Data.Actor),null);
+        var create=Logistics.IntegrationTests.AiAssistant.AiPostgreSqlFixture.Payload(customerId,confirmed:true);
+        create.Stops[0]=new(){ClientKey=create.Stops[0].ClientKey,StopType=create.Stops[0].StopType,SequenceNumber=1,HandlingProvider="COMPANY",ContactName=create.Stops[0].ContactName,ContactPhone=create.Stops[0].ContactPhone,Address=create.Stops[0].Address,Latitude=create.Stops[0].Latitude,Longitude=create.Stops[0].Longitude,LocationConfirmationToken=create.Stops[0].LocationConfirmationToken};
+        var created=await writer.CreateDraftAsync(create);
+        static Logistics.Contracts.TransportRequests.UpdateTransportRequestDraftRequest ToUpdate(Logistics.Contracts.TransportRequests.TransportRequestDetailResponse detail, Func<int,string?> provider)
+        {
+            var keys=detail.Stops.ToDictionary(s=>s.Id,_=>Guid.NewGuid());
+            return new()
+            {
+                CustomerId=detail.Request.CustomerId,RowVersion=detail.Request.RowVersion,
+                RequestedPickupAt=detail.RequestedPickupAt,RequestedDeliveryAt=detail.RequestedDeliveryAt,
+                Stops=detail.Stops.Select((s,i)=>new Logistics.Contracts.TransportRequests.RequestStopInput
+                {
+                    Id=s.Id,ClientKey=keys[s.Id],StopType=s.StopType=="Pickup"?"PICKUP":"DELIVERY",SequenceNumber=s.SequenceNumber,
+                    HandlingProvider=provider(i),ContactName=s.ContactName,ContactPhone=s.ContactPhone,Address=s.Address,Latitude=s.Latitude,Longitude=s.Longitude
+                }).ToList(),
+                CargoLots=detail.CargoLots.Select(l=>new Logistics.Contracts.TransportRequests.CargoLotInput
+                {
+                    Id=l.Id,ClientKey=Guid.NewGuid(),CargoName=l.CargoName,Unit=l.Unit,Quantity=l.Quantity,WeightKg=l.WeightKg,
+                    PickupStopKey=keys[l.PickupStopId],DeliveryStopKey=keys[l.DeliveryStopId]
+                }).ToList()
+            };
+        }
+        var cleared=await Assert.ThrowsAsync<ValidationException>(()=>writer.UpdateDraftAsync(created.Request.Id,ToUpdate(created,i=>i==0?null:created.Stops[i].HandlingProvider)));
+        Assert.Contains("Stops[0].HandlingProvider",cleared.Errors.Keys);
+        var afterFailedUpdate=await db.RequestStops.AsNoTracking().Where(s=>s.RequestId==created.Request.Id).OrderBy(s=>s.SequenceNumber).ToArrayAsync();
+        Assert.Equal(["COMPANY","CUSTOMER"],afterFailedUpdate.Select(s=>s.HandlingProvider));
+        var switched=await writer.UpdateDraftAsync(created.Request.Id,ToUpdate(created,i=>i==0?"CUSTOMER":"COMPANY"));
+        Assert.Equal(["CUSTOMER","COMPANY"],switched.Stops.OrderBy(s=>s.SequenceNumber).Select(s=>s.HandlingProvider));
+        // Simulate a historical pre-LOG-37 draft where handling_provider was NULL in DB; editing other fields keeps NULL and allows submit.
+        var pickupId=switched.Stops.OrderBy(s=>s.SequenceNumber).First().Id;
+        await db.RequestStops.Where(s=>s.Id==pickupId).ExecuteUpdateAsync(p=>p.SetProperty(s=>s.HandlingProvider,(string?)null));
+        db.ChangeTracker.Clear();
+        var keptNull=await writer.UpdateDraftAsync(switched.Request.Id,ToUpdate(switched,i=>i==0?null:"COMPANY"));
+        Assert.Null(keptNull.Stops.OrderBy(s=>s.SequenceNumber).First().HandlingProvider);
+        Assert.Equal("COMPANY",keptNull.Stops.OrderBy(s=>s.SequenceNumber).Last().HandlingProvider);
+        var clearedSecond=await Assert.ThrowsAsync<ValidationException>(()=>writer.UpdateDraftAsync(keptNull.Request.Id,ToUpdate(keptNull,_=>null)));
+        Assert.Contains("Stops[1].HandlingProvider",clearedSecond.Errors.Keys);
+        var submitted=await writer.SubmitAsync(keptNull.Request.Id,new(){RowVersion=keptNull.Request.RowVersion});
+        Assert.Equal("PendingReview",submitted.Request.Status);
+        Assert.Null(submitted.Stops.OrderBy(s=>s.SequenceNumber).First().HandlingProvider);
+        Assert.Equal("COMPANY",submitted.Stops.OrderBy(s=>s.SequenceNumber).Last().HandlingProvider);
+    }
 }

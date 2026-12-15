@@ -230,9 +230,13 @@ public sealed class QuotationFeeDescriptionTests
             Assert.True(table.ActualHeight>compactHeight);
             if(!maximized)
             {
-                Assert.True(window.ActualHeight>originalSize.Height);
-                Assert.InRange(window.ActualHeight,SystemParameters.WorkArea.Height-25,SystemParameters.WorkArea.Height-23);
+                var maximumHeight=Math.Max(window.MinHeight,SystemParameters.WorkArea.Height-24);
+                var hasVerticalHeadroom=originalSize.Height<maximumHeight-1;
+                if(hasVerticalHeadroom)Assert.True(window.ActualHeight>originalSize.Height);
+                else Assert.InRange(Math.Abs(window.ActualHeight-originalSize.Height),0,1);
+                Assert.InRange(window.ActualHeight,maximumHeight-1,maximumHeight+1);
                 Assert.True(Visuals<ScrollViewer>(table).First().ScrollableHeight>0);
+                AssertFooterAtWindowBottom(window);
             }
             var beforeSave=window.RenderSize;
             var save=(Button)window.FindName("SaveButton");
