@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json.Nodes;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Staff;
 using Logistics.Infrastructure.Staff;
@@ -11,7 +12,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Logistics.Infrastructure.Quotations;
 
-public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadService read, TimeProvider clock, IStaffWorkflowActor? actor = null)
+public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadService read, TimeProvider clock, IStaffWorkflowActor? actor = null,
+    QuotationPricingService? pricing = null)
     : IQuotationDraftService
 {
     public async Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input, CancellationToken ct = default)
@@ -38,6 +40,10 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
                 throw Field("RequestId", "Yêu cầu đã có báo giá ACCEPTED. Cần command chuyển tiếp hợp đồng chờ ký trước khi sửa giá; không thay hợp đồng ACTIVE.");
             if (input.PricingRuleId.HasValue && !await db.PricingRules.AnyAsync(p => p.Id == input.PricingRuleId, ct))
                 throw Field("PricingRuleId", "Không tìm thấy bảng giá tham khảo.");
+            var prepared = await PreparePricingAsync(input, request, ct);
+            var items = prepared?.Lines ?? input.Items;
+            if (prepared is not null) calculated = CalculateGenerated(input, items);
+            var routeJson = prepared?.BasisJson;
             // The existing PostgreSQL identity sequence reserves the real row ID, not Count + 1.
             // Explicit OVERRIDING SYSTEM VALUE consumes that reserved ID without a fake interim code.
             var id = await db.Database.SqlQueryRaw<long>(
@@ -52,13 +58,13 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO public.quotations
                   (quotation_id, quotation_number, request_id, pricing_rule_id, version_number, status,
-                   subtotal_amount, discount_amount, total_amount, valid_until, created_at, created_by_account_id)
+                   subtotal_amount, discount_amount, total_amount, valid_until, created_at, created_by_account_id, route_price_basis)
                 OVERRIDING SYSTEM VALUE
                 VALUES ({id}, {number}, {input.RequestId}, {input.PricingRuleId}, {version}, 'DRAFT',
-                        {total}, 0, {total}, {validUntil}, {createdAt}, {actor?.AccountId})
+                        {total}, 0, {total}, {validUntil}, {createdAt}, {actor?.AccountId}, CAST({routeJson} AS jsonb))
                 """, ct);
             var amounts = calculated.Lines.ToDictionary(i => i.ClientKey, i => i.Amount);
-            foreach (var row in input.Items)
+            foreach (var row in items)
             {
                 var item = new QuotationChargeItem { QuotationId = id };
                 ApplyLine(item, row, amounts[row.ClientKey]);
@@ -114,12 +120,21 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
                 throw Field("PricingRuleId", "Không tìm thấy bảng giá tham khảo.");
             if (input.ValidUntil <= quote.CreatedAt)
                 throw Field("ValidUntil", "Hạn hiệu lực phải sau thời điểm tạo báo giá.");
+            if (quote.RoutePriceBasisJson is not null && !input.UseRoutePricing)
+                throw Field("RoutePricingReceipt", "Báo giá theo tuyến phải tiếp tục dùng bảng giá. Hãy tính lại trên form.");
+            var prepared = input.UseRoutePricing && input.RoutePricingReceipt is null && quote.RoutePriceBasisJson is not null
+                ? await (pricing ?? throw new InvalidOperationException("Route pricing unavailable.")).PreserveSavedAsync(quote, request, input.Items, ct)
+                : await PreparePricingAsync(input, request, ct);
+            var items = prepared?.Lines ?? input.Items;
+            if (prepared is not null) calculated = CalculateGenerated(input, items);
             var old = await db.QuotationChargeItems.Where(i => i.QuotationId == id).ToListAsync(ct);
             var byId = old.ToDictionary(i => i.Id);
-            var plan = QuotationDraftUpdatePlan.Build(id, old, input.Items);
-            var correctedAfterReturn = QuotationResubmissionRules.ApplySavedEdit(quote, old, input);
+            var plan = QuotationDraftUpdatePlan.Build(id, old, items);
+            var correctedAfterReturn = QuotationResubmissionRules.ApplySavedEdit(quote, old, input, items,
+                prepared is not null && !JsonNode.DeepEquals(JsonNode.Parse(quote.RoutePriceBasisJson ?? "null"), JsonNode.Parse(prepared.BasisJson)));
 
             quote.PricingRuleId = input.PricingRuleId;
+            quote.RoutePriceBasisJson = prepared?.BasisJson;
             quote.ValidUntil = input.ValidUntil!.Value;
             quote.SubtotalAmount = quote.TotalAmount = calculated.Total!.Value;
             quote.DiscountAmount = 0;
@@ -134,7 +149,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
                 item.SequenceNumber = plan.TemporarySequences[item.Id];
             await db.SaveChangesAsync(ct);
             var amounts = calculated.Lines.ToDictionary(i => i.ClientKey, i => i.Amount);
-            foreach (var row in input.Items)
+            foreach (var row in items)
             {
                 var item = row.Id.HasValue ? byId[row.Id.Value] : new QuotationChargeItem { QuotationId = id };
                 if (!row.Id.HasValue) db.QuotationChargeItems.Add(item);
@@ -159,6 +174,30 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
         catch (Npgsql.PostgresException e) when (e.SqlState is "55P03" or "40P01" or "40001")
         { throw new ConflictException("Có thao tác đồng thời trên báo giá. Hãy tải lại trước khi thử tiếp."); }
     }
+    private async Task<QuotationPricingService.Prepared?> PreparePricingAsync(
+        QuotationDraftInput input, TransportRequest request, CancellationToken ct)
+    {
+        if (input.UseRoutePricing)
+        {
+            if (input.PricingRuleId.HasValue) throw Field("PricingRuleId", "Bảng giá theo tuyến được máy chủ chọn.");
+            return await (pricing ?? throw new InvalidOperationException("Route pricing is unavailable."))
+                .PrepareAsync(input, request, ct);
+        }
+        if (input.Items.Any(i => i.ChargeType == "TRIP_FARE"))
+            throw Field("Items", "Cước chuyến do hệ thống tính từ bảng giá.");
+        return null;
+    }
+
+    private static QuotationCalculation CalculateGenerated(QuotationDraftInput input, List<QuotationChargeInput> items)
+    {
+        var result = QuotationAmountCalculator.Calculate(new CreateQuotationDraftRequest
+        {
+            RequestId = input.RequestId, DiscountAmount = input.DiscountAmount, Items = items.Select(i=>new QuotationChargeInput { ClientKey=i.ClientKey,SequenceNumber=i.SequenceNumber,ChargeType=i.ChargeType,Description=i.Description,Quantity=i.Quantity,UnitPrice=i.UnitPrice }).ToList()
+        });
+        if (result.Errors.Count > 0) throw new ValidationException(result.Errors);
+        return result;
+    }
+
     private async Task CheckCustomer(long id, CancellationToken ct)
     {
         var customer=await db.Customers.FromSqlInterpolated($"SELECT * FROM public.customers WHERE customer_id={id} FOR SHARE").AsNoTracking().SingleOrDefaultAsync(ct);
@@ -179,6 +218,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
         {
             "OUTSIDE_AREA" => QuotationChargeType.OutsideArea, "EXTRA_STOP" => QuotationChargeType.ExtraStop,
             "SPECIAL_HANDLING" => QuotationChargeType.SpecialHandling,
+            "TRIP_FARE" => QuotationChargeType.TripFare,
             _ => Enum.Parse<QuotationChargeType>(row.ChargeType, true)
         };
         item.Quantity = row.Quantity!.Value; item.UnitPrice = row.UnitPrice!.Value;

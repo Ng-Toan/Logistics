@@ -29,4 +29,7 @@ public sealed record QuotationCustomerDecisionResponse(string ResponseType, stri
 public sealed record QuotationDetailResponse(QuotationSummaryResponse Quotation, long? PricingRuleId, string? PricingRuleCode,
     string CustomerEmail, string CustomerPhone, bool CustomerIsActive, bool CustomerIsEmailVerified,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, IReadOnlyList<QuotationChargeResponse> Items,
-    QuotationCustomerDecisionResponse? CustomerResponse);
+    QuotationCustomerDecisionResponse? CustomerResponse)
+{
+    public QuotationRouteBasis? Route { get; init; }
+}

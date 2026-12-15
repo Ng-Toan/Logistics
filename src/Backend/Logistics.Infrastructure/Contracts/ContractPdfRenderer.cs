@@ -54,6 +54,7 @@ public sealed class ContractPdfRenderer : IContractPdfRenderer
         section.AddParagraph($"Yêu cầu #{snapshot.RequestId}; báo giá #{snapshot.QuotationId}, phiên bản {snapshot.QuotationVersion}. Nội dung và số tiền theo báo giá đã được chấp nhận.");
         foreach(var stop in snapshot.Stops.OrderBy(x=>x.Sequence))section.AddParagraph($"{stop.Sequence}. {(stop.Type=="PICKUP"?"Lấy":"Giao")}: {stop.Address}");
         foreach(var cargo in snapshot.CargoLots)section.AddParagraph($"{cargo.Name}: {cargo.Quantity:0.###} {cargo.Unit}; điểm lấy #{cargo.PickupStopId}, điểm giao #{cargo.DeliveryStopId}.");
+        if(snapshot.PricingBasis is { } pricingBasis) section.AddParagraph(pricingBasis.HandlingSummary);
         Heading("Điều 2. Giá trị và thanh toán");
         var table=section.AddTable();table.Borders.Width=0.3;table.Borders.Color=Colors.LightGray;
         foreach(var width in new[]{7.8,2.0,3.2,4.0})table.AddColumn(Unit.FromCentimeter(width));

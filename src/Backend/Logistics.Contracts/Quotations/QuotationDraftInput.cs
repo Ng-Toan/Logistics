@@ -11,6 +11,10 @@ public abstract class QuotationDraftInput : IValidatableObject
     public long? RequestId { get; init; }
     [Range(typeof(long), "1", "9223372036854775807")]
     public long? PricingRuleId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseRoutePricing { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [StringLength(16384)] public string? RoutePricingReceipt { get; init; }
     public virtual DateTimeOffset? ValidUntil { get; init; }
     [Required, JsonConverter(typeof(TwoDecimalJsonConverter))]
     public decimal? DiscountAmount { get; init; } = 0m;

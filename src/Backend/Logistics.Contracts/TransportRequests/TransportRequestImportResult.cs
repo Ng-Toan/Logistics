@@ -36,6 +36,7 @@ public sealed class ImportedRequestStop : ImportedRequestRow
     public string? Code { get; set; }
     public string? StopType { get; set; }
     public int? SequenceNumber { get; set; }
+    public string? HandlingProvider { get; set; }
     public string? ContactName { get; set; }
     public string? ContactPhone { get; set; }
     public string? Address { get; set; }

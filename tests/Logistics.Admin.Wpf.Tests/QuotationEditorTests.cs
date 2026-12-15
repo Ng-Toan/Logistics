@@ -3,7 +3,7 @@ using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Quotations;
 
 namespace Logistics.Admin.Wpf.Tests;
-public sealed class QuotationEditorTests
+public sealed partial class QuotationEditorTests
 {
     [Theory]
     [InlineData("123",false)][InlineData("  123  ",false)][InlineData("١٢٣",false)][InlineData("---",false)]

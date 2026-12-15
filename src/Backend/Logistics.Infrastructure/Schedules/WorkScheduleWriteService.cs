@@ -91,7 +91,7 @@ internal sealed class WorkScheduleWriteService(
             if (entry.RowVersion != request.RowVersion)
                 throw new ConflictException("Mục lịch đã thay đổi. Hãy tải lại trước khi sửa.");
             EnsureFuture(entry.StartAt);
-            var replacement = await BuildEntryAsync(schedule, request.Entry, cancellationToken);
+            var replacement = await BuildEntryAsync(schedule, request.Entry, cancellationToken, entry.Id);
             entry.DriverId = replacement.DriverId;
             entry.EntryType = replacement.EntryType;
             entry.ShiftType = replacement.ShiftType;
@@ -279,6 +279,11 @@ internal sealed class WorkScheduleWriteService(
                     cancellationToken);
             if (invalid)
                 throw new BusinessRuleException("Lịch có tài xế đã nghỉ việc hoặc tài khoản bị khóa. Hãy điều chỉnh trước khi công bố.");
+            var driverShifts = await db.WorkScheduleEntries.AsNoTracking()
+                .Where(e => e.WorkScheduleId == scheduleId && e.EntryType == ScheduleEntryType.Shift)
+                .Select(e => new { e.DriverId, e.ShiftType }).Distinct().ToArrayAsync(cancellationToken);
+            if (driverShifts.GroupBy(e => e.DriverId).Any(group => group.Count() > 1))
+                throw new BusinessRuleException("Mỗi tài xế chỉ được làm một loại ca trong cùng tuần.");
             schedule.Status = WorkScheduleStatus.Published;
             schedule.PublishedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
@@ -308,7 +313,7 @@ internal sealed class WorkScheduleWriteService(
         ?? throw new NotFoundException("Không tìm thấy mục lịch làm việc.");
 
     private async Task<WorkScheduleEntry> BuildEntryAsync(
-        WorkSchedule schedule, WorkScheduleEntryInput input, CancellationToken ct)
+        WorkSchedule schedule, WorkScheduleEntryInput input, CancellationToken ct, long? replacingId = null)
     {
         if (input is null || input.DriverId <= 0 || input.EndAt <= input.StartAt)
             throw new BadRequestException("Tài xế hoặc khoảng thời gian không hợp lệ.");
@@ -341,7 +346,13 @@ internal sealed class WorkScheduleWriteService(
         if (startDate < schedule.PeriodStart || endDate > schedule.PeriodEnd)
             throw new BusinessRuleException("Ca hoặc khoảng nghỉ phải nằm trọn trong kỳ lịch.");
         if (entryType == ScheduleEntryType.Shift)
+        {
             ValidateShift(shiftType!.Value, localStart, localEnd);
+            if (await db.WorkScheduleEntries.AnyAsync(e => e.WorkScheduleId == schedule.Id
+                && e.DriverId == input.DriverId && e.EntryType == ScheduleEntryType.Shift
+                && e.ShiftType != shiftType && (!replacingId.HasValue || e.Id != replacingId.Value), ct))
+                throw new BusinessRuleException("Mỗi tài xế chỉ được làm một loại ca trong cùng tuần.");
+        }
         if (entryType == ScheduleEntryType.DayOff
             && (localStart.TimeOfDay != TimeSpan.Zero
                 || localEnd.TimeOfDay.Ticks != TimeSpan.TicksPerDay - 10))

@@ -18,6 +18,7 @@ public partial class QuotationEditorWindow : Window
             if (_initialFitDone) return;
             _initialFitDone = true;
             if (model.IsNew && model.SelectedRequest is null) await model.LoadRequestsAsync();
+            await model.LoadPricingAsync();
             await Dispatcher.InvokeAsync(FitToContent, DispatcherPriority.Loaded);
         };
     }
@@ -35,6 +36,11 @@ public partial class QuotationEditorWindow : Window
         Height = Math.Clamp(EditorLayout.NaturalHeight + chromeHeight, MinHeight, maximumHeight);
         Top = Math.Clamp(Top, workArea.Top + 12, Math.Max(workArea.Top + 12, workArea.Bottom - Height - 12));
         UpdateLayout();
+    }
+    private async void PreviewRoute_Click(object sender, RoutedEventArgs e)
+    {
+        await _model.PreviewRouteAsync();
+        await Dispatcher.InvokeAsync(FitToContent, DispatcherPriority.Loaded);
     }
     private async Task SearchRequestsAsync()
     {

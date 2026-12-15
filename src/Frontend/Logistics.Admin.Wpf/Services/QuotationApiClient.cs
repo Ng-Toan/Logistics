@@ -7,6 +7,9 @@ namespace Logistics.Admin.Wpf.Services;
 internal sealed class QuotationApiClient(HttpClient http, IAuthenticationSession session) : IQuotationApiClient
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public Task<IReadOnlyList<RoutePricingVehicle>> GetPricingVehiclesAsync() => GetAsync<IReadOnlyList<RoutePricingVehicle>>("api/route-pricing/vehicles");
+    public Task<QuotationRoutePreview> PreviewRoutePriceAsync(long requestId, long vehicleTypeId) =>
+        GetAsync<QuotationRoutePreview>($"api/route-pricing/preview?requestId={requestId}&vehicleTypeId={vehicleTypeId}");
     public Task<QuotationDetailResponse> ReviewAsync(long id, string action, object input, string key)
         => WriteAsync<QuotationDetailResponse>(HttpMethod.Post, $"api/quotations/{id}/internal-review/{action}", input, key);
 

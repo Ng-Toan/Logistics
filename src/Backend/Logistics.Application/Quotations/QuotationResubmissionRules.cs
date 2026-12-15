@@ -14,9 +14,10 @@ public static class QuotationResubmissionRules
     }
 
     // Inputs have already passed draft validation and ownership/version checks.
-    public static bool ApplySavedEdit(Quotation quote, IReadOnlyList<QuotationChargeItem> existing, UpdateQuotationDraftRequest input)
+    public static bool ApplySavedEdit(Quotation quote, IReadOnlyList<QuotationChargeItem> existing, UpdateQuotationDraftRequest input,
+        IReadOnlyList<QuotationChargeInput>? savedItems = null, bool basisChanged = false)
     {
-        if (quote.InternalReviewStatus != InternalReviewStatus.Returned || !HasContentChanges(quote, existing, input))
+        if (quote.InternalReviewStatus != InternalReviewStatus.Returned || !basisChanged && !HasContentChanges(quote, existing, input, savedItems))
             return false;
 
         quote.InternalReviewStatus = InternalReviewStatus.NotSubmitted;
@@ -30,11 +31,13 @@ public static class QuotationResubmissionRules
         return true;
     }
 
-    public static bool HasContentChanges(Quotation quote, IReadOnlyList<QuotationChargeItem> existing, UpdateQuotationDraftRequest input)
+    public static bool HasContentChanges(Quotation quote, IReadOnlyList<QuotationChargeItem> existing, UpdateQuotationDraftRequest input,
+        IReadOnlyList<QuotationChargeInput>? savedItems = null)
     {
-        if (quote.ValidUntil != input.ValidUntil || existing.Count != input.Items.Count) return true;
+        var items = savedItems ?? input.Items;
+        if (quote.ValidUntil != input.ValidUntil || existing.Count != items.Count) return true;
         var before = Ordered(existing.Select(item => new Fee(item.ChargeType, item.Description.Trim(), item.Quantity, item.UnitPrice)));
-        var after = Ordered(input.Items.Select(item => new Fee(
+        var after = Ordered(items.Select(item => new Fee(
             Enum.Parse<QuotationChargeType>(item.ChargeType.Replace("_", ""), true),
             item.Description.Trim(), item.Quantity!.Value, item.UnitPrice!.Value)));
         // IDs, client keys, row versions, row ordering and calculated totals are technical data;

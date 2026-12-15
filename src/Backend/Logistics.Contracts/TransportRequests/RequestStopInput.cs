@@ -4,6 +4,8 @@ namespace Logistics.Contracts.TransportRequests;
 
 public sealed class RequestStopInput : IValidatableObject
 {
+    [RegularExpression("^(CUSTOMER|COMPANY)$", ErrorMessage = "Bên bốc/dỡ phải là khách tự bố trí hoặc thuê công ty.")]
+    public string? HandlingProvider { get; init; }
     public string? LocationConfirmationToken { get; init; }
     // Khóa của điểm trong form, để lô hàng tham chiếu
     // trước khi điểm được cấp ID trong database.

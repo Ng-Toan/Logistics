@@ -161,7 +161,8 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
             stops.Select(s=>new SnapshotStop(s.Id,s.StopType==StopType.Pickup?"PICKUP":"DELIVERY",s.SequenceNumber,s.Address,s.Latitude,s.Longitude)).ToArray(),
             cargo.Select(c=>new SnapshotCargo(c.Id,c.CargoName,c.PickupStopId,c.DeliveryStopId,c.Quantity,c.Unit)).ToArray(),
             charges.Select(c=>new SnapshotCharge(c.Description,c.Quantity,c.UnitPrice,c.Amount)).ToArray(),
-            new(money.Total,money.Percentage,money.Deposit,money.Remaining),terms.LegalTerms,terms.LegalTermsVersion,new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true));
+            new(money.Total,money.Percentage,money.Deposit,money.Remaining),terms.LegalTerms,terms.LegalTermsVersion,new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true))
+        { PricingBasis = Logistics.Infrastructure.Quotations.QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson) };
         return await Insert(quote.Id,data,terms,actor,ct);
     }
     private async Task<ContractDetail> Insert(long quote,ContractSnapshotData data,ContractTermsInput terms,long actor,CancellationToken ct)

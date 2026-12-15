@@ -10,7 +10,7 @@ public sealed class DraftValidationTests
         DateTimeOffset? end = null) => new()
     {
         ClientKey = key, StopType = type, SequenceNumber = order,
-        ContactName = "Người liên hệ", ContactPhone = "0901234567",
+        HandlingProvider = "CUSTOMER", ContactName = "Người liên hệ", ContactPhone = "0901234567",
         Address = "Địa chỉ thử nghiệm", Latitude = latitude, Longitude = 106.698036m,
         WindowStartAt = start, WindowEndAt = end
     };

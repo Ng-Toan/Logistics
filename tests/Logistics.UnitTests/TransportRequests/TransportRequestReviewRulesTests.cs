@@ -7,6 +7,30 @@ namespace Logistics.UnitTests.TransportRequests;
 
 public sealed class TransportRequestReviewRulesTests
 {
+    private static TransportRequest HandlingRequest(string? pickup,string? delivery)
+    {
+        var at=DateTimeOffset.Parse("2026-12-15T00:00:00Z");
+        return new TransportRequest { Id=7,CustomerId=1,RowVersion=1,Status=TransportRequestStatus.PendingReview,TotalWeightKg=500,
+            Stops=[new(){Id=1,RequestId=7,StopType=StopType.Pickup,SequenceNumber=1,ContactName="Người gửi",ContactPhone="0901234567",Address="Địa chỉ lấy mẫu",Latitude=10,Longitude=106,LocationConfirmedAt=at,HandlingProvider=pickup},
+                new(){Id=2,RequestId=7,StopType=StopType.Delivery,SequenceNumber=2,ContactName="Người nhận",ContactPhone="0901234567",Address="Địa chỉ giao mẫu",Latitude=10,Longitude=106,LocationConfirmedAt=at,HandlingProvider=delivery}],
+            CargoLots=[new(){Id=3,RequestId=7,PickupStopId=1,DeliveryStopId=2,CargoName="Hàng mẫu",Quantity=1,Unit="kiện",WeightKg=500}] };
+    }
+    [Theory]
+    [InlineData("COMPANY","CUSTOMER")][InlineData("CUSTOMER","COMPANY")]
+    public void ApprovalPreservesTheHandlingChoicesAlreadyStoredAtEachPoint(string pickup,string delivery)
+    {
+        var request=HandlingRequest(pickup,delivery);Assert.Empty(TransportRequestReviewRules.ValidateApproval(request));
+        Assert.Equal(pickup,request.Stops.First().HandlingProvider);Assert.Equal(delivery,request.Stops.Last().HandlingProvider);
+    }
+    [Fact] public void ApprovalRejectsAnInvalidStoredHandlingChoiceAtItsExactField()
+    {
+        var errors=TransportRequestReviewRules.ValidateApproval(HandlingRequest("INVALID","CUSTOMER"));
+        Assert.Contains("Stops[0].HandlingProvider",errors.Keys);Assert.DoesNotContain("Stops[1].HandlingProvider",errors.Keys);
+    }
+    [Fact] public void ApprovalOfHistoricalMissingChoicesDoesNotInventProviderOrBlockUnrelatedAction()
+    {
+        var request=HandlingRequest(null,null);Assert.Empty(TransportRequestReviewRules.ValidateApproval(request));Assert.All(request.Stops,s=>Assert.Null(s.HandlingProvider));
+    }
     [Theory]
     [InlineData(null)] [InlineData(-1L)]
     public void VersionRequiredAndNonnegative(long? version)

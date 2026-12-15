@@ -15,9 +15,7 @@ namespace Logistics.Admin.Wpf.Views.Settings
         {
             if (!int.TryParse(TimeoutBox.Text, out var timeout) || timeout <= 0 ||
                 !decimal.TryParse(DepositBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var deposit) ||
-                deposit < 0 || deposit > 100 ||
-                !decimal.TryParse(SalaryRateBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var rate) ||
-                rate <= 0)
+                deposit < 0 || deposit > 100)
             {
                 MessageBox.Show("Vui lòng kiểm tra lại các giá trị cấu hình.", "Cấu hình hệ thống");
                 return;

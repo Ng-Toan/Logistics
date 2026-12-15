@@ -26,13 +26,26 @@
             <StackPanel Width="200" Margin="0,0,18,10">
               <TextBlock Text="Hạn hiệu lực · giờ Việt Nam" Style="{StaticResource Hint}" />
               <TextBlock Text="{Binding Quotation.ValidUntil, Converter={StaticResource TimeText}}" Margin="0,4,0,8" />
-              <TextBlock Text="{Binding PricingRuleCode, TargetNullValue=Không dùng bảng giá tự động}" Style="{StaticResource Hint}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding PricingRuleCode}" Style="{StaticResource Hint}" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Margin="0,0,0,10">
               <TextBlock Text="Tổng tiền khách thanh toán (VND)" Style="{StaticResource Hint}" />
               <TextBlock Text="{Binding Quotation.TotalAmount, StringFormat='{}{0:#,##0.##}'}" FontSize="26" FontWeight="SemiBold" Foreground="#2563EB" />
             </StackPanel>
           </WrapPanel>
+          <StackPanel Margin="0,0,0,10">
+            <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
+              <DataTrigger Binding="{Binding Detail.Route}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers></Style></StackPanel.Style>
+            <TextBlock Text="Tuyến tính cước" Style="{StaticResource Heading}"/>
+            <TextBlock Text="{Binding Detail.Route.VehicleName}"/>
+            <TextBlock Text="Căn cứ giá đã lưu" Style="{StaticResource Hint}"/>
+            <TextBlock Text="{Binding Detail.Route.HandlingSummary}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding Detail.Route.DistanceKm, StringFormat='{}{0:0.######} km dự kiến'}"/>
+            <ItemsControl ItemsSource="{Binding Detail.Route.Stops}"><ItemsControl.ItemTemplate>
+              <DataTemplate><TextBlock TextWrapping="Wrap"><Run Text="{Binding Order}"/><Run Text=". "/><Run Text="{Binding Address}"/></TextBlock></DataTemplate>
+            </ItemsControl.ItemTemplate></ItemsControl>
+          </StackPanel>
           <DataGrid ItemsSource="{Binding Detail.Items}" IsReadOnly="True" MaxHeight="300">
             <DataGrid.Columns>
               <DataGridTextColumn Header="#" Binding="{Binding SequenceNumber}" ElementStyle="{StaticResource Money}" Width="50" />

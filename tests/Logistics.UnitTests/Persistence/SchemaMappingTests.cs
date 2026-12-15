@@ -197,10 +197,17 @@ public sealed class SchemaMappingTests
             or "incident_updates"));
 
     private static IEnumerable<IProperty> LegacyProperties(IEntityType entity) =>
-        entity.GetProperties().Where(property => entity.GetTableName() != "incidents" || property.GetColumnName() is not
+        entity.GetProperties().Where(property => property.GetColumnName() != "handling_provider").Where(property => entity.GetTableName() != "incidents" || property.GetColumnName() is not
             ("related_driver_id" or "continuation_status" or "injury_status" or "creation_request_id"
                 or "latitude" or "longitude" or "location_recorded_at"));
 
+    [Fact]
+    public void HandlingForwardMigrationFieldIsNullableAndMapped()
+    {
+        using var db=CreateContext();var entity=db.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(RequestStop))!;
+        var field=entity.FindProperty(nameof(RequestStop.HandlingProvider))!;
+        Assert.Equal("handling_provider",field.GetColumnName());Assert.True(field.IsNullable);Assert.Equal(20,field.GetMaxLength());
+    }
     [Fact]
     public void IncidentForwardMigrationFieldsAndRelationshipsAreMapped()
     {

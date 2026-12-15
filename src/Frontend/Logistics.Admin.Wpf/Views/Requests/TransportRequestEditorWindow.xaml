@@ -236,6 +236,11 @@
                         <TextBox x:Name="StopImportSequence" Tag="SequenceText" Text="{Binding SequenceText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"/>
                         <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopImportSequence, Path=(Validation.Errors)[0].ErrorContent}"/>
                       </StackPanel>
+                      <StackPanel Margin="0,0,0,14">
+                        <TextBlock Text="Bên thực hiện bốc/dỡ *" Style="{StaticResource FieldLabel}"/>
+                        <ComboBox x:Name="StopHandling" Tag="HandlingProvider" ItemsSource="{Binding HandlingChoices}" DisplayMemberPath="Label" SelectedValuePath="Code" SelectedValue="{Binding HandlingProvider, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"/>
+                        <TextBlock Style="{StaticResource FieldError}" Text="{Binding ElementName=StopHandling, Path=(Validation.Errors)[0].ErrorContent}"/>
+                      </StackPanel>
                       <TextBlock Text="Liên hệ tại điểm" Style="{StaticResource SectionTitle}" />
                       <Grid>
                         <Grid.ColumnDefinitions>

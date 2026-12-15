@@ -63,7 +63,7 @@ public sealed partial class TransportRequestEditorValidationTests
         Fill(vm);vm.AddPickupCommand.Execute(null);
         for(var i=0;i<vm.Stops.Count;i++)
         {
-            var stop=vm.Stops[i];stop.ContactName=i<2?$"Kho mẫu {i+1}":"Trung tâm nhận mẫu";
+            var stop=vm.Stops[i];stop.HandlingProvider="CUSTOMER";stop.ContactName=i<2?$"Kho mẫu {i+1}":"Trung tâm nhận mẫu";
             stop.ContactPhone="0901234567";
             stop.Address=$"Địa chỉ tổng hợp MẪU {i+1}, khu tiếp nhận hàng hóa, đường Giả Lập, Thành phố Hồ Chí Minh — địa chỉ dài dùng để kiểm tra xuống dòng và cuộn trong form.";
             stop.LatitudeText="10";stop.LongitudeText="106";

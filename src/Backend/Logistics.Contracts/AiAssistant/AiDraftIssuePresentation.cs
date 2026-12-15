@@ -57,7 +57,7 @@ public static class AiDraftIssuePresentation
         var member = end + 2 < path.Length ? path[(end + 2)..] : "";
         var field = member switch
         {
-            "ContactName" => "Người liên hệ", "ContactPhone" => "Số điện thoại", "Address" => "Địa chỉ",
+            "HandlingProvider" => "Bên thực hiện bốc/dỡ", "ContactName" => "Người liên hệ", "ContactPhone" => "Số điện thoại", "Address" => "Địa chỉ",
             "Latitude" => "Vĩ độ", "Longitude" => "Kinh độ", "StopType" => "Loại điểm", "SequenceNumber" => "Thứ tự",
             _ => null
         };

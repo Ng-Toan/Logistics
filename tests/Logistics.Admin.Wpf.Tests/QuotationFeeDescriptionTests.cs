@@ -17,6 +17,8 @@ public sealed class QuotationFeeDescriptionTests
     {
         public Func<QuotationDraftInput,Task<QuotationDetailResponse>>? Write;
         public int Writes;
+        public Task<IReadOnlyList<RoutePricingVehicle>> GetPricingVehiclesAsync()=>Task.FromResult<IReadOnlyList<RoutePricingVehicle>>([new(1,"Fixture van",900)]);
+        public Task<QuotationRoutePreview> PreviewRoutePriceAsync(long requestId,long vehicleTypeId)=>Task.FromResult(new QuotationRoutePreview(FixtureRoute,"fixture-receipt"));
         public Task<QuotationPageResponse> GetPageAsync(QuotationListQuery q)=>throw new NotSupportedException();
         public Task<QuotationDetailResponse> GetByIdAsync(long id)=>throw new NotSupportedException();
         public Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input){Writes++;return Write?.Invoke(input)??throw new NotSupportedException();}
@@ -31,12 +33,32 @@ public sealed class QuotationFeeDescriptionTests
             foreach(var nested in Visuals<T>(child))yield return nested;
         }
     }
+    private static readonly QuotationRouteBasis FixtureRoute=new(1,1,"Fixture van",1,100,0,0,[]);
     private static QuotationDetailResponse SavedDraft(QuotationDraftInput input)=>new(
         new(99,"QUO-TEST",7,"REQ-TEST","Khách mẫu",1,"Draft",100,0,100,
             new DateTimeOffset(2030,1,8,0,0,0,TimeSpan.Zero),null,1),null,null,"test@example.invalid","0901234567",true,true,
         new DateTimeOffset(2030,1,1,0,0,0,TimeSpan.Zero),DateTimeOffset.MinValue,
-        input.Items.Select((line,i)=>new QuotationChargeResponse(i+1,"Adjustment",line.Description,line.Quantity!.Value,line.UnitPrice!.Value,100,i+1)).ToArray(),null);
+        input.Items.Select((line,i)=>new QuotationChargeResponse(i+1,input.UseRoutePricing?"TripFare":"Adjustment",line.Description,line.Quantity!.Value,line.UnitPrice!.Value,100,i+1)).ToArray(),null) { Route=input.UseRoutePricing?FixtureRoute:null };
 
+    [Fact]
+    public void InitialPricingLoadAndCalculateButtonUseTheGeneratedReadOnlyLines()=>TripPlanningWorkflowTests.Sta(async()=>
+    {
+        var api=new Client();
+        var vm=new QuotationEditorViewModel(api){SelectedRequest=new(7,"REQ-TEST","Khách mẫu","test@example.invalid","0901234567")};
+        var window=new QuotationEditorWindow(vm){Opacity=0,ShowInTaskbar=false,ShowActivated=false};
+        try
+        {
+            window.Show();await Idle();vm.SelectedVehicle=Assert.Single(vm.PricingVehicles);
+            Assert.False(vm.CanSave);
+            var calculate=Visuals<Button>(window).Single(b=>Equals(b.Content,"Tính cước"));
+            Assert.True(calculate.IsEnabled);calculate.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));await Idle();
+            Assert.Equal("Cước chuyến",Assert.Single(vm.Lines).Description);
+            Assert.True(((DataGrid)window.FindName("LinesGrid")).IsReadOnly);
+            Assert.True(vm.CanSave);Assert.False(vm.CanEditFeeLines);
+            AssertFooterAtWindowBottom(window);
+        }
+        finally{window.Close();}
+    });
     [Theory][InlineData(760,540)][InlineData(1000,700)][InlineData(1280,800)][InlineData(1920,1080)]
     public void SavingShortDraftKeepsFooterNextToChargesWithoutAStretchedGap(int width,int height)=>TripPlanningWorkflowTests.Sta(async()=>
     {
@@ -47,6 +69,7 @@ public sealed class QuotationFeeDescriptionTests
         try
         {
             window.Show();await Idle();window.UpdateLayout();
+            vm.SelectedVehicle=vm.PricingVehicles.Single();await vm.PreviewRouteAsync();window.UpdateLayout();
             var originalSize=window.RenderSize;
             var scroll=(ScrollViewer)window.FindName("EditorScroll");scroll.ScrollToBottom();await Idle();
             await vm.SaveAsync();Assert.True(vm.Saved);Assert.False(vm.IsNew);Assert.Equal(1,api.Writes);
@@ -71,7 +94,7 @@ public sealed class QuotationFeeDescriptionTests
             AssertFooterAtWindowBottom(window);
             Assert.Equal(originalSize,window.RenderSize);Assert.Equal(SizeToContent.Manual,window.SizeToContent);
             AssertCompactFeeTable(window,vm.Lines.Count);
-            Assert.Equal("Phí vận chuyển",Assert.Single(vm.Lines).Description);
+            Assert.Equal("Cước chuyến",Assert.Single(vm.Lines).Description);
         }
         finally{window.Close();}
     });
@@ -97,8 +120,9 @@ public sealed class QuotationFeeDescriptionTests
     public void SavingPreservesWindowSizeAndStateAndKeepsFeeTableScrollable(bool maximized,int lineCount)=>TripPlanningWorkflowTests.Sta(async()=>
     {
         var api=new Client{Write=input=>Task.FromResult(SavedDraft(input))};
-        var vm=new QuotationEditorViewModel(api){SelectedRequest=new(7,"REQ-TEST","Khách mẫu","test@example.invalid","0901234567")};
-        for(var i=0;i<lineCount;i++)vm.Lines.Add(new QuotationEditorLine{Description=$"Phí vận chuyển {i+1}",Quantity="1",UnitPrice="100"});
+        var legacy=new CreateQuotationDraftRequest { RequestId=7, Items=Enumerable.Range(1,lineCount).Select(i=>new QuotationChargeInput
+            {ClientKey=Guid.NewGuid(),SequenceNumber=i,ChargeType="ADJUSTMENT",Description=$"Phí vận chuyển {i}",Quantity=1,UnitPrice=100}).ToList() };
+        var vm=new QuotationEditorViewModel(api,SavedDraft(legacy));
         var window=new QuotationEditorWindow(vm){Width=1200,Height=900,Opacity=0,ShowInTaskbar=false,ShowActivated=false};
         try
         {
@@ -108,7 +132,7 @@ public sealed class QuotationFeeDescriptionTests
             var originalState=window.WindowState;var originalSize=window.RenderSize;
             var originalBounds=window.RestoreBounds;
             var save=(System.Windows.Controls.Button)window.FindName("SaveButton");
-            // Test both first save and a subsequent update without changing form geometry.
+            // Historical manual quotes retain their long fee tables across repeated edits. New quotes use the pricing fixture above.
             for(var attempt=1;attempt<=2;attempt++)
             {
                 ((IInvokeProvider)new ButtonAutomationPeer(save).GetPattern(PatternInterface.Invoke)).Invoke();
@@ -206,9 +230,13 @@ public sealed class QuotationFeeDescriptionTests
             Assert.True(table.ActualHeight>compactHeight);
             if(!maximized)
             {
-                Assert.True(window.ActualHeight>originalSize.Height);
-                Assert.InRange(window.ActualHeight,SystemParameters.WorkArea.Height-25,SystemParameters.WorkArea.Height-23);
+                var maximumHeight=Math.Max(window.MinHeight,SystemParameters.WorkArea.Height-24);
+                var hasVerticalHeadroom=originalSize.Height<maximumHeight-1;
+                if(hasVerticalHeadroom)Assert.True(window.ActualHeight>originalSize.Height);
+                else Assert.InRange(Math.Abs(window.ActualHeight-originalSize.Height),0,1);
+                Assert.InRange(window.ActualHeight,maximumHeight-1,maximumHeight+1);
                 Assert.True(Visuals<ScrollViewer>(table).First().ScrollableHeight>0);
+                AssertFooterAtWindowBottom(window);
             }
             var beforeSave=window.RenderSize;
             var save=(Button)window.FindName("SaveButton");

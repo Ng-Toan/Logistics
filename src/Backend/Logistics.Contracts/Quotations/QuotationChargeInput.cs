@@ -8,7 +8,7 @@ public sealed class QuotationChargeInput : IValidatableObject
 {
     public Guid ClientKey { get; init; }
     [Range(typeof(long), "1", "9223372036854775807")] public long? Id { get; init; }
-    [Required, RegularExpression("^(WEIGHT|MINIMUM|OUTSIDE_AREA|EXTRA_STOP|SPECIAL_HANDLING|DISCOUNT|ADJUSTMENT)$")]
+    [Required, RegularExpression("^(WEIGHT|MINIMUM|OUTSIDE_AREA|EXTRA_STOP|SPECIAL_HANDLING|DISCOUNT|ADJUSTMENT|TRIP_FARE)$")]
     public string ChargeType { get; init => field = value?.Trim() ?? ""; } = "";
     [Required(ErrorMessage = "Vui lòng nhập mô tả khoản phí.")]
     [StringLength(250, ErrorMessage = "Mô tả khoản phí tối đa 250 ký tự.")]

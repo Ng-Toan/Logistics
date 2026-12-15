@@ -55,12 +55,15 @@ public sealed class QuotationRevisionService(LogisticsDbContext db, IQuotationDr
             .AsNoTracking().SingleAsync(ct);
         if (input.RequestId != requestId || input.SourceRowVersion != quote.RowVersion)
             throw new ConflictException("Báo giá nguồn đã thay đổi; tải lại trước khi tạo bản chỉnh sửa.");
+        if (quote.RoutePriceBasisJson is not null && !input.UseRoutePricing)
+            throw new ConflictException("Bản chỉnh sửa cần tính lại cước theo bảng giá.");
         var context = await ContextAsync(id, ct);
         if (!context.CanRevise || input.PendingContractId != context.PendingContractId || input.ContractRowVersion != context.ContractRowVersion)
             throw new ConflictException(context.Notice);
         if (context.PendingContractId.HasValue)
             await withdrawal.WithdrawPendingAsync(requestId, context.PendingContractId.Value, context.ContractRowVersion!.Value, actor, ct);
         return await drafts.CreateAsync(new CreateQuotationDraftRequest { RequestId = requestId, PricingRuleId = input.PricingRuleId,
-            ValidUntil = input.ValidUntil, Items = input.Items, DiscountAmount = input.DiscountAmount }, ct);
+            ValidUntil = input.ValidUntil, Items = input.Items, DiscountAmount = input.DiscountAmount,
+            UseRoutePricing = input.UseRoutePricing, RoutePricingReceipt = input.RoutePricingReceipt }, ct);
     }
 }

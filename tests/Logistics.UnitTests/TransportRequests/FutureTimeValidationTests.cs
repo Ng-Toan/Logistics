@@ -24,7 +24,7 @@ public sealed class FutureTimeValidationTests
         {
             CustomerId = 1, RequestedPickupAt = at, RequestedDeliveryAt = at?.AddHours(1),
             Stops = [new RequestStopInput { ClientKey = Guid.NewGuid(), StopType = "PICKUP", SequenceNumber = 1,
-                ContactName = "Fixture", ContactPhone = "0901234567", Address = "Fixture address",
+                HandlingProvider = "CUSTOMER", ContactName = "Fixture", ContactPhone = "0901234567", Address = "Fixture address",
                 Latitude = 10, Longitude = 106, WindowStartAt = at, WindowEndAt = at?.AddHours(1) }]
         };
         var errors = TransportRequestDraftValidator.Validate(request, new Clock());

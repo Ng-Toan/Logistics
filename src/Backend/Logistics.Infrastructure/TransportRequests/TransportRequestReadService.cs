@@ -95,7 +95,7 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
             request.Stops.OrderBy(s => s.SequenceNumber).ThenBy(s => s.Id)
                 .Select(s => new RequestStopResponse(s.Id, s.SupplierId, s.StopType.ToString(),
                     s.SequenceNumber, s.ContactName, s.ContactPhone, s.Address, s.Latitude,
-                    s.Longitude, s.WindowStartAt, s.WindowEndAt, s.Note, s.LocationConfirmedAt)).ToArray(),
+                    s.Longitude, s.WindowStartAt, s.WindowEndAt, s.Note, s.LocationConfirmedAt, HandlingProvider: s.HandlingProvider)).ToArray(),
             request.CargoLots.OrderBy(c => c.Id)
                 .Select(c => new CargoLotResponse(c.Id, c.CargoCode, c.CargoName,
                     c.PickupStopId, c.DeliveryStopId, c.Quantity, c.Unit, c.WeightKg,

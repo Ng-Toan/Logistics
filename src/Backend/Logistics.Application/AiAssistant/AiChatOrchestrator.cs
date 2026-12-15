@@ -377,9 +377,10 @@ public sealed class AiChatOrchestrator(IAiModel model)
         }
     }
 
-    private static string ModelText(JsonArray parts) => string.Join("\n", parts.OfType<JsonObject>()
+    // Provider text parts are contiguous fragments, not paragraph boundaries. Preserve their whitespace verbatim.
+    private static string ModelText(JsonArray parts) => string.Concat(parts.OfType<JsonObject>()
         .Where(p => p["thought"]?.GetValue<bool>() != true)
-        .Select(p => p["text"]?.GetValue<string>()).Where(t => !string.IsNullOrWhiteSpace(t)));
+        .Select(p => p["text"]?.GetValue<string>()));
 
     private static JsonElement DraftResponseSchema(JsonElement prepareSchema)
     {

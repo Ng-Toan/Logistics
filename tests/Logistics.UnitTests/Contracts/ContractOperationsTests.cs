@@ -90,6 +90,17 @@ public sealed class ContractOperationsTests
    [new(1,"Hàng thử nghiệm",1,2,.125m,"kiện")],Enumerable.Range(1,lines).Select(i=>new SnapshotCharge($"Khoản phí số {i}: tiếng Việt có dấu, mô tả dài để kiểm tra xuống dòng & <ký tự>",.125m,800m,100m)).ToArray(),new(lines*100m,30,lines*30m,lines*70m),terms.LegalTerms,terms.LegalTermsVersion,new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true));
   return(data,terms);
  }
+ [Fact]public async Task Handling_breakdown_and_amounts_survive_contract_snapshot_and_real_pdf_render()
+ {
+  var f=PdfFixture();
+  var handling=new Logistics.Contracts.Quotations.HandlingPriceBasis(9,DateTimeOffset.Parse("2026-12-15T00:00:00+07:00"),
+   [new(1,1,"Pickup",f.Snapshot.Stops[0].Address,"COMPANY",1000,500,1000,250000),new(2,2,"Delivery",f.Snapshot.Stops[1].Address,"CUSTOMER",1000,null,null,0)]);
+  var basis=new Logistics.Contracts.Quotations.QuotationRouteBasis(7,3,"Xe mẫu",5,100000,0,30000,[]){Handling=handling};
+  var data=f.Snapshot with {PricingBasis=basis,Charges=[new("Cước vận chuyển",1,100000,100000),new("Bốc/dỡ tại điểm lấy",1,250000,250000)],Amounts=new(350000,30,105000,245000)};
+  var json=System.Text.Json.JsonSerializer.Serialize(data);var restored=System.Text.Json.JsonSerializer.Deserialize<ContractSnapshotData>(json)!;
+  Assert.Equal(250000,restored.PricingBasis!.Handling!.TotalVnd);Assert.Equal(350000,restored.Charges.Sum(c=>c.Amount));Assert.Empty(ContractSnapshotValidator.Validate(restored));
+  var bytes=await new ContractPdfRenderer().RenderAsync("CON-HANDLING",restored,f.Terms,default);using var stream=new MemoryStream(bytes);using var doc=PdfReader.Open(stream,PdfDocumentOpenMode.Import);Assert.True(doc.PageCount>0);
+ }
  [Theory][InlineData(null)][InlineData("")][InlineData("test-v1")]
  public async Task Export_accepts_complete_terms_without_version_and_keeps_historical_metadata(string? version)
  {

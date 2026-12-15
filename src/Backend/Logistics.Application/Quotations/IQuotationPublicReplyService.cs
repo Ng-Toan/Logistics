@@ -17,5 +17,6 @@ public sealed record QuotationPublicPage(string Number, int Version, DateTimeOff
 {
     public string? CustomerName { get; init; }
     public string? RequestCode { get; init; }
+    public QuotationRouteBasis? Route { get; init; }
 }
 public enum QuotationPublicReplyResult { Recorded, Replayed, Conflict, Unavailable }

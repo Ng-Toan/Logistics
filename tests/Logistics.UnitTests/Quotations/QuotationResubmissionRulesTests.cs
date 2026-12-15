@@ -35,6 +35,18 @@ public sealed class QuotationResubmissionRulesTests
         Assert.Throws<ConflictException>(()=>QuotationResubmissionRules.RequireSubmission(quote));
     }
 
+    [Theory][InlineData(false)][InlineData(true)]
+    public void CorrectionUsesTheServerPreparedFeesRatherThanDiscardedClientFees(bool serverChanged)
+    {
+        var quote=Returned();var fees=new[]{Fee()};var input=Input(quote,fees);
+        input.Items[0]=new(){ClientKey=Guid.NewGuid(),SequenceNumber=1,ChargeType="ADJUSTMENT",
+            Description="Client proposal",Quantity=1,UnitPrice=9999};
+        var saved=Input(quote,fees).Items;
+        if(serverChanged)saved[0]=new(){ClientKey=Guid.NewGuid(),SequenceNumber=1,ChargeType="ADJUSTMENT",
+            Description=fees[0].Description,Quantity=1,UnitPrice=2000};
+        Assert.Equal(serverChanged,QuotationResubmissionRules.ApplySavedEdit(quote,fees,input,saved));
+        Assert.Equal(serverChanged?InternalReviewStatus.NotSubmitted:InternalReviewStatus.Returned,quote.InternalReviewStatus);
+    }
     [Fact]public void ReturnedQuoteCannotBeResubmittedWithoutAnySavedEdit()
     {
         var quote=Returned();var error=Assert.Throws<ConflictException>(()=>QuotationResubmissionRules.RequireSubmission(quote));

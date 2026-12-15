@@ -11,6 +11,7 @@ public static class ExcelTemplateV1
         { "Phiên bản mẫu", "Mã khách hàng", "Thời gian lấy dự kiến", "Thời gian giao dự kiến" });
     public static IReadOnlyList<string> StopColumns { get; } = Array.AsReadOnly(new[]
         { "Mã điểm", "Loại điểm", "Thứ tự", "Người liên hệ", "Số điện thoại", "Địa chỉ", "Bắt đầu khung giờ", "Kết thúc khung giờ", "Ghi chú" });
+    public static IReadOnlyList<string> CurrentStopColumns { get; } = StopColumns.Concat(new[] { "Bên bốc/dỡ" }).ToArray();
     public static IReadOnlyList<string> LotColumns { get; } = Array.AsReadOnly(new[]
         { "Mã lô", "Tên hàng", "Đơn vị", "Số lượng", "Tổng khối lượng (kg)", "Tổng thể tích (m³)", "Giá trị khai báo", "Mã điểm lấy", "Mã điểm giao", "Lưu ý xử lý" });
     // Legacy header list remains recognized for old workbooks; current templates omit volume.

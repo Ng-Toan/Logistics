@@ -249,7 +249,8 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <DataGridTextColumn Header="Người liên hệ"
+                        <DataGridTextColumn Header="Bốc/dỡ" Binding="{Binding HandlingLabel}" Width="200"/>
+                                        <DataGridTextColumn Header="Người liên hệ"
                                             Binding="{Binding ContactName}"
                                             Width="150" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
 

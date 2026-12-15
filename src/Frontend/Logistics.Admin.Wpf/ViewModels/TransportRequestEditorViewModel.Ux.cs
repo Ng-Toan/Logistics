@@ -121,7 +121,7 @@ public sealed partial class TransportRequestEditorViewModel
     private string Snapshot() => JsonSerializer.Serialize(new
     {
         SourceType,SelectedCustomerId,RequestedPickupText,RequestedDeliveryText,ImportTemplateVersionText,
-        Stops = Stops.Select(s => new { s.ClientKey,s.Id,s.SequenceNumber,s.SequenceText,s.ImportCode,s.StopType,s.ContactName,s.ContactPhone,s.Address,
+        Stops = Stops.Select(s => new { s.ClientKey,s.Id,s.SequenceNumber,s.SequenceText,s.ImportCode,s.StopType,s.HandlingProvider,s.ContactName,s.ContactPhone,s.Address,
             s.LatitudeText,s.LongitudeText,s.WindowStartText,s.WindowEndText,s.Note,s.LocationConfirmationToken,s.LocationConfirmedAt }).ToArray(),
         Lots = CargoLots.Select(l => new { l.ClientKey,l.Id,l.ImportCode,l.CargoName,l.CargoCode,l.QuantityText,l.Unit,l.WeightKgText,
             l.DeclaredValueText,l.PickupStopKey,l.DeliveryStopKey,l.HandlingNote }).ToArray()
@@ -143,7 +143,7 @@ public sealed partial class TransportRequestEditorViewModel
     {
         "latitude" => "LatitudeText", "longitude" => "LongitudeText", "windowstartat" => "WindowStartText", "windowendat" => "WindowEndText",
         "quantity" => "QuantityText", "weightkg" => "WeightKgText", "declaredvalue" => "DeclaredValueText",
-        "locationconfirmedat" => "Address", "stops" => "PickupStopKey", "contactphone" => "ContactPhone", "contactname" => "ContactName",
+        "locationconfirmedat" => "Address", "stops" => "PickupStopKey", "handlingprovider" => "HandlingProvider", "contactphone" => "ContactPhone", "contactname" => "ContactName",
         "address" => "Address", "cargoname" => "CargoName", "unit" => "Unit", "pickupstopkey" => "PickupStopKey", "deliverystopkey" => "DeliveryStopKey", _ => field
     };
     private void RecordIssue(string message,string? path = null)
@@ -168,11 +168,16 @@ public sealed partial class TransportRequestEditorViewModel
         if(!ValidationIssues.Any(i=>i.Message==message && ReferenceEquals(i.Row,row) && i.Field==field)) ValidationIssues.Add(new(message,tab,row,field));
         if(ValidationMessages.Count==0) NavigateIssue(ValidationIssues.Last());
     }
+    private bool RequiresHandling(TransportRequestStopEditorItem stop) =>
+        stop.Id is null
+        || !string.IsNullOrEmpty(_loadedDetail?.Stops.FirstOrDefault(item => item.Id == stop.Id.Value)?.HandlingProvider);
+
     // Validate only the field being left; a new form starts without errors.
     public void ValidateField(RequestEditorRow row,string field)
     {
         var nameError = row switch
         {
+            TransportRequestStopEditorItem s when field == nameof(s.HandlingProvider) => Logistics.Contracts.Quotations.HandlingProviderValidation.Error(s.HandlingProvider, RequiresHandling(s)),
             TransportRequestStopEditorItem s when field == nameof(s.ContactName) => RequestNameAttribute.Error(s.ContactName, true),
             TransportRequestCargoEditorItem l when field == nameof(l.CargoName) => RequestNameAttribute.Error(l.CargoName, false),
             _ => null
