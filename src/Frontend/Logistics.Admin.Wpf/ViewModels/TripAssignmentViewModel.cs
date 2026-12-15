@@ -52,11 +52,11 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
     public string Subtitle => detail is null ? "" : $"{detail.Trip.RequestCode} · {detail.Trip.CustomerName} · {TripPresentation.Status(detail.Trip.Status)}";
     public string Manifest => detail is null ? "" : string.Join("\n", detail.Stops.Select(s => $"{s.SequenceNumber:00} · {(s.StopType == "Pickup" ? "Lấy" : "Giao")} · {s.Address}"))
         + "\n" + string.Join("\n", detail.CargoLots.Select(l => $"{l.CargoName} · {l.Quantity} {l.Unit} · {l.WeightKg} kg"));
-    public string Legacy => detail is null ? "" : $"Giờ legacy đã lưu: {TripPresentation.Time(detail.Trip.PlannedStartAt)} → {TripPresentation.Time(detail.Trip.PlannedEndAt)}. Không dùng giờ kết thúc này làm mốc chiếm lịch mới.";
+    public string Legacy => detail is null ? "" : $"Thời gian đã lưu (lịch sử): {TripPresentation.Time(detail.Trip.PlannedStartAt)} → {TripPresentation.Time(detail.Trip.PlannedEndAt)}. Không dùng giờ kết thúc này làm mốc chiếm lịch mới.";
     public PlanPresentation? SavedPresentation => saved?.Plan is { } plan ? new(plan) : null;
     public PlanPresentation? PreviewPresentation => preview is null ? null : new(preview);
     public string PlanState => !admin ? "Các mốc kế hoạch có trong thông tin chuyến. Chỉ Admin được xem/lưu kế hoạch chi tiết và phân công."
-        : saved is null ? "Chưa tải được kế hoạch." : saved.IsCurrent && saved.Plan is not null ? "Bản kế hoạch đã lưu · hiện hành theo backend"
+        : saved is null ? "Chưa tải được kế hoạch." : saved.IsCurrent && saved.Plan is not null ? "Bản kế hoạch đã lưu · đang áp dụng"
         : "Chưa có kế hoạch tính toán hiện hành. " + string.Join(" ", saved.Issues.Select(i => i.Message));
     public string CurrentAssignment => History.FirstOrDefault(h => h.Source.IsCurrent) is { } current
         ? $"{current.Driver} · {current.Assigned}" : detail?.Trip.CurrentDriverName ?? "Chưa có phân công hiện tại.";
@@ -66,9 +66,9 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
     public bool CanPreview => ShowManagement && Waiting && detail?.CanEditPlannedTime == true && !busy && !needsReload && !disposed;
     public bool CanEditTime => CanPreview;
     public string PlanningHint => busy ? "Đang xử lý. Vui lòng chờ." : needsReload ? "Cần làm mới dữ liệu trước khi lập/lưu kế hoạch."
-        : !Waiting || detail?.CanEditPlannedTime != true ? "Chỉ sửa kế hoạch trước khi phân công và khi backend cho phép."
+        : !Waiting || detail?.CanEditPlannedTime != true ? "Chỉ sửa kế hoạch trước khi phân công và khi chuyến còn cho phép cập nhật giờ."
         : preview is null ? "Xem trước phương án từ giờ bắt đầu đã lưu; sau đó kiểm tra và xác nhận lưu."
-        : preview.Outcome != "Calculated" || preview.StartAt is null ? "Phương án chưa đủ căn cứ. Xem lý do từ backend."
+        : preview.Outcome != "Calculated" || preview.StartAt is null ? "Phương án chưa đủ căn cứ. Xem các lý do cần xử lý."
         : "Kiểm tra bản xem trước và xác nhận lưu. Chỉ bản đã lưu mới được dùng để phân công.";
     public bool CanSave => CanPreview && preview?.Outcome == "Calculated" && preview.StartAt is not null && saved is not null;
     public bool CanAssign => ShowManagement && Waiting && !busy && !needsReload && !disposed && saved is { IsCurrent: true, Plan: not null }
@@ -117,7 +117,7 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
                 }
             }
             needsReload = false;
-            message = unknown ? "Đã đọc lại trạng thái, kế hoạch và lịch sử từ backend. Hãy kiểm tra kết quả trước khi quyết định tiếp." : "Dữ liệu đã tải. Mọi thời lượng và điều kiện do backend cung cấp.";
+            message = unknown ? "Đã đọc lại trạng thái, kế hoạch và lịch sử. Hãy kiểm tra kết quả trước khi quyết định tiếp." : "Đã tải thông tin chuyến.";
             unknown = false;
         }
         catch (OperationCanceledException) { }
@@ -144,7 +144,7 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
     {
         if (!CanSave) return Task.CompletedTask;
         var input = new ApplyTripPlanInput(saved!.RowVersion, preview!.Basis, preview.StartAt!.Value);
-        return WriteAsync(() => api.ApplyPlanningAsync(tripId, input, load?.Token ?? default), "Đã lưu kế hoạch và đọc lại phiên bản từ backend.");
+        return WriteAsync(() => api.ApplyPlanningAsync(tripId, input, load?.Token ?? default), "Đã lưu kế hoạch và tải lại thông tin mới nhất.");
     }
     public Task AssignAsync()
     {

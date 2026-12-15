@@ -8,6 +8,8 @@ namespace Logistics.Admin.Wpf.Services;
 
 internal sealed class Log37ApiClient(HttpClient http, IAuthenticationSession session)
 {
+    public Task<IReadOnlyList<HandlingTariffResponse>> HandlingTariffsAsync() => Send<IReadOnlyList<HandlingTariffResponse>>(HttpMethod.Get, "api/route-pricing/handling-tariffs");
+    public Task<HandlingTariffResponse> AddHandlingTariffAsync(HandlingTariffInput input) => Send<HandlingTariffResponse>(HttpMethod.Post, "api/route-pricing/handling-tariffs", input);
     public Task<IReadOnlyList<RoutePricingVehicle>> VehiclesAsync() =>
         Send<IReadOnlyList<RoutePricingVehicle>>(HttpMethod.Get, "api/route-pricing/vehicles");
     public Task<IReadOnlyList<RouteTariffResponse>> TariffsAsync() =>

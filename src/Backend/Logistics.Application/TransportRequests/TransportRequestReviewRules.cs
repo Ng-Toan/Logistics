@@ -28,7 +28,7 @@ public static class TransportRequestReviewRules
             Stops = request.Stops.Select(s => new RequestStopInput
             {
                 Id = s.Id, ClientKey = keys[s.Id], StopType = s.StopType == StopType.Pickup ? "PICKUP" : "DELIVERY",
-                SequenceNumber = s.SequenceNumber, ContactName = s.ContactName, ContactPhone = s.ContactPhone,
+                HandlingProvider = s.HandlingProvider, SequenceNumber = s.SequenceNumber, ContactName = s.ContactName, ContactPhone = s.ContactPhone,
                 Address = s.Address, Latitude = s.Latitude, Longitude = s.Longitude,
                 WindowStartAt = s.WindowStartAt, WindowEndAt = s.WindowEndAt, Note = s.Note
             }).ToList(),
@@ -39,7 +39,7 @@ public static class TransportRequestReviewRules
                 PickupStopKey = keys[l.PickupStopId], DeliveryStopKey = keys[l.DeliveryStopId], HandlingNote = l.HandlingNote
             }).ToList()
         };
-        foreach (var error in TransportRequestDraftValidator.Validate(input)) errors[error.Key] = error.Value;
+        foreach (var error in TransportRequestDraftValidator.Validate(input, requireHandling: false)) errors[error.Key] = error.Value;
         var weight = request.CargoLots.Sum(l => l.WeightKg);
         if (weight > 99999999999.999m)
             errors["CargoLots"] = ["Tổng khối lượng vượt giới hạn dữ liệu."];

@@ -105,7 +105,7 @@ public sealed class AiCardViewModel(AiCardResponse value, AiAssistantViewModel o
             string Point(Guid key) => p.Payload.Stops.SingleOrDefault(s => s.ClientKey == key) is { } s ?
                 $"{(s.StopType == "PICKUP" ? "Lấy" : "Giao")} {s.SequenceNumber}" : "Chưa liên kết";
             return $"Giờ lấy: {Time(p.Payload.RequestedPickupAt)}\nGiờ giao mong muốn: {Time(p.Payload.RequestedDeliveryAt)}\n\n" +
-                string.Join("\n\n", p.Payload.Stops.Select(s => $"{Point(s.ClientKey)} · {s.Address}\nLiên hệ: {s.ContactName} · {s.ContactPhone}\nVị trí: {s.Latitude}, {s.Longitude} · {(string.IsNullOrEmpty(s.LocationConfirmationToken) ? "Chưa xác nhận" : "Đã xác nhận")}" +
+                string.Join("\n\n", p.Payload.Stops.Select(s => $"{Point(s.ClientKey)} · {s.Address}\nLiên hệ: {s.ContactName} · {s.ContactPhone}\nBốc/dỡ: {Logistics.Contracts.Quotations.HandlingProviderLabels.Describe(s.HandlingProvider)}\nVị trí: {s.Latitude}, {s.Longitude} · {(string.IsNullOrEmpty(s.LocationConfirmationToken) ? "Chưa xác nhận" : "Đã xác nhận")}" +
                     (string.IsNullOrWhiteSpace(s.Note) ? "" : "\nGhi chú điểm: " + s.Note))) +
                 "\n\n" + string.Join("\n\n", p.Payload.CargoLots.Select(l => $"{l.CargoName} · {l.Quantity} {l.Unit}\nTổng {l.WeightKg} kg\n{Point(l.PickupStopKey)} → {Point(l.DeliveryStopKey)}" +
                     (l.DeclaredValue.HasValue ? $"\nGiá trị khai báo: {l.DeclaredValue}" : "") + (string.IsNullOrWhiteSpace(l.HandlingNote) ? "" : "\nLưu ý: " + l.HandlingNote))) +

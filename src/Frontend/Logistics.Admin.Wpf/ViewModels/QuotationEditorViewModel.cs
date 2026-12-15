@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
@@ -14,8 +15,21 @@ public sealed class QuotationEditorLine : BaseViewModel
     public Guid ClientKey { get; } = Guid.NewGuid();
     public long? Id { get; init; }
     private string _description = "", _quantity = "", _price = "", _error = "";
+    private bool _validateDescription;
     public string ChargeType { get; init; } = "ADJUSTMENT";
-    public string Description { get => _description; set => SetProperty(ref _description, value ?? ""); }
+    public string Description { get => _description; set { if (SetProperty(ref _description, value ?? "")) ValidateDescription(); } }
+    public string DescriptionError
+    {
+        get
+        {
+            if (!_validateDescription) return "";
+            var input = new QuotationChargeInput { Description = Description };
+            var errors = new List<ValidationResult>();
+            Validator.TryValidateProperty(input.Description, new ValidationContext(input) { MemberName = nameof(input.Description) }, errors);
+            return errors.FirstOrDefault()?.ErrorMessage ?? "";
+        }
+    }
+    public void ValidateDescription() { _validateDescription = true; OnPropertyChanged(nameof(DescriptionError)); }
     public string Quantity { get => _quantity; set { if (SetProperty(ref _quantity, value ?? "")) OnPropertyChanged(nameof(Amount)); } }
     public string UnitPrice { get => _price; set { if (SetProperty(ref _price, value ?? "")) OnPropertyChanged(nameof(Amount)); } }
     public string Amount
@@ -49,6 +63,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
     private bool _busy;
     private bool _routePricingEnabled;
     private string? _routeReceipt;
+    private bool _preserveSavedBasis;
     private QuotationRouteBasis? _route;
     private RoutePricingVehicle? _selectedVehicle;
     public ObservableCollection<RoutePricingVehicle> PricingVehicles { get; } = [];
@@ -64,6 +79,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
             if (SetProperty(ref _selectedVehicle, value))
             {
                 if (_routeReceipt is not null) Lines.Clear();
+                if (_route is null || value?.Id != _route.VehicleTypeId) _preserveSavedBasis = false;
                 _routeReceipt = null;
                 NotifyRouteMode();
             }
@@ -72,7 +88,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
     public bool CanPreviewRoute => CanEdit && (_original is not null || SelectedRequest is not null) && SelectedVehicle is not null;
     public string RouteSummary => _route is { } route && route.VehicleTypeId == SelectedVehicle?.Id
         ? $"{route.VehicleName} · {route.DistanceKm:0.######} km dự kiến\n" +
-          string.Join("\n", route.Stops.Select(s => $"{s.Order}. {(s.Type == "Pickup" ? "Lấy" : "Giao")} · {s.Address}"))
+          string.Join("\n", route.Stops.Select(s => $"{s.Order}. {(s.Type == "Pickup" ? "Lấy" : "Giao")} · {s.Address}")) + (_preserveSavedBasis ? "\nCăn cứ giá đã lưu; chỉ thay giá khi bấm Tính cước." : "") + (route.Handling is { } handling ? "\n" + string.Join("\n", handling.Points.Select(p=>$"{p.Order}. {HandlingProviderLabels.Describe(p.Provider)} · {p.WeightKg:0.###} kg · {p.PriceVnd:N0}đ")) + $"\nTổng Bốc/dỡ: {handling.TotalVnd:N0}đ" : "\nBáo giá cũ: chưa ghi nhận lựa chọn/phí Bốc/dỡ.")
         : "Chọn yêu cầu và nhóm xe, sau đó bấm Tính cước.";
 
     private string _message = "Chỉ lưu khi bấm Lưu nháp. Số lượng dùng dấu chấm, tối đa 3 số lẻ; đơn giá nguyên VND, không dùng dấu phân cách nghìn. Thành tiền từng dòng làm tròn đến đồng, 0.5 lên.";
@@ -80,7 +96,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
     private QuotationEditorLine? _selected;
     public QuotationEditorViewModel(IQuotationApiClient api, QuotationDetailResponse original)
     {
-        _api = api; _original = original; _route = original.Route; _routePricingEnabled = _route is not null;
+        _api = api; _original = original; _route = original.Route; _routePricingEnabled = _route is not null; _preserveSavedBasis = _route is not null;
         ValidDate = original.Quotation.ValidUntil.ToOffset(TimeSpan.FromHours(7)).Date;
         var local = original.Quotation.ValidUntil.ToOffset(TimeSpan.FromHours(7));
         Hour = local.ToString("HH"); Minute = local.ToString("mm");
@@ -155,7 +171,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
     public string RequestLabel => _original is null ? SelectedRequest?.Label ?? "Chưa chọn yêu cầu" : $"{_original.Quotation.RequestCode} · {_original.Quotation.CustomerName}";
     public string CustomerContact => _original is null ? $"{SelectedRequest?.Email} · {SelectedRequest?.Phone}" : $"{_original.CustomerEmail} · {_original.CustomerPhone}";
     public string TotalLabel => _routeReceipt is not null && _route is { } route
-        ? $"Tổng dự kiến {route.FareVnd + route.ExtraStops * route.ExtraStopVnd:N0} VND"
+        ? $"Tổng dự kiến {route.TotalVnd:N0} VND"
         : _original is null ? "Tổng tiền khách thanh toán (VND) · Chưa lưu"
         : $"Tổng tiền khách thanh toán (VND): {_original.Quotation.TotalAmount:N0}";
     public string Message { get => _message; private set => SetProperty(ref _message, value); }
@@ -163,7 +179,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
     public QuotationEditorLine? Selected { get => _selected; set => SetProperty(ref _selected, value); }
     public bool IsBusy { get => _busy; private set { SetProperty(ref _busy, value); SaveCommand.NotifyCanExecuteChanged(); OnPropertyChanged(nameof(CanEdit)); OnPropertyChanged(nameof(CanEditFeeLines)); OnPropertyChanged(nameof(FeeLinesReadOnly)); OnPropertyChanged(nameof(CanPreviewRoute)); OnPropertyChanged(nameof(CanChooseExpiry)); OnPropertyChanged(nameof(CanChooseRequest)); OnPropertyChanged(nameof(CanSave)); } }
     public bool CanEdit => !IsBusy;
-    public bool CanSave => !IsBusy && !_creationUncertain && (!_routePricingEnabled || _routeReceipt is not null);
+    public bool CanSave => !IsBusy && !_creationUncertain && (!_routePricingEnabled || _routeReceipt is not null || _preserveSavedBasis);
     public bool Saved { get; private set; }
     public AsyncRelayCommand SaveCommand { get; }
     private static string Type(string name) => name switch
@@ -202,6 +218,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
         var vehicleId = SelectedVehicle.Id;
         IsBusy = true;
         _routeReceipt = null;
+        _preserveSavedBasis = false;
         try
         {
             var preview = await _api.PreviewRoutePriceAsync(requestId, vehicleId);
@@ -212,6 +229,9 @@ public sealed class QuotationEditorViewModel : BaseViewModel
             Lines.Add(Fee("TRIP_FARE", "Cước chuyến", 1, preview.Route.FareVnd));
             if (preview.Route.ExtraStops > 0)
                 Lines.Add(Fee("EXTRA_STOP", "Phụ phí điểm dừng thêm", preview.Route.ExtraStops, preview.Route.ExtraStopVnd));
+            if (preview.Route.Handling is { } handling)
+                foreach (var point in handling.Points.Where(p=>p.Provider=="COMPANY"))
+                    Lines.Add(Fee("SPECIAL_HANDLING", HandlingPricePresentation.Describe(point), 1, point.PriceVnd));
             NotifyRouteMode();
             Message = "Đã điền cước theo bảng giá. Kiểm tra tuyến và lưu nháp.";
         }
@@ -243,7 +263,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
 
     public UpdateQuotationDraftRequest? BuildInput()
     {
-        if (_routePricingEnabled && _routeReceipt is null)
+        if (_routePricingEnabled && _routeReceipt is null && !_preserveSavedBasis)
         { Message = "Hãy chọn nhóm xe và tính lại cước trước khi lưu."; return null; }
         var items = new List<QuotationChargeInput>(); var invalid = false; decimal total = 0;
         for (var i = 0; i < Lines.Count; i++)
@@ -253,10 +273,9 @@ public sealed class QuotationEditorViewModel : BaseViewModel
                 line.Error = "Số lượng phải dương, dùng dấu chấm và tối đa 3 số lẻ, trong giới hạn numeric(14,3).";
             if (!ExactDecimalInput.TryParse(line.UnitPrice, 0, out var price) || price < 0 || price > QuotationMoney.MaximumVnd)
                 line.Error += " Đơn giá phải là số nguyên VND không âm, tối đa 9999999999999999; không dùng dấu phân cách nghìn.";
-            if (string.IsNullOrWhiteSpace(line.Description) || line.Description.Trim().Length > 250)
-                line.Error += " Mô tả bắt buộc, tối đa 250 ký tự.";
+            line.ValidateDescription();
             if (line.ChargeType == "DISCOUNT") line.Error += " Đợt này không áp dụng chiết khấu.";
-            if (line.Error.Length == 0)
+            if (line.Error.Length == 0 && line.DescriptionError.Length == 0)
             {
                 try
                 {
@@ -267,7 +286,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
                 }
                 catch (OverflowException) { line.Error = "Thành tiền vượt giới hạn."; }
             }
-            invalid |= line.Error.Length > 0;
+            invalid |= line.Error.Length > 0 || line.DescriptionError.Length > 0;
             items.Add(new() { ClientKey = line.ClientKey, Id = line.Id, SequenceNumber = i + 1,
                 Description = line.Description, ChargeType = line.ChargeType, Quantity = quantity, UnitPrice = price });
         }

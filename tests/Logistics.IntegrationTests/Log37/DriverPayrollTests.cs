@@ -10,7 +10,7 @@ using Npgsql;
 
 namespace Logistics.IntegrationTests.Log37;
 
-public sealed class DriverPayrollTests
+public sealed partial class DriverPayrollTests
 {
     private static readonly DateOnly October = new(2026, 10, 1);
     private static readonly DateOnly November = new(2026, 11, 1);
@@ -150,7 +150,7 @@ public sealed class DriverPayrollTests
 
     private static Task<DriverPayrollDetail> TransitionAsync(DriverPayrollService service, DriverPayrollDetail current,
         string target, string? reason = null) => service.ChangeStateAsync(1, current.Month,
-            new(current.Header.StatementVersion!.Value, reason), target, 1, default);
+            new(current.Header.StatementVersion!.Value, reason, current.CalculationBasis), target, 1, default);
 
     private static void AssertAmounts(DriverPayrollDetail detail, decimal worked, decimal paidLeave, decimal night,
         decimal basic, decimal premium, decimal gross)

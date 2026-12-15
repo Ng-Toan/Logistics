@@ -1,5 +1,5 @@
-<Window x:Class="Logistics.Admin.Wpf.Views.Trips.TripDetailWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Logistics.Admin.Wpf.Views.Trips" Title="Chi tiết chuyến" Width="1000" Height="690" MinWidth="620" MinHeight="480" WindowStartupLocation="CenterOwner" Background="#F5F7FB">
-    <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../../Resources/StatusBadges.xaml" /></ResourceDictionary.MergedDictionaries>
+<Window x:Class="Logistics.Admin.Wpf.Views.Trips.TripDetailWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Logistics.Admin.Wpf.Views.Trips" Title="Chi tiết chuyến" Width="1120" Height="760" MinWidth="740" MinHeight="480" WindowStartupLocation="CenterOwner" Background="#F5F7FB" FontFamily="Segoe UI" FontSize="14" Language="vi-VN">
+    <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="TripDetailStyles.xaml" /></ResourceDictionary.MergedDictionaries>
         <Style x:Key="Caption" TargetType="TextBlock">
             <Setter Property="Foreground" Value="#64748B" />
             <Setter Property="FontSize" Value="12" />
@@ -8,36 +8,37 @@
             <Setter Property="Foreground" Value="#172033" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,5,0,0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
     </ResourceDictionary></Window.Resources>
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <Border Background="#1D4ED8" Padding="28,22">
+        <Border Background="White" Padding="22,16" BorderBrush="#DCE4EF" BorderThickness="0,0,0,1">
             <StackPanel>
-                <TextBlock Text="CHI TIẾT CHUYẾN VẬN CHUYỂN" Foreground="#BFDBFE" FontSize="11" FontWeight="Bold" />
-                <TextBlock Text="{Binding TripCode}" Foreground="White" FontSize="24" FontWeight="Bold" Margin="0,6,0,0" />
-                <TextBlock Text="{Binding CustomerName}" Foreground="#DBEAFE" Margin="0,5,0,0" />
+                <TextBlock Text="Chi tiết chuyến vận chuyển" Foreground="#64748B" FontSize="13" />
+                <TextBlock Text="{Binding TripCode}" Foreground="#172033" FontSize="24" FontWeight="SemiBold" Margin="0,3,0,0" />
+                <TextBlock Text="{Binding CustomerName}" Foreground="#64748B" Margin="0,4,0,0" />
             </StackPanel>
         </Border>
-        <TabControl Grid.Row="1"><TabItem Header="Thông tin chuyến"><ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="26,22,26,22">
-                <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+        <TabControl x:Name="DetailTabs" Grid.Row="1" Style="{StaticResource TripDetailTabs}"><TabItem Header="Thông tin chuyến"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="22,18">
+                <Border Style="{StaticResource TripDetailCard}">
                     <StackPanel>
                         <TextBlock Text="Tổng quan" FontSize="17" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,15" />
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,15"><TextBlock Text="MÃ YÊU CẦU" Style="{StaticResource Caption}" /><TextBlock Text="{Binding RequestCode}" Style="{StaticResource Value}" /></StackPanel>
-                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,15"><TextBlock Text="TRẠNG THÁI" Style="{StaticResource Caption}" /><TextBlock Text="{Binding Status}" Style="{StaticResource StatusBadge}" /><TextBlock Text="KẾT QUẢ GIAO HÀNG" Style="{StaticResource Caption}" Margin="0,8,0,2"/><TextBlock Text="{Binding DeliveryOutcome}" FontWeight="SemiBold"/><TextBlock Text="{Binding DriverName}" Margin="0,6,0,0"/></StackPanel>
-                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,15"><TextBlock Text="BẮT ĐẦU LEGACY" Style="{StaticResource Caption}" /><TextBlock Text="{Binding PlannedStart}" Style="{StaticResource Value}" /></StackPanel>
-                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,15"><TextBlock Text="KẾT THÚC LEGACY" Style="{StaticResource Caption}" /><TextBlock Text="{Binding PlannedEnd}" Style="{StaticResource Value}" /></StackPanel>
-                            <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,15"><TextBlock Text="BẮT ĐẦU THỰC HIỆN" Style="{StaticResource Caption}"/><TextBlock Text="{Binding ExecutionStart}" Style="{StaticResource Value}"/></StackPanel>
-                            <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,15"><TextBlock Text="HOÀN TẤT THỰC HIỆN" Style="{StaticResource Caption}"/><TextBlock Text="{Binding ExecutionCompletion}" Style="{StaticResource Value}"/></StackPanel>
-                            <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,0,10"><TextBlock Text="CHIẾM LỊCH ĐẾN · CÓ DỰ PHÒNG" Style="{StaticResource Caption}"/><TextBlock Text="{Binding Occupied}" Style="{StaticResource Value}"/></StackPanel>
-                        </Grid>
+                        <UniformGrid x:Name="OverviewFields" Columns="3">
+                            <StackPanel Margin="0,0,16,16"><TextBlock Text="Mã yêu cầu" Style="{StaticResource Caption}"/><TextBlock Text="{Binding RequestCode}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,16"><TextBlock Text="Trạng thái" Style="{StaticResource Caption}"/><TextBlock Text="{Binding Status}" Style="{StaticResource StatusBadge}" Margin="0,5,0,0"/></StackPanel>
+                            <StackPanel Margin="0,0,16,16"><TextBlock Text="Kết quả giao hàng" Style="{StaticResource Caption}"/><TextBlock Text="{Binding DeliveryOutcome}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,16"><TextBlock Text="Tài xế" Style="{StaticResource Caption}"/><TextBlock Text="{Binding DriverName}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,16"><TextBlock Text="Bắt đầu thực hiện" Style="{StaticResource Caption}"/><TextBlock Text="{Binding ExecutionStart}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,16"><TextBlock Text="Hoàn tất thực hiện" Style="{StaticResource Caption}"/><TextBlock Text="{Binding ExecutionCompletion}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,0"><TextBlock Text="Chiếm lịch đến · có dự phòng" Style="{StaticResource Caption}"/><TextBlock Text="{Binding Occupied}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,0"><TextBlock Text="Bắt đầu đã lưu (lịch sử)" Style="{StaticResource Caption}"/><TextBlock Text="{Binding PlannedStart}" Style="{StaticResource Value}"/></StackPanel>
+                            <StackPanel Margin="0,0,16,0"><TextBlock Text="Kết thúc đã lưu (lịch sử)" Style="{StaticResource Caption}"/><TextBlock Text="{Binding PlannedEnd}" Style="{StaticResource Value}"/></StackPanel>
+                        </UniformGrid>
                     </StackPanel>
                 </Border>
-                <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                <Border Style="{StaticResource TripDetailCard}">
                     <StackPanel>
                         <TextBlock Text="Lộ trình và điểm dừng" FontSize="17" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,15" />
                         <ItemsControl ItemsSource="{Binding Stops}">
@@ -57,7 +58,7 @@
                         </ItemsControl>
                     </StackPanel>
                 </Border>
-                <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="20">
+                <Border Style="{StaticResource TripDetailCard}">
                     <StackPanel>
                         <TextBlock Text="Lô hàng" FontSize="17" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,15" />
                         <ItemsControl ItemsSource="{Binding CargoLots}">
@@ -76,10 +77,14 @@
                 </Border>
             </StackPanel>
         </ScrollViewer></TabItem><TabItem x:Name="OperationsTab" Header="Kế hoạch và phân công"><local:TripAssignmentPanel x:Name="OperationalPanel" /></TabItem></TabControl>
-        <Border Grid.Row="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1,1,0,0" Padding="26,13">
-            <DockPanel><StackPanel DockPanel.Dock="Left"><Button x:Name="DetailReload" Content="Tải lại" Click="Reload_Click" Visibility="Collapsed" Padding="10,5" HorizontalAlignment="Left"/><TextBlock x:Name="DetailFeedback" MaxWidth="650" TextWrapping="Wrap" Foreground="#64748B" Margin="0,5,12,0"/></StackPanel>
-                <Button Content="Đóng" IsCancel="True" DockPanel.Dock="Right" Padding="22,10" Cursor="Hand" Background="#EFF6FF" Foreground="#1D4ED8" BorderBrush="#BFDBFE" />
-            </DockPanel>
+        <Border Grid.Row="2" Background="White" BorderBrush="#DCE4EF" BorderThickness="0,1,0,0" Padding="22,12">
+            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock x:Name="DetailFeedback" TextWrapping="Wrap" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="DetailReload" Content="Tải lại" Tag="ArrowClockwise24" Click="Reload_Click" Visibility="Collapsed" Style="{StaticResource TripDetailButton}" Margin="0,0,8,0"/>
+                    <Button x:Name="DetailClose" Content="Đóng" Tag="Dismiss24" Click="Close_Click" IsCancel="True" Style="{StaticResource TripDetailButton}"/>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

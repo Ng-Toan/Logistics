@@ -37,17 +37,19 @@ public sealed class TripWindowValidationTests
             finally { window.Close(); }
         });
 
-    [Fact]
-    public void Review_EditMustLoadCurrentTimesAndVersionTogether()
+    [Theory]
+    [InlineData("2026-12-15T16:30:00Z")]
+    [InlineData("2026-12-15T17:30:00Z")]
+    public void Review_EditMustLoadCurrentTimesAndVersionTogether(string utc)
         => OnStaAsync(async () =>
         {
-            var old = Summary("WaitingAssignment");
+            var old = Summary("WaitingAssignment") with { PlannedStartAt=DateTimeOffset.Parse(utc), PlannedEndAt=DateTimeOffset.Parse(utc).AddHours(2) };
             var fresh = old with { RowVersion=2, PlannedStartAt=old.PlannedStartAt.AddDays(1), PlannedEndAt=old.PlannedEndAt.AddDays(1) };
             var window=Editor(new StubClient { Rows=[fresh] }, old);
             await (Task)typeof(TripEditorWindow).GetMethod("LoadEditingDetailAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window,null)!;
             try
             {
-                Assert.Equal(fresh.PlannedStartAt.ToLocalTime().Date, Field<DatePicker>(window,"StartDate").SelectedDate);
+                Assert.Equal(fresh.PlannedStartAt.ToOffset(TimeSpan.FromHours(7)).Date, Field<DatePicker>(window,"StartDate").SelectedDate);
                 Assert.Equal(fresh.RowVersion, Field<TripSummaryResponse>(window,"_editing").RowVersion);
             }
             finally { window.Close(); }
@@ -319,7 +321,7 @@ public sealed class TripWindowValidationTests
 
     private static TripSummaryResponse Summary(string status)
         => new(1, "TRP-TEST", 2, "REQ-TEST", "Khách test", status,
-            DateTimeOffset.Now.AddDays(2), DateTimeOffset.Now.AddDays(2).AddHours(2), 1, 1, 1);
+            DateTimeOffset.Parse("2030-01-09T00:30:00Z"), DateTimeOffset.Parse("2030-01-09T02:30:00Z"), 1, 1, 1);
 
     private static TripEditorWindow Editor(ITripApiClient api, TripSummaryResponse? editing)
         => (TripEditorWindow)Activator.CreateInstance(typeof(TripEditorWindow),

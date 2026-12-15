@@ -187,19 +187,37 @@ public sealed class StaffWorkflowHttpTests
         quote = await Send<QuotationDetailResponse>(admin, quotePath + "/internal-review/return",
             new { quotePending.Quotation.RowVersion, Reason = "Kiểm tra lại khung giờ" });
         Assert.Equal("Kiểm tra lại khung giờ", quote.Quotation.InternalReview!.ReturnReason);
-        UpdateQuotationDraftRequest QuoteEdit(QuotationDetailResponse draft) => new()
+        await Expect(author, quotePath + "/internal-review/submit", new { quote.Quotation.RowVersion }, HttpStatusCode.Conflict);
+        UpdateQuotationDraftRequest QuoteEdit(QuotationDetailResponse draft, bool change = true) => new()
         {
             RequestId = request.Request.Id, RowVersion = draft.Quotation.RowVersion, ValidUntil = draft.Quotation.ValidUntil,
             Items = draft.Items.Select(line => new QuotationChargeInput
             {
                 Id = line.Id, ClientKey = Guid.NewGuid(), SequenceNumber = line.SequenceNumber, ChargeType = "ADJUSTMENT",
-                Description = "Adjusted after review", Quantity = line.Quantity, UnitPrice = decimal.Truncate(line.UnitPrice)
+                Description = change ? "Adjusted after review" : line.Description, Quantity = line.Quantity, UnitPrice = decimal.Truncate(line.UnitPrice)
             }).ToList()
         };
         using (var pendingEdit = await Put(author, quotePath, QuoteEdit(quotePending)))
             await AssertStatus(pendingEdit, HttpStatusCode.Conflict);
+        var returnedVersion = quote.Quotation.RowVersion;
+        using (var unchangedEdit = await Put(author, quotePath, QuoteEdit(quote, change: false)))
+            quote = await Result<QuotationDetailResponse>(unchangedEdit, HttpStatusCode.OK);
+        Assert.True(quote.Quotation.RowVersion > returnedVersion);
+        Assert.Equal("RETURNED", quote.Quotation.InternalReview!.Status);
+        Assert.Equal("Kiểm tra lại khung giờ", quote.Quotation.InternalReview.ReturnReason);
+        await Expect(author, quotePath + "/internal-review/submit", new { quote.Quotation.RowVersion }, HttpStatusCode.Conflict);
         using (var returnedEdit = await Put(author, quotePath, QuoteEdit(quote)))
             quote = await Result<QuotationDetailResponse>(returnedEdit, HttpStatusCode.OK);
+        Assert.Equal("NOT_SUBMITTED", quote.Quotation.InternalReview!.Status);
+        Assert.Null(quote.Quotation.InternalReview.SubmittedBy); Assert.Null(quote.Quotation.InternalReview.SubmittedAt);
+        Assert.Null(quote.Quotation.InternalReview.DecidedBy); Assert.Null(quote.Quotation.InternalReview.DecidedAt);
+        Assert.Null(quote.Quotation.InternalReview.ReturnReason);
+        using (var historyScope = factory.Services.CreateScope())
+        {
+            var db = historyScope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+            Assert.True(await db.AuditLogs.AnyAsync(row => row.EntityType == "QUOTATION" && row.EntityId == quote.Quotation.Id
+                && row.Action == "QUOTATION_INTERNAL_REVIEW_RETURN" && row.Reason == "Kiểm tra lại khung giờ"));
+        }
         quote = await ApproveQuote(author, admin, quote, quotePath);
         using (var approvedEdit = await Put(author, quotePath, QuoteEdit(quote)))
             quote = await Result<QuotationDetailResponse>(approvedEdit, HttpStatusCode.OK);
@@ -221,8 +239,8 @@ public sealed class StaffWorkflowHttpTests
         var terms = new ContractTermsInput
         {
             CustomerAddress = "Synthetic customer address", IssuerName = "Synthetic issuer",
-            IssuerAddress = "Synthetic issuer address", IssuerTaxCode = "TEST-ONLY",
-            IssuerRepresentative = "Test signer", IssuerPhone = "0901234567", LegalTerms = "Fixture only", LegalTermsVersion = "fixture-v1"
+            IssuerAddress = "Synthetic issuer address", IssuerTaxCode = "0000000000",
+            IssuerRepresentative = "Test signer", IssuerPhone = "0901234567", LegalTerms = "Synthetic contract terms for testing only", LegalTermsVersion = "fixture-v1"
         };
         var contractInput = new CreateContractInput(quote.Quotation.Id, terms);
         await Expect(staffB, "/api/contracts", contractInput, HttpStatusCode.NotFound);
@@ -244,11 +262,11 @@ public sealed class StaffWorkflowHttpTests
         await Expect(admin, contractPath + "/export", new ContractVersionInput(contract.Contract.RowVersion), HttpStatusCode.Conflict);
         contract = await ApproveContract(author, admin, contract, contractPath);
         var previousVersion = contract.Contract.RowVersion;
-        contract = await Send<ContractDetail>(author, contractPath + "/draft",
-            new UpdateContractInput(previousVersion, terms with { Notes = "Edited after approval" }));
-        Assert.Equal("NOT_SUBMITTED", contract.Contract.InternalReview!.Status);
-        await Expect(admin, contractPath + "/export", new ContractVersionInput(contract.Contract.RowVersion), HttpStatusCode.Conflict);
-        contract = await ApproveContract(author, admin, contract, contractPath);
+        await Expect(author, contractPath + "/draft",
+            new UpdateContractInput(previousVersion, terms with { Notes = "Edited after approval" }),HttpStatusCode.Conflict);
+        contract = (await admin.GetFromJsonAsync<ContractDetail>(contractPath))!;
+        Assert.Equal("APPROVED", contract.Contract.InternalReview!.Status);
+        Assert.Equal(previousVersion, contract.Contract.RowVersion);
         Assert.Equal("DRAFT", contract.Contract.Status);
         Assert.Null(contract.Contract.CompletedSigningAt);
         Assert.Null(contract.Contract.DepositDueAt);

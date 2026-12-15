@@ -37,7 +37,7 @@ public sealed partial class TransportRequestEditorViewModel
                 ImportCode = s.Code ?? Raw(s.RawValues, "Mã điểm"),
                 SequenceText = s.SequenceNumber?.ToString(CultureInfo.InvariantCulture) ?? Raw(s.RawValues, "Thứ tự"),
                 StopType = s.StopType ?? Raw(s.RawValues, "Loại điểm"),
-                ContactName = s.ContactName ?? Raw(s.RawValues, "Người liên hệ"),
+                HandlingProvider = s.HandlingProvider, ContactName = s.ContactName ?? Raw(s.RawValues, "Người liên hệ"),
                 ContactPhone = s.ContactPhone ?? Raw(s.RawValues, "Số điện thoại"),
                 Address = s.Address ?? Raw(s.RawValues, "Địa chỉ"), Note = s.Note ?? Raw(s.RawValues, "Ghi chú"),
                 WindowStartText = ImportTime(s.WindowStartAt, s.RawValues, "Bắt đầu khung giờ"),
@@ -203,7 +203,7 @@ public sealed partial class TransportRequestEditorViewModel
                 if (!int.TryParse(s.SequenceText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) || sequence <= 0)
                     Add(path + "SequenceNumber", "Thứ tự phải là số nguyên dương.");
                 var input = new RequestStopInput { ClientKey = s.ClientKey, StopType = s.StopType, SequenceNumber = sequence,
-                    ContactName = s.ContactName, ContactPhone = s.ContactPhone, Address = s.Address };
+                    HandlingProvider = s.HandlingProvider, ContactName = s.ContactName, ContactPhone = s.ContactPhone, Address = s.Address };
                 Validate(input, path); return input;
             }).ToList();
             var lots = CargoLots.Select((l, i) =>

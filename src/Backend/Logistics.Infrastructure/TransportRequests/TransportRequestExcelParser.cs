@@ -80,13 +80,16 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             if (type is not null && stop.StopType is null) r.Error("InvalidStopType", "Loại điểm", "StopType", "chỉ nhận Lấy hoặc Giao.");
             var sequence = r.Number("Thứ tự", "SequenceNumber", true, 0, 1, int.MaxValue);
             stop.SequenceNumber = sequence.HasValue ? (int)sequence.Value : null;
+            var handling = r.Text("Bên bốc/dỡ", "HandlingProvider");
+            stop.HandlingProvider = handling switch { "Khách tự bố trí" or "CUSTOMER" => "CUSTOMER", "Thuê công ty" or "COMPANY" => "COMPANY", _ => null };
+            if (handling is not null && stop.HandlingProvider is null) r.Error("InvalidHandlingProvider", "Bên bốc/dỡ", "HandlingProvider", "chỉ nhận Khách tự bố trí hoặc Thuê công ty.");
             stop.ContactName = r.Text("Người liên hệ", "ContactName", true);
             stop.ContactPhone = r.Text("Số điện thoại", "ContactPhone", true, textOnly: true);
             stop.Address = r.Text("Địa chỉ", "Address", true);
             stop.Note = r.Text("Ghi chú", "Note");
             result.Stops.Add(stop);
             foreach (var (column, field) in new[] { ("Loại điểm", "StopType"), ("Thứ tự", "SequenceNumber"),
-                ("Người liên hệ", "ContactName"), ("Số điện thoại", "ContactPhone"), ("Địa chỉ", "Address"),
+                ("Bên bốc/dỡ", "HandlingProvider"), ("Người liên hệ", "ContactName"), ("Số điện thoại", "ContactPhone"), ("Địa chỉ", "Address"),
                 ("Bắt đầu khung giờ", "WindowStartAt"), ("Kết thúc khung giờ", "WindowEndAt"), ("Ghi chú", "Note") })
                 Map(r, column, prefix + field);
             CheckCode(r, stop.Code, "Mã điểm");
@@ -148,7 +151,7 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             Stops = result.Stops.Select(s => new RequestStopInput
             {
                 ClientKey = s.ClientKey, StopType = s.StopType ?? "", SequenceNumber = s.SequenceNumber ?? 0,
-                ContactName = s.ContactName ?? "", ContactPhone = s.ContactPhone ?? "", Address = s.Address ?? "",
+                HandlingProvider = s.HandlingProvider, ContactName = s.ContactName ?? "", ContactPhone = s.ContactPhone ?? "", Address = s.Address ?? "",
                 WindowStartAt = s.WindowStartAt, WindowEndAt = s.WindowEndAt, Note = s.Note
             }).ToList(),
             CargoLots = result.CargoLots.Select(l => new CargoLotInput
@@ -160,6 +163,8 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
         };
         foreach (var (path, messages) in TransportRequestDraftValidator.Validate(input, clock))
         {
+            if (path.EndsWith(".HandlingProvider", StringComparison.Ordinal))
+            { foreach(var message in messages) General("MissingHandlingProvider", ExcelTemplateV1.StopsSheet, path, message, "Warning"); continue; }
             if (!sourceCells.TryGetValue(path, out var source)) continue;
             foreach (var message in messages) source.Reader.Error("Validation", source.Column, path.Split('.').Last(), message);
         }
@@ -250,7 +255,7 @@ public sealed class TransportRequestExcelParser(TimeProvider clock)
             var knownColumns = ExcelTemplateV1.Normalize(table.Sheet.Name).ToUpperInvariant() switch
             {
                 "YÊU CẦU" => ExcelTemplateV1.RequestColumns,
-                "ĐIỂM" => ExcelTemplateV1.StopColumns,
+                "ĐIỂM" => ExcelTemplateV1.CurrentStopColumns,
                 _ => ExcelTemplateV1.LotColumns
             };
             foreach (var (header, col) in table.Columns)

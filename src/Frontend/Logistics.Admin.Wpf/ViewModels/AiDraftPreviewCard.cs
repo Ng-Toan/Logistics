@@ -25,7 +25,7 @@ public sealed class AiDraftPreviewCard(AiProposalResponse proposal)
         $"Cần bổ sung {proposal.Validation.Issues.Select(i => (i.Field, i.Message)).Distinct().Count()} mục trước khi tạo nháp.";
     public IReadOnlyList<AiPreviewPoint> Points => proposal.Payload.Stops.Select((s, i) => new AiPreviewPoint(
         $"{(s.StopType == "PICKUP" ? "Lấy" : "Giao")} {s.SequenceNumber} · {s.Address.Split(',')[0]}", s.Address,
-        $"{s.ContactName} · {s.ContactPhone}", string.IsNullOrEmpty(s.LocationConfirmationToken) ? "Chưa xác nhận vị trí" : "Đã xác nhận vị trí",
+        $"{s.ContactName} · {s.ContactPhone} · {Logistics.Contracts.Quotations.HandlingProviderLabels.Describe(s.HandlingProvider)}", string.IsNullOrEmpty(s.LocationConfirmationToken) ? "Chưa xác nhận vị trí" : "Đã xác nhận vị trí",
         $"Tọa độ: {s.Latitude}, {s.Longitude}" + (string.IsNullOrWhiteSpace(s.Note) ? "" : "\n" + s.Note), Issues($"Stops[{i}]"), true)).ToArray();
     public IReadOnlyList<AiPreviewCargo> Cargo => proposal.Payload.CargoLots.Select((l, i) => new AiPreviewCargo(
         l.CargoName, $"{l.Quantity} {l.Unit}", l.WeightKg is > 0 ? $"Tổng {l.WeightKg:0.###} kg" : "Chưa có tổng kg",

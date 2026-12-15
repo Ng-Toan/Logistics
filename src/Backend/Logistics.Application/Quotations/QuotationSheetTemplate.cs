@@ -42,7 +42,7 @@ public static class QuotationSheetTemplate
             foreach (var stop in route.Stops)
                 body.Append("<li>").Append(stop.Type == "Pickup" ? "Lấy hàng · " : "Giao hàng · ")
                     .Append(E(stop.Address)).Append("</li>");
-            body.Append("</ol></section>");
+            body.Append("</ol><p style=\"white-space:pre-line\">").Append(E(route.HandlingSummary)).Append("</p></section>");
         }
         body.Append("<p>Trân trọng gửi quý khách bảng báo giá dịch vụ vận chuyển như sau:</p>")
             .Append("<div style=\"overflow-x:auto\"><table cellpadding=\"10\" cellspacing=\"0\" style=\"width:100%;border-collapse:collapse;table-layout:fixed\"><thead><tr style=\"background:#eff6ff\">");

@@ -176,7 +176,7 @@ public sealed class PayrollPricingLayoutTests
             var pickers = fields.Children.OfType<RequestDateTimePicker>().ToArray();
             foreach (var picker in pickers.Take(2))
             {
-                var clear = Descendants<Button>(picker).Single(button => Equals(button.Content, "×"));
+                var clear = Assert.IsType<Button>(picker.FindName("ClearTimeButton"));
                 clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Empty(picker.Text);
             }

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json.Nodes;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Staff;
 using Logistics.Infrastructure.Staff;
@@ -121,12 +122,16 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
                 throw Field("ValidUntil", "Hạn hiệu lực phải sau thời điểm tạo báo giá.");
             if (quote.RoutePriceBasisJson is not null && !input.UseRoutePricing)
                 throw Field("RoutePricingReceipt", "Báo giá theo tuyến phải tiếp tục dùng bảng giá. Hãy tính lại trên form.");
-            var prepared = await PreparePricingAsync(input, request, ct);
+            var prepared = input.UseRoutePricing && input.RoutePricingReceipt is null && quote.RoutePriceBasisJson is not null
+                ? await (pricing ?? throw new InvalidOperationException("Route pricing unavailable.")).PreserveSavedAsync(quote, request, input.Items, ct)
+                : await PreparePricingAsync(input, request, ct);
             var items = prepared?.Lines ?? input.Items;
             if (prepared is not null) calculated = CalculateGenerated(input, items);
             var old = await db.QuotationChargeItems.Where(i => i.QuotationId == id).ToListAsync(ct);
             var byId = old.ToDictionary(i => i.Id);
             var plan = QuotationDraftUpdatePlan.Build(id, old, items);
+            var correctedAfterReturn = QuotationResubmissionRules.ApplySavedEdit(quote, old, input, items,
+                prepared is not null && !JsonNode.DeepEquals(JsonNode.Parse(quote.RoutePriceBasisJson ?? "null"), JsonNode.Parse(prepared.BasisJson)));
 
             quote.PricingRuleId = input.PricingRuleId;
             quote.RoutePriceBasisJson = prepared?.BasisJson;
@@ -153,7 +158,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             await db.SaveChangesAsync(ct);
             var result = await read.GetByIdAsync(id, ct);
             StaffScope.Audit(db, actor, clock.GetUtcNow(), "QUOTATION", id, "QUOTATION_DRAFT_UPDATED",
-                new { quote.VersionNumber, beforeVersion, afterVersion = result.Quotation.RowVersion, status = result.Quotation.Status, beforeReview, afterReview = InternalReviewRules.Code(quote.InternalReviewStatus) });
+                new { quote.VersionNumber, beforeVersion, afterVersion = result.Quotation.RowVersion, status = result.Quotation.Status, beforeReview, afterReview = InternalReviewRules.Code(quote.InternalReviewStatus), correctedAfterReturn });
             await db.SaveChangesAsync(ct);
             if (tx is not null) await tx.CommitAsync(ct);
             return result;
@@ -187,7 +192,7 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
     {
         var result = QuotationAmountCalculator.Calculate(new CreateQuotationDraftRequest
         {
-            RequestId = input.RequestId, DiscountAmount = input.DiscountAmount, Items = items
+            RequestId = input.RequestId, DiscountAmount = input.DiscountAmount, Items = items.Select(i=>new QuotationChargeInput { ClientKey=i.ClientKey,SequenceNumber=i.SequenceNumber,ChargeType=i.ChargeType,Description=i.Description,Quantity=i.Quantity,UnitPrice=i.UnitPrice }).ToList()
         });
         if (result.Errors.Count > 0) throw new ValidationException(result.Errors);
         return result;

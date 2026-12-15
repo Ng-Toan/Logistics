@@ -16,7 +16,7 @@ using Npgsql;
 
 namespace Logistics.IntegrationTests.Log37;
 
-public sealed class RoutePricingTests
+public sealed partial class RoutePricingTests
 {
     [DbUpFact]
     public async Task VanFareUsesAgreedBandsAndAConstantRateBeyond100Km()
@@ -78,7 +78,7 @@ public sealed class RoutePricingTests
     }
 
     [DbUpFact]
-    public async Task UpdatedTariffBlocksPublicationOfTheOldDraftAndPublishedPriceStaysFixed()
+    public async Task UpdatedTariffPreservesSavedDraftPublicationButInvalidatesUnsavedReceipt()
     {
         using var database = new DatabaseMigrationTests.OwnedDatabase("test_log25_");
         var fixture = await CreateAsync(database);
@@ -88,9 +88,9 @@ public sealed class RoutePricingTests
         var draft = await fixture.CreateDraftAsync(db, pricing, initial.Receipt);
 
         await fixture.ChangeTariffAsync(pricing, increase: 10_000);
-        await Assert.ThrowsAsync<ConflictException>(() => fixture.PublishAsync(db, pricing, draft));
+        await fixture.PublishAsync(db, pricing, draft);
         await Assert.ThrowsAsync<ConflictException>(() => fixture.CreateDraftAsync(db, pricing, initial.Receipt));
-        Assert.Empty(await db.QuotationEmailOutbox.ToListAsync());
+        Assert.Single(await db.QuotationEmailOutbox.ToListAsync());
 
         var preview = await pricing.PreviewAsync(fixture.Data.RequestId, fixture.VehicleId, default);
         var refreshed = await fixture.CreateDraftAsync(db, pricing, preview.Receipt);
@@ -139,14 +139,19 @@ public sealed class RoutePricingTests
         await db.SaveChangesAsync();
         await db.TransportRequests.Where(x => x.Id == data.RequestId).ExecuteUpdateAsync(p => p.SetProperty(r => r.TotalWeightKg, 100m));
 
+        var savedStops=await db.RequestStops.Where(s=>s.RequestId==data.RequestId).OrderBy(s=>s.SequenceNumber).ToArrayAsync();
+        foreach(var delivery in savedStops.Where(s=>s.StopType==StopType.Delivery))
+            db.CargoLots.Add(new CargoLot { RequestId=data.RequestId,PickupStopId=savedStops[0].Id,DeliveryStopId=delivery.Id,
+                CargoCode="LOTH-"+delivery.Id,CargoName="Hàng mẫu",Quantity=1,Unit="kiện",WeightKg=extraStop?50:100,CreatedAt=data.Time.GetUtcNow() });
+        await db.SaveChangesAsync();
         var fixture = new Fixture(data, vehicle.Id);
-        await fixture.Pricing(db).AddAsync(new(vehicle.Id, data.Time.GetUtcNow(), Fixture.VanBands, 30_000), data.Actor, default);
+        await fixture.Pricing(db).AddAsync(new(vehicle.Id, data.Time.GetUtcNow(), Fixture.VanBands, 30_000) { OperationId = Guid.NewGuid() }, data.Actor, default);
         return fixture;
 
         RequestStop Stop(int number, StopType type, string address) => new()
         {
             RequestId = data.RequestId, SequenceNumber = number, StopType = type, Address = address,
-            ContactName = "Kiểm thử LOG-37", ContactPhone = "0901234568",
+            HandlingProvider = "CUSTOMER", ContactName = "Kiểm thử LOG-37", ContactPhone = "0901234568",
             Latitude = 10.77m + number / 1_000m, Longitude = 106.70m, LocationConfirmedAt = data.Time.GetUtcNow()
         };
     }
@@ -180,7 +185,7 @@ public sealed class RoutePricingTests
         {
             Data.Time.Advance(TimeSpan.FromSeconds(1));
             return pricing.AddAsync(new(VehicleId, Data.Time.GetUtcNow(), VanBands.Select(b => b with { FareVnd = b.FareVnd + increase }).ToArray(),
-                30_000), Data.Actor, default);
+                30_000) { OperationId = Guid.NewGuid() }, Data.Actor, default);
         }
     }
 

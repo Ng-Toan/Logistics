@@ -95,7 +95,7 @@ public sealed class ContractOperationsPostgreSqlTests
                 {
                     CustomerAddress = "Synthetic test address", CustomerRepresentative = "Test customer", CustomerTitle="Test role",
                     IssuerName = "Synthetic test issuer", IssuerAddress = "Synthetic issuer address",
-                    IssuerTaxCode = "TEST-ONLY", IssuerRepresentative = "Test issuer",
+                    IssuerTaxCode = "0000000000", IssuerRepresentative = "Test issuer",
                     LegalTerms = "Synthetic fixture only; not a legal contract", LegalTermsVersion = "test-v1"
                 });
                 var draft = await f.Command(null, "", input, (s, _) => s.CreateAsync(input, f.Data.Actor, default));
@@ -113,9 +113,9 @@ public sealed class ContractOperationsPostgreSqlTests
             }
             catch { f.Dispose(); throw; }
         }
-        public ContractService Service(LogisticsDbContext db) => new(db, new CurrentContractReader(db),
+        public ContractService Service(LogisticsDbContext db, bool workflow = false) => new(db, new CurrentContractReader(db),
             new QuotationCommandRunner(db, Data.Time), store, new ContractEvidenceInspector(), new ContractPdfRenderer(),
-            protector, Options.Create(new ContractBusinessOptions()), Data.Time);
+            protector, Options.Create(new ContractBusinessOptions()), Data.Time, staffWorkflow: Options.Create(new Logistics.Application.Staff.StaffWorkflowOptions { Enabled = workflow }));
         public ContractEmailProcessor Worker(LogisticsDbContext db, IContractEmailTransport transport) => new(db, protector,
             new Payment(), transport, Options.Create(new ContractEmailOptions { Enabled = true, PaymentPublicOrigin = "https://payment.example.invalid" }), Data.Time);
         public async Task<ContractDetail> Command(long? id, string action, object input,
@@ -130,6 +130,115 @@ public sealed class ContractOperationsPostgreSqlTests
         public Task<ContractDetail> Sign(string? key = null) => Command(Pending.Contract.Id, "sign", Signing(),
             (s, _) => s.SignAsync(Pending.Contract.Id, Signing(), Data.Actor, default), key);
         public void Dispose() => owned.Dispose();
+    }
+
+    private sealed class ReviewActor(long id) : Logistics.Application.Staff.IStaffWorkflowActor
+    {
+        public long? AccountId => id;
+        public AccountRole? Role => AccountRole.Admin;
+    }
+    private static async Task<ContractDetail> Review(Fixture f, ContractDetail detail, Logistics.Application.Staff.InternalReviewAction action, string? key = null)
+        => await f.Command(detail.Contract.Id, "review-" + action, new { detail.Contract.RowVersion, action }, async (service, db) =>
+        {
+            var reviews = new Logistics.Infrastructure.Staff.InternalReviewService(db, new ReviewActor(f.Data.Actor),
+                Options.Create(new Logistics.Application.Staff.StaffWorkflowOptions { Enabled = true }), f.Data.Time,
+                null!, service, new CurrentContractReader(db));
+            return await reviews.ReviewContractAsync(detail.Contract.Id, detail.Contract.RowVersion, action, null, default);
+        }, key);
+
+    [DbUpFact]
+    public async Task CustomerCompanyEmailSurvivesNameEditAndDuplicateEmailAndStaleVersionStayBlocked()
+    {
+        using var f = await Fixture.Create(false);
+        long id; DateTimeOffset? verified;
+        await using (var db = await f.Data.Db())
+        {
+            var customer = await db.Customers.SingleAsync(c => c.Id == f.Pending.Snapshot!.Customer.CustomerId);
+            customer.Email = "owner@company.vn"; await db.SaveChangesAsync();
+            await db.Entry(customer).ReloadAsync();
+            customer.EmailVerifiedAt = f.Data.Time.GetUtcNow(); await db.SaveChangesAsync();
+            await db.Entry(customer).ReloadAsync(); id = customer.Id; verified = customer.EmailVerifiedAt;
+            Assert.NotNull(verified);
+        }
+        async Task<Logistics.Contracts.Customers.CustomerResponse> Update(string email, long version)
+        {
+            await using var db = await f.Data.Db();
+            var service = new Logistics.Infrastructure.Customers.CustomerService(db, new(),
+                Options.Create(new Logistics.Infrastructure.Customers.CustomerEmailVerificationOptions()), f.Data.Time,
+                new QuotationPostgreSqlFixture.FakeSender());
+            return await service.UpdateAsync(id, new() { CustomerName = "Updated synthetic customer", CustomerType = "INDIVIDUAL",
+                Phone = "0901234567", Email = email, RowVersion = version });
+        }
+        long version;
+        await using (var db = await f.Data.Db()) version = (await db.Customers.SingleAsync(c => c.Id == id)).RowVersion;
+        var updated = await Update("owner@company.vn", version);
+        await using (var db = await f.Data.Db())
+        {
+            Assert.Equal(verified, (await db.Customers.SingleAsync(c => c.Id == id)).EmailVerifiedAt);
+            db.Customers.Add(new() { CustomerCode = "LOG38-DUP", CustomerName = "Other synthetic customer", Type = CustomerType.Individual,
+                Phone = "0901234567", Email = "used@outlook.com" }); await db.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<ConflictException>(() => Update("owner@company.vn", version));
+        await Assert.ThrowsAsync<ConflictException>(() => Update("used@outlook.com", updated.RowVersion));
+        var changed = await Update("new@outlook.com", updated.RowVersion);
+        await using (var db = await f.Data.Db()) Assert.Null((await db.Customers.SingleAsync(c => c.Id == id)).EmailVerifiedAt);
+    }
+
+    [DbUpFact]
+    public async Task IncompleteApprovalRollsBackAndApprovedDraftRepairInvalidatesReviewBeforeReexport()
+    {
+        using var f = await Fixture.Create(false); var draft = f.Pending; var id = draft.Contract.Id;
+        var input = new UpdateContractInput(draft.Contract.RowVersion, draft.Terms! with { LegalTerms = "", LegalTermsVersion = "" });
+        draft = await f.Command(id, "draft", input, (service, _) => service.UpdateAsync(id, input, f.Data.Actor, default));
+        var pending = await Review(f, draft, Logistics.Application.Staff.InternalReviewAction.Submit);
+        long auditBefore;
+        await using (var db = await f.Data.Db()) auditBefore = await db.AuditLogs.CountAsync();
+        var error = await Assert.ThrowsAsync<ValidationException>(() => Review(f, pending, Logistics.Application.Staff.InternalReviewAction.Approve));
+        Assert.Contains("Terms.LegalTerms", error.Errors.Keys);
+        await using (var db = await f.Data.Db())
+        {
+            Assert.Equal(auditBefore, await db.AuditLogs.CountAsync());
+            var after = await f.Service(db).ReadAsync(id, default);
+            Assert.Equal("PENDING_REVIEW", after.Contract.InternalReview!.Status);
+            Assert.Equal(pending.Contract.RowVersion, after.Contract.RowVersion);
+        }
+        var blocked = new UpdateContractInput(pending.Contract.RowVersion, f.Pending.Terms!);
+        await Assert.ThrowsAsync<ConflictException>(() => f.Command(id, "draft", blocked, (service, _) => service.UpdateAsync(id, blocked, f.Data.Actor, default)));
+        // Legacy DRAFT/APPROVED persisted before this fix must be recoverable.
+        await using (var db = await f.Data.Db())
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.contracts SET internal_review_status='APPROVED', internal_review_decided_by={f.Data.Actor}, internal_review_decided_at={f.Data.Time.GetUtcNow()} WHERE contract_id={id}");
+        await using (var db = await f.Data.Db()) draft = await f.Service(db).ReadAsync(id, default);
+        input = new(draft.Contract.RowVersion, f.Pending.Terms! with { LegalTermsVersion = "" });
+        var repairKey = Guid.NewGuid().ToString("N");
+        var repaired = await f.Command(id, "draft", input, (service, _) => service.UpdateAsync(id, input, f.Data.Actor, default), repairKey);
+        var replayed = await f.Command(id, "draft", input, (service, _) => service.UpdateAsync(id, input, f.Data.Actor, default), repairKey);
+        Assert.Equal(repaired.Contract.RowVersion, replayed.Contract.RowVersion);
+        await Assert.ThrowsAsync<ConflictException>(() => f.Command(id, "draft", input, (service, _) => service.UpdateAsync(id, input, f.Data.Actor, default)));
+        await using (var db = await f.Data.Db()) auditBefore = await db.AuditLogs.CountAsync();
+        var rollbackInput = new UpdateContractInput(repaired.Contract.RowVersion, repaired.Terms! with { Notes = "Synthetic rollback edit" });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Command(id, "draft", rollbackInput, async (service, _) =>
+        {
+            await service.UpdateAsync(id, rollbackInput, f.Data.Actor, default);
+            throw new InvalidOperationException("Synthetic failure after all update/audit writes");
+        }));
+        await using (var db = await f.Data.Db())
+        {
+            var afterRollback = await f.Service(db).ReadAsync(id, default);
+            Assert.Equal(repaired.Contract.RowVersion, afterRollback.Contract.RowVersion);
+            Assert.Equal(repaired.Terms, afterRollback.Terms);
+            Assert.Equal(auditBefore, await db.AuditLogs.CountAsync());
+        }
+        Assert.Equal("NOT_SUBMITTED", repaired.Contract.InternalReview!.Status);
+        Assert.Null(repaired.Contract.InternalReview.DecidedBy);
+        Assert.True(repaired.Contract.RowVersion > draft.Contract.RowVersion);
+        await using (var db = await f.Data.Db())
+            await Assert.ThrowsAsync<ConflictException>(() => f.Service(db, true).ExportAsync(id, new(repaired.Contract.RowVersion), f.Data.Actor, Guid.NewGuid().ToString("N"), default));
+        pending = await Review(f, repaired, Logistics.Application.Staff.InternalReviewAction.Submit);
+        var approved = await Review(f, pending, Logistics.Application.Staff.InternalReviewAction.Approve);
+        Assert.Equal("APPROVED", approved.Contract.InternalReview!.Status);
+        Assert.Equal("", approved.Terms!.LegalTermsVersion);
+        await using (var db = await f.Data.Db())
+            Assert.Equal("PENDING_CONFIRMATION", (await f.Service(db, true).ExportAsync(id, new(approved.Contract.RowVersion), f.Data.Actor, Guid.NewGuid().ToString("N"), default)).Contract.Status);
     }
 
     [DbUpFact]

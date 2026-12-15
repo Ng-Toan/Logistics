@@ -45,7 +45,7 @@ public sealed partial class TransportRequestWriteService
                 Stops = entity.Stops.Select(s => new RequestStopInput
                 {
                     Id = s.Id, ClientKey = keys[s.Id], StopType = s.StopType == StopType.Pickup ? "PICKUP" : "DELIVERY",
-                    SequenceNumber = s.SequenceNumber, ContactName = s.ContactName, ContactPhone = s.ContactPhone,
+                    HandlingProvider = s.HandlingProvider, SequenceNumber = s.SequenceNumber, ContactName = s.ContactName, ContactPhone = s.ContactPhone,
                     Address = s.Address, Latitude = s.Latitude, Longitude = s.Longitude,
                     WindowStartAt = s.WindowStartAt, WindowEndAt = s.WindowEndAt, Note = s.Note
                 }).ToList(),
@@ -56,7 +56,7 @@ public sealed partial class TransportRequestWriteService
                     PickupStopKey = keys[l.PickupStopId], DeliveryStopKey = keys[l.DeliveryStopId], HandlingNote = l.HandlingNote
                 }).ToList()
             };
-            errors = TransportRequestDraftValidator.Validate(input, timeProvider);
+            errors = TransportRequestDraftValidator.Validate(input, timeProvider, requireHandling: false);
             if (errors.Count > 0) throw new ValidationException(errors);
             var totalWeight = CalculateTotalWeight(input.CargoLots);
             entity.TotalWeightKg = totalWeight;

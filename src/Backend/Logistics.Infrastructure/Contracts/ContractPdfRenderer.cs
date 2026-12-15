@@ -54,6 +54,7 @@ public sealed class ContractPdfRenderer : IContractPdfRenderer
         section.AddParagraph($"Yêu cầu #{snapshot.RequestId}; báo giá #{snapshot.QuotationId}, phiên bản {snapshot.QuotationVersion}. Nội dung và số tiền theo báo giá đã được chấp nhận.");
         foreach(var stop in snapshot.Stops.OrderBy(x=>x.Sequence))section.AddParagraph($"{stop.Sequence}. {(stop.Type=="PICKUP"?"Lấy":"Giao")}: {stop.Address}");
         foreach(var cargo in snapshot.CargoLots)section.AddParagraph($"{cargo.Name}: {cargo.Quantity:0.###} {cargo.Unit}; điểm lấy #{cargo.PickupStopId}, điểm giao #{cargo.DeliveryStopId}.");
+        if(snapshot.PricingBasis is { } pricingBasis) section.AddParagraph(pricingBasis.HandlingSummary);
         Heading("Điều 2. Giá trị và thanh toán");
         var table=section.AddTable();table.Borders.Width=0.3;table.Borders.Color=Colors.LightGray;
         foreach(var width in new[]{7.8,2.0,3.2,4.0})table.AddColumn(Unit.FromCentimeter(width));
@@ -65,7 +66,8 @@ public sealed class ContractPdfRenderer : IContractPdfRenderer
         Heading("Điều 3. Hạn thanh toán cọc");
         section.AddParagraph("Hạn bắt đầu thanh toán cọc là 48 giờ từ lần đầu hệ thống ghi nhận gửi thành công email hợp đồng đã ký kèm liên kết thanh toán. Gửi lại không gia hạn. Quá hạn mà chưa thanh toán cọc thì hợp đồng ngừng hiệu lực sau khi đối soát kết quả thanh toán; giao dịch bắt đầu trong hạn vẫn được xác minh. Trạng thái thanh toán do hệ thống thanh toán xác định.");
         Heading("Điều 4. Điều khoản đã được kiểm tra");section.AddParagraph(WrapTokens(terms.LegalTerms));
-        section.AddParagraph($"Phiên bản điều khoản: {terms.LegalTermsVersion}");
+        if(!string.IsNullOrWhiteSpace(terms.LegalTermsVersion))
+            section.AddParagraph($"Phiên bản điều khoản: {terms.LegalTermsVersion}");
         if(!string.IsNullOrWhiteSpace(terms.Notes)){Heading("Ghi chú");section.AddParagraph(WrapTokens(terms.Notes));}
         Heading("ĐẠI DIỆN CÁC BÊN");
         var sign=section.AddTable();sign.AddColumn(Unit.FromCentimeter(8.5));sign.AddColumn(Unit.FromCentimeter(8.5));var signatures=sign.AddRow();signatures.KeepWith=0;

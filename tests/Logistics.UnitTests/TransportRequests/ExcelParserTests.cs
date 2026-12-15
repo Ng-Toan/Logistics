@@ -232,7 +232,7 @@ public sealed class ExcelParserTests
     }
 
     [Fact]
-    public async Task DeliveredTemplateHasExactHeadersAndCanBeFilledWithoutChangingStructure()
+    public async Task LegacyTemplateKeepsExactHeadersAndReportsUnknownHandlingForReview()
     {
         using var template = new XLWorkbook(Path.Combine(AppContext.BaseDirectory, "Templates", "TransportRequest_Excel_V1.xlsx"));
         using var filled = ExcelWorkbooks.Valid();
@@ -240,11 +240,11 @@ public sealed class ExcelParserTests
         foreach (var (name, columns) in new[] { ("Yêu cầu", ExcelTemplateV1.RequestColumns), ("Điểm", ExcelTemplateV1.StopColumns), ("Lô hàng", ExcelTemplateV1.LotColumns) })
         {
             Assert.Equal(columns, template.Worksheet(name).Row(1).CellsUsed().Select(c => c.GetString()));
-            foreach (var cell in filled.Worksheet(name).CellsUsed().Where(c => c.Address.RowNumber > 1))
+            foreach (var cell in filled.Worksheet(name).CellsUsed().Where(c => c.Address.RowNumber > 1 && c.Address.ColumnNumber <= columns.Count))
                 template.Worksheet(name).Cell(cell.Address.RowNumber, cell.Address.ColumnNumber).Value = cell.Value;
         }
         Assert.Equal("@", template.Worksheet("Điểm").Cell(2, 5).Style.NumberFormat.Format);
-        Assert.False((await Parse(template)).HasErrors);
+        var result=await Parse(template);Assert.False(result.HasErrors);Assert.Equal(3,result.Issues.Count(i=>i.Code=="MissingHandlingProvider"));
     }
 
     [Fact]

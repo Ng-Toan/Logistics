@@ -18,7 +18,10 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
         if (page < 1) throw new BadRequestException("Trang không hợp lệ.");
         var source = db.TransportRequests.AsNoTracking().ForStaff(actor).Where(r => r.Status == TransportRequestStatus.Approved
             && r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null && r.DeletedAt == null
-            && r.Customer.IsActive && r.Customer.EmailVerifiedAt != null);
+            && r.Customer.IsActive && r.Customer.EmailVerifiedAt != null
+            && !db.Contracts.Any(c => c.RequestId == r.Id
+                && (c.Status == ContractStatus.Active || c.AcceptedAt != null
+                    || db.ContractSigningRecordRecords.Any(s => s.ContractId == c.Id))));
         var text = search?.Trim();
         if (!string.IsNullOrEmpty(text)) source = source.Where(r => r.RequestCode.Contains(text) || r.Customer.CustomerName.Contains(text));
         var total = await source.LongCountAsync(ct);

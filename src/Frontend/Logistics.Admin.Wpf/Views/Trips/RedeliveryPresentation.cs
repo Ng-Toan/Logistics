@@ -74,6 +74,9 @@ public abstract class RedeliveryWindow : Window
     protected readonly StackPanel Body=new();
     protected readonly WrapPanel Actions=new();
     protected readonly TextBlock Feedback=RedeliveryUi.Text("");
+    private readonly Grid layout=new();
+    private readonly TextBlock heading;
+    private readonly StackPanel footer;
     private CancellationTokenSource? lifetime=new();
     private readonly List<(Button Button,bool Write,Func<bool>? Enabled)> buttons=[];
     protected CancellationToken Token { get; }
@@ -84,11 +87,35 @@ public abstract class RedeliveryWindow : Window
     {
         Token=lifetime.Token; Title=title; Width=width; Height=height; MinWidth=600; MinHeight=420; WindowStartupLocation=WindowStartupLocation.CenterOwner;
         RedeliveryUi.Resources(Resources);Background=RedeliveryUi.Background;
-        var root=new Grid(); root.RowDefinitions.Add(new(){Height=GridLength.Auto});root.RowDefinitions.Add(new(){Height=new(1,GridUnitType.Star)});root.RowDefinitions.Add(new(){Height=GridLength.Auto});Content=root;
-        var heading=RedeliveryUi.Text(title,23,true);heading.Margin=new(22,16,22,12);root.Children.Add(heading);
+        var root=layout; root.RowDefinitions.Add(new(){Height=GridLength.Auto});root.RowDefinitions.Add(new(){Height=new(1,GridUnitType.Star)});root.RowDefinitions.Add(new(){Height=GridLength.Auto});Content=root;
+        heading=RedeliveryUi.Text(title,23,true);heading.Margin=new(22,16,22,12);root.Children.Add(heading);
         var scroll=new ScrollViewer{Content=Body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=new(22,0,22,8)};Grid.SetRow(scroll,1);root.Children.Add(scroll);
-        var footer=new StackPanel{Margin=new(22,10,22,12)}; footer.Children.Add(Feedback);footer.Children.Add(Actions);Grid.SetRow(footer,2);root.Children.Add(footer);
+        footer=new StackPanel{Margin=new(22,10,22,12)}; footer.Children.Add(Feedback);footer.Children.Add(Actions);Grid.SetRow(footer,2);root.Children.Add(footer);
         Closed+=(_,_)=>{ClosedAlready=true;var stopped=lifetime;lifetime=null;if(stopped!=null)try{stopped.Cancel();}finally{stopped.Dispose();}};
+    }
+    // Opt-in layout for source details; other redelivery forms keep their existing layout.
+    protected TextBlock ConfigureDetailLayout(string subtitle)
+    {
+        layout.Children.Remove(heading);
+        heading.Margin=new(0,0,0,4);
+        var caption=RedeliveryUi.Text(subtitle,14);caption.Foreground=new SolidColorBrush(Color.FromRgb(100,116,139));caption.Margin=new(0);
+        var header=new StackPanel{Margin=new(22,18,22,16)};header.Children.Add(heading);header.Children.Add(caption);layout.Children.Add(header);
+
+        footer.Children.Clear();layout.Children.Remove(footer);
+        var contents=new Grid();contents.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});contents.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        contents.RowDefinitions.Add(new(){Height=GridLength.Auto});contents.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        Feedback.Margin=new(0,0,16,0);Feedback.VerticalAlignment=VerticalAlignment.Center;
+        Actions.HorizontalAlignment=HorizontalAlignment.Right;Actions.VerticalAlignment=VerticalAlignment.Center;
+        contents.Children.Add(Feedback);contents.Children.Add(Actions);
+        var bar=new Border{Background=Brushes.White,BorderBrush=new SolidColorBrush(Color.FromRgb(220,228,239)),BorderThickness=new(0,1,0,0),Padding=new(22,12,14,8),Child=contents};
+        void Reflow()
+        {
+            var narrow=(ActualWidth>0?ActualWidth:Width)<980;
+            Grid.SetColumn(Actions,narrow?0:1);Grid.SetRow(Actions,narrow?1:0);Grid.SetColumnSpan(Actions,narrow?2:1);
+            Grid.SetColumnSpan(Feedback,narrow?2:1);Feedback.Margin=narrow?new(0,0,0,8):new(0,0,16,0);
+        }
+        Grid.SetRow(bar,2);layout.Children.Add(bar);SizeChanged+=(_,e)=>{if(e.WidthChanged)Reflow();};Reflow();
+        return caption;
     }
     protected Button Action(string text,Func<Task> action,bool write=false,bool primary=false,Func<bool>? enabled=null,string icon="Open24")
     {

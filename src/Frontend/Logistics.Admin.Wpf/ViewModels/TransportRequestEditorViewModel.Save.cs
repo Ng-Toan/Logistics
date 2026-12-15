@@ -219,7 +219,7 @@ public sealed partial class TransportRequestEditorViewModel
                 ClientKey = stop.ClientKey,
                 StopType = stop.StopType,
                 SequenceNumber = stop.SequenceNumber,
-                ContactName = stop.ContactName?.Trim() ?? string.Empty,
+                HandlingProvider = stop.HandlingProvider, ContactName = stop.ContactName?.Trim() ?? string.Empty,
                 ContactPhone = stop.ContactPhone?.Trim() ?? string.Empty,
                 Address = stop.Address?.Trim() ?? string.Empty,
                 Latitude = latitude,
@@ -229,6 +229,8 @@ public sealed partial class TransportRequestEditorViewModel
             };
 
             ValidateInput(input, label,prefix);
+            if (Logistics.Contracts.Quotations.HandlingProviderValidation.Error(input.HandlingProvider, stop.Id is null) is {} handlingError)
+                AddValidationMessage($"{label}: {handlingError}",prefix+".HandlingProvider");
             stopInputs.Add(input);
         }
 

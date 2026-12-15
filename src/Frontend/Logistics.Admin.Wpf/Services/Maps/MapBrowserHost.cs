@@ -7,7 +7,7 @@ using Microsoft.Web.WebView2.Wpf;
 namespace Logistics.Admin.Wpf.Services.Maps;
 
 // Shared WebView2 lifecycle/authorization for Map Test and request location selection.
-public sealed class MapBrowserHost(WebView2 browser, MapTileOptions options,
+public sealed class MapBrowserHost(IWebView2 browser, MapTileOptions options,
     Action<string> status, Action<string> diagnostics, Action<string> failure,
     Action<string> message) : IDisposable
 {

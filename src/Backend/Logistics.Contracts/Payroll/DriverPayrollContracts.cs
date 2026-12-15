@@ -18,7 +18,7 @@ public sealed record SavePayrollAttendance(long EntryId, DateOnly WorkDate, long
 
 public sealed record ConfirmPayrollWeek(DateOnly WeekStart);
 public sealed record SavePayrollDraft(decimal StandardHours, long? Version);
-public sealed record PayrollVersionCommand(long Version, string? Reason);
+public sealed record PayrollVersionCommand(long Version, string? Reason, string? CalculationBasis = null);
 public sealed record AddPayrollSupplement(decimal AmountVnd, string Reason, Guid OperationId);
 
 public sealed record PayrollAmounts(decimal MonthlyVnd, decimal StandardHours, decimal WorkedHours,
@@ -28,4 +28,7 @@ public sealed record PayrollSupplement(long Id, decimal AmountVnd, string Reason
 public sealed record DriverPayrollDetail(DriverPayrollRow Header, DateOnly Month, DateOnly? HiredAt,
     DateOnly? TerminatedAt, IReadOnlyList<DriverSalaryRate> SalaryRates, IReadOnlyList<PayrollAttendanceRow> Attendance,
     PayrollAmounts? Amounts, IReadOnlyList<PayrollSupplement> Supplements, bool HasUnpublishedWeeks,
-    decimal SuggestedStandardHours);
+    decimal SuggestedStandardHours)
+{
+    public string CalculationBasis { get; init; } = "";
+}

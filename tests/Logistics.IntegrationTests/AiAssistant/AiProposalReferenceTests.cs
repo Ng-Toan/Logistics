@@ -75,6 +75,26 @@ public sealed class AiProposalReferenceTests
     }
 
     [Fact]
+    public void HandlingProviderAcceptsNullAndOmittedAndModelPayloadOmitsOnlyWhenNull()
+    {
+        var conversation = Guid.NewGuid();
+        var input = Input();
+        input["payload"]!["stops"]![0]!["handlingProvider"] = null;
+        input["payload"]!["stops"]![1]!["handlingProvider"] = "COMPANY";
+        var proposal = AiProposalReferences.Read(Element(input), conversation);
+        Assert.Null(proposal.Stops[0].HandlingProvider);
+        Assert.Equal("COMPANY", proposal.Stops[1].HandlingProvider);
+        Assert.Null(proposal.Stops[2].HandlingProvider);
+        var modelPayload = AiProposalToolInput.ModelPayload(proposal);
+        Assert.False(modelPayload["stops"]![0]!.AsObject().ContainsKey("handlingProvider"));
+        Assert.Equal("COMPANY", modelPayload["stops"]![1]!["handlingProvider"]!.GetValue<string>());
+        Assert.False(modelPayload["stops"]![2]!.AsObject().ContainsKey("handlingProvider"));
+        var roundTripped = AiProposalReferences.Read(Element(new JsonObject { ["payload"] = modelPayload }), conversation, proposal);
+        Assert.Null(roundTripped.Stops[0].HandlingProvider);
+        Assert.Equal("COMPANY", roundTripped.Stops[1].HandlingProvider);
+    }
+
+    [Fact]
     public void UnspecifiedLinkIsKeptMissingAndIsNeverGuessedFromTheOnlyPickup()
     {
         var input = Input(); input["payload"]!["cargoLots"]![1]!.AsObject().Remove("pickupStopKey");

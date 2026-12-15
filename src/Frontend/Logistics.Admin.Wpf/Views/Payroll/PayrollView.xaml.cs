@@ -252,7 +252,7 @@ public partial class PayrollView : UserControl
             case "attendance" when row is not null:
                 return ReadAttendance(row);
             case "approve" when header.StatementVersion is { } approve:
-                return Confirm("Chốt bảng lương của tài xế này?") ? new PayrollVersionCommand(approve, null) : null;
+                return Confirm("Chốt bảng lương của tài xế này?") ? new PayrollVersionCommand(approve, null, detail.CalculationBasis) : null;
             case "paid" when header.StatementVersion is { } paid:
                 return Confirm("Xác nhận khoản lương trên phiếu đã được thanh toán?") ? new PayrollVersionCommand(paid, null) : null;
             case "reopen" when header.StatementVersion is { } reopen:
@@ -351,7 +351,10 @@ public partial class PayrollView : UserControl
         StatusText.Text = "Đang xử lý…";
         try { StatusText.Text = await operation(); }
         catch (Exception ex) when (ex is AuthenticationApiException or HttpRequestException or JsonException or OperationCanceledException)
-        { StatusText.Text = $"Không thể hoàn tất. {ex.Message}"; }
+        {
+            if (ex is AuthenticationApiException { StatusCode: System.Net.HttpStatusCode.Conflict }) ShowDetail(null);
+            StatusText.Text = $"Không thể hoàn tất. {ex.Message}";
+        }
         finally { _busy = false; UpdateActions(); }
     }
 

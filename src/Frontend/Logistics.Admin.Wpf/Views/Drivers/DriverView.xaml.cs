@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Globalization;
 using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Drivers;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,6 +15,7 @@ public partial class DriverView : UserControl
     private readonly IDriverApiClient _api;
     private readonly ObservableCollection<DriverListItemResponse> _drivers = [];
     private bool _loading;
+    private string _appliedSearch="";
 
     public DriverView() : this(App.Services.GetRequiredService<IDriverApiClient>()) { }
 
@@ -20,6 +24,10 @@ public partial class DriverView : UserControl
         InitializeComponent();
         _api = api;
         DataContext = this;
+        AccountFilter.ItemsSource=new RequestStatusOption[]{new("","Mọi tài khoản"),new("ACTIVE","Đang hoạt động"),new("LOCKED","Đã khóa")};
+        EmploymentFilter.ItemsSource=new RequestStatusOption[]{new("","Tất cả"),new("ACTIVE","Đang làm"),new("ON_LEAVE","Tạm nghỉ"),new("TERMINATED","Đã nghỉ việc")};
+        VehicleFilter.ItemsSource=new RequestStatusOption[]{new("","Tất cả loại xe")};
+        AccountFilter.SelectedIndex=EmploymentFilter.SelectedIndex=VehicleFilter.SelectedIndex=0;
         DriverGrid.ItemsSource = _drivers;
         Loaded += async (_, _) => await LoadVehicleFilterAsync();
         Loaded += async (_, _) => await ReloadAsync();
@@ -30,12 +38,10 @@ public partial class DriverView : UserControl
         try
         {
             var types = await _api.GetVehicleTypesAsync();
-            var all = VehicleFilter.Items[0];
-            VehicleFilter.Items.Clear();
-            VehicleFilter.Items.Add(all);
-            foreach (var type in types)
-                VehicleFilter.Items.Add(new ComboBoxItem { Content = type.Name, Tag = type.Id });
-            VehicleFilter.SelectedIndex = 0;
+            var selected=(VehicleFilter.SelectedItem as RequestStatusOption)?.Code??"";
+            var choices=new[]{new RequestStatusOption("","Tất cả loại xe")}.Concat(types.Select(t=>new RequestStatusOption(t.Id.ToString(CultureInfo.InvariantCulture),t.Name))).ToArray();
+            VehicleFilter.ItemsSource=choices;
+            VehicleFilter.SelectedValue=choices.Any(c=>c.Code==selected)?selected:"";
         }
         catch (Exception ex) { ShowError(ex); }
     }
@@ -50,31 +56,34 @@ public partial class DriverView : UserControl
             StatusText.Text = "Đang tải…";
             var result = await _api.GetDriversAsync();
             _drivers.Clear();
-            foreach (var row in result) _drivers.Add(row);
-            ApplyFilters();
+            foreach (var row in result.OrderByDescending(d=>d.Id)) _drivers.Add(row);
+            ApplyFilters(true);
         }
         catch (Exception ex) { ShowError(ex); StatusText.Text = "Không tải được dữ liệu"; }
         finally { _loading = false; UpdateActions(); }
     }
 
-    private void ApplyFilters()
+    private void ApplyFilters(bool applySearch=false)
     {
-        var search = SearchBox.Text.Trim();
-        var accountStatus = SelectedCode(AccountFilter, "Mọi tài khoản");
-        var employmentStatus = SelectedCode(EmploymentFilter, "Tất cả");
-        var vehicleTypeId = VehicleFilter.SelectedItem is ComboBoxItem vehicleItem
-            && long.TryParse(vehicleItem.Tag?.ToString(), out var parsedVehicleTypeId)
+        if(applySearch)_appliedSearch=SearchBox.Text.Trim();
+        var search = _appliedSearch;
+        var phoneSearch=DriverProfileValidation.NormalizePhone(search);
+        var accountStatus = SelectedCode(AccountFilter);
+        var employmentStatus = SelectedCode(EmploymentFilter);
+        var vehicleTypeId = VehicleFilter.SelectedItem is RequestStatusOption vehicleItem
+            && long.TryParse(vehicleItem.Code, out var parsedVehicleTypeId)
                 ? parsedVehicleTypeId
                 : (long?)null;
         var filtered = _drivers.Where(d =>
             (string.IsNullOrWhiteSpace(search) || d.DriverCode.Contains(search, StringComparison.OrdinalIgnoreCase)
              || d.FullName.Contains(search, StringComparison.OrdinalIgnoreCase)
              || d.Phone.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || phoneSearch.Length>0&&phoneSearch.All(c=>c is >= '0' and <= '9')&&DriverProfileValidation.NormalizePhone(d.Phone).Contains(phoneSearch,StringComparison.Ordinal)
              || (d.Email?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
              || d.Username.Contains(search, StringComparison.OrdinalIgnoreCase))
             && (accountStatus is null || d.AccountStatus == accountStatus)
             && (employmentStatus is null || d.EmploymentStatus == employmentStatus)
-            && (vehicleTypeId is null || d.VehicleTypeId == vehicleTypeId)).ToArray();
+            && (vehicleTypeId is null || d.VehicleTypeId == vehicleTypeId)).OrderByDescending(d=>d.Id).ToArray();
         DriverGrid.ItemsSource = filtered;
         StatusText.Text = _drivers.Count == 0 ? "Chưa có tài xế." : $"Hiển thị {filtered.Length}/{_drivers.Count} tài xế";
         UpdateActions();
@@ -88,27 +97,28 @@ public partial class DriverView : UserControl
             || AccountButton is null || CreateDriverButton is null || ReloadDriverButton is null) return;
         var item = DriverGrid.SelectedItem as DriverListItemResponse;
         CreateDriverButton.IsEnabled = ReloadDriverButton.IsEnabled = DriverGrid.IsEnabled = !_loading;
+        SearchDriverButton.IsEnabled=!_loading&&!string.IsNullOrWhiteSpace(SearchBox.Text);
         EditDriverButton.IsEnabled = AccountButton.IsEnabled = !_loading && item is not null;
         AccountButton.Content = item?.AccountStatus == "LOCKED" ? "Mở khóa tài khoản" : "Khóa tài khoản";
     }
 
-    private static string? SelectedCode(ComboBox combo, string allLabel)
-    {
-        if (combo.SelectedItem is not ComboBoxItem item)
-            return null;
-        if (string.Equals(item.Content?.ToString(), allLabel, StringComparison.Ordinal))
-            return null;
-        return item.Tag?.ToString() ?? item.Content?.ToString();
-    }
+    private static string? SelectedCode(ComboBox combo)=>combo.SelectedItem is RequestStatusOption {Code:{Length:>0} code}?code:null;
 
-    private void Search_Changed(object sender, TextChangedEventArgs e) => Filter_Changed(sender, e);
+    private void Search_Changed(object sender, TextChangedEventArgs e)
+    {
+        if(!IsLoaded)return;
+        if(string.IsNullOrWhiteSpace(SearchBox.Text))ApplyFilters(true);
+        UpdateActions();
+    }
+    private void Search_Click(object sender,RoutedEventArgs e){if(!_loading&&!string.IsNullOrWhiteSpace(SearchBox.Text))ApplyFilters(true);}
+    private void Search_KeyDown(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;Search_Click(sender,e);}}
 
     private void Filter_Changed(object sender, RoutedEventArgs e)
     {
         // XAML can raise SelectionChanged while InitializeComponent is still
         // constructing the remaining filters. Defer filtering until the view loads.
         if (!IsLoaded) return;
-        ApplyFilters();
+        ApplyFilters(true);
     }
     private async void Reload_Click(object sender, RoutedEventArgs e) => await ReloadAsync();
 

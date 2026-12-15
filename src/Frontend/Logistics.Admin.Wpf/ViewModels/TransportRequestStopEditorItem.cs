@@ -6,6 +6,10 @@ namespace Logistics.Admin.Wpf.ViewModels;
 
 public sealed class TransportRequestStopEditorItem : RequestEditorRow
 {
+    private string? _handlingProvider;
+    public string? HandlingProvider { get => _handlingProvider; set { if (SetProperty(ref _handlingProvider, value)) OnPropertyChanged(nameof(HandlingLabel)); } }
+    public string HandlingLabel => Logistics.Contracts.Quotations.HandlingProviderLabels.Describe(HandlingProvider);
+    public IReadOnlyList<Logistics.Contracts.Quotations.HandlingProviderChoice> HandlingChoices => Logistics.Contracts.Quotations.HandlingProviderLabels.Choices;
     private int _sequenceNumber;
     private string _stopType = "PICKUP";
     private string _contactName = string.Empty;
@@ -232,7 +236,7 @@ public sealed class TransportRequestStopEditorItem : RequestEditorRow
                 _ => response.StopType
             },
 
-            ContactName = response.ContactName,
+            HandlingProvider = response.HandlingProvider, ContactName = response.ContactName,
             ContactPhone = response.ContactPhone,
             Address = response.Address,
 

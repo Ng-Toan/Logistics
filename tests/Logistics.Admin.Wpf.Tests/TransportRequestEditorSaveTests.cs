@@ -16,7 +16,7 @@ public sealed partial class TransportRequestEditorValidationTests
         return new(Summary(), "fixture@example.invalid", true, true, null, "InArea", null, input.RequestedPickupAt, input.RequestedDeliveryAt,
             input.Stops.Select(s => new RequestStopResponse(ids[s.ClientKey], null,
                 s.StopType == "PICKUP" ? "Pickup" : "Delivery", s.SequenceNumber, s.ContactName,
-                s.ContactPhone, s.Address, s.Latitude!.Value, s.Longitude!.Value, s.WindowStartAt, s.WindowEndAt, s.Note, at, s.ClientKey)).Reverse().ToArray(),
+                s.ContactPhone, s.Address, s.Latitude!.Value, s.Longitude!.Value, s.WindowStartAt, s.WindowEndAt, s.Note, at, s.ClientKey, s.HandlingProvider)).Reverse().ToArray(),
             input.CargoLots.Select((l, i) => new CargoLotResponse(500L + i, $"LOT{500+i:D6}", l.CargoName,
                 ids[l.PickupStopKey], ids[l.DeliveryStopKey], l.Quantity!.Value, l.Unit, l.WeightKg!.Value,
                 l.VolumeM3, l.DeclaredValue, l.HandlingNote, l.ClientKey)).Reverse().ToArray());
@@ -26,7 +26,7 @@ public sealed partial class TransportRequestEditorValidationTests
         vm.AddPickupCommand.Execute(null); vm.AddDeliveryCommand.Execute(null);
         foreach (var stop in vm.Stops)
         {
-            stop.ContactName = "Liên hệ"; stop.ContactPhone = "0901234567";
+            stop.HandlingProvider = "CUSTOMER"; stop.ContactName = "Liên hệ"; stop.ContactPhone = "0901234567";
             stop.Address = "Địa chỉ fixture"; stop.LatitudeText = "10"; stop.LongitudeText = "106";
             stop.SetLocationReceipt("fixture-confirmed");
         }

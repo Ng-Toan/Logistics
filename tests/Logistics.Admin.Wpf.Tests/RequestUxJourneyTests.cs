@@ -24,7 +24,7 @@ public sealed partial class TransportRequestEditorValidationTests
             return Task.FromResult(Reply(input));
         }};
         var vm=Editor(requests); Fill(vm); vm.AddPickupCommand.Execute(null);
-        var second=vm.Stops[1]; second.ContactName="Kho tổng hợp B"; second.ContactPhone="+84 28 3822 1234";
+        var second=vm.Stops[1]; second.HandlingProvider="CUSTOMER";second.ContactName="Kho tổng hợp B"; second.ContactPhone="+84 28 3822 1234";
         second.Address="Địa chỉ tổng hợp B"; second.LatitudeText="10.1"; second.LongitudeText="106.1";
         var a=vm.CargoLots[0]; var b=vm.CargoLots[1];
         a.CargoName="Gạo"; a.QuantityText="10"; a.Unit="bao"; a.WeightKgText="250"; a.VolumeM3Text="0.5";

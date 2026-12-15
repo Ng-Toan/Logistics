@@ -23,6 +23,7 @@ public partial class RouteTariffWindow : Window
     private static readonly int[] DefaultBands = [5, 10, 20, 30, 40, 50, 60, 80, 100];
     private BandEditor[] _bands = [];
     private bool _saving;
+    private RouteTariffInput? _pendingSave;
 
     internal RouteTariffWindow(Log37ApiClient api, IReadOnlyList<RoutePricingVehicle> vehicles,
         IReadOnlyList<RouteTariffResponse> tariffs, RouteTariffResponse? selected)
@@ -41,7 +42,7 @@ public partial class RouteTariffWindow : Window
     private void Vehicle_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (Vehicles.SelectedItem is RoutePricingVehicle vehicle)
-            ShowBands(_tariffs.FirstOrDefault(t => t.VehicleTypeId == vehicle.Id));
+            ShowBands(_tariffs.FirstOrDefault(t => t.VehicleTypeId == vehicle.Id && t.EffectiveFrom <= DateTimeOffset.UtcNow));
     }
 
     private void ShowBands(RouteTariffResponse? tariff)
@@ -55,6 +56,7 @@ public partial class RouteTariffWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
+        if (_saving) return;
         if (Vehicles.SelectedItem is not RoutePricingVehicle vehicle || EffectiveDate.SelectedDate is not { } date
             || !Money(StopFee.Text, out var stopFee))
         {
@@ -71,15 +73,25 @@ public partial class RouteTariffWindow : Window
             }
             bands.Add(new(row.ThroughKm, fare));
         }
+        var input = new RouteTariffInput(vehicle.Id, new(DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified), Vietnam), bands, stopFee);
+        if (_pendingSave is not null && JsonSerializer.Serialize(_pendingSave with { OperationId = Guid.Empty }) != JsonSerializer.Serialize(input))
+        {
+            Message.Text = "Lần lưu trước chưa rõ kết quả. Giữ nguyên nội dung và thử lại để xác nhận trước khi tạo phiên bản khác.";
+            return;
+        }
+        _pendingSave ??= input with { OperationId = Guid.NewGuid() };
         _saving = true;
         SaveButton.IsEnabled = false;
         try
         {
-            await _api.AddTariffAsync(new(vehicle.Id, new(DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified), Vietnam), bands, stopFee));
+            await _api.AddTariffAsync(_pendingSave);
         }
         catch (Exception ex) when (ex is HttpRequestException or AuthenticationApiException or JsonException or OperationCanceledException)
         {
-            Message.Text = ex.Message;
+            if (ex is AuthenticationApiException { StatusCode: System.Net.HttpStatusCode.BadRequest })
+                _pendingSave = null;
+            Message.Text = _pendingSave is null ? ex.Message
+                : "Chưa rõ kết quả lưu. Giữ nguyên nội dung và bấm Lưu lại để kiểm tra bằng cùng mã thao tác. " + ex.Message;
             return;
         }
         finally { _saving = false; SaveButton.IsEnabled = true; }

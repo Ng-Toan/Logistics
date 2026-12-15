@@ -397,7 +397,7 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
                 analysisValidation = new(false, false, [new("LocationConfirmation", "Missing", "Có xác nhận vị trí không còn hợp lệ; cần chọn và xác nhận lại trên bản đồ.")], [], null);
             }
         }
-        var calculationIssues = analysisValidation?.Issues.Where(i => !i.Field.EndsWith(".ContactName", StringComparison.Ordinal)
+        var calculationIssues = analysisValidation?.Issues.Where(i => !i.Field.EndsWith(".HandlingProvider", StringComparison.Ordinal) && !i.Field.EndsWith(".ContactName", StringComparison.Ordinal)
             && !i.Field.EndsWith(".ContactPhone", StringComparison.Ordinal)).ToArray();
         var missingLocations = analysisPayload?.Stops.Where(s => string.IsNullOrEmpty(s.LocationConfirmationToken)).Select(s => s.ClientKey).ToArray();
         var data = AiJson.Write(new { context = c.RequestId.HasValue ? "ExistingRequest" : "General", currentRequest, selectedCustomer, viewedCustomer,

@@ -27,6 +27,19 @@ public partial class ContractView : UserControl
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
+        await SearchAsync();
+    }
+
+    private async void Search_Click(object sender,RoutedEventArgs e)=>await SearchAsync();
+    private async Task SearchAsync()
+    {
+        ContractSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        if(_model.CanSearch)await _model.LoadAsync();
+    }
+    private async void Search_TextChanged(object sender,TextChangedEventArgs e)
+    {
+        if(!IsLoaded||!string.IsNullOrWhiteSpace(ContractSearchBox.Text))return;
+        ContractSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         await _model.LoadAsync();
     }
 

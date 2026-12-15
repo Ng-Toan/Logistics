@@ -54,10 +54,25 @@ namespace Logistics.Admin.Wpf
                     provider.GetRequiredService<IAuthenticationSession>()),
                 provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AuthenticationRefreshCoordinator>>()));
             services.AddTransient<AuthenticatedHttpHandler>();
+            services.AddHttpClient<IDashboardApiClient, DashboardApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddHttpClient<INotificationApiClient, NotificationApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddHttpClient<IAiAssistantApiClient, AiAssistantApiClient>(client =>
             { client.BaseAddress = baseAddress; client.Timeout = TimeSpan.FromSeconds(150); })
                 .AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddSingleton<IConfiguration>(configuration);
+            services.AddSingleton(provider => new DashboardLiveServices(
+                () => provider.GetRequiredService<MapTileOptions>(),
+                () => new DashboardRealtimeClient(new RealtimeTrackingClient(
+                    provider.GetRequiredService<IAuthenticationSession>(),
+                    provider.GetRequiredService<AuthenticationRefreshCoordinator>(), configuration))));
             services.AddSingleton<RealtimeTrackingClient>();
             services.AddHttpClient<ISimulationMonitoringClient, SimulationMonitoringClient>(client => {client.BaseAddress=baseAddress;client.Timeout=TimeSpan.FromSeconds(30);})
                 .AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();

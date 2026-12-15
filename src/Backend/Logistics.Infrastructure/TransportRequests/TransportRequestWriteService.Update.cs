@@ -17,7 +17,7 @@ public sealed partial class TransportRequestWriteService
         UpdateTransportRequestDraftRequest request,
         CancellationToken cancellationToken = default)
     {
-        var errors = TransportRequestDraftValidator.Validate(request, timeProvider);
+        var errors = TransportRequestDraftValidator.Validate(request, timeProvider, requireHandling: false);
 
         if (errors.Count > 0)
         {
@@ -86,6 +86,7 @@ public sealed partial class TransportRequestWriteService
                 .Where(lot => lot.RequestId == id)
                 .ToListAsync(cancellationToken);
 
+            var beforePricing = PricingFingerprint(oldStops, oldLots);
             var stopsById = oldStops.ToDictionary(stop => stop.Id);
             var lotsById = oldLots.ToDictionary(lot => lot.Id);
 
@@ -329,6 +330,13 @@ public sealed partial class TransportRequestWriteService
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
+            var afterStops=await dbContext.RequestStops.AsNoTracking().Where(s=>s.RequestId==id).ToArrayAsync(cancellationToken);
+            var afterLots=await dbContext.CargoLots.AsNoTracking().Where(l=>l.RequestId==id).ToArrayAsync(cancellationToken);
+            if(beforePricing!=PricingFingerprint(afterStops,afterLots))
+                await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE public.quotations SET route_price_basis=jsonb_set(route_price_basis,ARRAY['NeedsReprice']::text[],'true'::jsonb)
+                    WHERE request_id={id} AND status='DRAFT' AND route_price_basis IS NOT NULL
+                    """,cancellationToken);
             var result = await readService.GetByIdAsync(
                 id,
                 cancellationToken);
@@ -379,6 +387,10 @@ public sealed partial class TransportRequestWriteService
         }
     }
 
+    private static string PricingFingerprint(IEnumerable<RequestStop> stops,IEnumerable<CargoLot> lots) =>
+        Logistics.Infrastructure.Quotations.QuotationCommandRunner.PayloadHash(new {
+            Stops=stops.OrderBy(s=>s.Id).Select(s=>new {s.Id,s.StopType,s.SequenceNumber,s.Address,s.Latitude,s.Longitude,s.HandlingProvider}),
+            Lots=lots.OrderBy(l=>l.Id).Select(l=>new {l.Id,l.WeightKg,l.PickupStopId,l.DeliveryStopId}) });
     private static StopType ParseStopType(string value)
     {
         return value == "PICKUP"
@@ -392,6 +404,7 @@ public sealed partial class TransportRequestWriteService
     {
         stop.StopType = ParseStopType(input.StopType);
         stop.SequenceNumber = input.SequenceNumber;
+        stop.HandlingProvider = input.HandlingProvider;
         stop.ContactName = input.ContactName.Trim();
         stop.ContactPhone = input.ContactPhone.Trim();
         stop.Address = input.Address.Trim();

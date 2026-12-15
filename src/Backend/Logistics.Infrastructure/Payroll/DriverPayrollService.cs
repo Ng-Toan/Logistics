@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Logistics.Infrastructure.Quotations;
+using Logistics.Infrastructure.TransportRequests;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Contracts.Payroll;
 using Logistics.Contracts.Quotations;
@@ -31,6 +33,7 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
 
     public async Task<IReadOnlyList<DriverPayrollRow>> ListAsync(DateOnly month, CancellationToken ct)
     {
+        await using var snapshot = await RequestFulfillmentService.ReadSnapshotAsync(db, ct);
         ValidateMonth(month);
         var end = month.AddMonths(1).AddDays(-1);
         var drivers = await db.Drivers.AsNoTracking().Where(d => (d.HiredAt == null || d.HiredAt <= end)
@@ -47,6 +50,7 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
 
     public async Task<DriverPayrollDetail> DetailAsync(long driverId, DateOnly month, CancellationToken ct)
     {
+        await using var snapshot = await RequestFulfillmentService.ReadSnapshotAsync(db, ct);
         var data = await ReadMonthAsync(driverId, month, ct);
         var amounts = ShowAmounts(data);
         var displayed = data.Statement is { Status: not "DRAFT" } statement
@@ -61,7 +65,8 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
         var suggested = entireMonth && data.Rows.All(r => r.Kind == "Shift") ? Math.Round(data.Rows
             .Sum(r => Hours(r.From, r.To, Midnight(month), Midnight(month.AddMonths(1)))), 2) : 0;
         return new(Header(data, amounts), month, data.Driver.HiredAt, data.Driver.TerminatedAt, data.Rates,
-            displayed, amounts, supplements, data.HasUnpublishedWeeks, suggested);
+            displayed, amounts, supplements, data.HasUnpublishedWeeks, suggested)
+            { CalculationBasis = Basis(data) };
     }
 
     public async Task<DriverPayrollDetail> SetSalaryAsync(long driverId, DateOnly month, SaveDriverSalaryRate input,
@@ -161,8 +166,21 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
     public async Task<DriverPayrollDetail> ChangeStateAsync(long driverId, DateOnly month, PayrollVersionCommand input,
         string target, long actor, CancellationToken ct)
     {
+        try { return await ChangeStateCoreAsync(driverId, month, input, target, actor, ct); }
+        catch (Exception error) when (QuotationCommandRunner.IsConcurrencyFailure(error))
+        { throw new ConflictException("Căn cứ lương đang được cập nhật đồng thời. Hãy tải lại và xem số tiền mới trước khi xác nhận."); }
+    }
+    private async Task<DriverPayrollDetail> ChangeStateCoreAsync(long driverId, DateOnly month, PayrollVersionCommand input,
+        string target, long actor, CancellationToken ct)
+    {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", ct);
         await LockDriverAsync(driverId, ct);
+        if (target == "APPROVED")
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.work_schedules, public.work_schedule_entries, public.driver_salary_rates, public.driver_attendance IN SHARE MODE", ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.driver_payroll_statements WHERE driver_id={driverId} AND month_start={month} FOR UPDATE", ct);
+        // A short SHARE lock freezes all calculation sources, including new rows/weeks.
+        // Concurrent approvals may read these sources; ordinary writers wait until commit.
         var data = await ReadMonthAsync(driverId, month, ct);
         var statement = data.Statement ?? throw new NotFoundException("Cần lập bảng lương nháp trước.");
         if (statement.Version != input.Version) throw new ConflictException("Phiếu lương đã thay đổi. Hãy tải lại.");
@@ -170,6 +188,8 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
         var now = Now;
         if (target == "APPROVED" && statement.Status == "DRAFT")
         {
+            if (string.IsNullOrWhiteSpace(input.CalculationBasis) || input.CalculationBasis != Basis(data))
+                throw new ConflictException("Căn cứ tính lương đã thay đổi. Hãy tải lại và xem số tiền mới trước khi xác nhận chốt.");
             if (data.Driver.HiredAt is null)
                 throw new BadRequestException("Cần xác nhận ngày vào làm trong hồ sơ tài xế trước khi chốt lương.");
             if (Today < month.AddMonths(1) || data.HasUnpublishedWeeks || data.Rows.Length == 0 || data.Rows.Any(r => !r.Confirmed))
@@ -344,6 +364,15 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
             (start < row.From || end > row.To || end <= start || end - start > TimeSpan.FromHours(8))))
             throw new BadRequestException("Khoảng giờ xác nhận phải nằm trong mục lịch, tối đa 8 giờ.");
     }
+
+    private static string Basis(MonthData data) => QuotationCommandRunner.PayloadHash(new
+    {
+        DriverId = data.Driver.Id, data.Month, data.Driver.HiredAt, data.Driver.TerminatedAt,
+        StandardHours = data.Statement?.StandardHours, StatementVersion = data.Statement?.Version,
+        Rate = data.Rates.FirstOrDefault(r => r.EffectiveMonth <= data.Month), data.HasUnpublishedWeeks,
+        Rows = data.Rows.Select(r => new { r.EntryId, r.ScheduleVersion, r.Version, r.WorkDate, r.WeekStart,
+            r.Kind, r.Shift, r.From, r.To, r.Confirmed, r.WorkStart, r.WorkEnd, r.PaidLeaveStart, r.PaidLeaveEnd, r.Reason })
+    });
 
     private static PayrollAmounts? ShowAmounts(MonthData data) => data.Statement switch
     {

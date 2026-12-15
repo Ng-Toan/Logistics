@@ -20,7 +20,7 @@ public sealed partial class TransportRequestEditorViewModel
         foreach (var s in p.Stops)
         {
             var item = new TransportRequestStopEditorItem { ClientKey = s.ClientKey, StopType = s.StopType,
-                SequenceNumber = s.SequenceNumber, ContactName = s.ContactName, ContactPhone = s.ContactPhone,
+                SequenceNumber = s.SequenceNumber, HandlingProvider = s.HandlingProvider, ContactName = s.ContactName, ContactPhone = s.ContactPhone,
                 Address = s.Address, LatitudeText = Number(s.Latitude), LongitudeText = Number(s.Longitude), Note = s.Note ?? "" };
             if (s.LocationConfirmationToken is { } receipt) item.SetLocationReceipt(receipt);
             Stops.Add(item);

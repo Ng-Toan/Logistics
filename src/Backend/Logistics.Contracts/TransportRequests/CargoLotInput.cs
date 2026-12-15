@@ -14,6 +14,7 @@ public sealed class CargoLotInput : IValidatableObject
     [StringLength(
         200,
         ErrorMessage = "Tên hàng tối đa 200 ký tự.")]
+    [RequestName(false)]
     public string CargoName { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;
 
     [Required(ErrorMessage = "Vui lòng nhập đơn vị.")]

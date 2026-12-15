@@ -24,9 +24,9 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         string BandsJson, decimal ExtraStopVnd);
     private sealed record RoutePoint(long Id, int Order, string Type, string Address, decimal Latitude, decimal Longitude);
     private sealed record Receipt(long RequestId, long VehicleTypeId, decimal Meters, long TariffId, decimal Fare,
-        int ExtraStops, decimal ExtraStopVnd, string RouteHash, DateTimeOffset ExpiresAt);
+        int ExtraStops, decimal ExtraStopVnd, string RouteHash, DateTimeOffset ExpiresAt, long? HandlingTariffId = null, decimal HandlingTotal = 0, int PricingVersion = 1);
     internal sealed record Prepared(string BasisJson, List<QuotationChargeInput> Lines);
-    private sealed record StoredBasis(QuotationRouteBasis Route, string RouteHash);
+    private sealed record StoredBasis(QuotationRouteBasis Route, string RouteHash, string? SourceHash = null, bool NeedsReprice = false);
     private static readonly TimeSpan Vietnam = TimeSpan.FromHours(7);
 
     public async Task<IReadOnlyList<RoutePricingVehicle>> VehiclesAsync(CancellationToken ct) =>
@@ -41,11 +41,18 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
             FROM public.route_tariffs t JOIN public.vehicle_types v USING(vehicle_type_id)
             ORDER BY t.effective_from DESC, t.tariff_id DESC
             """).ToArrayAsync(ct);
-        return rows.Select(t => new RouteTariffResponse(t.Id, t.VehicleTypeId, t.VehicleName, t.EffectiveFrom,
+        var now = clock.GetUtcNow();
+        return rows.Where(t => t.EffectiveFrom > now || t.Id == rows.First(r => r.VehicleTypeId == t.VehicleTypeId && r.EffectiveFrom <= now).Id).Select(t => new RouteTariffResponse(t.Id, t.VehicleTypeId, t.VehicleName, t.EffectiveFrom,
             Bands(t), t.ExtraStopVnd)).ToArray();
     }
 
-    public async Task<RouteTariffResponse> AddAsync(RouteTariffInput input, long accountId, CancellationToken ct)
+    public Task<RouteTariffResponse> AddAsync(RouteTariffInput input, long accountId, CancellationToken ct)
+    {
+        if (input.OperationId == Guid.Empty) throw new BadRequestException("Cần mã thao tác lưu bảng giá (OperationId).");
+        return new QuotationCommandRunner(db, clock).RunAsync(accountId, "POST", "/api/route-pricing/tariffs",
+            input.OperationId.ToString("N"), input, _ => AddCoreAsync(input, accountId, ct), ct);
+    }
+    private async Task<RouteTariffResponse> AddCoreAsync(RouteTariffInput input, long accountId, CancellationToken ct)
     {
         if (input.VehicleTypeId <= 0 || input.Bands is null || input.Bands.Count is < 1 or > 100
             || input.Bands.Any(b => b is null || b.ThroughKm <= 0 || !QuotationMoney.IsWholeVnd(b.FareVnd) || b.FareVnd <= 0)
@@ -57,7 +64,6 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         if (input.EffectiveFrom.ToOffset(Vietnam).Date < now.ToOffset(Vietnam).Date)
             throw new BadRequestException("Ngày hiệu lực phải từ hôm nay trở đi.");
         var effective = input.EffectiveFrom <= now ? now : input.EffectiveFrom.ToUniversalTime();
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var vehicle = await LockVehicleAsync(input.VehicleTypeId, true, ct);
         if (!vehicle.IsActive) throw new BadRequestException("Loại xe đã ngừng sử dụng.");
         if (await db.Database.SqlQuery<int>($"""
@@ -73,12 +79,14 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
             INSERT INTO public.route_tariffs(tariff_id, vehicle_type_id, effective_from, bands, extra_stop_vnd, created_by_account_id)
             OVERRIDING SYSTEM VALUE VALUES ({id}, {vehicle.Id}, {effective}, CAST({bands} AS jsonb), {input.ExtraStopVnd}, {accountId})
             """, ct);
-        await tx.CommitAsync(ct);
+        StaffScope.Audit(db, actor, now, "ROUTE_TARIFF", id, "ROUTE_TARIFF_CREATED", new { effective, input.Bands, input.ExtraStopVnd }, fallbackAccountId: accountId);
+        await db.SaveChangesAsync(ct);
         return new(id, vehicle.Id, vehicle.Name, effective, input.Bands, input.ExtraStopVnd);
     }
 
     public async Task<QuotationRoutePreview> PreviewAsync(long requestId, long vehicleId, CancellationToken ct)
     {
+        await using var snapshot = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct) : null;
         var request = await db.TransportRequests.AsNoTracking().ForStaff(actor).SingleOrDefaultAsync(x => x.Id == requestId, ct)
             ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
         var errors = new QuotationDraftRules(clock).ValidateRequest(request);
@@ -94,9 +102,11 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         if (!double.IsFinite(route.DistanceMeters) || route.DistanceMeters is < 0 or > 100_000_000)
             throw new BadRequestException("Quãng đường định tuyến không hợp lệ.");
         var meters = Math.Round((decimal)route.DistanceMeters, 3, MidpointRounding.AwayFromZero);
-        var basis = Calculate(tariff, points, meters);
+        var handling = await HandlingAsync(requestId, ct);
+        var basis = Calculate(tariff, points, meters) with { Handling = handling };
+        var sourceHash = await SourceHashAsync(requestId, points, ct);
         var receipt = new Receipt(requestId, vehicle.Id, meters, tariff.Id, basis.FareVnd,
-            basis.ExtraStops, basis.ExtraStopVnd, Hash(points), now.AddMinutes(30));
+            basis.ExtraStops, basis.ExtraStopVnd, sourceHash, now.AddMinutes(30), handling.TariffId, handling.TotalVnd, 2);
         var payload = JsonSerializer.SerializeToUtf8Bytes(receipt);
         return new(basis, Convert.ToBase64String(payload) + "." + Convert.ToBase64String(Sign(payload)));
     }
@@ -104,19 +114,21 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
     internal async Task<Prepared> PrepareAsync(QuotationDraftInput input, TransportRequest request, CancellationToken ct)
     {
         var receipt = Decode(input.RoutePricingReceipt);
-        if (receipt.RequestId != request.Id || receipt.ExpiresAt <= clock.GetUtcNow())
+        if (receipt.PricingVersion != 2 || receipt.RequestId != request.Id || receipt.ExpiresAt <= clock.GetUtcNow())
             throw new ConflictException("Căn cứ báo giá hết hạn hoặc không thuộc yêu cầu này. Hãy tính lại cước.");
         var points = await PointsAsync(request.Id, ct);
-        if (Hash(points) != receipt.RouteHash)
+        if (await SourceHashAsync(request.Id, points, ct) != receipt.RouteHash)
             throw new ConflictException("Các điểm lấy/giao đã thay đổi. Hãy tính lại cước.");
         var vehicle = await LockVehicleAsync(receipt.VehicleTypeId, false, ct);
         CheckVehicle(vehicle, request.TotalWeightKg);
         var tariff = await ActiveTariffAsync(vehicle.Id, clock.GetUtcNow(), ct);
-        var basis = Calculate(tariff, points, receipt.Meters);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock_shared({HandlingPricingService.LockId})", ct);
+        var handling = await HandlingAsync(request.Id, ct);
+        var basis = Calculate(tariff, points, receipt.Meters) with { Handling = handling };
         if (basis.TariffId != receipt.TariffId || basis.FareVnd != receipt.Fare || basis.ExtraStops != receipt.ExtraStops
-            || basis.ExtraStopVnd != receipt.ExtraStopVnd)
+            || basis.ExtraStopVnd != receipt.ExtraStopVnd || handling.TariffId != receipt.HandlingTariffId || handling.TotalVnd != receipt.HandlingTotal)
             throw new ConflictException("Bảng giá đã thay đổi. Hãy tính lại cước trước khi lưu.");
-        return new(JsonSerializer.Serialize(new StoredBasis(basis, receipt.RouteHash)), ChargeLines(basis));
+        return new(JsonSerializer.Serialize(new StoredBasis(basis, Hash(points), receipt.RouteHash)), ChargeLines(basis));
     }
 
     internal async Task VerifyPublicationAsync(Quotation quote, TransportRequest request,
@@ -127,17 +139,42 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         var basis = stored.Route;
         var vehicle = await LockVehicleAsync(basis.VehicleTypeId, false, ct);
         CheckVehicle(vehicle, request.TotalWeightKg);
-        var tariff = await ActiveTariffAsync(vehicle.Id, clock.GetUtcNow(), ct);
         var points = await PointsAsync(request.Id, ct);
-        var current = Calculate(tariff, points, basis.DistanceKm * 1000);
-        if (Hash(points) != stored.RouteHash || current.TariffId != basis.TariffId || current.FareVnd != basis.FareVnd
-            || current.ExtraStops != basis.ExtraStops || current.ExtraStopVnd != basis.ExtraStopVnd
-            || !current.Stops.SequenceEqual(basis.Stops)
-            || !ChargeLines(basis).Select(l => (l.SequenceNumber, l.ChargeType, l.Quantity, l.UnitPrice, l.Description))
-                .SequenceEqual(lines.OrderBy(l => l.SequenceNumber).Select(l => (l.SequenceNumber,
-                    l.ChargeType switch { QuotationChargeType.TripFare => "TRIP_FARE", QuotationChargeType.ExtraStop => "EXTRA_STOP", _ => "" },
-                    (decimal?)l.Quantity, (decimal?)l.UnitPrice, l.Description))))
-            throw new ConflictException("Tuyến hoặc bảng giá áp dụng đã thay đổi. Mở nháp, tính lại và kiểm tra cước trước khi phát hành.");
+        // Publication validates immutable saved evidence, not whichever tariff is active today.
+        if (stored.NeedsReprice || Hash(points) != stored.RouteHash || stored.SourceHash is not null && await SourceHashAsync(request.Id, points, ct) != stored.SourceHash
+            || !LinesMatch(ChargeLines(basis), lines))
+            throw new ConflictException("Tuyến, khối lượng hoặc bên bốc/dỡ đã thay đổi. Hãy tính lại và kiểm tra giá trước khi lưu/phát hành.");
+    }
+
+    internal async Task<Prepared> PreserveSavedAsync(Quotation quote, TransportRequest request, IReadOnlyList<QuotationChargeInput> input, CancellationToken ct)
+    {
+        var lines = await db.QuotationChargeItems.AsNoTracking().Where(l=>l.QuotationId==quote.Id).ToArrayAsync(ct);
+        await VerifyPublicationAsync(quote, request, lines, ct);
+        var stored=ReadStored(quote.RoutePriceBasisJson) ?? throw new ConflictException("Thiếu căn cứ báo giá đã lưu.");
+        var expected=ChargeLines(stored.Route);
+        if (!expected.Select(l=>(l.SequenceNumber,l.ChargeType,l.Quantity,l.UnitPrice,l.Description)).SequenceEqual(
+            input.OrderBy(l=>l.SequenceNumber).Select(l=>(l.SequenceNumber,l.ChargeType,l.Quantity,l.UnitPrice,l.Description))))
+            throw new ConflictException("Không được sửa số tiền đã sinh. Hãy bấm Tính cước để xác nhận căn cứ mới.");
+        return new(quote.RoutePriceBasisJson!, input.ToList());
+    }
+    private static bool LinesMatch(IReadOnlyList<QuotationChargeInput> expected, IReadOnlyList<QuotationChargeItem> lines) =>
+        expected.Select(l=>(l.SequenceNumber,l.ChargeType,l.Quantity,l.UnitPrice,l.Description)).SequenceEqual(
+            lines.OrderBy(l=>l.SequenceNumber).Select(l=>(l.SequenceNumber,
+                l.ChargeType switch { QuotationChargeType.TripFare=>"TRIP_FARE", QuotationChargeType.ExtraStop=>"EXTRA_STOP", QuotationChargeType.SpecialHandling=>"SPECIAL_HANDLING", _=>l.ChargeType.ToString().ToUpperInvariant() },
+                (decimal?)l.Quantity,(decimal?)l.UnitPrice,l.Description)));
+
+    private async Task<HandlingPriceBasis> HandlingAsync(long requestId, CancellationToken ct)
+    {
+        var stops=await db.RequestStops.AsNoTracking().Where(s=>s.RequestId==requestId).OrderBy(s=>s.SequenceNumber).ThenBy(s=>s.Id).ToArrayAsync(ct);
+        var lots=await db.CargoLots.AsNoTracking().Where(l=>l.RequestId==requestId).OrderBy(l=>l.Id).ToArrayAsync(ct);
+        return await new HandlingPricingService(db,clock,actor).CalculateAsync(stops.Select(s=>new HandlingPoint(s.Id,s.SequenceNumber,s.StopType.ToString(),s.Address,s.HandlingProvider)).ToArray(),
+            lots.Select(l=>new HandlingLot(l.Id,l.PickupStopId,l.DeliveryStopId,l.WeightKg)).ToArray(),ct);
+    }
+    private async Task<string> SourceHashAsync(long requestId, RoutePoint[] points, CancellationToken ct)
+    {
+        var choices=await db.RequestStops.AsNoTracking().Where(s=>s.RequestId==requestId).OrderBy(s=>s.Id).Select(s=>new { s.Id,s.HandlingProvider }).ToArrayAsync(ct);
+        var lots=await db.CargoLots.AsNoTracking().Where(l=>l.RequestId==requestId).OrderBy(l=>l.Id).Select(l=>new { l.Id,l.PickupStopId,l.DeliveryStopId,l.WeightKg }).ToArrayAsync(ct);
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { points,choices,lots })));
     }
 
     internal static QuotationRouteBasis? ReadBasis(string? json) => ReadStored(json)?.Route;
@@ -151,6 +188,11 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         if (basis.ExtraStops > 0)
             rows.Add(new() { ClientKey = Guid.NewGuid(), SequenceNumber = 2, ChargeType = "EXTRA_STOP",
                 Description = "Phụ phí điểm dừng thêm", Quantity = basis.ExtraStops, UnitPrice = basis.ExtraStopVnd });
+        if (basis.Handling is { } handling)
+            foreach(var p in handling.Points.Where(p=>p.Provider=="COMPANY"))
+                rows.Add(new() { ClientKey=Guid.NewGuid(), SequenceNumber=rows.Count+1, ChargeType="SPECIAL_HANDLING",
+                    Description=HandlingPricePresentation.Describe(p),
+                    Quantity=1, UnitPrice=p.PriceVnd });
         return rows;
     }
 
@@ -215,7 +257,7 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
     {
         try
         {
-            if (value is null || value.Length > 16384) throw new FormatException();
+            if (value is null || value.Length > 65536) throw new FormatException();
             var parts = value.Split('.');
             if (parts.Length != 2) throw new FormatException();
             var payload = Convert.FromBase64String(parts[0]);
@@ -230,7 +272,7 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
     }
 
     private byte[] Sign(byte[] payload) => HMACSHA256.HashData(
-        SHA256.HashData(Encoding.UTF8.GetBytes("Logistics.LOG37.RoutePricing.v1\0" + jwt.Value.SigningKey)), payload);
+        SHA256.HashData(Encoding.UTF8.GetBytes("Logistics.LOG37.RoutePricing.v2\0" + jwt.Value.SigningKey)), payload);
     private static string Hash(RoutePoint[] points) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(points)));
 }

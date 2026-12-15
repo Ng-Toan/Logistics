@@ -11,6 +11,15 @@ namespace Logistics.Api.Controllers;
 [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
 public sealed class RoutePricingController(QuotationPricingService pricing) : ControllerBase
 {
+    [HttpGet("handling-tariffs")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public Task<IReadOnlyList<HandlingTariffResponse>> HandlingTariffs([FromServices] Logistics.Infrastructure.Persistence.LogisticsDbContext db, [FromServices] TimeProvider clock, CancellationToken ct) => new HandlingPricingService(db,clock).ListAsync(ct);
+
+    [HttpPost("handling-tariffs")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public Task<HandlingTariffResponse> AddHandlingTariff(HandlingTariffInput input, [FromServices] Logistics.Infrastructure.Persistence.LogisticsDbContext db, [FromServices] TimeProvider clock, CancellationToken ct) =>
+        new HandlingPricingService(db,clock).AddAsync(input,long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub") ?? throw new UnauthorizedAccessException()),ct);
+
     [HttpGet("vehicles")]
     public Task<IReadOnlyList<RoutePricingVehicle>> Vehicles(CancellationToken ct) => pricing.VehiclesAsync(ct);
 
