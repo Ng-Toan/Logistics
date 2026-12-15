@@ -2,6 +2,8 @@ using Logistics.Contracts.Quotations;
 namespace Logistics.Admin.Wpf.Services;
 public interface IQuotationApiClient
 {
+    Task<IReadOnlyList<RoutePricingVehicle>> GetPricingVehiclesAsync() => Task.FromResult<IReadOnlyList<RoutePricingVehicle>>([]);
+    Task<QuotationRoutePreview> PreviewRoutePriceAsync(long requestId, long vehicleTypeId) => throw new NotSupportedException();
     Task<QuotationDetailResponse> ReviewAsync(long id, string action, object input, string key) => throw new NotSupportedException();
 
     Task<QuotationRevisionContext> GetRevisionContextAsync(long id)

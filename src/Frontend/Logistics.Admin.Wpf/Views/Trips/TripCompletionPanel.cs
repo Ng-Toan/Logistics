@@ -21,8 +21,8 @@ public sealed class TripCompletionPanel : UserControl, IDisposable
     {
         this.api=api;tripId=id;
         confirm=confirmCompletion??(()=>MessageBox.Show(Window.GetWindow(this),"Xác nhận đã kiểm tra kết quả và hoàn tất vận hành chuyến?","Hoàn tất chuyến",MessageBoxButton.YesNo)==MessageBoxResult.Yes);
-        Resources.MergedDictionaries.Add(new(){Source=new Uri("pack://application:,,,/Logistics.Admin.Wpf;component/Resources/FluentWorkspace.xaml")});
-        Content=new ScrollViewer{Content=body};
+        TripDetailUi.Install(this);body.Margin=new(22,18,22,18);
+        Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         Loaded+=async(_,_)=>await StartAsync();
         Unloaded+=(_,_)=>Stop();
     }
@@ -46,7 +46,7 @@ public sealed class TripCompletionPanel : UserControl, IDisposable
     {
         if(!Current(epoch,token)||busy||writing&&(unknown||writePending))return;
         busy=true;
-        foreach(var b in body.Children.OfType<Button>())b.IsEnabled=false;
+        foreach(var b in TripDetailUi.Buttons(body))b.IsEnabled=false;
         try{await action(epoch,token);}
         catch(OperationCanceledException) when(token.IsCancellationRequested) { }
         catch(Exception e)
@@ -65,7 +65,7 @@ public sealed class TripCompletionPanel : UserControl, IDisposable
             if(Current(epoch,token))
             {
                 busy=false;
-                foreach(var b in body.Children.OfType<Button>())b.IsEnabled=true;
+                foreach(var b in TripDetailUi.Buttons(body))b.IsEnabled=true;
             }
         }
     }
@@ -82,40 +82,41 @@ public sealed class TripCompletionPanel : UserControl, IDisposable
         {
             var p=await api.ExecutionAsync(tripId,token);
             if(!Current(epoch,token)||current!=revision)return;
-            Text("Hàng cần xử lý tiếp");
+            var cargo=TripDetailUi.Section(body,"Hàng cần xử lý tiếp");
             foreach(var c in p.Stops.SelectMany(s=>s.Cargo).DistinctBy(c=>c.Id))
-                Text($"{c.Code} · {c.Name}\nChưa lấy tại nguồn gốc: {c.ExpectedQuantity-c.CollectedQuantity} {c.Unit} / {c.ExpectedWeightKg-c.CollectedWeightKg} kg (không phải tồn Kho).\nĐã lấy chưa giao: {c.CollectedQuantity-c.DeliveredQuantity} {c.Unit} / {c.CollectedWeightKg-c.DeliveredWeightKg} kg.");
-            if(p.Handover is {} h)Text($"Bàn giao: {h.Status switch{"Confirmed"=>"Đã xác nhận Kho","HandedOver"=>"Chờ xác nhận Kho",_=>"Đang bàn giao"}} · Kho xác nhận: {TripPresentation.Time(h.ConfirmedAt)}");
-            body.Children.Add(Action("Mở Quản lý giao bổ sung",(_,_)=>
             {
-                new Window{Owner=Window.GetWindow(this),Title="Quản lý giao bổ sung",Width=1280,Height=800,Content=new RedeliveryView(api)}.Show();return Task.CompletedTask;
-            }));
+                cargo.Children.Add(TripDetailUi.Text($"{c.Code} · {c.Name}"));
+                TripDetailUi.Facts(cargo,("Chưa lấy tại nguồn gốc",$"{TripDetailUi.Number(c.ExpectedQuantity-c.CollectedQuantity)} {c.Unit} / {TripDetailUi.Number(c.ExpectedWeightKg-c.CollectedWeightKg)} kg (không phải tồn kho)"),
+                    ("Đã lấy chưa giao",$"{TripDetailUi.Number(c.CollectedQuantity-c.DeliveredQuantity)} {c.Unit} / {TripDetailUi.Number(c.CollectedWeightKg-c.DeliveredWeightKg)} kg"));
+            }
+            if(p.Handover is {} h)TripDetailUi.Facts(cargo,("Bàn giao",h.Status switch{"Confirmed"=>"Đã xác nhận Kho","HandedOver"=>"Chờ xác nhận Kho",_=>"Đang bàn giao"}),("Kho xác nhận",TripPresentation.Time(h.ConfirmedAt)));
         }
         catch(Exception) when(!Current(epoch,token)||current!=revision) { }
         catch(Exception){Text("Chưa đọc được tóm tắt hàng. Xem tab Thực hiện / bằng chứng / kho hoặc tải lại kiểm tra.");}
     }
-    private void Text(string text)=>body.Children.Add(new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,6)});
+    private void Text(string text)=>body.Children.Add(TripDetailUi.Text(text));
     private void Reload()=>body.Children.Add(Action("Tải lại kiểm tra",LoadAsync));
     private Button Action(string text,Func<int,CancellationToken,Task> action,bool writing=false)
     {
         var epoch=generation;var token=lifetime!.Token;
         var b=new Button{Content=text,Margin=new(0,6,8,6),HorizontalAlignment=HorizontalAlignment.Left,Tag=Enum.Parse<global::Wpf.Ui.Controls.SymbolRegular>(text.StartsWith("Tải lại")?"ArrowClockwise24":text.StartsWith("Mở")?"Open24":"Checkmark24")};
-        b.SetResourceReference(StyleProperty,"WorkspaceToolbarButton");
+        TripDetailUi.Button(b,text.StartsWith("Tải lại")?"ArrowClockwise24":text.StartsWith("Mở")?"Open24":"Checkmark24",writing);
         b.Click+=async(_,_)=>await RunAsync(epoch,token,action,writing);return b;
     }
     private void Render()
     {
         body.Children.Clear();if(check==null)return;
-        Text("Kiểm tra kết quả và hoàn tất chuyến");Text("Kết quả giao hàng: "+TripOutcome.Label(check.DeliveryOutcome));Text("Tài xế đã thực hiện: "+(check.PerformedDriverName??"Chưa xác định"));Text($"Hoàn tất nhiệm vụ: {TripPresentation.Time(check.WorkCompletedAt)}");
-        if(check.CompletedAt!=null)Text($"Đã hoàn thành: {TripPresentation.Time(check.CompletedAt)} · {check.CompletedByName??(check.CompletedByAccountId is {} actor?$"Admin #{actor}":"Chưa xác định người hoàn tất")}");
-        Text(check.Issues.Count==0?"Đã đạt các điều kiện kết quả, bằng chứng và xác nhận Kho (nếu có hàng).":string.Join("\n",check.Issues.Select(i=>"• "+i)));
-        Text("Xem kết quả từng lô/điểm và bằng chứng tại tab Thực hiện / bằng chứng / kho. Hoàn tất vận hành không duyệt quãng đường, chi phí hoặc đóng hợp đồng.");
-        if(unknown||writePending)Text("Kết quả lần ghi trước cần được xác minh. Tải lại kiểm tra sau khi request kết thúc; không gửi hoàn tất lần nữa.");
-        Reload();
+        var summary=TripDetailUi.Section(body,"Kiểm tra kết quả và hoàn tất chuyến");
+        TripDetailUi.Facts(summary,("Kết quả giao hàng",TripOutcome.Label(check.DeliveryOutcome)),("Tài xế đã thực hiện",check.PerformedDriverName??"Chưa xác định"),("Hoàn tất nhiệm vụ",TripPresentation.Time(check.WorkCompletedAt)));
+        if(check.CompletedAt!=null)TripDetailUi.Facts(summary,("Đã hoàn thành:",$"{TripPresentation.Time(check.CompletedAt)} · {check.CompletedByName??(check.CompletedByAccountId is {} actor?$"Admin #{actor}":"Chưa xác định người hoàn tất")}"));
+        summary.Children.Add(TripDetailUi.Text(check.Issues.Count==0?"Đã đạt các điều kiện kết quả, bằng chứng và xác nhận Kho (nếu có hàng).":string.Join("\n",check.Issues.Select(i=>"• "+i))));
+        summary.Children.Add(TripDetailUi.Text("Xem kết quả từng lô/điểm và bằng chứng tại tab Thực hiện / bằng chứng / kho. Hoàn tất vận hành không duyệt quãng đường, chi phí hoặc đóng hợp đồng.",true));
+        if(unknown||writePending)summary.Children.Add(TripDetailUi.Text("Kết quả lần ghi trước cần được xác minh. Tải lại kiểm tra sau khi yêu cầu kết thúc; không gửi hoàn tất lần nữa."));
+        var actions=new WrapPanel();summary.Children.Add(actions);actions.Children.Add(Action("Tải lại kiểm tra",LoadAsync));
         if(check.CanComplete&&!unknown&&!writePending)
         {
             var version=check.RowVersion;
-            body.Children.Add(Action("Hoàn tất chuyến",async(epoch,token)=>
+            actions.Children.Add(Action("Hoàn tất chuyến",async(epoch,token)=>
             {
                 if(!confirm()||!Current(epoch,token))return;
                 writePending=true;

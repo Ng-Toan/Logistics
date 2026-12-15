@@ -251,7 +251,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             await service.CompleteAsync(trip,new(check.RowVersion,Guid.NewGuid()),f.Admin,default);Assert.Empty(await service.SourcesAsync(default));
         }
     }
-    private sealed class LegacyHandoverModel(Microsoft.EntityFrameworkCore.Infrastructure.ModelCustomizerDependencies dependencies):Microsoft.EntityFrameworkCore.Infrastructure.ModelCustomizer(dependencies)
+    private sealed class LegacyHandoverModel(Microsoft.EntityFrameworkCore.Infrastructure.ModelCustomizerDependencies dependencies):LegacyPreLog37Model(dependencies)
     {
         public override void Customize(ModelBuilder builder,DbContext context){base.Customize(builder,context);builder.Entity<Logistics.Domain.Entities.ReturnHandoverItem>().Ignore(i=>i.WeightKg);builder.Entity<Logistics.Domain.Entities.ReturnHandoverItem>().Property<string>("HistoricalCondition").HasColumnName("condition");}
     }

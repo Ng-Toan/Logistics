@@ -11,6 +11,14 @@ public sealed class ContractSnapshotValidationTests
   new(100m,30,30m,70),"SYNTHETIC TEST TERMS; not production legal content","test-only",new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true));
  [Fact] public void Verified_structured_fixture_is_ready_without_generating_content()
   => Assert.Empty(ContractSnapshotValidator.Validate(Valid()));
+ [Theory] [InlineData(null)] [InlineData("")] [InlineData(" ")]
+ public void Terms_version_is_optional_but_legal_content_is_still_required(string? version)
+ {
+  var snapshot=Valid() with {LegalTermsVersion=version};
+  Assert.Empty(ContractSnapshotValidator.Validate(snapshot));
+  Assert.Contains("LegalTerms",ContractSnapshotValidator.Validate(snapshot with {ApprovedLegalTerms=" "}).Keys);
+  Assert.Equal(version,snapshot.LegalTermsVersion);
+ }
  [Fact] public void Reorder_does_not_change_cargo_links_but_wrong_stop_type_is_rejected()
  {
   var v=Valid(); Assert.Empty(ContractSnapshotValidator.Validate(v with { Stops=v.Stops.Reverse().ToArray() }));

@@ -84,11 +84,36 @@ public sealed class ContractOperationsTests
  }
  internal static (ContractSnapshotData Snapshot,ContractTermsInput Terms) PdfFixture(int lines=1)
  {
-  var terms=new ContractTermsInput{CustomerAddress="Địa chỉ dữ liệu kiểm thử",CustomerRepresentative="Đại diện khách thử nghiệm",IssuerName="BÊN CUNG CẤP - DỮ LIỆU KIỂM THỬ",IssuerAddress="Địa chỉ giả lập, không dùng ký thực tế",IssuerTaxCode="TEST-ONLY",IssuerRepresentative="Đại diện thử nghiệm",LegalTerms="NỘI DUNG KIỂM THỬ BỐ CỤC, KHÔNG PHẢI ĐIỀU KHOẢN PHÁP LÝ ĐỂ KÝ.\n"+new string('a',200),LegalTermsVersion="test-v1"};
+  var terms=new ContractTermsInput{CustomerAddress="Địa chỉ dữ liệu kiểm thử",CustomerRepresentative="Đại diện khách thử nghiệm",IssuerName="BÊN CUNG CẤP - DỮ LIỆU KIỂM THỬ",IssuerAddress="Địa chỉ giả lập, không dùng ký thực tế",IssuerTaxCode="0000000000",IssuerRepresentative="Đại diện thử nghiệm",LegalTerms="NỘI DUNG KIỂM THỬ BỐ CỤC, KHÔNG PHẢI ĐIỀU KHOẢN PHÁP LÝ ĐỂ KÝ.\n"+new string('a',200),LegalTermsVersion="test-v1"};
   var data=new ContractSnapshotData(1,1,1,1,new(1,"Khách hàng kiểm thử","Địa chỉ kiểm thử",null,"test@example.invalid","0901234567","INDIVIDUAL"),new(null,terms.IssuerName,terms.IssuerAddress,terms.IssuerTaxCode,null,null),
    [new(1,"PICKUP",1,"Điểm lấy thử nghiệm ở Thành phố Hồ Chí Minh & <ký tự>",10,106),new(2,"DELIVERY",2,"Điểm giao kiểm thử",11,107)],
    [new(1,"Hàng thử nghiệm",1,2,.125m,"kiện")],Enumerable.Range(1,lines).Select(i=>new SnapshotCharge($"Khoản phí số {i}: tiếng Việt có dấu, mô tả dài để kiểm tra xuống dòng & <ký tự>",.125m,800m,100m)).ToArray(),new(lines*100m,30,lines*30m,lines*70m),terms.LegalTerms,terms.LegalTermsVersion,new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true));
   return(data,terms);
+ }
+ [Fact]public async Task Handling_breakdown_and_amounts_survive_contract_snapshot_and_real_pdf_render()
+ {
+  var f=PdfFixture();
+  var handling=new Logistics.Contracts.Quotations.HandlingPriceBasis(9,DateTimeOffset.Parse("2026-12-15T00:00:00+07:00"),
+   [new(1,1,"Pickup",f.Snapshot.Stops[0].Address,"COMPANY",1000,500,1000,250000),new(2,2,"Delivery",f.Snapshot.Stops[1].Address,"CUSTOMER",1000,null,null,0)]);
+  var basis=new Logistics.Contracts.Quotations.QuotationRouteBasis(7,3,"Xe mẫu",5,100000,0,30000,[]){Handling=handling};
+  var data=f.Snapshot with {PricingBasis=basis,Charges=[new("Cước vận chuyển",1,100000,100000),new("Bốc/dỡ tại điểm lấy",1,250000,250000)],Amounts=new(350000,30,105000,245000)};
+  var json=System.Text.Json.JsonSerializer.Serialize(data);var restored=System.Text.Json.JsonSerializer.Deserialize<ContractSnapshotData>(json)!;
+  Assert.Equal(250000,restored.PricingBasis!.Handling!.TotalVnd);Assert.Equal(350000,restored.Charges.Sum(c=>c.Amount));Assert.Empty(ContractSnapshotValidator.Validate(restored));
+  var bytes=await new ContractPdfRenderer().RenderAsync("CON-HANDLING",restored,f.Terms,default);using var stream=new MemoryStream(bytes);using var doc=PdfReader.Open(stream,PdfDocumentOpenMode.Import);Assert.True(doc.PageCount>0);
+ }
+ [Theory][InlineData(null)][InlineData("")][InlineData("test-v1")]
+ public async Task Export_accepts_complete_terms_without_version_and_keeps_historical_metadata(string? version)
+ {
+  var f=PdfFixture();
+  var terms=f.Terms with {LegalTermsVersion=version!};
+  var snapshot=f.Snapshot with {LegalTermsVersion=version};
+  Assert.Empty(ContractInputValidation.Validate(terms,true,"INDIVIDUAL"));
+  Assert.Empty(ContractSnapshotValidator.Validate(snapshot));
+  var bytes=await new ContractPdfRenderer().RenderAsync("CON-TERMS-TEST",snapshot,terms,default);
+  using var stream=new MemoryStream(bytes);using var doc=PdfReader.Open(stream,PdfDocumentOpenMode.Import);
+  Assert.True(doc.PageCount>0);
+  Assert.Equal(version,terms.LegalTermsVersion);
+  Assert.Equal(version,snapshot.LegalTermsVersion);
  }
  [Fact]public async Task Pdf_is_real_multipage_with_vietnamese_font_and_can_be_reopened()
  {

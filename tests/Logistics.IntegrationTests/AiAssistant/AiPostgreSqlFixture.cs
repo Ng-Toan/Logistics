@@ -90,7 +90,7 @@ public sealed class AiPostgreSqlFixture : IAsyncLifetime
         {
             var address = kind + " fixture address";
             var receipt = confirmed ? Locations().Confirm(new() { ClientKey = key, Address = address, Latitude = 10.77m, Longitude = 106.69m }).Token : null;
-            return new() { ClientKey = key, StopType = kind, SequenceNumber = sequence, Address = address, ContactName = "Fixture contact",
+            return new() { HandlingProvider = "CUSTOMER", ClientKey = key, StopType = kind, SequenceNumber = sequence, Address = address, ContactName = "Fixture contact",
                 ContactPhone = "0901234567", Latitude = 10.77m, Longitude = 106.69m, LocationConfirmationToken = receipt };
         }
         return new() { CustomerId = customer, Stops = [Stop(pickup, "PICKUP", 1), Stop(delivery, "DELIVERY", 2)],

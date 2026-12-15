@@ -14,7 +14,7 @@ namespace Logistics.Infrastructure.Quotations;
 
 public sealed class QuotationDispatchService(LogisticsDbContext db, IQuotationCommandRunner commands,
     IQuotationReadService read, IQuotationPayloadProtector protector, IOptions<QuotationDeliveryOptions> options,
-    TimeProvider clock, IOptions<StaffWorkflowOptions>? staffWorkflow = null) : IQuotationDispatchService
+    TimeProvider clock, IOptions<StaffWorkflowOptions>? staffWorkflow = null, QuotationPricingService? pricing = null) : IQuotationDispatchService
 {
     public async Task<QuotationDispatchResponse> DispatchAsync(long actor, long id, string key, QuotationDispatchRequest input, bool resend, CancellationToken ct)
     {
@@ -84,6 +84,9 @@ public sealed class QuotationDispatchService(LogisticsDbContext db, IQuotationCo
             if (errors.Count != 0) throw new ValidationException(errors);
             if (history.Any(q => q.VersionNumber > quote.VersionNumber && q.Status != QuotationStatus.Draft))
                 throw new ConflictException("Không thể phát hành phiên bản thấp hơn bản đã phát hành.");
+            if (quote.RoutePriceBasisJson is not null)
+                await (pricing ?? throw new InvalidOperationException("Route pricing is unavailable."))
+                    .VerifyPublicationAsync(quote, request, lines, ct);
             var total = 0m;
             foreach (var line in lines)
             {

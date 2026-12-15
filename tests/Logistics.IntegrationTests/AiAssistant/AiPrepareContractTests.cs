@@ -52,6 +52,8 @@ public sealed class AiPrepareContractTests
     [InlineData("""{"payload":{"cargoLots":[{"clientKey":"11111111-1111-4111-8111-111111111111","pickupStopKey":1}]}}""", "$.payload.cargoLots[0].pickupStopKey", "Type")]
     [InlineData("""{"payload":{"cargoLots":[{"clientKey":"11111111-1111-4111-8111-111111111111","weightKg":"1.500 kg"}]}}""", "$.payload.cargoLots[0].weightKg", "Type")]
     [InlineData("""{"payload":{"stops":[{"clientKey":"11111111-1111-4111-8111-111111111111","stopType":"Pickup"}]}}""", "$.payload.stops[0].stopType", "Enum")]
+    [InlineData("""{"payload":{"stops":[{"clientKey":"11111111-1111-4111-8111-111111111111","handlingProvider":"OTHER"}]}}""", "$.payload.stops[0].handlingProvider", "Enum")]
+    [InlineData("""{"payload":{"stops":[{"clientKey":"11111111-1111-4111-8111-111111111111","handlingProvider":123}]}}""", "$.payload.stops[0].handlingProvider", "Type")]
     [InlineData("""{"payload":{"requestedPickupAt":"2026-12-08T08:00:00"}}""", "$.payload.requestedPickupAt", "Format")]
     [InlineData("""{"payload":{"sourceType":"Excel"}}""", "$.payload.sourceType", "Enum")]
     [InlineData("""{"payload":{"stops":null}}""", "$.payload.stops", "Type")]

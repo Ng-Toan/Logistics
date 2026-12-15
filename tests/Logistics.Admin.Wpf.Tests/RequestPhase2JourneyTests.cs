@@ -45,7 +45,7 @@ public sealed partial class TransportRequestEditorValidationTests
             }
         };
         var vm=Editor(requests);Fill(vm);vm.AddPickupCommand.Execute(null);var second=vm.Stops[1];
-        second.ContactName="Kho B";second.ContactPhone="0901234567";second.Address="Địa chỉ dài kho B, cổng tiếp nhận số 5, đường tổng hợp";
+        second.HandlingProvider="CUSTOMER";second.ContactName="Kho B";second.ContactPhone="0901234567";second.Address="Địa chỉ dài kho B, cổng tiếp nhận số 5, đường tổng hợp";
         second.LatitudeText="10.2";second.LongitudeText="106.2";
         var rice=vm.CargoLots[0];var fruit=vm.CargoLots[1];rice.CargoName="Gạo";rice.QuantityText="10";rice.Unit="bao";rice.WeightKgText="250";rice.VolumeM3Text="0.5";
         fruit.CargoName="Trái cây";fruit.QuantityText="50";fruit.Unit="thùng";fruit.WeightKgText="500";fruit.VolumeM3Text="2.5";fruit.PickupStopKey=second.ClientKey;

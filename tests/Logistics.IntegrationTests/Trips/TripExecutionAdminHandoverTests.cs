@@ -186,12 +186,12 @@ public sealed partial class TripExecutionPostgreSqlTests
             await f.Sql($"INSERT INTO attachments(entity_type,entity_id,file_name,content_type,file_size_bytes,file_hash,storage_path,uploaded_by_account_id) VALUES ('RETURN_HANDOVER',{p.Handover!.Id},'legacy.png','image/png',1,repeat('a',64),'legacy-receipt',{f.DriverAccount})");
             await f.Service.CommandAsync(f.DriverAccount,trip,"handover",null,new HandoverInput(p.RowVersion,Guid.NewGuid(),AdminInput(p).Items),default);
             var before=(string)(await new Npgsql.NpgsqlCommand($"SELECT to_jsonb(h)::text FROM return_handovers h WHERE trip_id={trip}",f.Connection).ExecuteScalarAsync())!;
-            await f.ApplyAsync(new Logistics.Infrastructure.Persistence.Migrations.MigrationCatalog().Scripts.Single(s=>s.Name=="20261213_090000_LOG_39_admin_failed_handover.sql"));
+            await f.ApplyAsync(new Logistics.Infrastructure.Persistence.Migrations.MigrationCatalog().Scripts.Single(s=>s.Name=="20261216_090002_LOG_39_admin_failed_handover.sql"));
             var after=(string)(await new Npgsql.NpgsqlCommand($"SELECT (to_jsonb(h)-'recorded_source'-'recorded_by_account_id'-'recorded_reason'-'recorded_at')::text FROM return_handovers h WHERE trip_id={trip}",f.Connection).ExecuteScalarAsync())!;
             Assert.Equal(before,after);p=await f.Service.ReadAsync(f.DriverAccount,trip,default);Assert.Equal("DRIVER",p.Handover!.RecordedSource);Assert.Null(p.Handover.RecordedByAccountId);
             Assert.NotNull(await FailedTripLocation.ReadAsync(f.Db,trip,f.Driver,default));
         }
-        await VerifyForward("20261213_090000_LOG_39_admin_failed_handover.sql");
+        await VerifyForward("20261216_090002_LOG_39_admin_failed_handover.sql");
     }
 
     [Log31Fact]

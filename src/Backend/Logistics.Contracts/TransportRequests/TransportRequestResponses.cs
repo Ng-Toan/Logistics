@@ -31,7 +31,8 @@ public sealed record RequestStopResponse(
     string ContactName, string ContactPhone, string Address,
     decimal Latitude, decimal Longitude, DateTimeOffset? WindowStartAt,
     DateTimeOffset? WindowEndAt, string? Note, DateTimeOffset? LocationConfirmedAt = null,
-    Guid? ClientKey = null);
+    Guid? ClientKey = null, string? HandlingProvider = null)
+{ public string HandlingLabel => Logistics.Contracts.Quotations.HandlingProviderLabels.Describe(HandlingProvider); }
 
 public sealed record CargoLotResponse(
     long Id, string CargoCode, string CargoName, long PickupStopId,

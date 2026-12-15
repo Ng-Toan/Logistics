@@ -10,6 +10,7 @@ internal sealed class RequestStopConfiguration : IEntityTypeConfiguration<Reques
 {
     public void Configure(EntityTypeBuilder<RequestStop> builder)
     {
+        builder.Property(e => e.HandlingProvider).HasColumnName("handling_provider").HasMaxLength(20);
         builder.Property(e => e.LocationConfirmedAt)
             .HasColumnName("location_confirmed_at").HasColumnType("timestamptz");
         builder.ToTable("request_stops", table =>

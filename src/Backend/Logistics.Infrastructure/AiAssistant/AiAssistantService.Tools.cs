@@ -48,7 +48,7 @@ internal sealed partial class AiAssistantService
         return new { request = new { r.Request.Id, r.Request.RequestCode, r.Request.Status, r.Request.RowVersion, r.Request.RequestType },
             customer, r.RequestedPickupAt, r.RequestedDeliveryAt, r.ReviewWarnings,fulfillment=r.Request.Fulfillment,
             stops = r.Stops.Select(s => new { s.Id, s.StopType, s.SequenceNumber, s.Address, s.Latitude, s.Longitude, s.LocationConfirmedAt,
-                HasContactName = !string.IsNullOrWhiteSpace(s.ContactName), HasContactPhone = !string.IsNullOrWhiteSpace(s.ContactPhone) }),
+                s.HandlingProvider, HasContactName = !string.IsNullOrWhiteSpace(s.ContactName), HasContactPhone = !string.IsNullOrWhiteSpace(s.ContactPhone) }),
             lots = r.CargoLots.Select(l => new { l.Id, l.CargoName, l.Unit, l.Quantity, l.WeightKg, l.PickupStopId, l.DeliveryStopId }) };
     }
     private static JsonObject ModelPayload(CreateTransportRequestDraftRequest payload) => Mcp.AiProposalToolInput.ModelPayload(payload);
@@ -71,6 +71,8 @@ internal sealed partial class AiAssistantService
     {
         switch (name)
         {
+            case "preview_handling_price":
+                return await PreviewHandlingAsync(c,args,ct);
             case "analyze_transport":
                 return await AnalyzeTransportAsync(c, lease, args, ct);
             case "search_customers":
@@ -238,6 +240,7 @@ internal sealed partial class AiAssistantService
             if (matches.Length != 1)
                 return AiJson.Element(new { error = "UnknownProposalStop", guidance = "Dùng clientKey đúng điểm hoặc hỏi Admin nếu chưa phân biệt được." });
             var stop = matches[0];
+            if (edit.TryGetProperty("handlingProvider", out var provider)) stop["handlingProvider"] = provider.GetString();
             if (edit.TryGetProperty("contactName", out var name)) stop["contactName"] = name.GetString();
             if (edit.TryGetProperty("contactPhone", out var phone)) stop["contactPhone"] = phone.GetString();
         }

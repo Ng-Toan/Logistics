@@ -79,9 +79,12 @@
                     <StackPanel Margin="16">
                         <TextBlock Text="{Binding TripProgress}" TextWrapping="Wrap" Foreground="#334155" FontSize="15"/>
                         <TextBlock Text="{Binding DecisionText}" TextWrapping="Wrap" Foreground="#334155" FontSize="15" Margin="0,0,0,16"/>
-                        <Expander Header="Nghĩa vụ và các lần thực hiện" Margin="0,0,0,16">
-                            <local:FulfillmentPanel ShowProgress="False" Progress="{Binding Detail.Request.Fulfillment}" AllowTripNavigation="{Binding CanOpenTrips}" />
-                        </Expander>
+                        <Border Style="{StaticResource InfoCard}" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="Nghĩa vụ và các lần thực hiện" FontSize="17" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>
+                                <local:FulfillmentPanel x:Name="FulfillmentDetails" ShowProgress="False" CurrentRequestId="{Binding Detail.Request.Id}" Progress="{Binding Detail.Request.Fulfillment}" AllowTripNavigation="{Binding CanOpenTrips}" />
+                            </StackPanel>
+                        </Border>
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -246,7 +249,8 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <DataGridTextColumn Header="Người liên hệ"
+                        <DataGridTextColumn Header="Bốc/dỡ" Binding="{Binding HandlingLabel}" Width="200"/>
+                                        <DataGridTextColumn Header="Người liên hệ"
                                             Binding="{Binding ContactName}"
                                             Width="150" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
 

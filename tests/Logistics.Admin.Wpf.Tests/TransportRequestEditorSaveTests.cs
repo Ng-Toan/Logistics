@@ -16,7 +16,7 @@ public sealed partial class TransportRequestEditorValidationTests
         return new(Summary(), "fixture@example.invalid", true, true, null, "InArea", null, input.RequestedPickupAt, input.RequestedDeliveryAt,
             input.Stops.Select(s => new RequestStopResponse(ids[s.ClientKey], null,
                 s.StopType == "PICKUP" ? "Pickup" : "Delivery", s.SequenceNumber, s.ContactName,
-                s.ContactPhone, s.Address, s.Latitude!.Value, s.Longitude!.Value, s.WindowStartAt, s.WindowEndAt, s.Note, at, s.ClientKey)).Reverse().ToArray(),
+                s.ContactPhone, s.Address, s.Latitude!.Value, s.Longitude!.Value, s.WindowStartAt, s.WindowEndAt, s.Note, at, s.ClientKey, s.HandlingProvider)).Reverse().ToArray(),
             input.CargoLots.Select((l, i) => new CargoLotResponse(500L + i, $"LOT{500+i:D6}", l.CargoName,
                 ids[l.PickupStopKey], ids[l.DeliveryStopKey], l.Quantity!.Value, l.Unit, l.WeightKg!.Value,
                 l.VolumeM3, l.DeclaredValue, l.HandlingNote, l.ClientKey)).Reverse().ToArray());
@@ -26,7 +26,7 @@ public sealed partial class TransportRequestEditorValidationTests
         vm.AddPickupCommand.Execute(null); vm.AddDeliveryCommand.Execute(null);
         foreach (var stop in vm.Stops)
         {
-            stop.ContactName = "Liên hệ"; stop.ContactPhone = "0901234567";
+            stop.HandlingProvider = "CUSTOMER"; stop.ContactName = "Liên hệ"; stop.ContactPhone = "0901234567";
             stop.Address = "Địa chỉ fixture"; stop.LatitudeText = "10"; stop.LongitudeText = "106";
             stop.SetLocationReceipt("fixture-confirmed");
         }
@@ -121,5 +121,35 @@ public sealed partial class TransportRequestEditorValidationTests
         Assert.False(vm.IsBusy);
         Assert.Same(row, vm.RequestItems.Single()); Assert.Equal(label, vm.PageText);
         Assert.Contains("Tiêu chí đã thay đổi", vm.StatusMessage);
+    });
+
+    [Fact] public void SavedHandlingChoiceCannotBeClearedInEditorWhileHistoricalNullRemainsEditable() => OnSta(() =>
+    {
+        var at = DateTimeOffset.UtcNow;
+        var existing = new TransportRequestDetailResponse(
+            Summary(), "fixture@example.invalid", true, true, null, "InArea", null, null, null,
+            [
+                new(100, null, "Pickup", 1, "Liên hệ lấy", "0901234567", "Địa chỉ lấy mẫu", 10m, 106m, null, null, null, at, null, "COMPANY"),
+                new(101, null, "Delivery", 2, "Liên hệ giao", "0901234567", "Địa chỉ giao mẫu", 10.1m, 106.1m, null, null, null, at, null, null)
+            ],
+            [new(500, "LOT000500", "Hàng mẫu", 100, 101, 1m, "kiện", 10m, null, null, null, null)]);
+        var updated = 0;
+        var requests = new Requests
+        {
+            DetailResponse = _ => Task.FromResult(existing),
+            UpdateResponse = (_, input) => { updated++; return Task.FromResult(Reply(input)); }
+        };
+        var vm = new TransportRequestEditorViewModel(requests, new Customers(), new EditorClock());
+        vm.InitializeAsync(1, default).GetAwaiter().GetResult();
+        vm.Stops[0].HandlingProvider = null;
+        vm.ValidateField(vm.Stops[0], nameof(TransportRequestStopEditorItem.HandlingProvider));
+        Assert.True(vm.Stops[0].HasErrors);
+        vm.SaveCommand.Execute(null);
+        Assert.Equal(0, updated);
+        Assert.Contains(vm.ValidationIssues, i => ReferenceEquals(i.Row, vm.Stops[0]) && i.Field == nameof(TransportRequestStopEditorItem.HandlingProvider));
+        vm.Stops[0].HandlingProvider = "COMPANY";
+        vm.SaveCommand.Execute(null);
+        Assert.Equal(1, updated);
+        Assert.NotNull(vm.SavedResult);
     });
 }

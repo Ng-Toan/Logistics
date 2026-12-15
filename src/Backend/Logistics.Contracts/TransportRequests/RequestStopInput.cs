@@ -4,6 +4,8 @@ namespace Logistics.Contracts.TransportRequests;
 
 public sealed class RequestStopInput : IValidatableObject
 {
+    [RegularExpression("^(CUSTOMER|COMPANY)$", ErrorMessage = "Bên bốc/dỡ phải là khách tự bố trí hoặc thuê công ty.")]
+    public string? HandlingProvider { get; init; }
     public string? LocationConfirmationToken { get; init; }
     // Khóa của điểm trong form, để lô hàng tham chiếu
     // trước khi điểm được cấp ID trong database.
@@ -29,6 +31,7 @@ public sealed class RequestStopInput : IValidatableObject
     [StringLength(
         150,
         ErrorMessage = "Tên người liên hệ tối đa 150 ký tự.")]
+    [RequestName(true)]
     public string ContactName { get; init => field = value?.Trim() ?? string.Empty; } = string.Empty;
 
     [Required(ErrorMessage = "Vui lòng nhập số điện thoại.")]

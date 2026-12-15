@@ -28,6 +28,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
     private DateTimeOffset? lastGps;
     private bool workEnded;
     private bool gpsReading;
+    private Panel? renderTarget;
     private bool Current(int epoch,CancellationToken token)=>!disposed&&lifetime!=null&&epoch==generation&&!token.IsCancellationRequested;
     private void Stop()
     {
@@ -39,9 +40,12 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
     public TripExecutionPanel(ITripApiClient api, long tripId, bool isAdmin, Func<bool>? confirmWarehouse = null)
     {
         this.api = api; this.tripId = tripId; this.isAdmin = isAdmin;
+        TripDetailUi.Install(this);body.Margin=new(22,18,22,18);
         this.confirmWarehouse = confirmWarehouse ?? (() => MessageBox.Show(Window.GetWindow(this), "Xác nhận kho đã thực nhận các lượng vừa nhập?", "Xác nhận kho", MessageBoxButton.YesNo) == MessageBoxResult.Yes);
-        Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled };
         var reload = new Button { Content = "Tải lại kết quả thực hiện", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12,7,12,7) };
+        TripDetailUi.Button(reload,"ArrowClockwise24");reload.Margin=new(0,0,0,4);
+        message.SetResourceReference(StyleProperty,"TripDetailHint");gps.SetResourceReference(StyleProperty,"TripDetailHint");
         reload.Click += async (_,_) => await ReloadAsync(); body.Children.Add(reload); body.Children.Add(message); body.Children.Add(gps);
         age.Tick += async (_,_) =>
         {
@@ -66,7 +70,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         Unloaded += (_,_) => Stop();
     }
     private static string Time(DateTimeOffset? t) => t?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss") ?? "—";
-    private void Text(string value, bool heading = false) => body.Children.Add(new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap,
+    private void Text(string value, bool heading = false) => (renderTarget??body).Children.Add(new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap,
         FontSize = heading ? 17 : 13, FontWeight = heading ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(0,8,0,5) });
     private void GpsLabel() => gps.Text = workEnded ? "Đã kết thúc công việc — đã dừng chia sẻ GPS."
         : lastGps is null ? "Chưa có vị trí GPS." : DateTimeOffset.UtcNow - lastGps > TimeSpan.FromSeconds(90)
@@ -75,7 +79,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
     {
         if (busy||lifetime==null||disposed) return;
         var epoch=generation;var token=lifetime.Token;busy=true;message.Text="Đang tải kết quả…";
-        try { var p=await api.ExecutionAsync(tripId,token);if(!Current(epoch,token))return;if(!writePending)uncertain=false;Render(p);message.Text="Đã tải kết quả từ backend."; }
+        try { var p=await api.ExecutionAsync(tripId,token);if(!Current(epoch,token))return;if(!writePending)uncertain=false;Render(p);message.Text="Đã tải kết quả thực hiện."; }
         catch (Exception ex) { if(Current(epoch,token))message.Text=TripErrorMessage.From(ex); }
         finally { if(Current(epoch,token))busy=false; }
     }
@@ -85,6 +89,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         {
             var epoch=generation;var token=lifetime!.Token;
             var button = new Button { Content = "Xem ảnh · " + file.Name, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,4,0,4) };
+            TripDetailUi.Button(button,"Eye24");button.MaxWidth=700;button.ToolTip=file.Name;
             button.Click += async (_,_) =>
             {
                 if(!Current(epoch,token))return;
@@ -101,7 +106,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
                 catch (Exception ex) { if(Current(epoch,token))message.Text=TripErrorMessage.From(ex); }
                 finally { if(Current(epoch,token))button.IsEnabled=true; }
             };
-            body.Children.Add(button);
+            (renderTarget??body).Children.Add(button);
         }
     }
     private void Render(ExecutionProgress p)
@@ -109,47 +114,57 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         if(lifetime==null||disposed)return;
         var epoch=generation;var token=lifetime.Token;
         while (body.Children.Count > 3) body.Children.RemoveAt(3);
-        lastGps = p.LastGpsAt; workEnded = p.WorkCompletedAt != null||p.Status=="Failed"; GpsLabel();
-        Text($"Khởi hành: {Time(p.DepartedAt)} · Xong điểm khách: {Time(p.CustomerCompletedAt)} · Kết thúc công việc: {Time(p.WorkCompletedAt)}");
+        lastGps = p.LastGpsAt; workEnded = p.WorkCompletedAt != null || p.Status == "Failed"; GpsLabel();
+        renderTarget=TripDetailUi.Section(body,"Mốc thực hiện");
+        TripDetailUi.Facts(renderTarget,("Khởi hành",Time(p.DepartedAt)),("Xong điểm khách",Time(p.CustomerCompletedAt)),("Kết thúc công việc",Time(p.WorkCompletedAt)));
         if (p.DepotReturn is { } r)
         {
-            Text("Về Kho · " + r.Address, true);
-            Text($"Bắt đầu về: {Time(r.StartedAt)} · Dự kiến tới: {Time(r.EstimatedAt)} · Đã về thực tế: {Time(r.ReturnedAt)}");
+            renderTarget=TripDetailUi.Section(body,"Về Kho");Text(r.Address);
+            TripDetailUi.Facts(renderTarget,("Bắt đầu về",Time(r.StartedAt)),("Dự kiến tới",Time(r.EstimatedAt)),("Đã về thực tế",Time(r.ReturnedAt)));
             if (r.UnavailableReason is { } reason) Text(reason);
         }
         if(p.NextConnection is { } n)
         {
+            renderTarget=TripDetailUi.Section(body,"Chuyến tiếp theo");
             Text($"Chuyến tiếp theo {n.TripCode} · {n.Mode switch { "Direct"=>"Nối thẳng", "ViaDepot"=>"Qua Kho", _=>"Từ Kho" }} · Bốc: {Time(n.StartAt)}",true);
             if(n.Issue is not null)Text(n.Issue);
         }
         foreach (var s in p.Stops)
         {
-            Text($"{(s.Kind == "Pickup" ? "Lấy" : "Giao")} · {s.Address}", true);
-            Text($"{s.ContactName} · {s.ContactPhone} · Đến: {Time(s.ArrivedAt)} · Bốc/dỡ: {Time(s.ServiceStartedAt)} · Xong: {Time(s.CompletedAt)}");
+            renderTarget=TripDetailUi.Section(body,s.Kind=="Pickup"?"Điểm lấy hàng":"Điểm giao hàng");Text(s.Address,true);
+            TripDetailUi.Facts(renderTarget,("Liên hệ",$"{s.ContactName} · {s.ContactPhone}"),("Đến điểm",Time(s.ArrivedAt)),("Bắt đầu bốc/dỡ",Time(s.ServiceStartedAt)),("Hoàn tất điểm",Time(s.CompletedAt)));
             if (s.SkippedNoCargo) Text("Không có hàng để giao do không lấy được hàng; không ghi nhận ghé điểm.");
-            foreach (var c in s.Cargo) Text($"{c.Name} ({c.Code}): kế hoạch {c.ExpectedQuantity} {c.Unit}/{c.ExpectedWeightKg} kg; thực tế {c.ActualQuantity?.ToString() ?? "—"}/{c.ActualWeightKg?.ToString() ?? "—"} kg. Chưa lấy {c.ExpectedQuantity-c.CollectedQuantity}; đã lấy chưa giao {c.CollectedQuantity-c.DeliveredQuantity}. {c.Reason}");
+            foreach (var c in s.Cargo)
+            {
+                string Amount(decimal? value)=>value is {} number?TripDetailUi.Number(number):"—";
+                Text($"{c.Name} · {c.Code}",true);
+                Text($"Kế hoạch: {Amount(c.ExpectedQuantity)} {c.Unit} / {Amount(c.ExpectedWeightKg)} kg · Thực tế: {Amount(c.ActualQuantity)} {c.Unit} / {Amount(c.ActualWeightKg)} kg");
+                Text($"Chưa lấy: {Amount(c.ExpectedQuantity-c.CollectedQuantity)} {c.Unit} · Đã lấy chưa giao: {Amount(c.CollectedQuantity-c.DeliveredQuantity)} {c.Unit}");
+                if(!string.IsNullOrWhiteSpace(c.Reason))Text("Ghi chú: "+c.Reason);
+            }
             Evidence(s.Evidence);
         }
         if(isAdmin&&p.Status=="Failed")AdminRecording(p,epoch,token);
         if (p.Handover is not { } h) return;
-        Text("Bàn giao công ty · " + h.Address, true);
+        renderTarget=TripDetailUi.Section(body,"Bàn giao công ty");Text(h.Address,true);
         if (h.IsLegacy) Text("Hồ sơ lịch sử thiếu căn cứ địa điểm; cần đối soát riêng, không tự nhận thành bàn giao công ty mới.");
-        Text($"{(p.Status=="Failed"?"Hồ sơ nhận lại hàng":"Đến")}: {Time(h.ArrivedAt)} · Bàn giao: {Time(h.HandedOverAt)} · Kho xác nhận: {Time(h.ConfirmedAt)}");
+        TripDetailUi.Facts(renderTarget,(p.Status=="Failed"?"Hồ sơ nhận lại hàng":"Đến kho",Time(h.ArrivedAt)),("Bàn giao",Time(h.HandedOverAt)),("Kho xác nhận",Time(h.ConfirmedAt)));
         if(h.RecordedSource=="ADMIN")Text($"Admin {h.RecordedByName} {(h.Status=="Pending"?"chuẩn bị hồ sơ ghi thay":"ghi nhận thay tài xế")} · {Time(h.RecordedAt)} · {h.RecordedReason}. Nhận hàng không xác nhận tài xế đã về Kho.");
         Evidence(h.Evidence);
         var quantities = new List<(CargoActual Item, TextBox Input)>();
         foreach (var row in h.Items)
         {
             var lot = p.Stops.SelectMany(s => s.Cargo).FirstOrDefault(c => c.Id == row.CargoLotId);
-            Text($"{lot?.Name ?? row.CargoLotId.ToString()} · đã bàn giao {row.Quantity} {lot?.Unit}. {row.Reason}");
+            Text($"{lot?.Name ?? row.CargoLotId.ToString()} · đã bàn giao {TripDetailUi.Number(row.Quantity)} {lot?.Unit}. {row.Reason}");
             if (isAdmin && h.Status == "HandedOver" && !h.IsLegacy)
             {
                 Text("Số lượng kho thực nhận:"); var q = new TextBox { MaxWidth = 250, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 180 };
-                body.Children.Add(q); quantities.Add((row,q));
+                renderTarget.Children.Add(q); quantities.Add((row,q));
             }
         }
         if (!isAdmin || h.Status != "HandedOver" || h.IsLegacy) return;
         var confirm = new Button { Content = "Xác nhận lượng kho thực nhận", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,12,0,12) };
+        TripDetailUi.Button(confirm,"Checkmark24",true);
         confirm.Click += async (_,_) =>
         {
             if (!Current(epoch,token)||busy||uncertain||writePending) return;
@@ -167,23 +182,23 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
             catch (Exception ex) { if(Current(epoch,token)){uncertain=true;message.Text=TripErrorMessage.From(ex)+" Tải lại trạng thái trước khi thao tác tiếp.";} }
             finally { writePending=false;if(Current(epoch,token)){busy=false;if(!uncertain)confirm.IsEnabled=true;} }
         };
-        body.Children.Add(confirm);
+        renderTarget.Children.Add(confirm);
     }
     private void AdminRecording(ExecutionProgress p,int epoch,CancellationToken token)
     {
         if(p.Handover is {Status:not "Pending"}||p.Handover is {IsLegacy:true})return;
         var cargo=p.Stops.SelectMany(s=>s.Cargo).GroupBy(c=>c.Id).Select(g=>g.First())
             .Where(c=>c.CollectedQuantity-c.DeliveredQuantity>0).ToArray();
-        if(cargo.Length==0){Text("Không còn hàng đã lấy cần nhận lại; không tạo phiếu bàn giao rỗng.");return;}
-        Text("Ghi nhận bàn giao thay tài xế",true);
+        if(cargo.Length==0){renderTarget=TripDetailUi.Section(body,"Ghi nhận bàn giao thay tài xế");Text("Không còn hàng đã lấy cần nhận lại; không tạo phiếu bàn giao rỗng.");return;}
+        renderTarget=TripDetailUi.Section(body,"Ghi nhận bàn giao thay tài xế");
         Text($"{p.TripCode} · Tài xế lịch sử: {p.PerformedDriverName??"Xem lịch sử phân công"} · Sự cố #{p.FailureIncidentId} (xem tab Kết thúc do sự cố)");
         Text("Chỉ ghi hàng công ty thực tế nhận lại. Không xác nhận tài xế đã về Kho, hoàn thành giao hàng hoặc đóng yêu cầu. Sau ghi nhận cần xác nhận lượng Kho thực nhận.");
-        Text("Lý do / ghi chú ghi thay *");var reason=new TextBox{Text=p.Handover?.RecordedReason??"",MaxLength=2000,AcceptsReturn=true,MinHeight=55,TextWrapping=TextWrapping.Wrap};body.Children.Add(reason);
+        Text("Lý do / ghi chú ghi thay *");var reason=new TextBox{Text=p.Handover?.RecordedReason??"",MaxLength=2000,AcceptsReturn=true,MinHeight=55,TextWrapping=TextWrapping.Wrap};renderTarget.Children.Add(reason);
         var inputs=new List<(ExecutionCargo Cargo,TextBox Quantity)>();
         foreach(var c in cargo)
         {
             Text($"{c.Code} · {c.Name}: đã lấy {c.CollectedQuantity} / đã giao {c.DeliveredQuantity} / phải nhận lại {c.CollectedQuantity-c.DeliveredQuantity} {c.Unit}; {c.CollectedWeightKg-c.DeliveredWeightKg} kg.");
-            var q=new TextBox{Text=RedeliveryPresentation.Number(c.CollectedQuantity-c.DeliveredQuantity),MaxWidth=240,HorizontalAlignment=HorizontalAlignment.Left};body.Children.Add(q);inputs.Add((c,q));
+            var q=new TextBox{Text=RedeliveryPresentation.Number(c.CollectedQuantity-c.DeliveredQuantity),MaxWidth=240,HorizontalAlignment=HorizontalAlignment.Left};renderTarget.Children.Add(q);inputs.Add((c,q));
         }
         async Task Write(Button button,bool prepare)
         {
@@ -206,9 +221,9 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         if(p.Handover is null)
         {
             var start=new Button{Content="Chuẩn bị hồ sơ nhận hàng",HorizontalAlignment=HorizontalAlignment.Left};
-            start.Click+=async(_,_)=>await Write(start,true);body.Children.Add(start);return;
+            start.Click+=async(_,_)=>await Write(start,true);renderTarget.Children.Add(start);return;
         }
-        var upload=new Button{Content="Tải ảnh nhận hàng thực tế",HorizontalAlignment=HorizontalAlignment.Left};body.Children.Add(upload);
+        var upload=new Button{Content="Tải ảnh nhận hàng thực tế",HorizontalAlignment=HorizontalAlignment.Left};renderTarget.Children.Add(upload);
         upload.Click+=async(_,_)=>
         {
             if(!Current(epoch,token)||busy||uncertain||writePending)return;
@@ -234,6 +249,6 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
             finally{if(ownsWrite){writePending=false;if(Current(epoch,token))busy=false;}}
         };
         var record=new Button{Content="Xác nhận ghi nhận bàn giao thay tài xế",HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=p.Handover.Evidence.Count>0};
-        record.Click+=async(_,_)=>await Write(record,false);body.Children.Add(record);
+        record.Click+=async(_,_)=>await Write(record,false);renderTarget.Children.Add(record);
     }
 }

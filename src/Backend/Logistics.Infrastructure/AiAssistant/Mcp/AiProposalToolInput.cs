@@ -28,6 +28,7 @@ internal static class AiProposalToolInput
                 ["clientKey"] = Key("Tham chiếu duy nhất của điểm, ví dụ lay_1 hoặc giao_1. Backend cấp UUID. Khi sửa, sao nguyên clientKey backend đã trả, không tự tạo UUID."),
                 ["stopType"] = Choice("PICKUP", "DELIVERY"),
                 ["sequenceNumber"] = Field("integer", "Thứ tự điểm, bắt đầu từ 1. Các điểm lấy đứng trước điểm giao."),
+                ["handlingProvider"] = Choice(["CUSTOMER", "COMPANY"], "Bên bốc/dỡ tại chính điểm này (CUSTOMER hoặc COMPANY); chưa biết thì bỏ qua."),
                 ["contactName"] = Field("string", "Người trực tiếp giao hoặc nhận hàng tại chính điểm này; bỏ nếu chưa biết.", nullable: true),
                 ["contactPhone"] = Field("string", "Số điện thoại của người liên hệ tại chính điểm này, giữ 0 đầu; bỏ nếu chưa biết.", nullable: true),
                 ["address"] = Text(), ["note"] = Text(),
@@ -61,9 +62,10 @@ internal static class AiProposalToolInput
         if (description is not null) schema["description"] = description;
         return schema;
     }
-    private static JsonObject Choice(params string[] values)
+    private static JsonObject Choice(params string[] values) => Choice(values, null);
+    private static JsonObject Choice(string[] values, string? description)
     {
-        var schema = Field("string");
+        var schema = Field("string", description);
         schema["enum"] = new JsonArray(values.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
         return schema;
     }
@@ -124,9 +126,10 @@ internal static class AiProposalToolInput
     private static void CheckValue(JsonElement value, JsonElement schema, string path, string field)
     {
         var declared = schema.GetProperty("type");
-        var nullable = declared.ValueKind == JsonValueKind.Array;
+        var nullableArray = declared.ValueKind == JsonValueKind.Array;
+        var nullable = nullableArray || field == "handlingProvider";
         if (nullable && value.ValueKind == JsonValueKind.Null) return;
-        var type = (nullable ? declared[0] : declared).GetString();
+        var type = (nullableArray ? declared[0] : declared).GetString();
         var expected = type switch
         {
             "object" => "Đối tượng JSON.",
@@ -199,6 +202,7 @@ internal static class AiProposalToolInput
         foreach (var row in json["stops"]!.AsArray().Concat(json["cargoLots"]!.AsArray()).OfType<JsonObject>())
         {
             row.Remove("volumeM3"); // Historical proposals remain readable; never sent as a model input.
+            if (row["handlingProvider"] is null) row.Remove("handlingProvider");
             foreach (var field in PrivateFields) row.Remove(field);
         }
         return json;

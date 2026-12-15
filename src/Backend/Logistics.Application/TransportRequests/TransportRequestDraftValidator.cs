@@ -6,7 +6,7 @@ namespace Logistics.Application.TransportRequests;
 public static class TransportRequestDraftValidator
 {
     public static IReadOnlyDictionary<string, string[]> Validate(
-        TransportRequestDraftInput request, TimeProvider? clock = null)
+        TransportRequestDraftInput request, TimeProvider? clock = null, bool requireHandling = true)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -78,6 +78,8 @@ public static class TransportRequestDraftValidator
                 var prefix = $"Stops[{index}]";
 
                 ValidateObject(stop, prefix);
+                if (Logistics.Contracts.Quotations.HandlingProviderValidation.Error(stop.HandlingProvider, requireHandling || stop.Id is null) is { } handlingError)
+                    AddError($"{prefix}.HandlingProvider", handlingError);
 
                 // SQL lưu tọa độ dạng numeric(9,6).
                 // Không âm thầm làm tròn vị trí người dùng chọn.

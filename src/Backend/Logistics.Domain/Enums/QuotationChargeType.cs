@@ -8,5 +8,6 @@ public enum QuotationChargeType
     ExtraStop = 4,
     SpecialHandling = 5,
     Discount = 6,
-    Adjustment = 7
+    Adjustment = 7,
+    TripFare = 8
 }

@@ -142,6 +142,11 @@ internal sealed class SqlSchemaReference
                 if(result.Tables.TryGetValue(check.Groups[1].Value,out var table)) table.Checks[check.Groups[2].Value]=NormalizeWhitespace(check.Groups[3].Value);
         }
         result.Tables["contracts"].Columns.Add("deposit_due_at",new Column("timestamptz",true,null));
+        var routePricing = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261213_170000_LOG_37_route_pricing.sql"));
+        foreach (Match addition in Regex.Matches(routePricing, @"ALTER TABLE public\.(\w+) ADD COLUMN (\w+) (jsonb);"))
+            result.Tables[addition.Groups[1].Value].Columns.Add(addition.Groups[2].Value, new Column(addition.Groups[3].Value, true, null));
+        foreach (Match check in Regex.Matches(routePricing, @"ALTER TABLE public\.(\w+) ADD CONSTRAINT (\w+)\s+CHECK \((.*?)\);", RegexOptions.Singleline))
+            result.Tables[check.Groups[1].Value].Checks[check.Groups[2].Value] = NormalizeWhitespace(check.Groups[3].Value);
         var depositSql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261101_010000_LOG_26_deposit_payment.sql"));
         var linkDefinition = Regex.Match(depositSql, @"CREATE TABLE public\.contract_deposit_links \((.*?)\r?\n\);", RegexOptions.Singleline);
         if (!linkDefinition.Success) throw new InvalidOperationException("Missing LOG-26 deposit link table.");
@@ -318,7 +323,7 @@ internal sealed class SqlSchemaReference
             var columns=SplitExpressions(index.Groups[2].Value);
             payments.Indexes.Add(new Index(index.Groups[1].Value,columns,true,index.Groups[3].Value,new bool[columns.Length]));
         }
-        var failureSql=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261211_090000_LOG_39_incident_failed_trip.sql"));
+        var failureSql=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261216_090000_LOG_39_incident_failed_trip.sql"));
         var statusCheck=Regex.Match(failureSql,@"ADD CONSTRAINT trips_status_check CHECK\s*\((.*?)\);",RegexOptions.Singleline);
         Assert.True(statusCheck.Success);
         result.Tables["trips"].Checks["trips_status_check"]=NormalizeWhitespace(statusCheck.Groups[1].Value);

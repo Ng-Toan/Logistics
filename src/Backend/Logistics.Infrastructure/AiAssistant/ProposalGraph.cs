@@ -16,7 +16,7 @@ internal static class ProposalGraph
         foreach (var s in input.Stops.OrderBy(s => s.SequenceNumber))
         {
             keys.TryAdd(s.ClientKey, ++number);
-            graph.Stops.Add(new RequestStop { Id = number, StopType = s.StopType == "PICKUP" ? StopType.Pickup : StopType.Delivery,
+            graph.Stops.Add(new RequestStop { HandlingProvider = s.HandlingProvider, Id = number, StopType = s.StopType == "PICKUP" ? StopType.Pickup : StopType.Delivery,
                 SequenceNumber = s.SequenceNumber, Address = s.Address, Latitude = s.Latitude ?? 0, Longitude = s.Longitude ?? 0,
                 LocationConfirmedAt = s.Latitude is null || s.Longitude is null || string.IsNullOrEmpty(s.LocationConfirmationToken) ? null : locations.Validate(s) });
         }

@@ -24,6 +24,7 @@ public sealed class QuotationsController(IQuotationReadService service, IQuotati
         [FromServices] IQuotationRevisionService revisions, CancellationToken ct)
     {
         ValidateMoney(input);
+        RequireRoutePricing(input);
         var actor = Actor();
         return Ok(await commands.RunAsync(actor, "POST", $"/api/quotations/{id}/revisions", Key(), input,
             _ => revisions.CreateAsync(id, actor, input, ct), ct));
@@ -55,6 +56,7 @@ public sealed class QuotationsController(IQuotationReadService service, IQuotati
     public async Task<ActionResult<QuotationDetailResponse>> Create(CreateQuotationDraftRequest input, CancellationToken ct)
     {
         ValidateMoney(input);
+        RequireRoutePricing(input);
         var result = await commands.RunAsync(Actor(), "POST", "/api/quotations", Key(), input,
             _ => drafts.CreateAsync(input, ct), ct);
         return CreatedAtAction(nameof(GetById), new { id = result.Quotation.Id }, result);
@@ -91,8 +93,13 @@ public sealed class QuotationsController(IQuotationReadService service, IQuotati
     [HttpPost("{id:long:min(1)}/internal-review/return")]
     public Task<QuotationDetailResponse> ReturnReview(long id, ReturnInternalReviewRequest input,
         [FromServices] IInternalReviewService reviews, CancellationToken ct)
-        => commands.RunAsync(Actor(), "POST", $"/api/quotations/{id}/internal-review/return", Key(), input,
-            _ => reviews.ReviewQuotationAsync(id, input.RowVersion, InternalReviewAction.Return, input.Reason, ct), ct);
+    {
+        if (QuotationReviewValidation.ReasonError(input.Reason) is { } error)
+            throw new Logistics.Application.Common.Exceptions.ValidationException(
+                new Dictionary<string, string[]> { [nameof(input.Reason)] = [error] });
+        return commands.RunAsync(Actor(), "POST", $"/api/quotations/{id}/internal-review/return", Key(), input,
+            _ => reviews.ReviewQuotationAsync(id, input.RowVersion, InternalReviewAction.Return, input.Reason.Trim(), ct), ct);
+    }
 
     private string Key() => Request.Headers["Idempotency-Key"].ToString();
     private long Actor()
@@ -100,6 +107,12 @@ public sealed class QuotationsController(IQuotationReadService service, IQuotati
         var value = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         return long.TryParse(value, out var id) && id > 0 ? id : throw new UnauthorizedAccessException();
     }
+    private static void RequireRoutePricing(QuotationDraftInput input)
+    {
+        if (!input.UseRoutePricing)
+            throw new Logistics.Application.Common.Exceptions.BadRequestException("Báo giá mới phải dùng bảng giá theo tuyến. Hãy chọn nhóm xe và tính cước.");
+    }
+
     private static void ValidateMoney(QuotationDraftInput input)
     {
         var result = QuotationAmountCalculator.Calculate(input);

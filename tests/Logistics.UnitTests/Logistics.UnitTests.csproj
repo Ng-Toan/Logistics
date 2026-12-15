@@ -11,6 +11,7 @@
   <ItemGroup><None Include="..\..\database\migrations\20261127_090000_LOG_31_depot_chain_and_buffer_policy.sql" Link="Schema/20261127_090000_LOG_31_depot_chain_and_buffer_policy.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\database\migrations\20261213_170000_LOG_37_route_pricing.sql" Link="Schema\20261213_170000_LOG_37_route_pricing.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\database\migrations\20261124_210000_LOG_30_shared_trip_planning.sql" Link="Schema\20261124_210000_LOG_30_shared_trip_planning.sql" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\ViewModels\ScheduleOperationState.cs" Link="Schedules/ScheduleOperationState.cs" />
     <Compile Include="..\..\src\Frontend\Logistics.Admin.Wpf\Services\Authentication*.cs" Link="Authentication/%(Filename)%(Extension)" />
@@ -76,4 +77,4 @@
     <None Include="..\..\database\migrations\20261208_120000_LOG_34_final_payment.sql" Link="Schema\20261208_120000_LOG_34_final_payment.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-<ItemGroup><None Include="../../database/migrations/20261211_090000_LOG_39_incident_failed_trip.sql" Link="Schema/20261211_090000_LOG_39_incident_failed_trip.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>
+<ItemGroup><None Include="../../database/migrations/20261216_090000_LOG_39_incident_failed_trip.sql" Link="Schema/20261216_090000_LOG_39_incident_failed_trip.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>

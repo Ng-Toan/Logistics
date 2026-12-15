@@ -208,7 +208,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     public async Task IncidentFailureMigrationFreshUpgradeRerunPreservesJournalAndExistingCannotContinueReport()
     {
         await using var f=await ReturnSourceFixture.CreateAsync(beforeLog39:true);var catalog=new MigrationCatalog();
-        var migration=Assert.Single(catalog.Scripts,s=>s.Name=="20261211_090000_LOG_39_incident_failed_trip.sql");
+        var migration=Assert.Single(catalog.Scripts,s=>s.Name=="20261216_090000_LOG_39_incident_failed_trip.sql");
         Assert.True(Array.IndexOf(catalog.Scripts.ToArray(),migration)<catalog.Scripts.Count-1);
         var (trip,incident)=await FailureTrip(f);
         await f.ApplyAsync(migration);
@@ -313,7 +313,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     }
 
     [Log31Fact]
-    public Task IncidentRecoveryMigrationFreshUpgradeAndRerunPreserveHistory()=>VerifyForward("20261211_110000_LOG_39_failed_trip_location_and_stock.sql");
+    public Task IncidentRecoveryMigrationFreshUpgradeAndRerunPreserveHistory()=>VerifyForward("20261216_090001_LOG_39_failed_trip_location_and_stock.sql");
 
     [Log31Fact]
     public async Task IncidentFailureAfterZeroPickupCanConfirmLocationWithoutFakeHandoverOrCompletion()

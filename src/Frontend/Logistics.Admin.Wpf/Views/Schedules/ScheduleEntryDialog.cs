@@ -15,7 +15,8 @@ internal sealed class ScheduleEntryDialog : Window
 
     private sealed record DriverOption(DriverListItemResponse Driver)
     {
-        public override string ToString() => $"{Driver.DriverCode} · {Driver.FullName}";
+        public string Label => $"{Driver.DriverCode} · {Driver.FullName}{(Driver.AccountStatus == "LOCKED" ? " · Đã khóa" : "")}";
+        public override string ToString() => Label;
     }
 
     private readonly ComboBox _driver = new();
@@ -27,6 +28,10 @@ internal sealed class ScheduleEntryDialog : Window
     private readonly TextBox _endTime = new() { Text = "23:59" };
     private readonly TextBox _note = new();
     private readonly DateOnly _weekStart;
+    private readonly IReadOnlyList<DriverListItemResponse> _drivers;
+    private readonly long? _existingDriverId;
+    private readonly TextBlock _error;
+    private bool _populatingDrivers;
 
     public WorkScheduleEntryInput? Result { get; private set; }
 
@@ -37,40 +42,12 @@ internal sealed class ScheduleEntryDialog : Window
         bool requireShift = false)
     {
         _weekStart = weekStart;
+        _drivers = drivers;
+        _existingDriverId = existing?.DriverId;
         Title = existing is null ? "Thêm phân ca hoặc nghỉ phép" : "Sửa mục lịch";
-        Width = 500;
-        Height = 630;
-        MinWidth = 440;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ResizeMode = ResizeMode.NoResize;
-        Background = System.Windows.Media.Brushes.White;
-
-        var root = new DockPanel { Margin = new Thickness(22) };
-        Content = root;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(buttons, Dock.Bottom);
-        root.Children.Add(buttons);
-        var cancel = new Button { Content = "Hủy", Width = 90, Margin = new Thickness(0, 12, 8, 0), Padding = new Thickness(8) };
-        cancel.Click += (_, _) => DialogResult = false;
-        buttons.Children.Add(cancel);
-        var save = new Button { Content = "Lưu", Width = 90, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(8) };
-        save.Click += Save_Click;
-        buttons.Children.Add(save);
-
-        var body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        root.Children.Add(body);
         var fields = new StackPanel();
-        body.Content = fields;
-        fields.Children.Add(new TextBlock
-        {
-            Text = $"Kỳ {weekStart:dd/MM/yyyy} – {weekStart.AddDays(6):dd/MM/yyyy}",
-            FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12)
-        });
-
-        foreach (var item in drivers.Where(x => x.EmploymentStatus != "TERMINATED")
-                     .OrderBy(x => x.FullName))
-            _driver.Items.Add(new DriverOption(item));
-        AddField(fields, "Tài xế", _driver);
+        _error = ScheduleDialogLayout.Build(this,Title,$"Kỳ {weekStart:dd/MM/yyyy} – {weekStart.AddDays(6):dd/MM/yyyy}",fields,Save_Click);
+        AddField(fields, "Tài xế *", _driver);
         _kind.Items.Add(new Option("SHIFT", "Ca làm việc"));
         if (!requireShift)
         {
@@ -101,7 +78,7 @@ internal sealed class ScheduleEntryDialog : Window
         AddField(fields, "Ghi chú", _note);
         fields.Children.Add(new TextBlock
         {
-            Text = "Ca làm việc dùng giờ cố định. Nghỉ phép có thể nhập khoảng giờ; ngày nghỉ luôn tính trọn ngày.",
+            Text = "Ca làm việc chỉ dành cho tài xế đang làm và tài khoản hoạt động. Tài khoản đã khóa vẫn có thể ghi nhận nghỉ phép hoặc ngày nghỉ.",
             TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.DimGray,
             Margin = new Thickness(0, 8, 0, 0)
         });
@@ -128,17 +105,30 @@ internal sealed class ScheduleEntryDialog : Window
         UpdateControls();
     }
 
-    private static void AddField(Panel panel, string label, Control control)
+    private void AddField(Panel panel, string label, Control control)
     {
-        panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 8, 0, 4) });
-        control.MinHeight = 30;
-        panel.Children.Add(control);
+        var name = ReferenceEquals(control,_driver) ? "ScheduleDriverBox" : ReferenceEquals(control,_kind) ? "EntryKindBox"
+            : ReferenceEquals(control,_shift) ? "ShiftBox" : ReferenceEquals(control,_startDate) ? "StartDateBox"
+            : ReferenceEquals(control,_endDate) ? "EndDateBox" : ReferenceEquals(control,_startTime) ? "StartTimeBox"
+            : ReferenceEquals(control,_endTime) ? "EndTimeBox" : "NoteBox";
+        ScheduleDialogLayout.Field(this,panel,label,name,control);
     }
 
     private void UpdateControls()
     {
         var code = (_kind.SelectedItem as Option)?.Code;
         var shift = code == "SHIFT";
+        if (!_populatingDrivers)
+        {
+            _populatingDrivers = true;
+            var selectedId = (_driver.SelectedItem as DriverOption)?.Driver.Id ?? _existingDriverId;
+            _driver.Items.Clear();
+            foreach (var item in _drivers.Where(d => d.EmploymentStatus != "TERMINATED"
+                && (!shift || d.EmploymentStatus == "ACTIVE" && d.AccountStatus == "ACTIVE" || d.Id == _existingDriverId)).OrderByDescending(d => d.Id))
+                _driver.Items.Add(new DriverOption(item));
+            _driver.SelectedItem = _driver.Items.Cast<DriverOption>().FirstOrDefault(d => d.Driver.Id == selectedId);
+            _populatingDrivers = false;
+        }
         _shift.IsEnabled = shift;
         _endDate.IsEnabled = !shift;
         _startTime.IsEnabled = code == "LEAVE";
@@ -147,12 +137,17 @@ internal sealed class ScheduleEntryDialog : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
+        ScheduleDialogLayout.Error(_error,null);
         if (_driver.SelectedItem is not DriverOption selectedDriver
             || _kind.SelectedItem is not Option kind
             || _startDate.SelectedDate is not DateTime startDate)
         {
-            MessageBox.Show(this, "Hãy chọn tài xế, loại mục lịch và ngày bắt đầu.", "Thiếu thông tin",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            ScheduleDialogLayout.Error(_error,"Hãy chọn tài xế, loại mục lịch và ngày bắt đầu.");
+            return;
+        }
+        if (kind.Code == "SHIFT" && (selectedDriver.Driver.AccountStatus != "ACTIVE" || selectedDriver.Driver.EmploymentStatus != "ACTIVE"))
+        {
+            ScheduleDialogLayout.Error(_error,"Chỉ tài xế đang làm và tài khoản hoạt động mới được phân ca. Hãy kiểm tra trạng thái tài xế và tài khoản trước khi phân ca.");
             return;
         }
         DateTimeOffset start;
@@ -165,8 +160,7 @@ internal sealed class ScheduleEntryDialog : Window
             if (startDate.DayOfWeek == DayOfWeek.Sunday
                 || (startDate.DayOfWeek == DayOfWeek.Saturday && shiftCode == "NIGHT"))
             {
-                MessageBox.Show(this, "Chủ nhật và ca tối thứ Bảy không được xếp tài xế.", "Không thể xếp ca",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                ScheduleDialogLayout.Error(_error,"Chủ nhật và ca tối thứ Bảy không được xếp tài xế.");
                 return;
             }
             var startHour = shiftCode switch { "MORNING" => 6, "AFTERNOON" => 14, _ => 22 };
@@ -177,8 +171,7 @@ internal sealed class ScheduleEntryDialog : Window
         {
             if (_endDate.SelectedDate is not DateTime endDate || endDate.Date < startDate.Date)
             {
-                MessageBox.Show(this, "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.", "Ngày kết thúc chưa đúng",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                ScheduleDialogLayout.Error(_error,"Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.");
                 return;
             }
             start = new DateTimeOffset(startDate.Date, TimeSpan.FromHours(7));
@@ -190,16 +183,14 @@ internal sealed class ScheduleEntryDialog : Window
                 || !TimeOnly.TryParseExact(_startTime.Text.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var startTime)
                 || !TimeOnly.TryParseExact(_endTime.Text.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var endTime))
             {
-                MessageBox.Show(this, "Hãy chọn ngày hợp lệ và nhập giờ nghỉ theo dạng HH:mm.", "Ngày giờ chưa đúng",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                ScheduleDialogLayout.Error(_error,"Hãy chọn ngày hợp lệ và nhập giờ nghỉ theo dạng HH:mm.");
                 return;
             }
             start = new DateTimeOffset(startDate.Date.Add(startTime.ToTimeSpan()), TimeSpan.FromHours(7));
             end = new DateTimeOffset(endDate.Date.Add(endTime.ToTimeSpan()), TimeSpan.FromHours(7));
             if (end <= start)
             {
-                MessageBox.Show(this, "Giờ kết thúc phải sau giờ bắt đầu.", "Khoảng giờ chưa đúng",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                ScheduleDialogLayout.Error(_error,"Giờ kết thúc phải sau giờ bắt đầu.");
                 return;
             }
         }
@@ -207,8 +198,7 @@ internal sealed class ScheduleEntryDialog : Window
             || DateOnly.FromDateTime(start.Date) < _weekStart
             || DateOnly.FromDateTime(end.Date) > _weekStart.AddDays(6))
         {
-            MessageBox.Show(this, "Chỉ được thêm hoặc sửa mục chưa bắt đầu và nằm trong tuần đã chọn.",
-                "Ngoài thời gian cho phép", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ScheduleDialogLayout.Error(_error,"Chỉ được thêm hoặc sửa mục chưa bắt đầu và nằm trong tuần đã chọn.");
             return;
         }
         Result = new WorkScheduleEntryInput(

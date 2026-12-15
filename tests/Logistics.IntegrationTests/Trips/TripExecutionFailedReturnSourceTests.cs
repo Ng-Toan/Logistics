@@ -14,11 +14,19 @@ namespace Logistics.IntegrationTests.Trips;
 
 public sealed partial class TripExecutionPostgreSqlTests
 {
-    [Theory]
-    [InlineData(false,false)]
-    [InlineData(true,false)]
-    [InlineData(true,true)]
-    public async Task FailedHistoryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirm(bool redelivery,bool adminReceipt)
+    [Log31Fact]
+    public Task FailedHistoryWithoutRedeliveryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirm()
+        => RunFailedHistoryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirmAsync(redelivery: false, adminReceipt: false);
+
+    [Log31Fact]
+    public Task FailedHistoryWithDriverRedeliveryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirm()
+        => RunFailedHistoryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirmAsync(redelivery: true, adminReceipt: false);
+
+    [Log31Fact]
+    public Task FailedHistoryWithAdminHandoverAllowsLatestDeliveredWorkToStartReturnGpsAndConfirm()
+        => RunFailedHistoryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirmAsync(redelivery: true, adminReceipt: true);
+
+    private async Task RunFailedHistoryAllowsLatestDeliveredWorkToStartReturnGpsAndConfirmAsync(bool redelivery,bool adminReceipt)
     {
         await using var f=await ReturnSourceFixture.CreateAsync();
         var (failed,incident)=await FailureTrip(f);
@@ -145,7 +153,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     }
 
     [Log31Fact]
-    public Task FailedHistoryReturnMigrationFreshUpgradeRerunPreservesJournalAndData()=>VerifyForward("20261213_180000_LOG_39_failed_history_depot_return.sql");
+    public Task FailedHistoryReturnMigrationFreshUpgradeRerunPreservesJournalAndData()=>VerifyForward("20261216_090003_LOG_39_failed_history_depot_return.sql");
 
     [Log31Fact]
     public async Task FailedHistoryGpsProviderRejectsChangedBasisWithoutReplacingSavedReturn()

@@ -129,7 +129,7 @@ internal sealed partial class AiAssistantService
         var payload = AiJson.Read<CreateTransportRequestDraftRequest>(proposal.Payload);
         var validation = await ValidateAsync(payload, ct);
         var result = await planner.PreviewAiProposalAsync(payload, locations, proposal.Fingerprint, proposal.Version, input,
-            validation.Issues.Where(issue => !issue.Field.EndsWith(".ContactName", StringComparison.Ordinal) &&
+            validation.Issues.Where(issue => !issue.Field.EndsWith(".HandlingProvider", StringComparison.Ordinal) && !issue.Field.EndsWith(".ContactName", StringComparison.Ordinal) &&
                 !issue.Field.EndsWith(".ContactPhone", StringComparison.Ordinal))
                 .Select(i => new PlanningIssue(i.Field, i.Message)).ToArray(), area, routeSuggestion, ct, reference);
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))

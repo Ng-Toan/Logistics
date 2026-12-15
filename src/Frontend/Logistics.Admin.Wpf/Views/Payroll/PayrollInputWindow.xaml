@@ -1,0 +1,19 @@
+<Window x:Class="Logistics.Admin.Wpf.Views.Payroll.PayrollInputWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Width="610" SizeToContent="Height" MaxHeight="690" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="#F5F7FB">
+ <Window.Resources><ResourceDictionary Source="../Quotes/QuoteStyles.xaml"/></Window.Resources>
+ <DockPanel Margin="20">
+  <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+   <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource Heading}"/>
+   <TextBlock x:Name="HintText" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+  </StackPanel>
+  <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+   <TextBlock x:Name="Error" Foreground="#A52222" TextWrapping="Wrap" Margin="0,0,0,8"/>
+   <WrapPanel HorizontalAlignment="Right">
+    <Button IsCancel="True" Content="Hủy" Margin="0,0,8,0"/>
+    <Button IsDefault="True" Content="Xác nhận" Style="{StaticResource Primary}" Click="Confirm_Click"/>
+   </WrapPanel>
+  </StackPanel>
+  <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Fields"/></ScrollViewer>
+ </DockPanel>
+</Window>

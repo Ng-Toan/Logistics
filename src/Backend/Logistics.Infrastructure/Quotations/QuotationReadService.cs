@@ -18,7 +18,10 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
         if (page < 1) throw new BadRequestException("Trang không hợp lệ.");
         var source = db.TransportRequests.AsNoTracking().ForStaff(actor).Where(r => r.Status == TransportRequestStatus.Approved
             && r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null && r.DeletedAt == null
-            && r.Customer.IsActive && r.Customer.EmailVerifiedAt != null);
+            && r.Customer.IsActive && r.Customer.EmailVerifiedAt != null
+            && !db.Contracts.Any(c => c.RequestId == r.Id
+                && (c.Status == ContractStatus.Active || c.AcceptedAt != null
+                    || db.ContractSigningRecordRecords.Any(s => s.ContractId == c.Id))));
         var text = search?.Trim();
         if (!string.IsNullOrEmpty(text)) source = source.Where(r => r.RequestCode.Contains(text) || r.Customer.CustomerName.Contains(text));
         var total = await source.LongCountAsync(ct);
@@ -63,11 +66,12 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
                 i.ChargeType.ToString(), i.Description, i.Quantity, i.UnitPrice, i.Amount, i.SequenceNumber))
             .ToArrayAsync(cancellationToken);
         var decision = await db.QuotationResponses.AsNoTracking().SingleOrDefaultAsync(r => r.QuotationId == id, cancellationToken);
-        return new(Summary(quote, quote.Request.RequestCode, quote.Request.Customer.CustomerName), quote.PricingRuleId,
+        return new QuotationDetailResponse(Summary(quote, quote.Request.RequestCode, quote.Request.Customer.CustomerName), quote.PricingRuleId,
             quote.PricingRule?.RuleCode, quote.Request.Customer.Email, quote.Request.Customer.Phone,
             quote.Request.Customer.IsActive, quote.Request.Customer.EmailVerifiedAt.HasValue,
             quote.CreatedAt, quote.UpdatedAt, items, decision is null ? null : new(decision.ResponseType.ToString(),
-                decision.CustomerComment, decision.RespondedEmail, decision.RespondedAt));
+                decision.CustomerComment, decision.RespondedEmail, decision.RespondedAt))
+            { Route = QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson) };
     }
     private IQueryable<Quotation> ScopedQuotations()
     {

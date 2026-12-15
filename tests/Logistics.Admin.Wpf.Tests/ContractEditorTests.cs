@@ -18,6 +18,52 @@ public sealed class ContractEditorWindowCollection
 [Collection("Contract editor window")]
 public sealed class ContractEditorTests
 {
+ [Theory]
+ [InlineData("CustomerAddress")] [InlineData("CustomerRepresentative")] [InlineData("CustomerTitle")]
+ [InlineData("IssuerName")] [InlineData("IssuerAddress")] [InlineData("IssuerRepresentative")]
+ [InlineData("IssuerTitle")] [InlineData("LegalTerms")] [InlineData("Notes")]
+ [InlineData("IssuerTaxCode")] [InlineData("IssuerPhone")]
+ public async Task Invalid_contract_fields_have_inline_errors_and_are_not_sent(string field)
+ {
+  var api=new Client();var vm=new ContractEditorViewModel(api){NewQuotationId=1};
+  var property=typeof(ContractEditorViewModel).GetProperty(field)!;
+  property.SetValue(vm,"123123");
+  Assert.NotEmpty(vm[field]);await vm.SaveAsync();
+  Assert.Equal(0,api.Writes);Assert.Equal("123123",property.GetValue(vm));Assert.Contains("Terms."+field,vm.Message);
+ }
+ [Fact]public async Task Valid_phone_and_branch_tax_are_normalized_before_sending_without_version()
+ {
+  var api=new Client();var vm=new ContractEditorViewModel(api){NewQuotationId=1,IssuerName="Công ty 3M",IssuerPhone=" +84901234567 ",IssuerTaxCode="1234567890-001",Notes="Giao 2 đợt"};
+  Assert.Empty(vm[nameof(vm.IssuerPhone)]);Assert.Empty(vm[nameof(vm.IssuerTaxCode)]);
+  await vm.SaveAsync();var input=Assert.IsType<CreateContractInput>(api.Input);
+  Assert.Equal("0901234567",input.Terms.IssuerPhone);Assert.Equal("1234567890001",input.Terms.IssuerTaxCode);Assert.Empty(input.Terms.LegalTermsVersion);
+ }
+ [Fact]public void Contract_form_shows_field_error_and_clears_it_after_correction()
+ {
+  Exception? failure=null;
+  var thread=new Thread(()=>
+  {
+   ContractEditorWindow? window=null;
+   try
+   {
+    var vm=new ContractEditorViewModel(new Client());vm.LoadAsync(1).GetAwaiter().GetResult();window=new(vm){Opacity=0,ShowInTaskbar=false};
+    window.Show();window.UpdateLayout();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);
+    var input=Assert.IsType<TextBox>(window.FindName("IssuerNameInput"));
+    var error=Assert.IsType<StackPanel>(input.Parent).Children.OfType<TextBlock>().Last();
+    void Bind(){input.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);}
+    vm.ActionAsync("export").GetAwaiter().GetResult();Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ContextIdle);
+    Assert.True(Validation.GetHasError(input));Assert.Contains("Vui lòng nhập",error.Text);
+    input.Text="123123";Bind();
+    Assert.Equal("123123",vm.IssuerName);Assert.True(Validation.GetHasError(input));Assert.Contains("chữ cái",error.Text);Assert.Equal(Visibility.Visible,error.Visibility);
+    input.Text="Công ty 3M";Bind();
+    Assert.False(Validation.GetHasError(input));Assert.Empty(error.Text);Assert.Equal(Visibility.Collapsed,error.Visibility);
+   }
+   catch(Exception ex){failure=ex;}
+   finally{window?.Close();}
+  }){IsBackground=true};
+  thread.SetApartmentState(ApartmentState.STA);thread.Start();Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
+  if(failure is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+ }
  [Theory][InlineData("INDIVIDUAL","Collapsed")][InlineData("BUSINESS","Visible")][InlineData(null,"Collapsed")]
  public async Task Customer_type_is_read_only_and_controls_business_fields(string? type,string visibility)
  {
@@ -232,6 +278,17 @@ public sealed class ContractEditorTests
   public Task<byte[]> DownloadAsync(long id,long file)=>Task.FromResult(Array.Empty<byte>());
   public Task<string> DepositAsync(long id)=>throw new AuthenticationApiException("Chưa tích hợp Khiêm",HttpStatusCode.ServiceUnavailable);
   public Task<string> CheckDepositAsync(long id)=>DepositAsync(id);
+ }
+ [Theory][InlineData("")][InlineData("legacy-v1")]
+ public async Task Saving_contract_without_version_input_preserves_existing_terms_metadata(string version)
+ {
+  var api=new Client{Value=Detail() with {Terms=new(){LegalTerms="Điều khoản hợp đồng đã được lưu.",LegalTermsVersion=version}}};
+  var vm=new ContractEditorViewModel(api);await vm.LoadAsync(1);
+  vm.Notes="Bổ sung ghi chú";await vm.SaveAsync();
+  var input=Assert.IsType<UpdateContractInput>(api.Input);
+  Assert.Equal(version,input.Terms.LegalTermsVersion);
+  Assert.Equal("Điều khoản hợp đồng đã được lưu.",input.Terms.LegalTerms);
+  Assert.Equal(1,api.Writes);
  }
  [Fact]public async Task Phone_edges_are_trimmed_in_contract_input_only()
  {

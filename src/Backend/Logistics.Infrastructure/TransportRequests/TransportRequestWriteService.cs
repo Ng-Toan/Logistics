@@ -138,6 +138,7 @@ public sealed partial class TransportRequestWriteService(
                         ? StopType.Pickup
                         : StopType.Delivery,
                     SequenceNumber = input.SequenceNumber,
+                    HandlingProvider = input.HandlingProvider,
                     ContactName = input.ContactName.Trim(),
                     ContactPhone = input.ContactPhone.Trim(),
                     Address = input.Address.Trim(),

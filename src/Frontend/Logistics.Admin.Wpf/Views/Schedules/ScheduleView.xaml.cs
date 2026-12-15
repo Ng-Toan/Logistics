@@ -30,6 +30,8 @@ public partial class ScheduleView : UserControl
     private bool _busy => _operations.IsBusy;
     private bool _loadSucceeded;
     private bool _updatingDriverFilter;
+    private string _appliedSearch = "";
+    private string _appliedDetailSearch = "";
 
     private sealed record DriverFilterOption(long? DriverId, string Label)
     {
@@ -51,11 +53,13 @@ public partial class ScheduleView : UserControl
         public string Note => Entry.Note ?? string.Empty;
     }
 
-    public ScheduleView()
+    public ScheduleView() : this(App.Services.GetRequiredService<IWorkScheduleApiClient>(),App.Services.GetRequiredService<IDriverApiClient>()) { }
+
+    internal ScheduleView(IWorkScheduleApiClient client, IDriverApiClient drivers)
     {
         InitializeComponent();
-        _client = App.Services.GetRequiredService<IWorkScheduleApiClient>();
-        _drivers = App.Services.GetRequiredService<IDriverApiClient>();
+        _client = client;
+        _drivers = drivers;
         var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(VietnamOffset).DateTime);
         _weekStart = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
         Unloaded += (_, _) => { _loaded = false; _operations.Invalidate(); };
@@ -289,12 +293,38 @@ public partial class ScheduleView : UserControl
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (WeekGrid is not null) Draw();
+        if (SearchScheduleButton is null) return;
+        SearchScheduleButton.IsEnabled = !string.IsNullOrWhiteSpace(SearchBox.Text);
+        if (string.IsNullOrWhiteSpace(SearchBox.Text) && WeekGrid is not null) { _appliedSearch = ""; Draw(); }
+    }
+
+    private void SearchSchedule_Click(object sender, RoutedEventArgs e)
+    {
+        _appliedSearch = SearchBox.Text.Trim();
+        Draw();
+    }
+    private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || string.IsNullOrWhiteSpace(SearchBox.Text)) return;
+        SearchSchedule_Click(sender,e);e.Handled = true;
     }
 
     private void DetailSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (EntryGrid is not null) RefreshDetailEntries(GetVisibleWeekEntries());
+        if (SearchDetailButton is null) return;
+        SearchDetailButton.IsEnabled = !string.IsNullOrWhiteSpace(DetailSearchBox.Text);
+        if (string.IsNullOrWhiteSpace(DetailSearchBox.Text) && EntryGrid is not null) { _appliedDetailSearch = ""; RefreshDetailEntries(GetVisibleWeekEntries()); }
+    }
+
+    private void SearchDetail_Click(object sender, RoutedEventArgs e)
+    {
+        _appliedDetailSearch = DetailSearchBox.Text.Trim();
+        RefreshDetailEntries(GetVisibleWeekEntries());
+    }
+    private void DetailSearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || string.IsNullOrWhiteSpace(DetailSearchBox.Text)) return;
+        SearchDetail_Click(sender,e);e.Handled = true;
     }
 
     private void DriverFilterBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -305,7 +335,7 @@ public partial class ScheduleView : UserControl
 
     private WorkScheduleEntryResponse[] GetVisibleWeekEntries()
     {
-        var keyword = SearchBox?.Text.Trim() ?? string.Empty;
+        var keyword = _appliedSearch;
         return (_week?.Entries ?? [])
             .Where(x => keyword.Length == 0
                 || x.DriverName.Contains(keyword, StringComparison.CurrentCultureIgnoreCase)
@@ -335,7 +365,7 @@ public partial class ScheduleView : UserControl
 
     private void RefreshDetailEntries(IReadOnlyList<WorkScheduleEntryResponse> entries)
     {
-        var keyword = DetailSearchBox.Text.Trim();
+        var keyword = _appliedDetailSearch;
         var driverId = (DriverFilterBox.SelectedItem as DriverFilterOption)?.DriverId;
         var filtered = entries.Where(x => (!driverId.HasValue || x.DriverId == driverId.Value)
             && (keyword.Length == 0
@@ -383,6 +413,7 @@ public partial class ScheduleView : UserControl
         var entries = GetVisibleWeekEntries();
         InfoText.Text = _week?.Schedule is null
             ? "Tuần này chưa có lịch trong hệ thống."
+            : entries.Length == 0 && _appliedSearch.Length > 0 ? "Không tìm thấy tài xế phù hợp trong lịch tuần đang xem."
             : $"{entries.Count(x => x.EntryType == "SHIFT")} lượt phân ca · {entries.Count(x => x.EntryType == "LEAVE")} lượt nghỉ phép · {entries.Count(x => x.EntryType == "DAY_OFF")} ngày nghỉ";
 
         PopulateDetailDrivers(entries);

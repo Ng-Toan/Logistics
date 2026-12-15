@@ -35,7 +35,8 @@ public sealed class QuotationPublicReplyService(LogisticsDbContext db, TimeProvi
         return new(quote.QuotationNumber, quote.VersionNumber, quote.ValidUntil, quote.TotalAmount, lines, allowed,
             previous is not null ? "Báo giá đã có phản hồi cuối." : !moneyValid ? "Báo giá cũ cần đối soát quy tắc tiền; chưa thể ghi nhận phản hồi mới." : allowed ? "Mở trang chỉ để xem. Chọn xác nhận để gửi phản hồi."
                 : "Báo giá hết hạn, đã bị thay thế hoặc không còn cho phép phản hồi.")
-            { CustomerName = context?.CustomerName, RequestCode = context?.RequestCode };
+            { CustomerName = context?.CustomerName, RequestCode = context?.RequestCode,
+                Route = QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson) };
     }
 
     public async Task<QuotationPublicReplyResult> ReplyAsync(string token, QuotationReplyRequest input, CancellationToken ct)

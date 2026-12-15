@@ -33,9 +33,8 @@
                                Foreground="#667085"/>
                     <TextBox x:Name="DepositBox" Text="30" Height="34" Margin="0,6,0,14"/>
 
-                    <TextBlock Text="Đơn giá lương Driver / km (đ)"
-                               Foreground="#667085"/>
-                    <TextBox x:Name="SalaryRateBox" Text="5500" Height="34" Margin="0,6,0,18"/>
+                    <TextBlock Text="Mức lương theo tháng được thiết lập trong Bảng lương."
+                               Foreground="#667085" TextWrapping="Wrap" Margin="0,6,0,18"/>
 
                     <Button Content="Lưu cấu hình"
                             Width="130"

@@ -1,0 +1,43 @@
+<Window x:Class="Logistics.Admin.Wpf.Views.Pricing.HandlingTariffWindow" x:ClassModifier="internal"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Cập nhật giá Bốc/dỡ" Width="720" Height="650" MinWidth="560" MinHeight="480"
+ WindowStartupLocation="CenterOwner" Background="#F5F7FB" FontFamily="Segoe UI" Language="vi-VN">
+ <Window.Resources><ResourceDictionary Source="../Quotes/QuoteStyles.xaml"/></Window.Resources>
+ <Grid Margin="22">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,16">
+   <TextBlock Text="Cập nhật giá Bốc/dỡ" FontSize="23" FontWeight="SemiBold"/>
+   <TextBlock Text="Bảng chung cho mọi nhóm xe, tính giá trọn theo từng điểm thuê công ty." Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+   <TextBlock x:Name="CurrentPriceText" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+  </StackPanel>
+  <Grid x:Name="_editor" Grid.Row="1">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <WrapPanel Margin="0,0,0,14">
+    <StackPanel Width="220" Margin="0,0,18,0"><TextBlock Text="Ngày hiệu lực của giá mới" Margin="0,0,0,5"/><DatePicker x:Name="_date"/></StackPanel>
+    <StackPanel VerticalAlignment="Bottom"><Button Content="+ Thêm dải" Click="AddBand_Click"/><Button Content="Xóa dải đã chọn" Click="RemoveBand_Click" Margin="0,6,0,0"/></StackPanel>
+   </WrapPanel>
+   <Border Grid.Row="1" Style="{StaticResource Card}" Padding="12">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="Các cận trên nối tiếp nhau từ 0 kg. Nhập giá nguyên VND, ví dụ 150000." Style="{StaticResource Hint}" Margin="4,0,4,10"/>
+     <DataGrid x:Name="_grid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False" CanUserReorderColumns="False" MinHeight="200" MinRowHeight="46" SelectionMode="Single">
+      <DataGrid.Columns>
+       <DataGridTemplateColumn Header="Đến kg (cận trên)" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <TextBox Text="{Binding ThroughKg,UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource NumberEdit}" Margin="8,2" AutomationProperties.Name="Cận trên khối lượng (kg)"/>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+       <DataGridTemplateColumn Header="Giá trọn điểm (VND)" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <TextBox Text="{Binding PriceVnd,UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource NumberEdit}" Margin="8,2" AutomationProperties.Name="Giá trọn điểm (VND)"/>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+      </DataGrid.Columns>
+     </DataGrid>
+    </DockPanel>
+   </Border>
+  </Grid>
+  <StackPanel Grid.Row="2" Margin="0,14,0,0">
+   <TextBlock Text="Báo giá đã lưu giữ nguyên căn cứ và số tiền." Style="{StaticResource Hint}"/>
+   <TextBlock x:Name="_message" TextWrapping="Wrap" Foreground="#A52222" Margin="0,8,0,8" AutomationProperties.LiveSetting="Polite"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="CancelButton" Content="Hủy" Click="Cancel_Click" Margin="0,0,8,0"/>
+    <Button x:Name="_save" Content="Lưu bảng Bốc/dỡ" Style="{StaticResource Primary}" Click="Save"/>
+   </StackPanel>
+  </StackPanel>
+ </Grid>
+</Window>

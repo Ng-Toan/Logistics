@@ -267,8 +267,23 @@ public sealed partial class TripExecutionPostgreSqlTests
         }
     }
 
+    // Explicit pre-LOG-37 schema adapter for upgrade fixtures that deliberately stop the catalog
+    // before LOG-37 adds request_stops.handling_provider and quotations.route_price_basis.
+    // Current-schema fixtures and upgraded contexts always use the full LogisticsDbContext model.
+    private class LegacyPreLog37Model(Microsoft.EntityFrameworkCore.Infrastructure.ModelCustomizerDependencies dependencies)
+        : Microsoft.EntityFrameworkCore.Infrastructure.ModelCustomizer(dependencies)
+    {
+        public override void Customize(ModelBuilder builder, DbContext context)
+        {
+            base.Customize(builder, context);
+            builder.Entity<Logistics.Domain.Entities.RequestStop>().Ignore(s => s.HandlingProvider);
+            builder.Entity<Logistics.Domain.Entities.Quotation>().Ignore(q => q.RoutePriceBasisJson);
+        }
+    }
+
     private sealed class ReturnSourceFixture : IAsyncDisposable
     {
+        private bool _legacyPreLog37;
         public NpgsqlConnection Connection = null!;
         public readonly Logistics.IntegrationTests.Support.LegacyFulfillmentCommands LegacyProgress=new();
         public LogisticsDbContext Db = null!;
@@ -278,6 +293,13 @@ public sealed partial class TripExecutionPostgreSqlTests
         public TripPlanningService Planning => new(Db, Routes, Clock, TestDepot);
         public DateTimeOffset Day;
         public long Admin, DriverAccount, Driver, Schedule;
+        private LogisticsDbContext CreateDb()
+        {
+            var options = new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(Connection).AddInterceptors(LegacyProgress);
+            if (_legacyPreLog37)
+                options.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCustomizer, LegacyPreLog37Model>();
+            return new(options.Options);
+        }
         public TripExecutionService NewService(LogisticsDbContext db, ReturnSourceRoutes? routes = null) =>
             new(db, Clock, TestDepot, new ExecutionFileStore(Options.Create(new ExecutionStorageOptions()), new ContractEvidenceInspector()), routes ?? Routes);
         public async Task Sql(string sql) => await new NpgsqlCommand(sql, Connection) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
@@ -300,8 +322,10 @@ public sealed partial class TripExecutionPostgreSqlTests
                 && (!beforeLog39 || !s.Name.Contains("LOG_39_incident_failed_trip"))
                 && (!beforeAdminHandover||!s.Name.Contains("LOG_39_admin_failed_handover"))))
                 await f.ApplyAsync(script);
+            f._legacyPreLog37 = beforeForward || beforeSimulation || beforeOperations || beforeRemainder
+                || beforeWarehouseBalance || beforeFulfillment || beforeDispatched || beforeLog35;
             f.LegacyProgress.Enabled=beforeForward||beforeSimulation||beforeOperations||beforeRemainder||beforeWarehouseBalance||beforeFulfillment;
-            f.Db = new(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(f.Connection).AddInterceptors(f.LegacyProgress).Options);
+            f.Db = f.CreateDb();
             var date = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).DateTime).AddDays(-2);
             while (date.DayOfWeek == DayOfWeek.Sunday) date = date.AddDays(-1);
             if (futurePlans)

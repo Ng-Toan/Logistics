@@ -13,6 +13,7 @@ public partial class TripAssignmentPanel : UserControl
             RelatedTripRequested?.Invoke(resource.Id);
     }
     public TripAssignmentPanel(){InitializeComponent();}
+    internal void UseEmbeddedLayout(){AssignmentStatusStrip.Visibility=Visibility.Collapsed;AssignmentFooter.Visibility=Visibility.Collapsed;}
     private void Edit_Click(object sender,RoutedEventArgs e)=>EditRequested?.Invoke(this,EventArgs.Empty);
     private async void Save_Click(object sender,RoutedEventArgs e)
     {
