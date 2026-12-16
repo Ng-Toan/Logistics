@@ -265,7 +265,18 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         return result;
     }
 
-    internal async Task<DriverPlanningResult> EvaluateAsync(Trip trip, Driver driver, Manifest manifest, CancellationToken token, bool allowProvider = true, bool requireDispatch = true, bool replanAssigned = false)
+    internal async Task<DriverPlanningResult> EvaluateDepartureAsync(Trip trip,Driver driver,CancellationToken ct)
+    {
+        var actual=(Trip)db.Entry(trip).CurrentValues.ToObject();
+        // Recheck the same policy at the actual departure time, including a late start.
+        if(actual.ExecutionStartAt is {} start && clock.GetUtcNow() is var now && now>start)
+        {
+            var delay=now-start;
+            actual.ExecutionStartAt=now;actual.ExecutionCompletionAt+=delay;actual.OccupiedUntil+=delay;
+        }
+        return await EvaluateAsync(actual,driver,await LoadAsync(trip.RequestId,trip.Id,ct),ct,replanAssigned:true,departing:true);
+    }
+    internal async Task<DriverPlanningResult> EvaluateAsync(Trip trip, Driver driver, Manifest manifest, CancellationToken token, bool allowProvider = true, bool requireDispatch = true, bool replanAssigned = false,bool departing=false)
     {
         var issues = new List<PlanningIssue>();
         var connections = new List<ConnectionCheck>();
@@ -323,7 +334,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         {
             Add("Plan", "Passed", requireDispatch ? "Kế hoạch đã lưu khớp dữ liệu yêu cầu hiện hành." :
                 "Phương án đánh giá khớp dữ liệu tại thời điểm kiểm tra.", "");
-            Add("PlanElapsed",start > clock.GetUtcNow() ? "Passed" : "Failed",start > clock.GetUtcNow() ? "Giờ bắt đầu thực hiện chưa qua." : "Giờ thực hiện đã qua; cần xử lý lại kế hoạch.","Kiểm tra phương án thời gian của chuyến.");
+            if(!departing)Add("PlanElapsed",start > clock.GetUtcNow() ? "Passed" : "Failed",start > clock.GetUtcNow() ? "Giờ bắt đầu thực hiện chưa qua." : "Giờ thực hiện đã qua; cần xử lý lại kế hoạch.","Kiểm tra phương án thời gian của chuyến.");
             var license=driver.LicenseExpiresAt >= DateOnly.FromDateTime(completion.ToOffset(TimeSpan.FromHours(7)).DateTime);
             Add("License",license ? "Passed" : "Failed",$"Giấy phép hết hạn {driver.LicenseExpiresAt:dd/MM/yyyy}; hoàn tất thực hiện {Local(completion)}: {(license ? "đáp ứng" : "không đáp ứng")}.","Kiểm tra giấy phép trong hồ sơ tài xế.");
             var shift = await db.WorkScheduleEntries.AsNoTracking().Where(e => e.DriverId == driver.Id && e.EntryType == ScheduleEntryType.Shift
@@ -381,6 +392,18 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         foreach (var group in history.GroupBy(a => a.TripId))
         {
             var other = proposed?.Id == group.Key ? proposed : group.First().Trip;
+            if(other.Status==TripStatus.Failed)
+            {
+                // Termination releases the assignment, but is not a location fix.
+                // Handover and explicit no-cargo arrival are separate evidence, with one shared reader.
+                var location=await FailedTripLocation.ReadAsync(db,other.Id,driverId,token);
+                ActualCompletionEvidence.Basis? endpoint=null;
+                if(location is {} actual)
+                    endpoint=new(actual.At,new TripStop{Latitude=actual.Latitude,Longitude=actual.Longitude,Address=actual.Address,ArrivedAt=actual.At,CompletedAt=actual.At});
+                previousWork.Add(new(other,endpoint?.CompletedAt??group.Max(a=>a.EndedAt??a.StartedAt??a.AssignedAt),
+                    endpoint,true,endpoint!=null,"Chuyến giao thất bại chưa có vị trí thực tế. Tài xế mở chuyến thất bại: bàn giao nếu còn hàng; nếu không còn hàng, chỉ bấm Đã về Kho khi thực tế đã tới Kho, rồi điều phối kiểm lại nối chuyến."));
+                continue;
+            }
             if (await CompanyWorkUnresolvedAsync(other, token))
             {
                 Fail("CompanyWorkUnresolved", $"Chuyến {other.TripCode} còn công việc bàn giao công ty hoặc thiếu căn cứ kết thúc. Cần hoàn tất bàn giao/kết thúc công việc; chưa xác định được giờ và địa điểm nối tiếp.", true, other);
@@ -425,7 +448,10 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         var previous = previousWork.Where(w => w.At <= start || (w.IsActual && !w.IsValid && w.Trip.ActualStartAt <= start))
             .OrderByDescending(w => w.At).ToArray();
         PreviousWork? chosen = previous.FirstOrDefault();
-        if (chosen is { IsValid: true } && shiftStart is { } ss && chosen.At < ss && chosen.Trip.DepotReturnStartedAt is null)
+        // A failed trip's explicit location remains its evidence even across shifts;
+        // do not replace it with the assumed depot-at-shift-start origin.
+        if (chosen is { IsValid: true } && shiftStart is { } ss && chosen.At < ss
+            && chosen.Trip.DepotReturnStartedAt is null && chosen.Trip.Status!=TripStatus.Failed)
             chosen = null;
         if (chosen is not null && previous.Count(w => w.At == chosen.At) > 1)
         {

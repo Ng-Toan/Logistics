@@ -28,6 +28,13 @@ public sealed class TransportRequestReadService(LogisticsDbContext dbContext, Ti
         if (snapshot is not null)
             await dbContext.Database.ExecuteSqlRawAsync("SET LOCAL jit = off", cancellationToken);
         var source = dbContext.TransportRequests.Active().ForStaff(actor).AsNoTracking();
+        source=query.Scope switch
+        {
+            null or "All"=>source,
+            "Roots"=>source.Where(r=>r.RequestType==TransportRequestType.Normal&&r.ParentRequestId==null),
+            "Redeliveries"=>source.Where(r=>r.RequestType==TransportRequestType.Redelivery),
+            _=>throw new BadRequestException("Phạm vi danh sách không hợp lệ.")
+        };
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
             if (!Enum.TryParse<TransportRequestStatus>(query.Status, out var status)

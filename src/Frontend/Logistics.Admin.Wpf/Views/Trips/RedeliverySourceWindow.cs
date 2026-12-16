@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Logistics.Admin.Wpf.Services;
@@ -30,7 +30,7 @@ public sealed class RedeliverySourceWindow : RedeliveryWindow
     private async Task Refresh()
     {
         var rows=await api.WarehouseSourcesAsync(Token);if(ClosedAlready)return;
-        var current=rows.SingleOrDefault(s=>s.ItemId==source.ItemId);
+        var current=rows.SingleOrDefault(s=>s.ItemId==source.ItemId&&s.SourceKind==source.SourceKind);
         if(current==null){source=source with{Status="Unavailable"};UpdateActions();Feedback.Text="Nguồn không còn trong danh sách. Đóng và tải lại danh sách.";Body.IsEnabled=false;return;}
         source=current;Render();UpdateActions();await changed();
     }
@@ -44,7 +44,7 @@ public sealed class RedeliverySourceWindow : RedeliveryWindow
         var goods=Section("Hàng và nơi giao",out var goodsBorder);goodsCard=goodsBorder;
         var goodsRows=Rows(150);goods.Children.Add(goodsRows);
         ValueRow(goodsRows,"Khách hàng",source.Customer);ValueRow(goodsRows,"Đơn vị",source.Unit);
-        ValueRow(goodsRows,"Lấy tại","Kho công ty");ValueRow(goodsRows,"Giao đến",source.DeliveryAddress);
+        ValueRow(goodsRows,"Lấy tại",source.SourceKind=="Uncollected"?source.PickupAddress??"Nguồn gốc":"Kho công ty");ValueRow(goodsRows,"Giao đến",source.DeliveryAddress);
         goods.Children.Add(Divider());goods.Children.Add(RedeliveryUi.Text("Hồ sơ liên quan",17,true));
         var tools=new WrapPanel{Margin=new(0,4,0,0)};goods.Children.Add(tools);
         tools.Children.Add(WhiteButton(source.TripCode,()=>TripDetailWindow.OpenOrActivate(api,source.TripId,true,this)));
@@ -55,13 +55,24 @@ public sealed class RedeliverySourceWindow : RedeliveryWindow
         var numbers=Section("Số liệu nguồn",out var numbersBorder);numbersCard=numbersBorder;
         var numberRows=Rows(215);numbers.Children.Add(numberRows);
         string Amount(decimal? value,string unit)=>value is {} n?$"{RedeliveryPresentation.Number(n)} {unit}":"Chưa có thông tin";
-        ValueRow(numberRows,"Tài xế bàn giao",Amount(source.Quantity,source.Unit));
-        ValueRow(numberRows,"Kho xác nhận",Amount(source.ConfirmedQuantity,source.Unit));
-        ValueRow(numberRows,"Khối lượng nguồn",Amount(source.WeightKg,"kg"));
-        ValueRow(numberRows,"Đã đưa vào hồ sơ",Amount(source.ReservedQuantity,source.Unit)+" / "+Amount(source.ReservedWeightKg,"kg"));
-        numbers.Children.Add(Divider());
-        var available=Rows(215);numbers.Children.Add(available);
-        ValueRow(available,"Còn có thể lập yêu cầu",source.Status=="Confirmed"?Amount(source.AvailableQuantity,source.Unit)+" / "+Amount(source.AvailableWeightKg,"kg"):"Chờ xác nhận Kho",true);
+        if(source.SourceKind=="Uncollected")
+        {
+            ValueRow(numberRows,"Hàng chưa lấy tại nguồn gốc",Amount(source.Quantity,source.Unit)+" / "+Amount(source.WeightKg,"kg"));
+            ValueRow(numberRows,"Đã tổ chức bổ sung",Amount(source.ReservedQuantity,source.Unit)+" / "+Amount(source.ReservedWeightKg,"kg"));
+            numbers.Children.Add(Divider());
+            var available=Rows(215);numbers.Children.Add(available);
+            ValueRow(available,"Còn có thể lập",Amount(source.AvailableQuantity,source.Unit)+" / "+Amount(source.AvailableWeightKg,"kg"),true);
+        }
+        else
+        {
+            ValueRow(numberRows,"Hàng đã bàn giao",Amount(source.Quantity,source.Unit));
+            ValueRow(numberRows,"Kho xác nhận",Amount(source.ConfirmedQuantity,source.Unit));
+            ValueRow(numberRows,"Khối lượng nguồn",Amount(source.WeightKg,"kg"));
+            ValueRow(numberRows,"Đã đưa vào hồ sơ",Amount(source.ReservedQuantity,source.Unit)+" / "+Amount(source.ReservedWeightKg,"kg"));
+            numbers.Children.Add(Divider());
+            var available=Rows(215);numbers.Children.Add(available);
+            ValueRow(available,"Còn có thể lập yêu cầu",source.Status=="Confirmed"?Amount(source.AvailableQuantity,source.Unit)+" / "+Amount(source.AvailableWeightKg,"kg"):"Chờ xác nhận Kho",true);
+        }
         if(RedeliveryPresentation.StateKey(source)==4)numbers.Children.Add(Hint("Nguồn đã được đưa hết vào hồ sơ bổ sung."));
         if(source.Status=="Confirmed"&&source.WeightKg==null)
         {

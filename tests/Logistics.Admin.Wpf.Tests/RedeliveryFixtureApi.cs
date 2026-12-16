@@ -6,6 +6,12 @@ namespace Logistics.Admin.Wpf.Tests;
 // Entirely in-memory: exercises the UI's API boundaries, never production configuration or storage.
 internal sealed class RedeliveryFixtureApi : ITripApiClient
 {
+    internal IReadOnlyList<RedeliveryRecord> Records=[];
+    internal Func<bool,AdminHandoverInput,CancellationToken,Task<ExecutionProgress>>? AdminRecord;
+    internal Func<CancellationToken,Task<ExecutionFile>>? AdminUpload;
+    public Task<IReadOnlyList<RedeliveryRecord>> RedeliveryRecordsAsync(CancellationToken token=default)=>Task.FromResult(Records);
+    public Task<ExecutionProgress> AdminHandoverAsync(long id,bool prepare,AdminHandoverInput input,CancellationToken token=default)=>AdminRecord!(prepare,input,token);
+    public Task<ExecutionFile> AdminHandoverEvidenceAsync(long id,string name,string mime,byte[] bytes,CancellationToken token=default)=>AdminUpload!(token);
     internal List<WarehouseSource> Sources = [
         new(1,2,1,"TRIP-000023",11,"REQ-000011","Công ty An Bình","LOT-000001","Thùng hàng", "thùng",20,50,5,10,"Confirmed","128 Nguyễn Văn Linh, phường Tân Phong, Quận 7, TP. Hồ Chí Minh",[new(21,"REQ-000021","Draft",null,5,10)],11,"REQ-000011",31,"CON-000031"),
         new(2,3,2,"TRIP-000024",12,"REQ-000012","Công ty Minh Anh","LOT-000002","Bao hàng","bao",2,2,2,2,"Confirmed","Khu công nghệ cao, TP. Thủ Đức",[new(22,"REQ-000022","ReadyForDispatch",null,2,2)]),
@@ -49,7 +55,9 @@ internal sealed class RedeliveryFixtureApi : ITripApiClient
     }
     public Task<RedeliverySaved> GetRequestForRedeliveryAsync(long id,CancellationToken token=default)
     {RecordReads++;return ReadRecord?.Invoke(token)??Task.FromResult(Saved);}
-    public Task<RedeliverySaved> ReadyRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)=>Task.FromResult(Saved=Saved with{Status="ReadyForDispatch",RowVersion=Saved.RowVersion+1});
+    internal RedeliveryAction? LastReady;
+    public Task<RedeliverySaved> ReadyRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)
+    {LastReady=input;return Task.FromResult(Saved=Saved with{Status="ReadyForDispatch",RowVersion=Saved.RowVersion+1,OriginalStockConfirmed=true});}
     public Task<RedeliverySaved> CancelRedeliveryAsync(long id,RedeliveryAction input,CancellationToken token=default)
     {
         foreach(var line in Saved.Items??[]) {var i=Sources.FindIndex(s=>s.ItemId==line.SourceItemId);var s=Sources[i];Sources[i]=s with{ReservedQuantity=s.ReservedQuantity-line.Quantity,ReservedWeightKg=s.ReservedWeightKg-line.WeightKg};}

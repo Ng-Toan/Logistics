@@ -166,7 +166,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
         var filterRevision = _filterRevision;
         var reviewRevision=Review?.Revision;
         var query = new TransportRequestListQuery
-            { Page = _filtersPending ? 1 : _requestedPage, PageSize = 25, Search = SearchText, Status = SelectedStatus?.Code };
+            { Page = _filtersPending ? 1 : _requestedPage, PageSize = 25, Search = SearchText, Status = SelectedStatus?.Code,Scope="Roots" };
 
         try
         {
@@ -178,7 +178,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
                 return;
             }
             if(page.Items.Count==0&&page.Page>1)
-                page=await _apiClient.GetPageAsync(new(){Page=(int)Math.Max(1,(page.TotalCount+24)/25),PageSize=25,Search=query.Search,Status=query.Status},cancellationToken);
+                page=await _apiClient.GetPageAsync(new(){Page=(int)Math.Max(1,(page.TotalCount+24)/25),PageSize=25,Search=query.Search,Status=query.Status,CustomerId=query.CustomerId,Scope=query.Scope},cancellationToken);
             var requests = page.Items;
             cancellationToken.ThrowIfCancellationRequested();
             if(loadRevision!=_loadRevision)return;

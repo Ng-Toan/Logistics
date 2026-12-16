@@ -386,7 +386,6 @@
                                             Width="*"
                                             MinWidth="160" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>
 
-                        <DataGridTextColumn Header="Loại hồ sơ" Binding="{Binding RequestKind}" Width="160" ElementStyle="{StaticResource CellText}" />
                         <DataGridTemplateColumn Header="Trạng thái" Width="185" MinWidth="170" HeaderStyle="{StaticResource RequestStateHeader}">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>

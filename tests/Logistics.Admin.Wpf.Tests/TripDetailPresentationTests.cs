@@ -46,7 +46,7 @@ public sealed class TripDetailPresentationTests
         var api=new TripWorkflowFixtureApi();var window=new TripDetailWindow(api,91,true){Opacity=0,ShowInTaskbar=false,ShowActivated=false};
         try
         {
-            window.Show();await Idle();window.UpdateLayout();var tabs=(TabControl)window.FindName("DetailTabs");Assert.Equal(6,tabs.Items.Count);
+            window.Show();await Idle();window.UpdateLayout();var tabs=(TabControl)window.FindName("DetailTabs");Assert.Equal(7,tabs.Items.Count);
             var panel=(TripAssignmentPanel)window.FindName("OperationalPanel");
             Assert.Equal(Visibility.Collapsed,((Border)panel.FindName("AssignmentFooter")).Visibility);
             foreach(var tab in tabs.Items.Cast<TabItem>())

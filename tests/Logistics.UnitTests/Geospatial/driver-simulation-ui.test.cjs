@@ -116,3 +116,69 @@ test('Lost completion response reads backend before dialog, sends one command an
     const finish=f.ids.executionDetail.querySelectorAll('button').find(b=>b.textContent==='Kết thúc công việc — không còn hàng');await finish.onclick();assert.equal(f.posts(),1);assert.equal(f.ids.nextWorkDialog.open,true);
     await f.ids.nextWorkContinue.onclick();assert.equal(f.posts(),1);assert.equal(f.next.status,'Assigned');assert.equal(f.ids.executionTrip.value,'32');
 });
+
+test('Admin failure refresh stops stale execution without starting or changing another trip',async()=>{
+    const f=await executionFixture({complete:false});
+    f.context.sessionStorage.setItem('log32-pending-completion','31');
+    f.a.status='Failed';f.a.canWrite=false;f.a.canStart=false;f.a.canHandover=false;
+    await f.tick(5000);
+    const text=f.ids.executionDetail.querySelectorAll('p').map(e=>e.textContent).join(' ');
+    assert.match(text,/Admin đã kết thúc chuyến do sự cố/);
+    assert.equal(f.ids.executionDetail.querySelectorAll('button').some(b=>/Khởi hành|Hoàn tất giao|Hoàn tất lấy|Kết thúc công việc/.test(b.textContent)),false);
+    assert.equal(f.posts(),0);assert.equal(f.next.status,'Assigned');assert.equal(f.ids.nextWorkDialog.open,false);
+    assert.equal(f.context.sessionStorage.getItem('log32-pending-completion'),null);
+    f.ids.executionTrip.value='32';await f.ids.executionTrip.onchange();await f.ids.executionRefresh.onclick();
+    assert.equal(f.ids.executionTrip.value,'32');assert.equal(f.next.status,'Assigned');
+    f.events.pagehide();await f.tick(5000);assert.equal(f.posts(),0);
+});
+
+test('Terminal GPS capability stops an active source and clears samples without losing other-trip state',async()=>{
+    const f=await panelFixture();f.simulate();await f.panel.start();await f.tick(1000);
+    const other=storage();other.setItem('other-trip','preserved');
+    f.setJourney({enabled:true,canSend:false,blockedReason:'Chuyến đã kết thúc thất bại.'});
+    await f.panel.refresh(f.panel.binding);
+    assert.equal(f.panel.timer,null);assert.equal(f.panel.watch,null);assert.equal(f.panel.sender,null);
+    const sends=f.sent.length;await f.tick(60000);assert.equal(f.sent.length,sends);
+    assert.equal(other.getItem('other-trip'),'preserved');f.panel.dispose();
+});
+
+test('Restored Driver page resumes terminal reads without replaying commands',async()=>{
+    const f=await executionFixture({complete:false});
+    f.events.pagehide();
+    f.a.status='Failed';f.a.canWrite=false;
+    f.events.pageshow();await f.tick(5000);
+    assert.match(f.ids.executionDetail.querySelectorAll('p').map(e=>e.textContent).join(' '),/Admin đã kết thúc chuyến do sự cố/);
+    assert.equal(f.posts(),0);assert.equal(f.next.status,'Assigned');f.events.pagehide();
+});
+
+test('Failed trip with no cargo exposes explicit real depot arrival without finishing work or auto-confirming',async()=>{
+    const f=await executionFixture({complete:false});
+    f.a.status='Failed';f.a.canWrite=false;f.a.canHandover=false;
+    f.a.depotReturn={address:'Verified depot',canStart:false,canConfirm:true,unavailableReason:'Chỉ xác nhận khi thực tế đã tới Kho'};
+    await f.tick(5000);
+    const buttons=f.ids.executionDetail.querySelectorAll('button').map(b=>b.textContent);
+    assert.ok(buttons.includes('Đã về Kho'));assert.ok(!buttons.includes('Bắt đầu về Kho'));
+    assert.ok(!buttons.some(b=>/Kết thúc công việc|Xác nhận bàn giao/.test(b)));
+    assert.match(f.ids.executionDetail.querySelectorAll('p').map(p=>p.textContent).join(' '),/thực tế đã tới Kho/);
+    assert.equal(f.posts(),0);assert.equal(f.a.workCompletedAt,null);f.events.pagehide();
+});
+
+test('Admin cargo receipt is read-only on Driver and never claims arrival or resumes GPS',async()=>{
+    const f=await executionFixture({complete:false});f.a.status='Failed';f.a.canWrite=false;f.a.canHandover=false;
+    f.a.handover={status:'HandedOver',recordedSource:'ADMIN',recordedByName:'Receipt Admin',recordedReason:'Real receipt',recordedAt:'2026-12-13T01:00:00Z',items:[{cargoLotId:1,quantity:3}],evidence:[]};
+    f.a.depotReturn={canStart:false,canConfirm:false,returnedAt:null,unavailableReason:'Chưa có vị trí tài xế'};
+    await f.tick(5000);
+    const text=f.ids.executionDetail.querySelectorAll('p').map(p=>p.textContent).join(' ');
+    assert.match(text,/Admin Receipt Admin ghi nhận thay tài xế/);assert.match(text,/không xác nhận tài xế đã về Kho/);
+    assert.ok(!f.ids.executionDetail.querySelectorAll('button').some(b=>/Xác nhận bàn giao|Đã về Kho/.test(b.textContent)));
+    assert.equal(f.posts(),0);assert.equal(f.a.depotReturn.returnedAt,null);assert.equal(f.a.workCompletedAt,null);f.events.pagehide();
+});
+
+test('Admin Pending requires an explicit Driver arrival before showing self-handover fields',async()=>{
+    const f=await executionFixture({complete:false});f.a.status='Failed';f.a.canWrite=false;f.a.canHandover=true;
+    f.a.stops=[{id:1,kind:'Pickup',status:'Completed',address:'Pickup',cargo:[{id:1,code:'LOT',name:'Goods',unit:'unit',expectedQuantity:10,expectedWeightKg:10,collectedQuantity:10,collectedWeightKg:10,deliveredQuantity:7,deliveredWeightKg:7}],evidence:[]}];
+    f.a.handover={id:9,status:'Pending',recordedSource:'ADMIN',recordedByName:'Receipt Admin',latitude:10.9,longitude:106.7,items:[],evidence:[]};
+    await f.tick(5000);const buttons=f.ids.executionDetail.querySelectorAll('button').map(b=>b.textContent);
+    assert.ok(buttons.includes('Tôi đã thực tế đến Kho để tự bàn giao'));assert.ok(!buttons.includes('Xác nhận bàn giao hàng còn giữ'));
+    assert.equal(f.posts(),0);assert.equal(f.a.workCompletedAt,null);f.events.pagehide();
+});

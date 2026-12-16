@@ -90,10 +90,10 @@ public sealed partial class RoutePricingTests
     }
     [DbUpFact] public async Task HandlingMigrationUpgradesOldQuotesAndRerunDoesNotApplyAgain()
     {
-        using var database=new DatabaseMigrationTests.OwnedDatabase("test_log25_");var catalog=new MigrationCatalog();var before=new MigrationCatalog(catalog.Scripts.Where(s=>s.Name!="20261215_120000_LOG_37_handling_pricing.sql"),catalog.ExpectedLegacySchemaHash);
+        using var database=new DatabaseMigrationTests.OwnedDatabase("test_log25_");var catalog=new MigrationCatalog();var before=new MigrationCatalog(catalog.Scripts.TakeWhile(s=>s.Name!="20261215_120000_LOG_37_handling_pricing.sql"),catalog.ExpectedLegacySchemaHash);
         database.Run(before,MigrationOperation.Bootstrap);var data=await QuotationPostgreSqlFixture.Create(database.ConnectionString);var draft=await data.CreateDraft();
         var count=(long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!;
-        database.Run(catalog,MigrationOperation.Migrate);Assert.Equal(count+1,(long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!);
+        database.Run(catalog,MigrationOperation.Migrate);Assert.Equal(catalog.Scripts.Count,(long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!);Assert.True(catalog.Scripts.Count>count);
         await using var db=await data.Db();var read=await new QuotationReadService(db).GetByIdAsync(draft.Quotation.Id);Assert.Equal(draft.Quotation.TotalAmount,read.Quotation.TotalAmount);Assert.Null(read.Route);
         var journal=(string)database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history")!;
         database.Run(catalog,MigrationOperation.Migrate);Assert.Equal(journal,database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history"));

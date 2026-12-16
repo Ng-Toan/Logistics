@@ -77,4 +77,4 @@
     <None Include="..\..\database\migrations\20261208_120000_LOG_34_final_payment.sql" Link="Schema\20261208_120000_LOG_34_final_payment.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-</Project>
+<ItemGroup><None Include="../../database/migrations/20261216_090000_LOG_39_incident_failed_trip.sql" Link="Schema/20261216_090000_LOG_39_incident_failed_trip.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>

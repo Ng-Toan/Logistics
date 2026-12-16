@@ -39,11 +39,11 @@ public sealed class RedeliveryWorkflowTests
         var api=new RedeliveryFixtureApi();var view=new RedeliveryView(api);var window=new Window{Content=view};window.Show();await Idle();
         try
         {
-            var grid=All<DataGrid>(view).Single();Assert.False(Button(view,"Xem chi tiết").IsEnabled);grid.SelectedItem=grid.Items[0];
+            var grid=All<DataGrid>(view).Single(g=>g.Name=="SourceGrid");Assert.False(Button(view,"Xem chi tiết").IsEnabled);grid.SelectedItem=grid.Items[0];
             grid.SelectedItems.Add(grid.Items[4]);Assert.True(Button(view,"Tạo yêu cầu giao bổ sung").IsEnabled);
             api.Sources.Reverse();await view.ReloadAsync();Assert.Equal(new long[]{1,5},grid.SelectedItems.Cast<RedeliverySourceRow>().Select(r=>r.Source.ItemId).Order().ToArray());
             grid.SelectedItems.Add(grid.Items.Cast<RedeliverySourceRow>().Single(r=>r.Source.ItemId==2));Assert.False(Button(view,"Tạo yêu cầu giao bổ sung").IsEnabled);
-            All<TextBox>(view).Single().Text="khong-co-ket-qua";Assert.Empty(grid.Items.Cast<object>());Assert.Contains(All<TextBlock>(view),t=>t.Text.Contains("Không có nguồn phù hợp"));All<TextBox>(view).Single().Clear();
+            All<TextBox>(view).Single(t=>t.Name=="SourceSearch").Text="khong-co-ket-qua";Assert.Empty(grid.Items.Cast<object>());Assert.Contains(All<TextBlock>(view),t=>t.Text.Contains("Không có nguồn phù hợp"));All<TextBox>(view).Single(t=>t.Name=="SourceSearch").Clear();
             api.Load=_=>throw new AuthenticationApiException("Không thể kết nối tới API Logistics.");await view.ReloadAsync();Assert.Equal(5,grid.Items.Count);Assert.Contains(All<TextBlock>(view),t=>t.Text.Contains("Chọn Làm mới"));api.Load=null;
             var late=new TaskCompletionSource<IReadOnlyList<WarehouseSource>>();api.Load=_=>late.Task;var pending=view.ReloadAsync();
             window.Content=null;api.Load=null;window.Content=view;await Idle();late.SetResult([]);await pending;

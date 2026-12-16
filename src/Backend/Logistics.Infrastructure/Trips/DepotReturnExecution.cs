@@ -16,6 +16,14 @@ internal sealed partial class TripExecutionService
     private async Task<string?> ReturnBlockAsync(Trip trip, Driver? driver, CancellationToken ct)
     {
         if (driver is null || driver.EmploymentStatus != DriverEmploymentStatus.Active) return "Không có quyền xác nhận hành trình này.";
+        if(trip.Status==TripStatus.Failed)
+        {
+            if(!await FailurePerformerAsync(trip.Id,driver.AccountId,ct))return "Chỉ tài xế thực hiện chuyến lúc thất bại được xác nhận đã về Kho.";
+            if(!company.Value.Verified)return "Cần địa điểm Kho đã xác minh; liên hệ điều phối để cấu hình Kho.";
+            if(!await db.Database.SqlQuery<bool>($"SELECT public.log39_empty_failed_trip({trip.Id},{driver.Id}) AS \"Value\"").SingleAsync(ct))
+                return "Chỉ xác nhận đã về Kho khi không còn hàng trên xe và chưa thực hiện chuyến khác. Nếu còn hàng, thực hiện bàn giao hàng sau sự cố.";
+            return null;
+        }
         var assignments = await db.TripAssignments.AsNoTracking().Where(a => a.TripId == trip.Id).ToArrayAsync(ct);
         var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == trip.Id).ToArrayAsync(ct);
         var expected = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == trip.RequestId).Select(s => s.Id).ToArrayAsync(ct);
@@ -25,9 +33,9 @@ internal sealed partial class TripExecutionService
             return "Nhiệm vụ đã kết thúc tại Kho sau bàn giao hàng.";
         if (trip.DepotReturnStartedAt is null && !company.Value.Verified) return "Chưa có địa điểm Kho đã xác minh để tính hành trình.";
         if (trip.DepotReturnDriverId is { } owner && owner != driver.Id) return "Không có quyền xác nhận hành trình này.";
-        // A saved return keeps its origin. Only a new return must prove that no later
-        // actual work has moved this Driver away from the recorded endpoint.
-        if (trip.DepotReturnStartedAt is null && await ReturnOriginBlockAsync(trip, driver.Id, ct) is { } originBlock)
+        // A saved return keeps its origin and route, but newer actual work can
+        // invalidate permission to use or confirm that origin.
+        if (trip.DepotReturnedAt is null && await ReturnOriginBlockAsync(trip, driver.Id, ct) is { } originBlock)
             return originBlock;
         if (await db.TripAssignments.AnyAsync(a => a.DriverId == driver.Id && a.TripId != trip.Id && a.IsCurrent
             && (a.Trip.ActualStartAt != null || (a.ConnectionSourceTripId == trip.Id && a.ConnectionMode == "Direct")), ct))
@@ -63,12 +71,14 @@ internal sealed partial class TripExecutionService
             if (!actual) continue; // An unstarted future assignment is not actual work.
             if (other.ActualStartAt >= source.WorkCompletedAt && history.Any(a => a.DriverId == driver
                 && a.StartedAt >= a.AssignedAt && a.StartedAt == other.ActualStartAt)) return stale;
-            var evidence = ActualCompletionEvidence.Resolve(other, driver, history, visits,
-                expected.Where(s => s.RequestId == other.RequestId).Select(s => s.Id).ToArray(), clock.GetUtcNow());
-            if (other.ActualStartAt is null || source.ActualStartAt is null || evidence is null) return ambiguous;
+            var ended = other.Status == TripStatus.Failed
+                ? await FailedTripLocation.ReadHistoricalEndAsync(db, other.Id, driver, ct)
+                : ActualCompletionEvidence.Resolve(other, driver, history, visits,
+                    expected.Where(s => s.RequestId == other.RequestId).Select(s => s.Id).ToArray(), clock.GetUtcNow())?.CompletedAt;
+            if (other.ActualStartAt is null || source.ActualStartAt is null || ended is null) return ambiguous;
             // Every other actual job must be a proven, non-overlapping predecessor.
             // IDs, creation order and planned times cannot establish the current origin.
-            if (other.ActualStartAt >= source.ActualStartAt || evidence.CompletedAt > source.ActualStartAt)
+            if (other.ActualStartAt >= source.ActualStartAt || ended > source.ActualStartAt)
                 return stale;
         }
         return null;
@@ -77,6 +87,13 @@ internal sealed partial class TripExecutionService
     private async Task<ExecutionDepotReturn> DepotReturnViewAsync(Trip trip, Driver? driver, CancellationToken ct)
     {
         var reason = await ReturnBlockAsync(trip, driver, ct);
+        if(trip.Status==TripStatus.Failed)
+        {
+            var actual=driver is null?null:await FailedTripLocation.ReadAsync(db,trip.Id,driver.Id,ct);
+            return new(CompanyHandoverOptions.Address,null,null,actual?.At,false,reason is null&&actual is null,
+                actual is not null?null:reason??"Sau khi xử lý sự cố, chỉ bấm Đã về Kho khi thực tế đã tới Kho. Đây là xác nhận vị trí, không phải bàn giao hàng hoặc hoàn thành chuyến.",
+                actual?.Latitude,actual?.Longitude);
+        }
         return new(CompanyHandoverOptions.Address, trip.DepotReturnStartedAt, trip.DepotReturnEstimatedAt, trip.DepotReturnedAt,
             reason is null && trip.DepotReturnStartedAt is null,
             reason is null && trip.DepotReturnStartedAt is not null && trip.DepotReturnedAt is null, reason,
@@ -85,10 +102,7 @@ internal sealed partial class TripExecutionService
 
     private async Task<string> ReturnSourceBasisAsync(long driver, long id, CancellationToken ct)
     {
-        var work = await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driver).OrderBy(a => a.Id)
-            .Select(a => new { a.Id, a.TripId, a.IsCurrent, a.StartedAt, a.EndedAt, a.ConnectionSourceTripId,
-                a.ConnectionMode, a.Trip.RowVersion, a.Trip.ActualStartAt, a.Trip.WorkCompletedAt,
-                a.Trip.CompletedAt, a.Trip.WorkEndSource, a.Trip.WorkEndLatitude, a.Trip.WorkEndLongitude }).ToArrayAsync(ct);
+        var work = await DepotReturnHistory.ReadBasisAsync(db, driver, ct);
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { id, work,
             company.Value.Latitude, company.Value.Longitude, company.Value.VerificationSource })));
     }
@@ -100,6 +114,8 @@ internal sealed partial class TripExecutionService
         if (input is not ExecutionCommand command || command.CommandId == Guid.Empty || command.RowVersion < 0)
             throw new BadRequestException("Cần mã thao tác và phiên bản hiện hành.");
         var before = await AccessAsync(actor, id, false, ct);
+        if(before.Status==TripStatus.Failed&&action!="depot-return-confirm")
+            throw new ConflictException("Chuyến thất bại không có điểm xuất phát được xác nhận để tính hành trình về. Khi thực tế đã tới Kho và không còn hàng, chọn Đã về Kho.");
         var driver = await db.Drivers.AsNoTracking().SingleAsync(d => d.AccountId == actor, ct);
         var path = $"/api/trip-execution/{id}/{action}/";
         var key = command.CommandId.ToString("N");
@@ -148,7 +164,16 @@ internal sealed partial class TripExecutionService
             throw new ConflictException("Căn cứ hành trình đã thay đổi. Tải lại trước khi tiếp tục.");
         var utcTicks = clock.GetUtcNow().UtcTicks;
         var now = new DateTimeOffset(utcTicks - utcTicks % 10, TimeSpan.Zero);
-        if (action == "depot-return-start")
+        if(trip.Status==TripStatus.Failed)
+        {
+            if(await FailedTripLocation.ReadAsync(db,id,driver.Id,ct) is not null)
+                throw new ConflictException("Đã có bằng chứng vị trí; tải lại để đối chiếu, không ghi lại.");
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO public.failed_trip_depot_arrivals(trip_id,driver_id,confirmed_at,latitude,longitude,address,location_source) VALUES ({id},{driver.Id},{now},{company.Value.Latitude!.Value},{company.Value.Longitude!.Value},{CompanyHandoverOptions.Address},{company.Value.VerificationSource!})",ct);
+            // Touch the existing versioned aggregate; failure/work milestones stay immutable.
+            trip.UpdatedAt=now;
+            db.Entry(trip).Property(t=>t.UpdatedAt).IsModified=true;
+        }
+        else if (action == "depot-return-start")
         {
             if (trip.DepotReturnStartedAt is not null || now < trip.WorkCompletedAt) throw new ConflictException("Mốc về Kho không còn hợp lệ.");
             var duration = seconds!.Value;
@@ -171,7 +196,8 @@ internal sealed partial class TripExecutionService
                 throw new ConflictException("Cần bắt đầu về Kho trước khi xác nhận đã về; không ghi lặp.");
             trip.DepotReturnedAt = now;
         }
-        Audit(actor, account.Role, id, action, new { trip.DepotReturnStartedAt, trip.DepotReturnEstimatedAt, trip.DepotReturnedAt });
+        Audit(actor, account.Role, id, action, new { trip.DepotReturnStartedAt, trip.DepotReturnEstimatedAt, trip.DepotReturnedAt,
+            FailureDepotArrival=trip.Status==TripStatus.Failed?new { DriverId=driver.Id,ConfirmedAt=now,company.Value.Latitude,company.Value.Longitude,company.Value.VerificationSource }:null });
         db.IdempotencyRequests.Add(new() { AccountId = actor, HttpMethod = IdempotencyHttpMethod.Post,
             RequestPath = path, IdempotencyKey = key, RequestHash = hash, ProcessingStatus = IdempotencyProcessingStatus.Completed,
             ResponseStatusCode = 200, ResponseBody = JsonDocument.Parse("{\"saved\":true}"), CreatedAt = now, UpdatedAt = now,

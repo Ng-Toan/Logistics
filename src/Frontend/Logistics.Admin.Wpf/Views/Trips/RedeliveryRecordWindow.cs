@@ -9,6 +9,7 @@ namespace Logistics.Admin.Wpf.Views.Trips;
 public sealed class RedeliveryRecordWindow : RedeliveryWindow
 {
     private readonly ITripApiClient api;
+    private readonly RedeliveryRecord? context;
     private readonly Func<Task> changed;
     private RedeliverySaved saved;
     private TripSummaryResponse? trip;
@@ -17,20 +18,22 @@ public sealed class RedeliveryRecordWindow : RedeliveryWindow
     internal Func<TripEditorWindow>? TripEditorFactory { get; set; }
     private readonly List<(RedeliveryLine Line,RedeliveryField Q,RedeliveryField W,WarehouseSource? Source)> fields=[];
     private readonly RedeliveryField reason;
+    private readonly CheckBox originalStock=new(){Content="Tôi đã xác minh lại tồn tại nguồn gốc cho lượng và kg hiện tại",Margin=new Thickness(0,8,0,8)};
     private bool loaded,dirty,sourcesConsistent;
     private readonly bool justCreated;
     private bool CanEdit=>loaded&&saved.Status=="Draft"&&trip==null;
     private bool CanCancel=>loaded&&saved.Status!="Cancelled"&&(trip==null||trip.Status=="WaitingAssignment"&&trip.CurrentDriverId==null&&trip.WorkCompletedAt==null);
-    public RedeliveryRecordWindow(ITripApiClient api,RedeliverySaved saved,Func<Task> changed,bool justCreated=false,Func<Window,bool>? confirmCancellation=null):base("Yêu cầu giao bổ sung",860,780)
+    public RedeliveryRecordWindow(ITripApiClient api,RedeliverySaved saved,Func<Task> changed,bool justCreated=false,Func<Window,bool>? confirmCancellation=null,RedeliveryRecord? context=null):base("Yêu cầu giao bổ sung",860,780)
     {
-        this.api=api;this.saved=saved;this.changed=changed;this.justCreated=justCreated;
+        this.api=api;this.saved=saved;this.changed=changed;this.justCreated=justCreated;this.context=context;
         reason=new RedeliveryField(new StackPanel(),"Lý do hủy hồ sơ *");
         Feedback.Text=$"{saved.RequestCode} · {RedeliveryPresentation.RequestStatus(saved.Status)} · Đang đọc hồ sơ…";
         Action("Lưu lượng nháp",Save,true,enabled:()=>CanEdit,icon:"Save24");
         Action("Kiểm tra và xác nhận sẵn sàng",async()=>
         {
             if(dirty){Feedback.Text="Lưu lượng nháp trước khi xác nhận sẵn sàng.";return;}
-            saved=await api.ReadyRedeliveryAsync(saved.RequestId,new(saved.RowVersion,Guid.NewGuid()),Token);await Refresh();await changed();
+            if(!saved.OriginalStockConfirmed&&originalStock.IsChecked!=true){Feedback.Text="Lượng đã đổi; cần xác minh lại tồn tại nguồn gốc và đánh dấu xác nhận.";return;}
+            saved=await api.ReadyRedeliveryAsync(saved.RequestId,new(saved.RowVersion,Guid.NewGuid(),ConfirmOriginalStock:originalStock.IsChecked==true),Token);await Refresh();await changed();
         },true,true,()=>CanEdit&&sourcesConsistent,icon:"Checkmark24");
         Action("Tạo chuyến / lập kế hoạch",async()=>
         {
@@ -71,19 +74,30 @@ public sealed class RedeliveryRecordWindow : RedeliveryWindow
         var trips=await api.ListAsync(Token);
         if(ClosedAlready)return;
         saved=current;trip=trips.FirstOrDefault(t=>t.RequestId==saved.RequestId)??knownCreatedTrip;
-        sourcesConsistent=saved.Items is {Count:>0}&&saved.Items.All(line=>sources.SingleOrDefault(s=>s.ItemId==line.SourceItemId) is {} source&&RedeliveryPresentation.StateKey(source) is 3 or 4);
+        sourcesConsistent=saved.Items is {Count:>0}&&saved.Items.All(line=>sources.SingleOrDefault(s=>s.ItemId==line.SourceItemId&&s.SourceKind==line.SourceKind) is {} source&&RedeliveryPresentation.StateKey(source) is 3 or 4);
         if(trip!=null)tripCreationUnverified=false;
         loaded=true;dirty=false;fields.Clear();Body.Children.Clear();
         var summary=RedeliveryUi.Section(Body,"Thông tin hồ sơ");
         summary.Children.Add(RedeliveryUi.Text($"{(justCreated&&saved.Status=="Draft"?"Đã tạo yêu cầu ":"")}{saved.RequestCode} · {RedeliveryPresentation.RequestStatus(saved.Status)}",19,true));
+        var origin=sources.FirstOrDefault(s=>(saved.Items??[]).Any(i=>i.SourceItemId==s.ItemId&&i.SourceKind==s.SourceKind));
+        var rootId=context?.RootRequestId??origin?.RootRequestId;var rootCode=context?.RootRequestCode??origin?.RootRequestCode;
+        if(rootId is {} root){summary.Children.Add(RedeliveryUi.Text($"Giao bổ sung cho {rootCode} · {context?.Customer??origin?.Customer}"));summary.Children.Add(RedeliveryUi.Button("Mở yêu cầu gốc",()=>new Requests.TransportRequestDetailWindow(root){Owner=this}.Show()));}
+        if(context!=null)summary.Children.Add(RedeliveryUi.Text($"Cha trực tiếp: {context.ParentRequestCode} · Chuyến nguồn: {context.SourceTripCode??"Chưa tạo"} · Chuyến bổ sung: {context.TripCode??"Chưa tạo"}"));
         if(saved.Items is {} items)summary.Children.Add(RedeliveryUi.Text($"Khối lượng đã đưa vào hồ sơ: {RedeliveryPresentation.Number(items.Sum(i=>i.WeightKg))} kg"));
         if(!sourcesConsistent&&saved.Status!="Cancelled")summary.Children.Add(RedeliveryUi.Text("Cần đối chiếu nguồn lượng/kg trước khi xác nhận sẵn sàng hoặc tạo chuyến. Có thể sửa nháp hoặc hủy khi đủ điều kiện; tải lại hồ sơ sau khi xử lý."));
         summary.Children.Add(RedeliveryUi.Text(trip!=null?$"{trip.TripCode} · {TripPresentation.Status(trip.Status)}. Mở chuyến để tiếp tục.":tripCreationUnverified?$"Chưa rõ kết quả tạo chuyến cho yêu cầu #{saved.RequestId}. Tải lại hồ sơ để đối chiếu danh sách; không tạo lại.":saved.Status=="Draft"?"Bước tiếp theo: kiểm tra hàng và địa điểm, lưu thay đổi rồi xác nhận sẵn sàng.":saved.Status=="ReadyForDispatch"?"Bước tiếp theo: tạo chuyến / lập kế hoạch, sau đó phân công trên chuyến.":"Mở chi tiết hồ sơ để theo dõi."));
         summary.Children.Add(RedeliveryUi.Button("Mở chi tiết hồ sơ",()=>new Requests.TransportRequestDetailWindow(saved.RequestId){Owner=this}.Show()));
         var goods=RedeliveryUi.Section(Body,"Nguồn và lượng / kg");
+        originalStock.IsChecked=false;
+        if(CanEdit&&!saved.OriginalStockConfirmed)
+        {
+            if(originalStock.Parent is Panel parent)parent.Children.Remove(originalStock);
+            goods.Children.Add(RedeliveryUi.Text("Lượng/kg đã thay đổi: xác nhận tồn cũ đã mất hiệu lực. Xác minh lại với nguồn gốc trước khi sẵn sàng; không dùng xác nhận cũ cho lượng mới."));
+            goods.Children.Add(originalStock);
+        }
         foreach(var line in saved.Items??[])
         {
-            var source=sources.SingleOrDefault(s=>s.ItemId==line.SourceItemId);var panel=new StackPanel();goods.Children.Add(RedeliveryUi.Card(panel));
+            var source=sources.SingleOrDefault(s=>s.ItemId==line.SourceItemId&&s.SourceKind==line.SourceKind);var panel=new StackPanel();goods.Children.Add(RedeliveryUi.Card(panel));
             if(source!=null&&RedeliveryPresentation.StateKey(source)==0)panel.Children.Add(RedeliveryUi.Text("Nguồn lượng/kg không nhất quán. Cần đối chiếu; sửa nháp hoặc hủy hợp lệ trước khi tiếp tục."));
             panel.Children.Add(RedeliveryUi.Text(source is null?$"Nguồn #{line.SourceItemId}":$"{source.CargoCode} · {source.CargoName} · {source.Unit}\nNguồn: {source.TripCode} / {source.RequestCode}\nGiao tới: {source.DeliveryAddress}",14,true));
             var row=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};panel.Children.Add(row);

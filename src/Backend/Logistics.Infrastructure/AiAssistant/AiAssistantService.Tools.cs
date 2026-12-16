@@ -42,11 +42,11 @@ internal sealed partial class AiAssistantService
 
     private async Task<object> RequestContextAsync(long id, CancellationToken ct) => RequestContext(await requests.GetByIdAsync(id, ct));
 
-    private static object RequestContext(TransportRequestDetailResponse r)
+    internal static object RequestContext(TransportRequestDetailResponse r)
     {
         var customer = new { r.Request.CustomerName, r.CustomerIsActive, r.CustomerIsEmailVerified };
         return new { request = new { r.Request.Id, r.Request.RequestCode, r.Request.Status, r.Request.RowVersion, r.Request.RequestType },
-            customer, r.RequestedPickupAt, r.RequestedDeliveryAt, r.ReviewWarnings,
+            customer, r.RequestedPickupAt, r.RequestedDeliveryAt, r.ReviewWarnings,fulfillment=r.Request.Fulfillment,
             stops = r.Stops.Select(s => new { s.Id, s.StopType, s.SequenceNumber, s.Address, s.Latitude, s.Longitude, s.LocationConfirmedAt,
                 s.HandlingProvider, HasContactName = !string.IsNullOrWhiteSpace(s.ContactName), HasContactPhone = !string.IsNullOrWhiteSpace(s.ContactPhone) }),
             lots = r.CargoLots.Select(l => new { l.Id, l.CargoName, l.Unit, l.Quantity, l.WeightKg, l.PickupStopId, l.DeliveryStopId }) };

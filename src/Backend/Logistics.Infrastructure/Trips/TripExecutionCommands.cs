@@ -20,13 +20,16 @@ internal sealed partial class TripExecutionService
         if (action is "depot-return-start" or "depot-return-confirm")
             return await DepotReturnCommandAsync(actor, id, action, input, ct);
         var account = await ActorAsync(actor, ct);
-        if (action == "confirm-handover" ? account.Role != AccountRole.Admin : account.Role != AccountRole.Driver)
+        var requestedAction=action;
+        var adminRecording=action is "admin-company-arrive" or "admin-handover";
+        if (action == "confirm-handover"||adminRecording ? account.Role != AccountRole.Admin : account.Role != AccountRole.Driver)
             throw new ForbiddenException("Không có quyền thực hiện thao tác này.");
         var (version, commandId) = input switch
         {
             ExecutionCommand x => (x.RowVersion, x.CommandId),
             StopResultInput x => (x.RowVersion, x.CommandId),
             HandoverInput x => (x.RowVersion, x.CommandId),
+            AdminHandoverInput x=>(x.RowVersion,x.CommandId),
             _ => throw new BadRequestException("Lệnh không hợp lệ.")
         };
         if (commandId == Guid.Empty || version < 0) throw new BadRequestException("Cần mã thao tác và phiên bản hiện hành.");
@@ -47,7 +50,22 @@ internal sealed partial class TripExecutionService
             await tx.CommitAsync(ct);
             return await ReadAsync(actor, id, ct);
         }
-        var t = await AccessAsync(actor, id, action != "confirm-handover", ct);
+        var t = await AccessAsync(actor, id, false, ct);
+        account=await ActorAsync(actor,ct);
+        if(action=="confirm-handover"||adminRecording?account.Role!=AccountRole.Admin:account.Role!=AccountRole.Driver)
+            throw new ForbiddenException("Quyền tác nghiệp đã thay đổi.");
+        if(adminRecording)
+        {
+            if(account.Role!=AccountRole.Admin)throw new ForbiddenException("Chỉ Admin được ghi nhận thay tài xế.");
+            if(t.Status!=TripStatus.Failed)throw new ConflictException("Chỉ ghi nhận thay cho chuyến Giao thất bại.");
+            if(input is not AdminHandoverInput adminInput||string.IsNullOrWhiteSpace(adminInput.Reason)||adminInput.Reason.Trim().Length>2000)
+                throw new BadRequestException("Cần lý do ghi thay, tối đa 2.000 ký tự.");
+            action=action=="admin-company-arrive"?"company-arrive":"handover";
+        }
+        var failureHandover=t.Status==TripStatus.Failed&&action is "company-arrive" or "handover";
+        if(action!="confirm-handover"&&!failureHandover) t=await AccessAsync(actor,id,true,ct);
+        if(failureHandover&&!adminRecording&&!await FailurePerformerAsync(id,actor,ct))
+            throw new ForbiddenException("Chỉ tài xế đã thực hiện chuyến được bàn giao hàng còn giữ.");
         if (t.RowVersion != version) throw new ConflictException("Tiến trình đã thay đổi. Tải lại trước khi tiếp tục.");
         var now = clock.GetUtcNow();
         var stops = await db.TripStops.Where(s => s.TripId == id).OrderBy(s => s.PlannedSequence).ToListAsync(ct);
@@ -55,10 +73,22 @@ internal sealed partial class TripExecutionService
         var expectedIds = await db.RequestStops.Where(s => s.RequestId == t.RequestId).Select(s => s.Id).ToListAsync(ct);
         if (stops.Count == 0 || !stops.Select(s => s.RequestStopId).Order().SequenceEqual(expectedIds.Order()))
             throw new ConflictException("Manifest điểm thiếu hoặc không khớp yêu cầu.");
-        var assignment = action == "confirm-handover" ? null : await db.TripAssignments.SingleAsync(a => a.TripId == id && a.IsCurrent, ct);
+        var performer=adminRecording?await db.Database.SqlQuery<long>($"SELECT a.driver_id AS \"Value\" FROM public.trip_assignments a JOIN public.trips t USING(trip_id) WHERE a.trip_id={id} AND a.started_at IS NOT NULL AND a.ended_at=t.failed_at").SingleAsync(ct):0;
+        var assignment = action == "confirm-handover" ? null : failureHandover
+            ? await db.TripAssignments.Where(a=>a.TripId==id&&(adminRecording?a.DriverId==performer:a.Driver.AccountId==actor)&&a.StartedAt!=null&&a.EndedAt!=null).OrderByDescending(a=>a.EndedAt).FirstAsync(ct)
+            : await db.TripAssignments.SingleAsync(a => a.TripId == id && a.IsCurrent, ct);
         var h = await db.ReturnHandovers.SingleOrDefaultAsync(h => h.TripId == id && h.CompanyAddress != null, ct);
         if (action == "start")
         {
+            if(await db.TripAssignments.AnyAsync(a=>a.DriverId==assignment!.DriverId&&a.Trip.Status==TripStatus.Failed,ct))
+            {
+                if(!await db.Database.SqlQuery<bool>($"SELECT public.log39_driver_departure_ready({assignment!.DriverId},{id}) AS \"Value\"").SingleAsync(ct))
+                    throw new ConflictException("Chuyến thất bại chưa có vị trí thực tế. Mở chuyến thất bại: bàn giao nếu còn hàng; nếu không còn hàng, chỉ xác nhận Đã về Kho khi thực tế đã tới. Sau đó kiểm lại nối chuyến.");
+                if(routing is null)throw new ConflictException("Chưa có dịch vụ tuyến để kiểm tra nối chuyến sau sự cố.");
+                var driver=await db.Drivers.AsNoTracking().SingleAsync(d=>d.Id==assignment!.DriverId,ct);
+                var evaluated=await new TripPlanningService(db,routing,clock,company).EvaluateDepartureAsync(t,driver,ct);
+                if(evaluated.Outcome!="Eligible")throw new ConflictException(string.Join("; ",evaluated.Issues.Select(i=>i.Message)));
+            }
             if(!await db.TransportRequests.AnyAsync(r=>r.Id==t.RequestId&&(r.Status==TransportRequestStatus.Dispatched||r.Status==TransportRequestStatus.ReadyForDispatch)&&r.DeletedAt==null,ct))
                 throw new ConflictException("Hồ sơ của chuyến chưa sẵn sàng điều phối hoặc đã thay đổi; cần tải lại trước khi khởi hành.");
             if (await db.TripAssignments.AnyAsync(a => a.DriverId == assignment!.DriverId && a.TripId != id
@@ -75,7 +105,7 @@ internal sealed partial class TripExecutionService
         else if (action == "confirm-handover")
         {
             await RemainingAsync(stops, lots, ct);
-            if (h is null || h.Status != ReturnHandoverStatus.HandedOver || t.WorkCompletedAt == null)
+            if (h is null || h.Status != ReturnHandoverStatus.HandedOver || (t.WorkCompletedAt == null&&t.Status!=TripStatus.Failed))
                 throw new ConflictException("Chưa có bàn giao công ty chờ xác nhận.");
             var rows = (input as HandoverInput)?.Items ?? throw new BadRequestException("Thiếu lượng kho thực nhận.");
             var saved = await db.ReturnHandoverItems.Where(i => i.ReturnHandoverId == h.Id).ToListAsync(ct);
@@ -86,7 +116,7 @@ internal sealed partial class TripExecutionService
         }
         else
         {
-            if (t.Status != TripStatus.InProgress || t.ActualStartAt is null || t.WorkCompletedAt != null)
+            if ((!failureHandover&&t.Status != TripStatus.InProgress) || t.ActualStartAt is null || t.WorkCompletedAt != null)
                 throw new ConflictException("Công việc không ở trạng thái thực hiện.");
             if (action is "arrive" or "service" or "result")
             {
@@ -122,13 +152,15 @@ internal sealed partial class TripExecutionService
             }
             else if (action is "company-arrive" or "handover" or "finish")
             {
-                if (!stops.All(Terminal)) throw new ConflictException("Cần xử lý hết các điểm trước khi kết thúc/bàn giao.");
+                if (!failureHandover&&!stops.All(Terminal)) throw new ConflictException("Cần xử lý hết các điểm trước khi kết thúc/bàn giao.");
                 var remaining = await RemainingAsync(stops, lots, ct);
                 if (action == "company-arrive")
                 {
                     if (await db.ReturnHandovers.AnyAsync(x => x.TripId == id && x.CompanyAddress == null, ct))
                         throw new ConflictException("Chuyến đã có bàn giao lịch sử thiếu căn cứ địa điểm; cần đối soát trước khi tiếp tục.");
-                    if (remaining.Count == 0 || h is not null) throw new ConflictException("Không có hàng cần bàn giao hoặc đã ghi đến công ty.");
+                    var driverTakingOver=h is {Status:ReturnHandoverStatus.Pending}&&!adminRecording&&failureHandover&&(await RecordingAsync(h.Id,ct)).Source=="ADMIN";
+                    if (remaining.Count == 0 || h is not null&&(h.Status!=ReturnHandoverStatus.Pending||(!adminRecording&&!driverTakingOver))) throw new ConflictException("Không có hàng cần bàn giao hoặc đã ghi đến công ty.");
+                    if(h is null){
                     h = new ReturnHandover { TripId = id, DriverId = assignment!.DriverId, ArrivedAt = now,
                         CompanyAddress = CompanyHandoverOptions.Address, Status = ReturnHandoverStatus.Pending,
                         CompanyLatitude = company.Value.Verified ? company.Value.Latitude : null,
@@ -136,6 +168,9 @@ internal sealed partial class TripExecutionService
                         LocationSource = company.Value.Verified ? company.Value.VerificationSource : null, CreatedAt = now };
                     db.ReturnHandovers.Add(h);
                     await db.SaveChangesAsync(ct);
+                    }
+                    if(adminRecording)await RecordHandoverActorAsync(h.Id,actor,((AdminHandoverInput)input).Reason,now,ct);
+                    else if(driverTakingOver)await RecordHandoverActorAsync(h.Id,null,null,now,ct);
                 }
                 else
                 {
@@ -143,7 +178,9 @@ internal sealed partial class TripExecutionService
                     {
                         if (remaining.Count == 0 || h is null || h.Status != ReturnHandoverStatus.Pending || h.ArrivedAt == null)
                             throw new ConflictException("Cần đến công ty và còn hàng để bàn giao.");
-                        var rows = ((HandoverInput)input).Items;
+                        if(!adminRecording&&(await RecordingAsync(h.Id,ct)).Source=="ADMIN")
+                            throw new ConflictException("Hồ sơ do Admin chuẩn bị không xác nhận tài xế đã về Kho. Chỉ khi thực tế đã đến Kho, tài xế chủ động báo đến để tự bàn giao.");
+                        var rows = adminRecording?((AdminHandoverInput)input).Items:((HandoverInput)input).Items;
                         if (rows is null || rows.Count != remaining.Count || rows.Select(r => r.CargoLotId).Distinct().Count() != rows.Count
                             || remaining.Any(r => !rows.Any(x => x.CargoLotId == r.CargoLotId && x.Quantity == r.Quantity && !string.IsNullOrWhiteSpace(x.Reason))))
                             throw new BadRequestException("Nhập đúng toàn bộ lượng còn giữ và lý do bàn giao từng lô; chênh lệch xử lý ngoài hệ thống.");
@@ -155,23 +192,24 @@ internal sealed partial class TripExecutionService
                                 CargoLotId = r.CargoLotId, Quantity = r.Quantity, WeightKg = remaining.Single(x=>x.CargoLotId==r.CargoLotId).WeightKg, Reason = r.Reason!.Trim() });
                         }
                         await db.SaveChangesAsync(ct);
+                        await RecordHandoverActorAsync(h.Id,adminRecording?actor:null,adminRecording?((AdminHandoverInput)input).Reason:null,now,ct);
                         h.Status = ReturnHandoverStatus.HandedOver; h.HandedOverAt = now;
                         await db.SaveChangesAsync(ct);
-                        t.WorkEndAddress = h.CompanyAddress; t.WorkEndLatitude = h.CompanyLatitude;
-                        t.WorkEndLongitude = h.CompanyLongitude; t.WorkEndSource = h.LocationSource is null ? null : "Company:" + h.LocationSource;
+                        if(!failureHandover){t.WorkEndAddress = h.CompanyAddress; t.WorkEndLatitude = h.CompanyLatitude;
+                        t.WorkEndLongitude = h.CompanyLongitude; t.WorkEndSource = h.LocationSource is null ? null : "Company:" + h.LocationSource;}
                     }
                     else
                     {
                         if (remaining.Count != 0) throw new ConflictException("Còn hàng đã nhận cần bàn giao công ty trước khi kết thúc.");
                         SetStopWorkEnd(t, stops);
                     }
-                    await CompleteWorkAsync(t, assignment!, now, ct);
+                    if(!failureHandover)await CompleteWorkAsync(t, assignment!, now, ct);
                 }
             }
             else throw new BadRequestException("Thao tác không được hỗ trợ.");
         }
-        Audit(actor, account.Role, id, action, new { StopId = stopId, HandoverId = h?.Id,
-            Status = t.Status.ToString(), t.WorkCompletedAt, t.CustomerCompletedAt });
+        Audit(actor, account.Role, id, requestedAction, new { StopId = stopId, HandoverId = h?.Id,
+            Status = t.Status.ToString(), t.WorkCompletedAt, t.CustomerCompletedAt,RecordingReason=adminRecording?((AdminHandoverInput)input).Reason.Trim():null });
         // Force aggregate version advancement even when the command only changes a child.
         db.Entry(t).Property(x => x.Status).IsModified = true;
         db.IdempotencyRequests.Add(new() { AccountId = actor, IdempotencyKey = key, RequestPath = path,

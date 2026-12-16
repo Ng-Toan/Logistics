@@ -31,9 +31,10 @@ public sealed partial class TripExecutionPostgreSqlTests
         var prefix=catalog.Scripts.TakeWhile(s=>s.Name!=forward.Name).ToArray();
         var remaining=catalog.Scripts.Skip(prefix.Length).Select(s=>s.Name).ToArray();
         Assert.Equal(forward.Name,remaining[0]);
-        Assert.Contains("20261208_185244_LOG_35_incident_reporting.sql",remaining);
-        Assert.True(Array.IndexOf(remaining,"20261208_120000_LOG_34_final_payment.sql")
-            < Array.IndexOf(remaining,"20261208_185244_LOG_35_incident_reporting.sql"));
+        var names=catalog.Scripts.Select(s=>s.Name).ToArray();
+        Assert.Contains("20261208_185244_LOG_35_incident_reporting.sql",names);
+        Assert.True(Array.IndexOf(names,"20261208_120000_LOG_34_final_payment.sql")
+            < Array.IndexOf(names,"20261208_185244_LOG_35_incident_reporting.sql"));
         try
         {
             foreach(var upgrade in new[]{false,true})
@@ -95,8 +96,15 @@ public sealed partial class TripExecutionPostgreSqlTests
                     AND to_regclass('public.incident_updates') IS NOT NULL
                     AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='incidents' AND column_name='creation_request_id')
                     AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.incidents'::regclass AND NOT tgisinternal)
+                    AND to_regclass('public.failed_trip_depot_arrivals') IS NOT NULL
+                    AND to_regprocedure('public.log39_failed_endpoint(bigint,bigint)') IS NOT NULL
+                    AND to_regprocedure('public.log39_empty_failed_trip(bigint,bigint)') IS NOT NULL
+                    AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.failed_trip_depot_arrivals'::regclass AND tgname='trg_log39_depot_arrival' AND NOT tgisinternal)
+                    AND (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='return_handovers' AND column_name IN('recorded_source','recorded_by_account_id','recorded_reason','recorded_at'))=4
+                    AND EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.return_handovers'::regclass AND conname='return_handovers_recorded_by_account_id_fkey' AND confdeltype='r')
+                    AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.return_handovers'::regclass AND tgname='trg_log39_handover_recording' AND NOT tgisinternal)
                     """,target).ExecuteScalarAsync());
-                output.WriteLine($"{forward.Name} {(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], ordered immutable journal/checksums, rerun unchanged; maintenance helper, AI data, LOG-34 and LOG-35 retained.");
+                output.WriteLine($"{forward.Name} {(upgrade?"Upgrade existing AI catalog":"Fresh bootstrap")}: Managed, Pending=[], ordered immutable journal/checksums, rerun unchanged; maintenance helper, AI data, LOG-34/35 retained; LOG-39 recovery table, endpoint and guards present.");
             }
         }
         finally{await new NpgsqlCommand("DROP SCHEMA IF EXISTS logistics_migrations CASCADE",target).ExecuteNonQueryAsync();}
@@ -155,6 +163,11 @@ public sealed partial class TripExecutionPostgreSqlTests
         Assert.Equal(requestStatus,request.Status);Assert.Equal(requestStatus,requestDetail.Request.Status);
         foreach(var value in new[]{request.Fulfillment,requestDetail.Request.Fulfillment,contract.Fulfillment,contractDetail.Contract.Fulfillment})
         {Assert.NotNull(value);Assert.Equal(expected,value.RootStatus);Assert.Equal(progress.Basis,value.Basis);Assert.Equal(progress.ExecutionProgressCode,value.ExecutionProgressCode);}
+        var ai=System.Text.Json.JsonSerializer.SerializeToElement(
+            Logistics.Infrastructure.AiAssistant.AiAssistantService.RequestContext(requestDetail),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).GetProperty("fulfillment");
+        Assert.Equal(progress.Basis,ai.GetProperty("basis").GetString());
+        Assert.Equal(progress.ExecutionProgressCode,ai.GetProperty("executionProgressCode").GetString());
         Assert.Equal("ACTIVE",contract.Status);
         Assert.Equal(before,await MaintenanceStored(f));Assert.Equal(audits,await f.Db.AuditLogs.CountAsync());
     }

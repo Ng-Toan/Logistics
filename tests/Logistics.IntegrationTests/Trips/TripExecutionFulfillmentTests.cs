@@ -19,7 +19,7 @@ public sealed partial class TripExecutionPostgreSqlTests
 {
     private static Task<RequestFulfillment> Progress(ReturnSourceFixture f,long request)=>new RequestFulfillmentService(f.Db,f.Clock).ReadAsync(request);
     private static Task<long> RequestFor(ReturnSourceFixture f,long trip)=>f.Db.Trips.AsNoTracking().Where(t=>t.Id==trip).Select(t=>t.RequestId).SingleAsync();
-    private static async Task<ExecutionProgress> FulfillmentRun(ReturnSourceFixture f,long trip,decimal delivered,decimal? collected=null,bool firstLotOnly=false,decimal? deliveredWeight=null,decimal? collectedWeight=null)
+    private static async Task<ExecutionProgress> FulfillmentRun(ReturnSourceFixture f,long trip,decimal delivered,decimal? collected=null,bool firstLotOnly=false,decimal? deliveredWeight=null,decimal? collectedWeight=null,bool finishWork=true)
     {
         var p=await f.Service.ReadAsync(f.DriverAccount,trip,default);
         if(p.CanStart)p=await f.CommandAsync(trip,"start");else Assert.NotNull(p.DepartedAt);
@@ -32,7 +32,7 @@ public sealed partial class TripExecutionPostgreSqlTests
                 stop.Kind=="Pickup"?collectedWeight??collected??c.ExpectedWeightKg:firstLotOnly&&i>0?c.ExpectedWeightKg:deliveredWeight??delivered,"Synthetic fulfillment evidence")).ToArray();
             p=await f.Service.CommandAsync(f.DriverAccount,trip,"result",stop.Id,new StopResultInput(p.RowVersion,Guid.NewGuid(),rows),default);
         }
-        if(p.WorkCompletedAt!=null)return p;
+        if(p.WorkCompletedAt!=null||!finishWork)return p;
         p=await f.CommandAsync(trip,"company-arrive");
         await f.Sql($"INSERT INTO attachments(entity_type,entity_id,file_name,content_type,file_size_bytes,file_hash,storage_path,uploaded_by_account_id) VALUES ('RETURN_HANDOVER',{p.Handover!.Id},'fixture.png','image/png',1,repeat('b',64),'FULFILL-{trip}-warehouse',{f.DriverAccount})");
         var held=p.Stops.SelectMany(s=>s.Cargo).GroupBy(c=>c.Id).Select(g=>g.First()).Where(c=>c.CollectedQuantity>c.DeliveredQuantity)

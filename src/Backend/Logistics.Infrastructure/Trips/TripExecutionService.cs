@@ -29,10 +29,13 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
         var account = await ActorAsync(actor, ct);
         var trip = await db.Trips.Include(t => t.Request).ThenInclude(r => r.Customer)
             .SingleOrDefaultAsync(t => t.Id == id, ct) ?? throw new NotFoundException("Không tìm thấy chuyến.");
+        // A previous read in this scoped context may predate an Admin termination.
+        await db.Entry(trip).ReloadAsync(ct);
         if (account.Role == AccountRole.Driver)
         {
             if (!await db.TripAssignments.AnyAsync(a => a.TripId == id && a.Driver.AccountId == actor
-                && ((a.IsCurrent && trip.CurrentDriverId == a.DriverId) || (trip.WorkCompletedAt != null && a.EndedAt == trip.WorkCompletedAt)), ct))
+                && ((a.IsCurrent && trip.CurrentDriverId == a.DriverId) || (trip.WorkCompletedAt != null && a.EndedAt == trip.WorkCompletedAt)
+                    || (trip.Status==TripStatus.Failed&&a.StartedAt!=null&&a.EndedAt!=null)), ct))
                 throw new NotFoundException("Không tìm thấy chuyến.");
             if (writing && !await db.TripAssignments.AnyAsync(a => a.TripId == id && a.IsCurrent
                 && a.DriverId == trip.CurrentDriverId && a.Driver.AccountId == actor
@@ -53,7 +56,8 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
         var query = db.Trips.AsNoTracking();
         if (account.Role == AccountRole.Driver)
             query = query.Where(t => db.TripAssignments.Any(a => a.TripId == t.Id && a.Driver.AccountId == actor
-                && ((a.IsCurrent && t.CurrentDriverId == a.DriverId) || (t.WorkCompletedAt != null && a.EndedAt == t.WorkCompletedAt))));
+                && ((a.IsCurrent && t.CurrentDriverId == a.DriverId) || (t.WorkCompletedAt != null && a.EndedAt == t.WorkCompletedAt)
+                    || (t.Status==TripStatus.Failed&&a.StartedAt!=null&&a.EndedAt!=null))));
         else if (account.Role == AccountRole.Staff) query = query.Where(t => t.Request.CreatedByAccountId == actor);
         else if (account.Role != AccountRole.Admin) throw new ForbiddenException("Không có quyền.");
         var ids = await query.OrderByDescending(t => t.Id).Take(100).Select(t => t.Id).ToListAsync(ct);
@@ -62,6 +66,7 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
         return result;
     }
     internal static bool Terminal(TripStop s) => s.Status is TripStopStatus.Completed or TripStopStatus.Partial or TripStopStatus.Failed;
+    private Task<bool> FailurePerformerAsync(long trip,long actor,CancellationToken ct)=>db.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT 1 FROM public.trips t JOIN public.trip_assignments a ON a.trip_id=t.trip_id JOIN public.drivers d USING(driver_id) WHERE t.trip_id={trip} AND t.status='FAILED' AND a.ended_at=t.failed_at AND a.started_at IS NOT NULL AND d.account_id={actor} AND d.employment_status='ACTIVE') AS \"Value\"").SingleAsync(ct);
     private static ExecutionFile FileDto(Attachment a) => new(a.Id, a.FileName, a.ContentType, a.FileSizeBytes, a.FileHash);
     public async Task<ExecutionProgress> ReadAsync(long actor, long id, CancellationToken ct)
     {
@@ -92,6 +97,12 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
             (await db.ReturnHandoverItems.Where(i => i.ReturnHandoverId == h.Id).ToListAsync(ct))
                 .Select(i => new CargoActual(i.CargoLotId, i.Quantity, i.WeightKg??0, i.Reason)).ToArray(),
             attachments.Where(a => a.EntityType == AttachmentEntityType.ReturnHandover && a.EntityId == h.Id).Select(FileDto).ToArray(), h.CompanyAddress is null);
+        if(handover is not null&&h is not null)
+        {
+            var recorded=await RecordingAsync(h.Id,ct);
+            handover=handover with{RecordedSource=recorded.Source,RecordedByAccountId=recorded.Actor,
+                RecordedByName=recorded.Name,RecordedReason=recorded.Reason,RecordedAt=recorded.At};
+        }
         var driver = await db.Drivers.AsNoTracking().SingleOrDefaultAsync(d => d.AccountId == actor, ct);
         var current = driver is not null && t.CurrentDriverId == driver.Id && driver.EmploymentStatus == DriverEmploymentStatus.Active;
         var competing = driver is not null && await db.TripAssignments.AnyAsync(a => a.DriverId == driver.Id
@@ -109,6 +120,7 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
                 .Select(a=>new {a.Id,a.TripId,a.Trip.TripCode,a.ConnectionMode,a.Trip.ExecutionStartAt}).ToArrayAsync(ct);
             var next = nextAssignments.Length == 1 ? nextAssignments[0] : null;
             if(next is not null) nextConnection=new(next.TripId,next.TripCode,next.ConnectionMode!,next.ExecutionStartAt,
+                t.Status==TripStatus.Failed?"Chuyến đã kết thúc thất bại; cần kiểm tra căn cứ địa điểm và nối chuyến trước khi khởi hành nhiệm vụ tiếp theo.":
                 next.ConnectionMode=="Direct" && t.WorkCompletedAt is null && t.CustomerCompletedAt is not null
                     ? "Công việc chưa kết thúc; cần hoàn tất bàn giao hàng còn giữ và để điều phối kiểm lại ảnh hưởng tới chuyến nối tiếp." : null,
                 next.Id, await db.TripStops.AsNoTracking().Where(s => s.TripId == next.TripId && s.StopType == StopType.Pickup)
@@ -119,73 +131,75 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
             t.CustomerCompletedAt, t.WorkCompletedAt, views, handover, CompanyHandoverOptions.Address,
             company.Value.Verified ? company.Value.Latitude : null, company.Value.Verified ? company.Value.Longitude : null,
             company.Value.Verified ? company.Value.VerificationSource : null,
-            current && !competing && t.Status == TripStatus.Assigned, current && t.WorkCompletedAt == null,
+            current && !competing && t.Status == TripStatus.Assigned, current && t.WorkCompletedAt == null&&t.Status!=TripStatus.Failed,
             await db.GpsLocations.Where(g => g.TripId == id).MaxAsync(g => (DateTimeOffset?)g.ReceivedAt, ct),
             await DepotReturnViewAsync(t, driver, ct), nextConnection,
-            lots.Count==0||lots.Any(l=>!results.Any(r=>r.CargoLotId==l.Id&&r.ActualQuantity!=null&&r.ActualWeightKg!=null&&stops.Any(s=>s.Id==r.TripStopId&&s.StopType==StopType.Delivery)))?"Unknown":
-            lots.All(l=>Actual(l,StopType.Delivery,false)==l.Quantity&&Actual(l,StopType.Delivery,true)==l.WeightKg)?"Full":lots.Any(l=>Actual(l,StopType.Delivery,false)>0||Actual(l,StopType.Delivery,true)>0)?"Partial":"None");
+            t.Status!=TripStatus.Failed&&(lots.Count==0||lots.Any(l=>!results.Any(r=>r.CargoLotId==l.Id&&r.ActualQuantity!=null&&r.ActualWeightKg!=null&&stops.Any(s=>s.Id==r.TripStopId&&s.StopType==StopType.Delivery))))?"Unknown":
+            lots.Any(l=>Actual(l,StopType.Delivery,false)>0||Actual(l,StopType.Delivery,true)>0)
+                ? lots.All(l=>Actual(l,StopType.Delivery,false)==l.Quantity&&Actual(l,StopType.Delivery,true)==l.WeightKg)?"Full":"Partial"
+                : t.Status==TripStatus.Failed?"None":lots.Count==0||lots.Any(l=>!results.Any(r=>r.CargoLotId==l.Id&&r.ActualQuantity!=null&&r.ActualWeightKg!=null&&stops.Any(s=>s.Id==r.TripStopId&&s.StopType==StopType.Delivery)))?"Unknown":"None")
+            { PerformedDriverName=await db.TripAssignments.AsNoTracking().Where(a=>a.TripId==id&&a.StartedAt!=null).OrderByDescending(a=>a.StartedAt).Select(a=>a.Driver.FullName).FirstOrDefaultAsync(ct),
+                FailureIncidentId=t.Status==TripStatus.Failed?await db.Database.SqlQuery<long?>($"SELECT (to_jsonb(t)->>'failure_incident_id')::bigint AS \"Value\" FROM public.trips t WHERE trip_id={id}").SingleAsync(ct):null,
+                CanHandover=t.Status==TripStatus.Failed&&driver?.EmploymentStatus==DriverEmploymentStatus.Active
+                &&await FailurePerformerAsync(id,actor,ct)
+                &&(h==null||h.Status==ReturnHandoverStatus.Pending) };
     }
     private void Audit(long actor, AccountRole role, long trip, string action, object? detail = null) => db.AuditLogs.Add(new()
     { ActorAccountId = actor, ActorType = role == AccountRole.Admin ? AuditActorType.Admin : AuditActorType.Driver,
         Action = "EXECUTION_" + action.Replace('-','_').ToUpperInvariant(), EntityType = "TRIP", EntityId = trip,
         Description = JsonSerializer.Serialize(new { TripId = trip, Action = action, Detail = detail }), CreatedAt = clock.GetUtcNow() });
-    public async Task<ExecutionFile> UploadAsync(long actor, long tripId, long? stopId, string name, string mime, byte[] bytes, CancellationToken ct)
+    public async Task<ExecutionFile> UploadAsync(long actor,long tripId,long? stopId,string name,string mime,byte[] bytes,CancellationToken ct)
     {
-        var before = await AccessAsync(actor, tripId, true, ct);
-        if ((await ActorAsync(actor, ct)).Role != AccountRole.Driver) throw new ForbiddenException("Chỉ tài xế tải bằng chứng tác nghiệp.");
-        if (before.Status != TripStatus.InProgress || before.WorkCompletedAt != null) throw new ConflictException("Công việc không còn nhận bằng chứng.");
-        var beforeType = stopId is null ? AttachmentEntityType.ReturnHandover : AttachmentEntityType.TripStop;
-        long beforeTarget;
-        if (stopId is { } requestedStop)
+        async Task<Account> Permission(Trip t)
         {
-            var requested = await db.TripStops.AsNoTracking().SingleOrDefaultAsync(s => s.Id == requestedStop && s.TripId == tripId, ct);
-            if (requested is null || Terminal(requested) || requested.ArrivedAt is null) throw new ConflictException("Điểm chưa đến hoặc đã xử lý.");
-            beforeTarget = requestedStop;
+            var identity=await ActorAsync(actor,ct);
+            if(identity.Role==AccountRole.Admin)
+            {
+                if(t.Status!=TripStatus.Failed||stopId!=null)throw new ForbiddenException("Admin chỉ tải ảnh bàn giao thay cho chuyến Giao thất bại.");
+            }
+            else
+            {
+                if(identity.Role!=AccountRole.Driver)throw new ForbiddenException("Không có quyền tải bằng chứng tác nghiệp.");
+                if(t.Status==TripStatus.Failed&&stopId==null)
+                {if(!await FailurePerformerAsync(tripId,actor,ct))throw new ForbiddenException("Không còn quyền bàn giao hàng của chuyến.");}
+                else await AccessAsync(actor,tripId,true,ct);
+            }
+            if((t.Status!=TripStatus.InProgress&&t.Status!=TripStatus.Failed)||t.WorkCompletedAt!=null)
+                throw new ConflictException("Công việc không còn nhận bằng chứng.");
+            return identity;
         }
-        else
-        {
-            var requested = await db.ReturnHandovers.AsNoTracking().SingleOrDefaultAsync(h => h.TripId == tripId && h.CompanyAddress != null && h.ArrivedAt != null && h.Status == ReturnHandoverStatus.Pending, ct)
-                ?? throw new ConflictException("Chưa có bàn giao công ty đang thực hiện.");
-            beforeTarget = requested.Id;
-        }
-        await files.ValidateAsync(name, mime, bytes, ct);
-        var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var beforeFiles = await db.Attachments.AsNoTracking().Where(a => a.EntityType == beforeType && a.EntityId == beforeTarget).ToListAsync(ct);
-        var beforeDuplicate = beforeFiles.SingleOrDefault(a => a.FileHash == hash);
-        if (beforeDuplicate is not null) return FileDto(beforeDuplicate);
-        if (beforeFiles.Count >= 10 || beforeFiles.Sum(a => a.FileSizeBytes) + bytes.Length > 10_000_000)
-            throw new BadRequestException("Mỗi bộ tối đa 10 ảnh, tổng 10.000.000 byte.");
-        // IO is deliberately outside transaction; an unreferenced private file is retained if DB outcome is uncertain.
-        var key = await files.PutAsync(bytes, ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockAsync(tripId, actor, ct);
-        var trip = await AccessAsync(actor, tripId, true, ct);
-        if (trip.Status != TripStatus.InProgress || trip.WorkCompletedAt != null) throw new ConflictException("Công việc không còn nhận bằng chứng.");
-        var type = stopId is null ? AttachmentEntityType.ReturnHandover : AttachmentEntityType.TripStop;
+        await Permission(await AccessAsync(actor,tripId,false,ct));
+        await files.ValidateAsync(name,mime,bytes,ct);
+        var hash=Convert.ToHexStringLower(SHA256.HashData(bytes));
+        await using var tx=await db.Database.BeginTransactionAsync(ct);
+        await Logistics.Infrastructure.TransportRequests.RequestFulfillmentService.LockTripAsync(db,tripId,ct);
+        await LockAsync(tripId,actor,ct);db.ChangeTracker.Clear();
+        var identity=await Permission(await AccessAsync(actor,tripId,false,ct));
+        var type=stopId is null?AttachmentEntityType.ReturnHandover:AttachmentEntityType.TripStop;
         long target;
-        if (stopId is { } stop)
+        if(stopId is {} stop)
         {
-            var s = await db.TripStops.SingleOrDefaultAsync(s => s.Id == stop && s.TripId == tripId, ct);
-            if (s is null || Terminal(s) || s.ArrivedAt == null) throw new ConflictException("Điểm chưa đến hoặc đã xử lý.");
-            target = stop;
+            var visit=await db.TripStops.SingleOrDefaultAsync(s=>s.Id==stop&&s.TripId==tripId,ct);
+            if(visit is null||Terminal(visit)||visit.ArrivedAt==null)throw new ConflictException("Điểm chưa đến hoặc đã xử lý.");
+            target=stop;
         }
         else
         {
-            var h = await db.ReturnHandovers.SingleOrDefaultAsync(h => h.TripId == tripId && h.CompanyAddress != null, ct);
-            if (h is null || h.Status != ReturnHandoverStatus.Pending || h.ArrivedAt == null) throw new ConflictException("Chưa đến nơi bàn giao hoặc đã bàn giao.");
-            target = h.Id;
+            var h=await db.ReturnHandovers.SingleOrDefaultAsync(h=>h.TripId==tripId&&h.CompanyAddress!=null,ct);
+            if(h is null||h.Status!=ReturnHandoverStatus.Pending||h.ArrivedAt==null)throw new ConflictException("Chưa có bàn giao đang thực hiện hoặc đã bàn giao.");
+            target=h.Id;
         }
-        var existing = await db.Attachments.Where(a => a.EntityType == type && a.EntityId == target).ToListAsync(ct);
-        var duplicate = existing.SingleOrDefault(a => a.FileHash == hash);
-        if (duplicate is not null) { await tx.CommitAsync(ct); return FileDto(duplicate); }
-        if (existing.Count >= 10 || existing.Sum(a => a.FileSizeBytes) + bytes.Length > 10_000_000)
-            throw new BadRequestException("Mỗi bộ tối đa 10 ảnh, tổng 10.000.000 byte.");
-        var attachment = new Attachment { EntityType = type, EntityId = target, FileName = name,
-            ContentType = mime, StoragePath = key, FileSizeBytes = bytes.Length, FileHash = hash,
-            UploadedByAccountId = actor, CreatedAt = clock.GetUtcNow() };
-        db.Attachments.Add(attachment); Audit(actor, AccountRole.Driver, tripId, "evidence", new { EntityType = type.ToString(), EntityId = target, Hash = hash });
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return FileDto(attachment);
+        var existing=await db.Attachments.Where(a=>a.EntityType==type&&a.EntityId==target).ToArrayAsync(ct);
+        var duplicate=existing.SingleOrDefault(a=>a.FileHash==hash);
+        if(duplicate!=null){await tx.CommitAsync(ct);return FileDto(duplicate);}
+        if(existing.Length>=10||existing.Sum(a=>a.FileSizeBytes)+bytes.Length>10_000_000)throw new BadRequestException("Mỗi bộ tối đa 10 ảnh, tổng 10.000.000 byte.");
+        using var pending=await files.PutPendingAsync(bytes,ct);
+        var attachment=new Attachment{EntityType=type,EntityId=target,FileName=name,ContentType=mime,
+            StoragePath=pending.Key,FileSizeBytes=bytes.Length,FileHash=hash,UploadedByAccountId=actor,CreatedAt=clock.GetUtcNow()};
+        db.Attachments.Add(attachment);Audit(actor,identity.Role,tripId,"evidence",new{EntityType=type.ToString(),EntityId=target,Hash=hash});
+        await db.SaveChangesAsync(ct);ct.ThrowIfCancellationRequested();
+        // A COMMIT acknowledgement can be lost. Preserve any possibly referenced file.
+        pending.Retain();await tx.CommitAsync(ct);return FileDto(attachment);
     }
     public async Task<(byte[] Bytes, ExecutionFile File)> DownloadAsync(long actor, long trip, long file, CancellationToken ct)
     {

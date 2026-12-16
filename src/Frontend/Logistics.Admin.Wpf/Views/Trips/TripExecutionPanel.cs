@@ -15,6 +15,8 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
     private readonly long tripId;
     private readonly bool isAdmin;
     private readonly Func<bool> confirmWarehouse;
+    internal Func<bool>? ConfirmAdminRecording { get; set; }
+    internal Func<Task<(string Name,string Mime,byte[] Bytes)?>>? AdminEvidencePicker { get; set; }
     private readonly StackPanel body = new() { Margin = new Thickness(20) };
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,8,0,8) };
     private readonly DispatcherTimer age = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -112,7 +114,7 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
         if(lifetime==null||disposed)return;
         var epoch=generation;var token=lifetime.Token;
         while (body.Children.Count > 3) body.Children.RemoveAt(3);
-        lastGps = p.LastGpsAt; workEnded = p.WorkCompletedAt != null; GpsLabel();
+        lastGps = p.LastGpsAt; workEnded = p.WorkCompletedAt != null || p.Status == "Failed"; GpsLabel();
         renderTarget=TripDetailUi.Section(body,"Mốc thực hiện");
         TripDetailUi.Facts(renderTarget,("Khởi hành",Time(p.DepartedAt)),("Xong điểm khách",Time(p.CustomerCompletedAt)),("Kết thúc công việc",Time(p.WorkCompletedAt)));
         if (p.DepotReturn is { } r)
@@ -142,16 +144,18 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
             }
             Evidence(s.Evidence);
         }
+        if(isAdmin&&p.Status=="Failed")AdminRecording(p,epoch,token);
         if (p.Handover is not { } h) return;
         renderTarget=TripDetailUi.Section(body,"Bàn giao công ty");Text(h.Address,true);
         if (h.IsLegacy) Text("Hồ sơ lịch sử thiếu căn cứ địa điểm; cần đối soát riêng, không tự nhận thành bàn giao công ty mới.");
-        TripDetailUi.Facts(renderTarget,("Đến kho",Time(h.ArrivedAt)),("Bàn giao",Time(h.HandedOverAt)),("Kho xác nhận",Time(h.ConfirmedAt)));
+        TripDetailUi.Facts(renderTarget,(p.Status=="Failed"?"Hồ sơ nhận lại hàng":"Đến kho",Time(h.ArrivedAt)),("Bàn giao",Time(h.HandedOverAt)),("Kho xác nhận",Time(h.ConfirmedAt)));
+        if(h.RecordedSource=="ADMIN")Text($"Admin {h.RecordedByName} {(h.Status=="Pending"?"chuẩn bị hồ sơ ghi thay":"ghi nhận thay tài xế")} · {Time(h.RecordedAt)} · {h.RecordedReason}. Nhận hàng không xác nhận tài xế đã về Kho.");
         Evidence(h.Evidence);
         var quantities = new List<(CargoActual Item, TextBox Input)>();
         foreach (var row in h.Items)
         {
             var lot = p.Stops.SelectMany(s => s.Cargo).FirstOrDefault(c => c.Id == row.CargoLotId);
-            Text($"{lot?.Name ?? row.CargoLotId.ToString()} · tài xế bàn giao {TripDetailUi.Number(row.Quantity)} {lot?.Unit}. {row.Reason}");
+            Text($"{lot?.Name ?? row.CargoLotId.ToString()} · đã bàn giao {TripDetailUi.Number(row.Quantity)} {lot?.Unit}. {row.Reason}");
             if (isAdmin && h.Status == "HandedOver" && !h.IsLegacy)
             {
                 Text("Số lượng kho thực nhận:"); var q = new TextBox { MaxWidth = 250, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 180 };
@@ -179,5 +183,72 @@ internal sealed class TripExecutionPanel : UserControl, IDisposable
             finally { writePending=false;if(Current(epoch,token)){busy=false;if(!uncertain)confirm.IsEnabled=true;} }
         };
         renderTarget.Children.Add(confirm);
+    }
+    private void AdminRecording(ExecutionProgress p,int epoch,CancellationToken token)
+    {
+        if(p.Handover is {Status:not "Pending"}||p.Handover is {IsLegacy:true})return;
+        var cargo=p.Stops.SelectMany(s=>s.Cargo).GroupBy(c=>c.Id).Select(g=>g.First())
+            .Where(c=>c.CollectedQuantity-c.DeliveredQuantity>0).ToArray();
+        if(cargo.Length==0){renderTarget=TripDetailUi.Section(body,"Ghi nhận bàn giao thay tài xế");Text("Không còn hàng đã lấy cần nhận lại; không tạo phiếu bàn giao rỗng.");return;}
+        renderTarget=TripDetailUi.Section(body,"Ghi nhận bàn giao thay tài xế");
+        Text($"{p.TripCode} · Tài xế lịch sử: {p.PerformedDriverName??"Xem lịch sử phân công"} · Sự cố #{p.FailureIncidentId} (xem tab Kết thúc do sự cố)");
+        Text("Chỉ ghi hàng công ty thực tế nhận lại. Không xác nhận tài xế đã về Kho, hoàn thành giao hàng hoặc đóng yêu cầu. Sau ghi nhận cần xác nhận lượng Kho thực nhận.");
+        Text("Lý do / ghi chú ghi thay *");var reason=new TextBox{Text=p.Handover?.RecordedReason??"",MaxLength=2000,AcceptsReturn=true,MinHeight=55,TextWrapping=TextWrapping.Wrap};renderTarget.Children.Add(reason);
+        var inputs=new List<(ExecutionCargo Cargo,TextBox Quantity)>();
+        foreach(var c in cargo)
+        {
+            Text($"{c.Code} · {c.Name}: đã lấy {c.CollectedQuantity} / đã giao {c.DeliveredQuantity} / phải nhận lại {c.CollectedQuantity-c.DeliveredQuantity} {c.Unit}; {c.CollectedWeightKg-c.DeliveredWeightKg} kg.");
+            var q=new TextBox{Text=RedeliveryPresentation.Number(c.CollectedQuantity-c.DeliveredQuantity),MaxWidth=240,HorizontalAlignment=HorizontalAlignment.Left};renderTarget.Children.Add(q);inputs.Add((c,q));
+        }
+        async Task Write(Button button,bool prepare)
+        {
+            if(!Current(epoch,token)||busy||uncertain||writePending)return;
+            if(string.IsNullOrWhiteSpace(reason.Text)){message.Text="Nhập lý do ghi thay.";return;}
+            var items=new List<CargoActual>();
+            foreach(var (c,q) in inputs)
+            {
+                if(!RedeliveryPresentation.TryNumber(q.Text,out var quantity)||quantity!=c.CollectedQuantity-c.DeliveredQuantity)
+                {message.Text="Nhập đúng toàn bộ lượng thực tế còn phải bàn giao; chênh lệch xử lý ngoài hệ thống.";return;}
+                items.Add(new(c.Id,quantity,0,reason.Text.Trim()));
+            }
+            if(!prepare&&!(ConfirmAdminRecording?.Invoke()??MessageBox.Show(Window.GetWindow(this),"Xác nhận công ty đã thực tế nhận lại hàng? Thao tác không xác nhận vị trí tài xế.","Ghi nhận thay tài xế",MessageBoxButton.YesNo)==MessageBoxResult.Yes))return;
+            if(!Current(epoch,token))return;
+            busy=true;writePending=true;button.IsEnabled=false;
+            try{var saved=await api.AdminHandoverAsync(tripId,prepare,new(p.RowVersion,Guid.NewGuid(),items,reason.Text.Trim()),token);if(Current(epoch,token)){Render(saved);message.Text=prepare?"Hồ sơ Pending đã sẵn sàng. Tải ảnh thực tế rồi ghi nhận bàn giao.":"Đã ghi nhận thay; tiếp tục xác nhận Kho. Vị trí tài xế không thay đổi.";}}
+            catch(Exception e){if(Current(epoch,token)){uncertain=true;message.Text=TripErrorMessage.From(e)+" Tải lại backend để đối chiếu trước khi gửi lại; không tự retry bằng phiên bản mới.";}}
+            finally{writePending=false;if(Current(epoch,token))busy=false;}
+        }
+        if(p.Handover is null)
+        {
+            var start=new Button{Content="Chuẩn bị hồ sơ nhận hàng",HorizontalAlignment=HorizontalAlignment.Left};
+            start.Click+=async(_,_)=>await Write(start,true);renderTarget.Children.Add(start);return;
+        }
+        var upload=new Button{Content="Tải ảnh nhận hàng thực tế",HorizontalAlignment=HorizontalAlignment.Left};renderTarget.Children.Add(upload);
+        upload.Click+=async(_,_)=>
+        {
+            if(!Current(epoch,token)||busy||uncertain||writePending)return;
+            var ownsWrite=false;
+            try
+            {
+                (string Name,string Mime,byte[] Bytes)? file;
+                if(AdminEvidencePicker!=null)file=await AdminEvidencePicker();
+                else
+                {
+                    var picker=new Microsoft.Win32.OpenFileDialog{Filter="Ảnh JPG/PNG|*.jpg;*.jpeg;*.png",Multiselect=false};
+                    if(picker.ShowDialog(Window.GetWindow(this))!=true)return;
+                    var info=new FileInfo(picker.FileName);if(info.Length is <=0 or >5_000_000){message.Text="Ảnh tối đa 5.000.000 byte.";return;}
+                    file=(info.Name,info.Extension.Equals(".png",StringComparison.OrdinalIgnoreCase)?"image/png":"image/jpeg",await File.ReadAllBytesAsync(info.FullName,token));
+                }
+                if(file is not {} selected)return;
+                if(!Current(epoch,token))return;
+                busy=true;writePending=true;ownsWrite=true;upload.IsEnabled=false;
+                await api.AdminHandoverEvidenceAsync(tripId,selected.Name,selected.Mime,selected.Bytes,token);
+                var saved=await api.ExecutionAsync(tripId,token);if(Current(epoch,token)){Render(saved);message.Text="Đã tải ảnh. Kiểm tra và xác nhận ghi nhận bàn giao.";}
+            }
+            catch(Exception e){if(Current(epoch,token)){uncertain=true;message.Text=TripErrorMessage.From(e)+" Tải lại backend trước khi gửi tiếp.";}}
+            finally{if(ownsWrite){writePending=false;if(Current(epoch,token))busy=false;}}
+        };
+        var record=new Button{Content="Xác nhận ghi nhận bàn giao thay tài xế",HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=p.Handover.Evidence.Count>0};
+        record.Click+=async(_,_)=>await Write(record,false);renderTarget.Children.Add(record);
     }
 }

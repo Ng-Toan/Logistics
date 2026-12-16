@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -13,7 +13,7 @@ public sealed class RedeliveryView : UserControl
     private CancellationTokenSource? lifetime;
     private int revision;
     private readonly DataGrid grid = new() { Name="SourceGrid", AutoGenerateColumns=false, CanUserAddRows=false, IsReadOnly=true, SelectionMode=DataGridSelectionMode.Extended, SelectionUnit=DataGridSelectionUnit.FullRow, BorderThickness=new(0) };
-    private readonly TextBox search = new() { MinWidth=240, MinHeight=36 };
+    private readonly TextBox search = new() { Name="SourceSearch", MinWidth=240, MinHeight=36 };
     private readonly ComboBox filter = new() { MinWidth=200, ItemsSource=new[]{"Tất cả nguồn", "Chờ xác nhận Kho", "Thiếu thông tin kg", "Có thể lập yêu cầu", "Đã đưa hết vào hồ sơ"}, SelectedIndex=0 };
     private readonly TextBlock feedback = RedeliveryUi.Text("");
     private readonly TextBlock selection = RedeliveryUi.Text("");
@@ -21,6 +21,7 @@ public sealed class RedeliveryView : UserControl
     private readonly TextBlock count = RedeliveryUi.Text("");
     private readonly Button create, detail, reload;
     private IReadOnlyList<WarehouseSource> rows = [];
+    private readonly RedeliveryRecordsPanel records;
 
     public RedeliveryView(ITripApiClient api)
     {
@@ -31,7 +32,7 @@ public sealed class RedeliveryView : UserControl
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)}) root.RowDefinitions.Add(new(){Height=height});
         var header=new StackPanel { Margin=new(0,0,0,10) }; root.Children.Add(header);
         header.Children.Add(RedeliveryUi.Text("Quản lý giao bổ sung",26,true));
-        header.Children.Add(RedeliveryUi.Text("Theo dõi hàng đã bàn giao về Kho và tổ chức giao lại cho khách."));
+        header.Children.Add(RedeliveryUi.Text("Tổ chức giao bổ sung từ Kho hoặc hàng chưa lấy tại nguồn gốc; theo dõi toàn bộ hồ sơ đã tạo."));
         var tools=new WrapPanel { Margin=new(0,12,0,0) }; header.Children.Add(tools);
         create=RedeliveryUi.Button("Tạo yêu cầu giao bổ sung",()=>OpenCreate(Selected()),true,"Add24");
         detail=RedeliveryUi.Button("Xem chi tiết",OpenDetail,false,"Eye24");
@@ -60,6 +61,9 @@ public sealed class RedeliveryView : UserControl
         Loaded+=async(_,_)=>{if(lifetime!=null)return; lifetime=new(); await ReloadAsync();};
         Unloaded+=(_,_)=>{revision++;var stopped=lifetime;lifetime=null;if(stopped!=null)try{stopped.Cancel();}finally{stopped.Dispose();}};
         UpdateSelection();
+        Content=null;var tabs=new TabControl();tabs.Items.Add(new TabItem{Header="Nguồn hàng",Content=root});
+        records=new RedeliveryRecordsPanel(api,(saved,context)=>new RedeliveryRecordWindow(api,saved,RecordsChanged,context:context){Owner=Window.GetWindow(this)}.Show());
+        tabs.Items.Add(new TabItem{Header="Hồ sơ giao bổ sung",Content=records});Content=tabs;
     }
     private static DataGridRow? FindRow(DependencyObject? d) { while(d!=null && d is not DataGridRow)d=VisualTreeHelper.GetParent(d); return d as DataGridRow; }
     private void Column(string title,string path,double width,bool numeric=false)
@@ -78,30 +82,31 @@ public sealed class RedeliveryView : UserControl
     public async Task ReloadAsync()
     {
         if(lifetime==null)return;
-        var token=lifetime.Token; var version=++revision; reload.IsEnabled=false; feedback.Text="Đang tải nguồn Kho…";
+        var token=lifetime.Token; var version=++revision; reload.IsEnabled=false; feedback.Text="Đang tải nguồn hàng…";
         try
         {
             var loaded=await api.WarehouseSourcesAsync(token);
             if(token.IsCancellationRequested||version!=revision)return;
-            rows=loaded; Filter(); feedback.Text="Đã cập nhật nguồn Kho.";
+            rows=loaded; Filter(); feedback.Text="Đã cập nhật nguồn hàng.";
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { }
-        catch(Exception e) { if(version==revision) {feedback.Text=TripErrorMessage.From(e)+" Chọn Làm mới để thử tải lại."; if(rows.Count==0)empty.Text="Không tải được nguồn Kho.";} }
+        catch(Exception e) { if(version==revision) {feedback.Text=TripErrorMessage.From(e)+" Chọn Làm mới để thử tải lại."; if(rows.Count==0)empty.Text="Không tải được nguồn hàng.";} }
         finally { if(version==revision)reload.IsEnabled=true; }
     }
     private void Filter()
     {
-        var ids=Selected().Select(s=>s.ItemId).ToHashSet();
+        var ids=Selected().Select(s=>(s.SourceKind,s.ItemId)).ToHashSet();
         var visible=rows.Where(s=>$"{s.TripCode} {s.RequestCode} {s.Customer} {s.CargoCode} {s.CargoName}".Contains(search.Text,StringComparison.OrdinalIgnoreCase))
             .Where(s=>filter.SelectedIndex==0||RedeliveryPresentation.StateKey(s)==filter.SelectedIndex).Select(s=>new RedeliverySourceRow(s)).ToArray();
         grid.ItemsSource=visible;
-        foreach(var row in visible.Where(r=>ids.Contains(r.Source.ItemId)))grid.SelectedItems.Add(row);
+        foreach(var row in visible.Where(r=>ids.Contains((r.Source.SourceKind,r.Source.ItemId))))grid.SelectedItems.Add(row);
         count.Text=$"{visible.Length} / {rows.Count} nguồn hàng";
-        empty.Text=rows.Count==0?"Chưa có nguồn hàng bàn giao về Kho.":"Không có nguồn phù hợp. Thử đổi tìm kiếm hoặc bộ lọc.";
+        empty.Text=rows.Count==0?"Chưa có nguồn hàng tại Kho hoặc chưa lấy ở điểm gốc.":"Không có nguồn phù hợp. Thử đổi tìm kiếm hoặc bộ lọc.";
         empty.Visibility=visible.Length==0?Visibility.Visible:Visibility.Collapsed; UpdateSelection();
     }
     private void OpenDetail() { if(Selected() is [var source])new RedeliverySourceWindow(api,source,ReloadAsync,OpenSaved){Owner=Window.GetWindow(this)}.Show(); }
     private void OpenCreate(WarehouseSource[] sources) { if(RedeliveryPresentation.SelectionReason(sources)==null)new RedeliveryCreateWindow(api,sources,async saved=>{new RedeliveryRecordWindow(api,saved,ReloadAsync,true){Owner=Window.GetWindow(this)}.Show();await ReloadAsync();}){Owner=Window.GetWindow(this)}.Show(); }
     private void OpenSaved(RedeliverySaved saved)=>new RedeliveryRecordWindow(api,saved,ReloadAsync){Owner=Window.GetWindow(this)}.Show();
+    private async Task RecordsChanged(){await ReloadAsync();await records.ReloadAsync();}
 }
 

@@ -23,15 +23,17 @@ public static class RedeliveryPresentation
         if(s.AvailableQuantity==0 && s.AvailableWeightKg==0)return 4;
         return s.AvailableQuantity>0 && s.AvailableWeightKg>0?3:0;
     }
-    public static string State(WarehouseSource s)=>StateKey(s) switch {1=>"Chờ xác nhận Kho",2=>"Thiếu thông tin kg",3=>"Có thể lập yêu cầu bổ sung",4=>"Đã đưa hết vào hồ sơ bổ sung",_=>"Lượng/kg không nhất quán. Cần kiểm tra nguồn."};
+    public static string State(WarehouseSource s)=> (s.SourceKind=="Uncollected"?"Chưa lấy · tại nguồn gốc · ":"")+ (StateKey(s) switch {1=>"Chờ xác nhận Kho",2=>"Thiếu thông tin kg",3=>"Có thể lập yêu cầu bổ sung",4=>"Đã đưa hết vào hồ sơ bổ sung",_=>"Lượng/kg không nhất quán. Cần kiểm tra nguồn."});
     public static string? SelectionReason(IReadOnlyList<WarehouseSource> sources)
     {
         if(sources.Count==0)return "Chọn nguồn hàng để xem chi tiết hoặc tạo yêu cầu giao bổ sung";
         if(sources.Select(s=>s.RequestId).Distinct().Count()!=1)return "Chỉ chọn các nguồn cùng yêu cầu cha để tạo hồ sơ; bỏ chọn nguồn khác yêu cầu.";
+        if(sources.Select(s=>s.SourceKind).Distinct().Count()!=1||sources.Where(s=>s.SourceKind=="Uncollected").Select(s=>s.PickupStopId).Distinct().Count()>1)
+            return "Chọn cùng loại nguồn và cùng điểm lấy; hàng chưa lấy không nhập Kho.";
         var blocked=sources.FirstOrDefault(s=>StateKey(s)!=3);
         return blocked is null?null:$"{blocked.CargoCode}: {State(blocked)}.";
     }
-    public static string RequestStatus(string value)=>value switch {"Draft"=>"Nháp","ReadyForDispatch"=>"Sẵn sàng điều phối","Dispatched"=>"Đã điều phối","Cancelled"=>"Đã hủy","Approved"=>"Đã duyệt","InProgress"=>"Đang thực hiện","Completed"=>"Đã hoàn thành",_=>value};
+    public static string RequestStatus(string value)=>value switch {"Draft"=>"Nháp","ReadyForDispatch"=>"Sẵn sàng điều phối","Dispatched"=>"Đã điều phối","Cancelled"=>"Đã hủy","Approved"=>"Đã duyệt","InProgress"=>"Đang thực hiện","Completed"=>"Đã hoàn thành","Closed"=>"Đã đóng",_=>value};
 }
 
 public sealed record RedeliverySourceRow(WarehouseSource Source)

@@ -63,7 +63,8 @@ internal sealed class TransportRequestApiClient(
         CancellationToken cancellationToken = default) => SendAsync<TransportRequestPageResponse>(HttpMethod.Get,
         $"api/transport-requests?page={query.Page}&pageSize={query.PageSize}&search={Uri.EscapeDataString(query.Search ?? "")}" +
         (string.IsNullOrWhiteSpace(query.Status) ? "" : $"&status={Uri.EscapeDataString(query.Status)}") +
-        (query.CustomerId.HasValue ? $"&customerId={query.CustomerId}" : ""), null, cancellationToken);
+        (query.CustomerId.HasValue ? $"&customerId={query.CustomerId}" : "")+
+        (query.Scope is {} scope?$"&scope={Uri.EscapeDataString(scope)}":""), null, cancellationToken);
 
     public Task<TransportRequestDetailResponse> SubmitAsync(long id, SubmitTransportRequestRequest request,
         CancellationToken cancellationToken = default) => SendAsync<TransportRequestDetailResponse>(HttpMethod.Post,

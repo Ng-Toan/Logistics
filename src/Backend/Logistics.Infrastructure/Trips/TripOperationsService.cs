@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Trips;
 using Logistics.Contracts.Trips;
@@ -13,8 +14,25 @@ using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmen
 
 namespace Logistics.Infrastructure.Trips;
 
-public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clock,IOptions<CompanyHandoverOptions> depot):ITripOperationsService
+public sealed partial class TripOperationsService(LogisticsDbContext db,TimeProvider clock,IOptions<CompanyHandoverOptions> depot):ITripOperationsService
 {
+    public async Task<IReadOnlyList<RedeliveryRecord>> RecordsAsync(CancellationToken ct)
+    {
+        await using var snapshot=await Fulfillment.ReadSnapshotAsync(db,ct);
+        var requests=await db.TransportRequests.AsNoTracking().Where(r=>r.RequestType==TransportRequestType.Redelivery&&r.DeletedAt==null)
+            .OrderByDescending(r=>r.CreatedAt).ThenByDescending(r=>r.Id)
+            .Select(r=>new{r.Id,r.RequestCode,r.Customer.CustomerName,r.Status,r.ParentRequestId}).ToArrayAsync(ct);
+        var ids=requests.Select(r=>r.Id).ToArray();
+        var parentIds=requests.Select(x=>x.ParentRequestId).ToArray();
+        var parents=await db.TransportRequests.AsNoTracking().Where(r=>parentIds.Contains(r.Id)).Select(r=>new{r.Id,r.RequestCode}).ToArrayAsync(ct);
+        var allIds=ids.Concat(parentIds.Where(x=>x!=null).Select(x=>x!.Value)).Distinct().ToArray();
+        var trips=await db.Trips.AsNoTracking().Where(t=>allIds.Contains(t.RequestId)).Select(t=>new{t.Id,t.RequestId,t.TripCode,t.Status}).ToArrayAsync(ct);
+        var progress=await Fulfillment.LoadAsync(db,ids,null,ct);
+        return requests.Select(r=>{var p=progress.GetValueOrDefault(r.Id);var t=trips.SingleOrDefault(t=>t.RequestId==r.Id);
+            return new RedeliveryRecord(r.Id,r.RequestCode,r.CustomerName,r.Status.ToString(),r.ParentRequestId,
+                parents.SingleOrDefault(x=>x.Id==r.ParentRequestId)?.RequestCode,p?.RootRequestId,p?.RootRequestCode,t?.Id,t?.TripCode,t?.Status.ToString())
+                {SourceTripId=trips.SingleOrDefault(t=>t.RequestId==r.ParentRequestId)?.Id,SourceTripCode=trips.SingleOrDefault(t=>t.RequestId==r.ParentRequestId)?.TripCode};}).ToArray();
+    }
     private static async Task<T> Guard<T>(Func<Task<T>> work)
     {
         try{return await work();}
@@ -62,6 +80,8 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
     public async Task<TripCompletionCheck> CheckAsync(long id,CancellationToken ct)
     {
         var summary=await ReadSummaryAsync(id,ct);
+        if(await db.Trips.AnyAsync(t=>t.Id==id&&t.Status==TripStatus.Failed,ct))
+            return summary with{Issues=["Chuyến đã kết thúc Giao thất bại do sự cố. Không dùng thao tác hoàn tất thông thường; kiểm tra bàn giao hàng còn giữ và giao bổ sung."]};
         var issues=await db.Database.SqlQuery<string>($"SELECT unnest(public.log33_trip_issues({id}) || public.log33_remainder_issues({id})) AS \"Value\"").ToListAsync(ct);
         var status=await db.Trips.Where(t=>t.Id==id).Select(t=>t.Status).SingleAsync(ct);
         var completedBy=await db.Database.SqlQuery<long?>($"SELECT completed_by_account_id AS \"Value\" FROM trips WHERE trip_id={id}").SingleAsync(ct);
@@ -110,12 +130,15 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
             while(current.ParentRequestId is {} parent&&seen.Add(current.Id)){var next=await db.TransportRequests.AsNoTracking().SingleOrDefaultAsync(r=>r.Id==parent,ct);if(next==null||next.CustomerId!=current.CustomerId)break;current=next;}
             if(current.RequestType==TransportRequestType.Normal&&current.ParentRequestId==null){var contract=await (from active in db.CurrentContractRecords.AsNoTracking() join c in db.Contracts.AsNoTracking() on active.ContractId equals c.Id where active.RequestId==current.Id select new {ContractId=c.Id,ContractCode=c.ContractNumber}).SingleOrDefaultAsync(ct);rows[index]=rows[index] with{RootRequestId=current.Id,RootRequestCode=current.RequestCode,RootContractId=contract?.ContractId,RootContractCode=contract?.ContractCode};}
         }
-        return rows;
+        return rows.Concat(await UncollectedSourcesAsync(ct)).ToArray();
     }
     public Task<RedeliverySaved> CreateAsync(CreateRedelivery input,long actor,CancellationToken ct)=>Guard(()=>CreateCore(input,actor,ct));
     private async Task<RedeliverySaved> CreateCore(CreateRedelivery input,long actor,CancellationToken ct)
     {
-        if(input.Items.Count==0||input.Items.Select(i=>i.SourceItemId).Distinct().Count()!=input.Items.Count)throw new BadRequestException("Chọn nguồn Kho không trùng.");
+        if(input.Items.Count==0||input.Items.Select(i=>(i.SourceKind,i.SourceItemId)).Distinct().Count()!=input.Items.Count
+            ||input.Items.Select(i=>i.SourceKind).Distinct().Count()!=1||input.Items.Any(i=>i.SourceKind is not ("WarehouseReturn" or "Uncollected")))throw new BadRequestException("Chọn nguồn không trùng, cùng loại và điểm lấy.");
+        var uncollected=input.Items[0].SourceKind=="Uncollected";
+        if(uncollected&&!input.ConfirmOriginalStock)throw new BadRequestException("Admin cần xác minh hàng chưa lấy còn tại nguồn gốc trước khi lập giao bổ sung.");
         foreach(var line in input.Items)ValidateLine(line);
         if(!WarehouseRedeliveryRules.ValidContactName(input.PickupContactName))throw new ValidationException(new Dictionary<string,string[]>{{nameof(input.PickupContactName),[WarehouseRedeliveryRules.ContactNameMessage]}});
         if(!Logistics.Contracts.TransportRequests.VietnamContactPhone.IsValid(input.PickupContactPhone))throw new ValidationException(new Dictionary<string,string[]>{{nameof(input.PickupContactPhone),[Logistics.Contracts.TransportRequests.VietnamContactPhone.Message]}});
@@ -125,26 +148,49 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
         var parent=(await db.TransportRequests.FromSqlInterpolated($"SELECT * FROM transport_requests WHERE request_id={input.ParentRequestId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault()??throw new NotFoundException("Không tìm thấy yêu cầu nguồn.");
         var previous=await Replay(actor,"redelivery-create",input.CommandId,input,ct);
         if(previous is {} previousId){await tx.CommitAsync(ct);return await Saved(previousId,ct);}
-        if(!depot.Value.Verified)throw new ConflictException("Cần địa điểm/tọa độ Kho đã xác minh trước khi tạo hồ sơ.");
+        if(!uncollected&&!depot.Value.Verified)throw new ConflictException("Cần địa điểm/tọa độ Kho đã xác minh trước khi tạo hồ sơ.");
         if(parent.DeletedAt!=null||parent.Status==TransportRequestStatus.Cancelled)throw new ConflictException("Nguồn đã hủy/xóa.");
         if(!await db.Customers.AnyAsync(c=>c.Id==parent.CustomerId&&c.IsActive&&c.EmailVerifiedAt!=null,ct))throw new ConflictException("Khách hàng nguồn không còn đủ điều kiện.");
         var request=new TransportRequest{RequestCode="TMP-"+Guid.NewGuid().ToString("N")[..20],CustomerId=parent.CustomerId,ParentRequestId=parent.Id,RequestType=TransportRequestType.Redelivery,SourceType=TransportRequestSourceType.Manual,Status=TransportRequestStatus.Draft,CreatedByAccountId=actor,RequestedDeliveryAt=input.RequestedDeliveryAt?.ToUniversalTime()};
         db.TransportRequests.Add(request);await db.SaveChangesAsync(ct);request.RequestCode=$"REQ-{request.Id:000000}";
         var sequence=1;
-        var pickup=new RequestStop{RequestId=request.Id,StopType=StopType.Pickup,SequenceNumber=sequence++,Address=CompanyHandoverOptions.Address,Latitude=depot.Value.Latitude!.Value,Longitude=depot.Value.Longitude!.Value,ContactName=input.PickupContactName!.Trim(),ContactPhone=Logistics.Contracts.TransportRequests.VietnamContactPhone.Normalize(input.PickupContactPhone),LocationConfirmedAt=clock.GetUtcNow()};
-        var sources=new List<(RedeliveryLine Line,ReturnHandoverItem Source,CargoLot Lot)>();
+        var sources=new List<(RedeliveryLine Line,CargoLot Lot)>();
         foreach(var line in input.Items.OrderBy(i=>i.SourceItemId)){
+            if(uncollected)
+            {
+                var lot=await db.CargoLots.Include(c=>c.PickupStop).Include(c=>c.DeliveryStop).SingleOrDefaultAsync(c=>c.Id==line.SourceItemId,ct)
+                    ??throw new NotFoundException("Không tìm thấy lô chưa lấy.");
+                await db.CargoLots.FromSqlInterpolated($"SELECT * FROM cargo_lots WHERE cargo_lot_id={lot.Id} FOR UPDATE").ToListAsync(ct);
+                await ValidateUncollectedAsync(lot,line,parent.Id,null,ct);
+                sources.Add((line,lot));continue;
+            }
             var source=await db.ReturnHandoverItems.Include(i=>i.ReturnHandover).Include(i=>i.CargoLot).ThenInclude(c=>c.DeliveryStop).SingleOrDefaultAsync(i=>i.Id==line.SourceItemId,ct)??throw new NotFoundException("Không tìm thấy dòng Kho.");
             await db.CargoLots.FromSqlInterpolated($"SELECT * FROM cargo_lots WHERE cargo_lot_id={source.CargoLotId} FOR UPDATE").ToListAsync(ct);
             if(source.CargoLot.RequestId!=parent.Id||source.ReturnHandover.Status!=ReturnHandoverStatus.Confirmed||source.ReturnHandover.ConfirmedAt==null||source.ReturnHandover.RowVersion!=line.SourceVersion||await SourceWeight(source.Id,ct)==null)throw new ConflictException("Nguồn Kho thay đổi/chưa xác nhận hoặc chưa có căn cứ kg.");
             if(line.Quantity<=0||line.WeightKg<=0)throw new BadRequestException("Lượng/kg phải dương.");
             await ValidateReservation(source,line,null,ct);
-            sources.Add((line,source,source.CargoLot));
+            sources.Add((line,source.CargoLot));
         }
+        RequestStop pickup;
+        if(uncollected)
+        {
+            if(sources.Select(s=>s.Lot.PickupStopId).Distinct().Count()!=1)throw new BadRequestException("Chỉ chọn các lô cùng điểm lấy gốc.");
+            var origin=sources[0].Lot.PickupStop;
+            if(string.IsNullOrWhiteSpace(origin.Address)||origin.LocationConfirmedAt is null
+                ||origin.Latitude is <-90 or >90||origin.Longitude is <-180 or >180
+                ||(origin.Latitude==0&&origin.Longitude==0)
+                ||!WarehouseRedeliveryRules.ValidContactName(origin.ContactName)
+                ||!Logistics.Contracts.TransportRequests.VietnamContactPhone.IsValid(origin.ContactPhone))
+                throw new ConflictException("Điểm lấy gốc thiếu địa chỉ, liên hệ hoặc vị trí đã xác minh. Cần đối chiếu nguồn gốc trước khi tạo hồ sơ.");
+            pickup=new RequestStop{RequestId=request.Id,StopType=StopType.Pickup,SequenceNumber=sequence++,
+                Address=origin.Address,Latitude=origin.Latitude,Longitude=origin.Longitude,
+                ContactName=origin.ContactName,ContactPhone=origin.ContactPhone,LocationConfirmedAt=origin.LocationConfirmedAt};
+        }
+        else pickup=new RequestStop{RequestId=request.Id,StopType=StopType.Pickup,SequenceNumber=sequence++,Address=CompanyHandoverOptions.Address,Latitude=depot.Value.Latitude!.Value,Longitude=depot.Value.Longitude!.Value,ContactName=input.PickupContactName!.Trim(),ContactPhone=Logistics.Contracts.TransportRequests.VietnamContactPhone.Normalize(input.PickupContactPhone),LocationConfirmedAt=clock.GetUtcNow()};
         db.RequestStops.Add(pickup);await db.SaveChangesAsync(ct);
         foreach(var group in sources.GroupBy(s=>s.Lot.DeliveryStopId)){
             var origin=group.First().Lot.DeliveryStop;var delivery=new RequestStop{RequestId=request.Id,StopType=StopType.Delivery,SequenceNumber=sequence++,Address=origin.Address,Latitude=origin.Latitude,Longitude=origin.Longitude,LocationConfirmedAt=origin.LocationConfirmedAt,ContactName=origin.ContactName,ContactPhone=origin.ContactPhone};db.RequestStops.Add(delivery);await db.SaveChangesAsync(ct);
-            foreach(var (line,source,lot) in group)db.CargoLots.Add(new CargoLot{RequestId=request.Id,PickupStopId=pickup.Id,DeliveryStopId=delivery.Id,OriginCargoLotId=lot.Id,SupplementSource=SupplementSource.WarehouseReturn,CargoCode=lot.CargoCode,CargoName=lot.CargoName,Unit=lot.Unit,Quantity=line.Quantity,WeightKg=line.WeightKg});
+            foreach(var (line,lot) in group)db.CargoLots.Add(new CargoLot{RequestId=request.Id,PickupStopId=pickup.Id,DeliveryStopId=delivery.Id,OriginCargoLotId=lot.Id,SupplementSource=uncollected?SupplementSource.Uncollected:SupplementSource.WarehouseReturn,SupplierStockConfirmedAt=uncollected?clock.GetUtcNow():null,CargoCode=lot.CargoCode,CargoName=lot.CargoName,Unit=lot.Unit,Quantity=line.Quantity,WeightKg=line.WeightKg});
         }
         request.TotalWeightKg=input.Items.Sum(i=>i.WeightKg);
         await db.SaveChangesAsync(ct);SaveCommand(actor,"redelivery-create",input.CommandId,input,request.Id,"REDELIVERY_CREATED");await db.SaveChangesAsync(ct);
@@ -165,6 +211,14 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
             var lots=await db.CargoLots.Where(c=>c.RequestId==id).OrderBy(c=>c.OriginCargoLotId).ToListAsync(ct);
             if(input.Items.Count!=lots.Count||input.Items.Select(l=>l.SourceItemId).Distinct().Count()!=lots.Count)throw new BadRequestException("Cần giữ đúng các dòng nguồn đã lưu.");
             foreach(var lot in lots){await db.CargoLots.FromSqlInterpolated($"SELECT * FROM cargo_lots WHERE cargo_lot_id={lot.OriginCargoLotId} FOR UPDATE").ToListAsync(ct);
+                if(lot.SupplementSource==SupplementSource.Uncollected)
+                {
+                    var origin=await db.CargoLots.SingleAsync(c=>c.Id==lot.OriginCargoLotId,ct);
+                    var selected=input.Items.SingleOrDefault(i=>i.SourceKind=="Uncollected"&&i.SourceItemId==origin.Id)??throw new BadRequestException("Không được đổi nguồn chưa lấy.");
+                    ValidateLine(selected);await ValidateUncollectedAsync(origin,selected,r.ParentRequestId!.Value,lot.Id,ct);
+                    if(lot.Quantity!=selected.Quantity||lot.WeightKg!=selected.WeightKg)lot.SupplierStockConfirmedAt=null;
+                    lot.Quantity=selected.Quantity;lot.WeightKg=selected.WeightKg;continue;
+                }
                 var source=await db.ReturnHandoverItems.Include(i=>i.ReturnHandover).Include(i=>i.CargoLot).SingleAsync(i=>i.CargoLotId==lot.OriginCargoLotId,ct);
                 var line=input.Items.SingleOrDefault(i=>i.SourceItemId==source.Id)??throw new BadRequestException("Không được đổi lô nguồn.");
                 ValidateLine(line);if(source.ReturnHandover.RowVersion!=line.SourceVersion)throw new ConflictException("Nguồn thay đổi; tải lại.");
@@ -193,6 +247,13 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
                 var stops=await db.RequestStops.Where(s=>s.RequestId==id).ToListAsync(ct);var lots=await db.CargoLots.Where(c=>c.RequestId==id).ToListAsync(ct);
                 if(!await db.Customers.AnyAsync(c=>c.Id==r.CustomerId&&c.IsActive&&c.EmailVerifiedAt!=null,ct))throw new ConflictException("Khách hàng không còn đủ điều kiện.");
                 if(stops.Any(s=>s.LocationConfirmedAt==null)||lots.Count==0||lots.Any(l=>l.WeightKg<=0))throw new ConflictException("Bổ sung địa điểm xác minh và kg trước khi sẵn sàng.");
+                var unconfirmed=lots.Where(l=>l.SupplementSource==SupplementSource.Uncollected&&l.SupplierStockConfirmedAt==null).ToArray();
+                if(unconfirmed.Length>0)
+                {
+                    if(!input.ConfirmOriginalStock)throw new ConflictException("Lượng nháp đã thay đổi; Admin cần xác nhận lại tồn tại nguồn gốc cho lượng/kg hiện tại trước khi sẵn sàng.");
+                    foreach(var lot in unconfirmed)lot.SupplierStockConfirmedAt=clock.GetUtcNow();
+                    await db.SaveChangesAsync(ct);
+                }
                 var errors=Logistics.Application.TransportRequests.TransportRequestReviewRules.ValidateApproval(r);if(errors.Count>0)throw new ValidationException(errors);
                 if(!await TripManagementService.WarehouseManifestReadyAsync(db,id,ct))throw new ConflictException("Nguồn Kho, điểm giao hoặc số dư lượng/kg giữ chỗ không còn hợp lệ. Cần đối chiếu; sửa nháp hoặc hủy hợp lệ trước khi tiếp tục.");
                 r.Status=TransportRequestStatus.ReadyForDispatch;r.ApprovedAt=clock.GetUtcNow();r.ApprovedByAccountId=actor;await db.SaveChangesAsync(ct);await new TripDepositGuard(db).EnsureEligibleAsync(id,ct);
@@ -203,8 +264,25 @@ public sealed class TripOperationsService(LogisticsDbContext db,TimeProvider clo
         await tx.CommitAsync(ct);return await Saved(id,ct);
     }
     private async Task Admin(long actor,CancellationToken ct){if(!await db.Accounts.AnyAsync(a=>a.Id==actor&&a.Role==AccountRole.Admin&&a.Status==AccountStatus.Active&&!a.MustChangePassword,ct))throw new ForbiddenException("Chỉ Admin được thực hiện.");}
-    private async Task<RedeliverySaved> Saved(long id,CancellationToken ct){var r=await db.TransportRequests.AsNoTracking().SingleAsync(r=>r.Id==id,ct);var lots=await db.CargoLots.AsNoTracking().Where(c=>c.RequestId==id).ToListAsync(ct);var origins=lots.Select(c=>c.OriginCargoLotId).ToArray();var sources=await db.ReturnHandoverItems.AsNoTracking().Include(i=>i.ReturnHandover).Where(i=>origins.Contains(i.CargoLotId)).ToListAsync(ct);return new(r.Id,r.RequestCode,r.Status.ToString(),r.RowVersion,lots.Where(c=>c.OriginCargoLotId!=null).Select(c=>{var s=sources.Single(i=>i.CargoLotId==c.OriginCargoLotId);return new RedeliveryLine(s.Id,s.ReturnHandover.RowVersion,c.Quantity,c.WeightKg,c.VolumeM3);}).ToArray());}
-    private static string Hash(object input)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(input,input.GetType())));
+    private async Task<RedeliverySaved> Saved(long id,CancellationToken ct){var r=await db.TransportRequests.AsNoTracking().SingleAsync(r=>r.Id==id,ct);var lots=await db.CargoLots.AsNoTracking().Where(c=>c.RequestId==id).ToListAsync(ct);var origins=lots.Select(c=>c.OriginCargoLotId).ToArray();var sources=await db.ReturnHandoverItems.AsNoTracking().Include(i=>i.ReturnHandover).Where(i=>origins.Contains(i.CargoLotId)).ToListAsync(ct);return new(r.Id,r.RequestCode,r.Status.ToString(),r.RowVersion,lots.Where(c=>c.OriginCargoLotId!=null).Select(c=>{if(c.SupplementSource==SupplementSource.Uncollected){var originTrip=db.Trips.AsNoTracking().Single(t=>t.RequestId==r.ParentRequestId);return new RedeliveryLine(c.OriginCargoLotId!.Value,originTrip.RowVersion,c.Quantity,c.WeightKg,c.VolumeM3,"Uncollected");}var s=sources.Single(i=>i.CargoLotId==c.OriginCargoLotId);return new RedeliveryLine(s.Id,s.ReturnHandover.RowVersion,c.Quantity,c.WeightKg,c.VolumeM3);}).ToArray()){OriginalStockConfirmed=lots.All(c=>c.SupplementSource!=SupplementSource.Uncollected||c.SupplierStockConfirmedAt!=null)};}
+    private static string Hash(object input)
+    {
+        // Keep the released warehouse-command hash when the additive LOG-39
+        // options have their legacy defaults, including retries across deployment.
+        var node=JsonSerializer.SerializeToNode(input,input.GetType())!;
+        void LegacyDefaults(JsonNode? value)
+        {
+            if(value is JsonObject obj)
+            {
+                if(obj["SourceKind"]?.GetValue<string>()=="WarehouseReturn")obj.Remove("SourceKind");
+                if(obj["ConfirmOriginalStock"] is JsonValue flag&&flag.TryGetValue<bool>(out var confirmed)&&!confirmed)obj.Remove("ConfirmOriginalStock");
+                foreach(var property in obj.ToArray())LegacyDefaults(property.Value);
+            }
+            else if(value is JsonArray array)foreach(var item in array)LegacyDefaults(item);
+        }
+        LegacyDefaults(node);
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(node)));
+    }
     private async Task<long?> Replay(long actor,string path,Guid command,object input,CancellationToken ct){if(command==Guid.Empty)throw new BadRequestException("Thiếu mã thao tác.");path="/api/trip-operations/"+path;var key=command.ToString("N");var method=path.EndsWith("/resize",StringComparison.Ordinal)?IdempotencyHttpMethod.Put:IdempotencyHttpMethod.Post;var row=await db.IdempotencyRequests.SingleOrDefaultAsync(i=>i.AccountId==actor&&i.RequestPath==path&&i.HttpMethod==method&&i.IdempotencyKey==key,ct);if(row==null)return null;if(row.RequestHash!=Hash(input)||row.ProcessingStatus!=IdempotencyProcessingStatus.Completed)throw new ConflictException("Mã thao tác đã dùng với nội dung khác.");return row.ResponseBody!.RootElement.GetProperty("id").GetInt64();}
     private void SaveCommand(long actor,string path,Guid command,object input,long id,string action){var now=clock.GetUtcNow();db.IdempotencyRequests.Add(new(){AccountId=actor,RequestPath="/api/trip-operations/"+path,HttpMethod=path.EndsWith("/resize",StringComparison.Ordinal)?IdempotencyHttpMethod.Put:IdempotencyHttpMethod.Post,IdempotencyKey=command.ToString("N"),RequestHash=Hash(input),ProcessingStatus=IdempotencyProcessingStatus.Completed,ResponseStatusCode=200,ResponseBody=JsonSerializer.SerializeToDocument(new{id}),CreatedAt=now,UpdatedAt=now,CompletedAt=now,ExpiresAt=now.AddDays(30)});db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=AuditActorType.Admin,Action=action,EntityType=path.StartsWith("trip-")?"TRIP":path.StartsWith("warehouse-")?"WAREHOUSE_SOURCE":"TRANSPORT_REQUEST",EntityId=id,Description=action,Reason=(input as RedeliveryAction)?.Reason,CreatedAt=now});}
 }

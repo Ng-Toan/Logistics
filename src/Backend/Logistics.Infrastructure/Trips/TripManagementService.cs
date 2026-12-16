@@ -287,7 +287,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         if (stops.Select(s => s.SequenceNumber).Distinct().Count() != stops.Count
             || stops.Where(s => s.StopType == StopType.Pickup).Max(s => s.SequenceNumber)
                 >= stops.Where(s => s.StopType == StopType.Delivery).Min(s => s.SequenceNumber)
-            || lots.Any(l => (requestType == TransportRequestType.Normal ? l.OriginCargoLotId is not null || l.SupplementSource is not null : l.OriginCargoLotId is null || l.SupplementSource != SupplementSource.WarehouseReturn)
+            || lots.Any(l => (requestType == TransportRequestType.Normal ? l.OriginCargoLotId is not null || l.SupplementSource is not null : l.OriginCargoLotId is null || l.SupplementSource is not (SupplementSource.WarehouseReturn or SupplementSource.Uncollected))
                 || l.Quantity <= 0 || l.WeightKg <= 0
                 || !ids.Contains(l.PickupStopId) || !ids.Contains(l.DeliveryStopId)
                 || stops.Single(s => s.Id == l.PickupStopId).StopType != StopType.Pickup

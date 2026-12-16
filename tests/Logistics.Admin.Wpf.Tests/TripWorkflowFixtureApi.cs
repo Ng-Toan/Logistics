@@ -7,6 +7,7 @@ namespace Logistics.Admin.Wpf.Tests;
 internal sealed class TripWorkflowFixtureApi : ITripApiClient
 {
     public Task<TripCompletionCheck> CompletionAsync(long id,CancellationToken token=default)=>Task.FromResult(new TripCompletionCheck(id,Version,"Partial","Nguyễn Minh An",Start.AddHours(1),null,null,[]));
+    public Task<TripFailureCheck> FailureCheckAsync(long id,CancellationToken token=default)=>Task.FromResult(new TripFailureCheck(id,Version,Detail(id).Trip.Status,null,null,null,[],["Chuyến cần báo cáo Không thể tiếp tục của chính chuyến này."]));
     public Task<ExecutionProgress> ExecutionAsync(long id,CancellationToken token=default)=>Task.FromResult(new ExecutionProgress(id,"TRIP-000023","Công ty An Bình","AwaitingReconciliation",Version,Start,Start.AddHours(1),Start,Start.AddMinutes(50),Start.AddHours(1),[
         new(11,"Pickup","Partial","Điểm lấy Tân Bình","Liên hệ lấy","0901234567",10.7m,106.6m,Start,Start,Start.AddMinutes(20),false,[new(1,"LOT-01","Thùng hàng","thùng",100,100,80,80,60,60,80,80,"Nguồn chỉ có 80 thùng")],[new(1,"Ảnh lấy hàng.png","image/png",100,"fixture")]),
         new(12,"Delivery","Partial","Điểm giao Quận 7","Liên hệ giao","0901234567",10.7m,106.7m,Start.AddMinutes(30),Start.AddMinutes(30),Start.AddMinutes(50),false,[new(1,"LOT-01","Thùng hàng","thùng",100,100,80,80,60,60,60,60,"Bàn giao 20 thùng còn lại về công ty")],[new(2,"Ảnh giao hàng.png","image/png",100,"fixture")])],

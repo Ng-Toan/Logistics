@@ -45,10 +45,11 @@ internal static class DriverGpsScope
             .Select(s => new { s.Id, s.RequestStopId, s.Latitude, s.Longitude, s.Status, s.ArrivedAt, s.ServiceStartedAt, s.CompletedAt }).ToArrayAsync(ct);
         var request = await db.TransportRequests.AsNoTracking().Where(r => r.Id == trip.RequestId)
             .Select(r => new { r.RowVersion }).SingleAsync(ct);
+        var returnHistory = returning ? await Logistics.Infrastructure.Trips.DepotReturnHistory.ReadBasisAsync(db, driver.Id, ct) : null;
         var basis = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
             trip.Id, trip.RowVersion, trip.PlanningBasis, trip.PlanningSnapshot, trip.DepotReturnStartedAt,
             trip.DepotLatitude, trip.DepotLongitude, trip.WorkEndLatitude, trip.WorkEndLongitude,
-            Assignment = assignments[0].Id, assignments[0].ChainBasis, stops, request,
+            Assignment = assignments[0].Id, assignments[0].ChainBasis, stops, request, returnHistory,
             Depot = depot is null ? null : new { depot.Verified, depot.Latitude, depot.Longitude, depot.VerificationSource }
         })));
         return new(trip, driver, assignments[0], basis, returning);

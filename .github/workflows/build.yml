@@ -52,6 +52,7 @@ jobs:
           tests/Logistics.UnitTests/Geospatial/driver-handover-draft.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-gps-simulation.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-simulation-ui.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-ui-redesign.test.cjs
 
       - name: Upload Windows test evidence
         if: always()
