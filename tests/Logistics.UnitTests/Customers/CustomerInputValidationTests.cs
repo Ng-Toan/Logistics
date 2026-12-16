@@ -38,8 +38,31 @@ public sealed class CustomerInputValidationTests
     [InlineData("+84 901 234 567", true)] [InlineData("090-1234567", true)] [InlineData("+840901234567", false)]
     [InlineData("84+901234567", false)] [InlineData("+85901234567", false)]
     [InlineData("090１２３4567", false)] [InlineData("0901234567\n1", false)] [InlineData("090123456", false)]
-    public void PhoneChecksVietnamMobilePrefixWithoutCoercingInput(string value, bool valid) =>
+    [InlineData("090 999 8888", true)] [InlineData("09012345678", false)] [InlineData("1901234567", false)]
+    [InlineData("abcdefghij", false)] [InlineData(null, false)] [InlineData("", false)] [InlineData(" ", false)]
+    public void PhoneChecksVietnamMobilePrefixWithoutCoercingInput(string? value, bool valid) =>
         Assert.Equal(valid, CustomerValidation.PhoneError(value) == null);
+
+    [Theory]
+    [InlineData(null)] [InlineData("")] [InlineData(" ")] [InlineData("+85901234567")]
+    [InlineData("+840901234567")] [InlineData("090123456")] [InlineData("0９01234567")] [InlineData("abcdefghij")]
+    public void CreateDtoRejectsInvalidPhoneWithoutCoercing(string? phone)
+    {
+        var input = new CreateCustomerRequest { CustomerName = "Test customer", CustomerType = "INDIVIDUAL", Phone = phone!, Email = "tester@gmail.com" };
+        var errors = new List<ValidationResult>();
+        Assert.False(Validator.TryValidateObject(input, new(input), errors, true));
+        Assert.Contains(errors, e => e.MemberNames.Contains("Phone"));
+        Assert.Equal(phone, input.Phone);
+    }
+
+    [Fact]
+    public void LegacyUpdateDtoDefersPhoneFormatCheckUntilServerComparesStoredValue()
+    {
+        var input = new UpdateCustomerRequest { CustomerName = "Test customer", CustomerType = "INDIVIDUAL", Phone = "+84901234567", Email = "tester@gmail.com", RowVersion = 1 };
+        Assert.True(Validator.TryValidateObject(input, new(input), [], true));
+        Assert.False(CustomerValidation.PhoneChanged(input.Phone, input.Phone));
+        Assert.True(CustomerValidation.PhoneChanged(input.Phone, "0909998888"));
+    }
 
     [Theory]
     [InlineData("+84901234567", "0901234567")]

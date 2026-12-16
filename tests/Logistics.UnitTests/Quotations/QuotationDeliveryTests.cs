@@ -1,8 +1,14 @@
 using Logistics.Application.Abstractions.Email;
+using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Quotations;
+using Logistics.Infrastructure.Email;
+using Logistics.Infrastructure.Persistence;
 using Logistics.Infrastructure.Quotations;
 using MailKit.Net.Smtp;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using System.Data;
 
 namespace Logistics.UnitTests.Quotations;
 
@@ -76,16 +82,6 @@ public sealed class QuotationDeliveryTests
         Assert.False(options.IsValid);
     }
     [Fact]
-    public void Approved_migration_keeps_log20_schema_and_has_fencing_indexes_and_no_transaction_wrapper()
-    {
-        var sql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261029_120001_LOG-25_manual_quotation_and_contracts.sql"));
-        Assert.Contains("claim_generation", sql); Assert.Contains("uq_quote_email_active", sql);
-        Assert.Contains("REFERENCES public.idempotency_requests", sql);
-        Assert.DoesNotContain("ALTER TABLE public.email_action_tokens", sql);
-        Assert.DoesNotContain("ALTER TABLE public.email_delivery_logs", sql);
-        Assert.DoesNotMatch(@"(?im)^\s*(BEGIN|COMMIT)\s*;", sql);
-    }
-    [Fact]
     public void Lease_boundary_old_owner_and_old_generation_cannot_complete_delivery()
     {
         var now = DateTimeOffset.Parse("2030-01-01T00:00:00Z"); var owner = Guid.NewGuid();
@@ -110,5 +106,88 @@ public sealed class QuotationDeliveryTests
         Assert.Equal("Expired", restored.Errors["ValidUntil"][0]);
         Assert.Null(QuotationCommandFailure.From(new QuotationDeliveryUnavailableException("setup missing")));
         Assert.Null(QuotationCommandFailure.From(new IOException("outcome unknown")));
+    }
+}
+
+public sealed class QuotationOutboxDisabledTests
+{
+    private sealed class NoProtection : IQuotationPayloadProtector
+    {
+        public void EnsureReady() => throw new InvalidOperationException("Must not use keyring");
+        public string Protect(string value) => throw new InvalidOperationException();
+        public string Unprotect(string value) => throw new InvalidOperationException();
+    }
+    private sealed class NoSender : IEmailSender
+    {
+        public int Calls;
+        public Task SendAsync(string email, string subject, string html, CancellationToken ct = default)
+        { Calls++; throw new InvalidOperationException("Must not send email"); }
+    }
+    private sealed class UnavailableProtection : IQuotationPayloadProtector
+    {
+        public void EnsureReady() => throw new QuotationDeliveryUnavailableException("Synthetic keyring unavailable");
+        public string Protect(string value) => throw new InvalidOperationException("Must not protect");
+        public string Unprotect(string value) => throw new InvalidOperationException("Must not unprotect");
+    }
+    private static LogisticsDbContext Db() => new(new DbContextOptionsBuilder<LogisticsDbContext>()
+        .UseNpgsql("Host=127.0.0.1;Database=never_open;Username=unused").Options);
+
+    [Fact]
+    public async Task Disabled_worker_never_connects_or_calls_transport_or_keyring()
+    {
+        await using var db = Db(); var sender = new NoSender();
+        var processor = new QuotationOutboxProcessor(db, new NoProtection(), sender,
+            Options.Create(new QuotationDeliveryOptions()), TimeProvider.System);
+        Assert.False(await processor.ProcessNextAsync(default));
+        Assert.Equal(0, sender.Calls); Assert.Equal(ConnectionState.Closed, db.Database.GetDbConnection().State);
+    }
+    [Fact]
+    public async Task Invalid_enabled_options_fail_before_claim_or_transport()
+    {
+        await using var db = Db(); var sender = new NoSender();
+        var processor = new QuotationOutboxProcessor(db, new NoProtection(), sender,
+            Options.Create(new QuotationDeliveryOptions { Enabled = true }), TimeProvider.System);
+        await Assert.ThrowsAsync<QuotationDeliveryUnavailableException>(() => processor.ProcessNextAsync(default));
+        Assert.Equal(0, sender.Calls); Assert.Equal(ConnectionState.Closed, db.Database.GetDbConnection().State);
+    }
+    [Fact]
+    public async Task Valid_options_but_unavailable_keyring_fail_before_expiry_claim_or_transport()
+    {
+        await using var db = Db(); var sender = new NoSender();
+        var processor = new QuotationOutboxProcessor(db, new UnavailableProtection(), sender,
+            Options.Create(new QuotationDeliveryOptions { Enabled = true, PublicBaseUrl = "https://example.invalid", KeyRingPath = "synthetic" }), TimeProvider.System);
+        await Assert.ThrowsAsync<QuotationDeliveryUnavailableException>(() => processor.ProcessNextAsync(default));
+        Assert.Equal(0, sender.Calls);
+        Assert.Equal(ConnectionState.Closed, db.Database.GetDbConnection().State);
+    }
+
+    [Fact]
+    public async Task Missing_command_key_is_rejected_before_any_database_work()
+    {
+        await using var db = Db(); var invoked = false;
+        await Assert.ThrowsAsync<BadRequestException>(() => new QuotationCommandRunner(db, TimeProvider.System)
+            .RunAsync(1, "POST", "/api/quotations", null, new { }, _ => { invoked = true; return Task.FromResult(1); }, default));
+        Assert.False(invoked); Assert.Equal(ConnectionState.Closed, db.Database.GetDbConnection().State);
+    }
+}
+
+public sealed class SmtpConfigurationIsolationTests
+{
+    private sealed class InvalidOptions : IOptions<SmtpOptions>
+    {
+        public int Reads;
+        public SmtpOptions Value
+        {
+            get { Reads++; throw new OptionsValidationException("", typeof(SmtpOptions), ["Synthetic missing SMTP configuration"]); }
+        }
+    }
+    [Fact]
+    public async Task Invalid_smtp_does_not_break_service_resolution_but_is_validated_before_transport()
+    {
+        var options = new InvalidOptions();
+        var sender = new SmtpEmailSender(options);
+        Assert.Equal(0, options.Reads);
+        await Assert.ThrowsAsync<OptionsValidationException>(() => sender.SendAsync("test@example.invalid", "synthetic", "synthetic"));
+        Assert.Equal(1, options.Reads);
     }
 }

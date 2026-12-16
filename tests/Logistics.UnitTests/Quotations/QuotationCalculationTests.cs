@@ -1,5 +1,6 @@
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Quotations;
+using Logistics.Domain.Entities;
 
 namespace Logistics.UnitTests.Quotations;
 
@@ -21,6 +22,9 @@ public class QuotationCalculationTests
         Assert.Empty(result.Errors); Assert.Equal(14m,result.Total);
         Assert.Equal(new[] { 13m,1m },result.Lines.Select(l=>l.Amount));
         Assert.Equal(13m,QuotationMoney.LineAmount(.125m,100m));
+        Assert.Equal(100013m,QuotationMoney.LineAmount(1,100000)+QuotationMoney.LineAmount(.125m,100m));
+        Assert.Equal(2m,QuotationMoney.LineAmount(.005m,100)+QuotationMoney.LineAmount(.005m,100));
+        Assert.Throws<OverflowException>(()=>QuotationMoney.LineAmount(decimal.MaxValue,2));
     }
     [Fact] public void Two_midpoints_are_rounded_independently_not_after_sum()
     {
@@ -52,5 +56,25 @@ public class QuotationCalculationTests
             Items = Input((2m, 12m)).Items
         };
         Assert.Equal(24m, QuotationAmountCalculator.Calculate(input).Total);
+    }
+}
+
+public sealed class QuotationStoredMoneyTests
+{
+    [Fact] public void New_whole_vnd_snapshot_is_valid_but_legacy_fractional_values_are_not_rewritten()
+    {
+        var q = new Quotation { SubtotalAmount = 13, TotalAmount = 13 };
+        var line = new QuotationChargeItem { Quantity = .125m, UnitPrice = 100, Amount = 13 };
+        Assert.True(QuotationStoredMoney.IsValid(q, [line]));
+        q.SubtotalAmount = q.TotalAmount = 12.50m; line.UnitPrice = 100.01m; line.Amount = 12.50m;
+        Assert.False(QuotationStoredMoney.IsValid(q, [line]));
+        Assert.Equal(12.50m, q.TotalAmount); Assert.Equal(100.01m, line.UnitPrice); Assert.Equal(12.50m, line.Amount);
+    }
+    [Fact] public void Integral_values_still_require_server_formula_and_exact_sum()
+    {
+        var q = new Quotation { SubtotalAmount = 14, TotalAmount = 14 };
+        var line = new QuotationChargeItem { Quantity = .125m, UnitPrice = 100, Amount = 14 };
+        Assert.False(QuotationStoredMoney.IsValid(q, [line]));
+        line.Amount = 13; Assert.False(QuotationStoredMoney.IsValid(q, [line]));
     }
 }

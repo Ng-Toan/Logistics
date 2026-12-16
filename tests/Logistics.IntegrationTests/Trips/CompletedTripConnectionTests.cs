@@ -5,8 +5,7 @@ using Logistics.Domain.Enums;
 using Logistics.Domain.ValueObjects;
 using Logistics.Infrastructure.Persistence;
 using Logistics.Infrastructure.Trips;
-using Logistics.IntegrationTests.Geospatial;
-using Microsoft.Extensions.DependencyInjection;
+using Logistics.IntegrationTests.Support;
 
 namespace Logistics.IntegrationTests.Trips;
 
@@ -370,8 +369,6 @@ public sealed class CompletedTripConnectionTests
 
     private sealed class Fixture : IDisposable
     {
-        private readonly GeoApiTests.GeoFactory factory=new();
-        private readonly IServiceScope scope;
         public LogisticsDbContext Db {get;}
         public Routes Routes {get;}=new();
         public Clock Clock {get;}=new() {Now=Day.AddMinutes(90)};
@@ -381,9 +378,10 @@ public sealed class CompletedTripConnectionTests
         public TripAssignment Assignment=>Db.TripAssignments.Local.Single(a=>a.Id==31);
         public Fixture()
         {
-            scope=factory.Services.CreateScope(); Db=scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
+            Db=InMemoryDbFactory.Create();
+            Db.Accounts.Add(new Account { Id=1001,Username="driver-connection",PasswordHash=new string('x',60),Role=AccountRole.Driver,Status=AccountStatus.Active,MustChangePassword=false });
             Db.VehicleTypes.Add(new VehicleType { Id=90,Code="CONNECTION",Name="Connection",IsActive=true,MaximumWeightKg=2500,MaximumVolumeM3=100 });
-            Db.Drivers.Add(new Driver { Id=7,AccountId=factory.Driver.Id,DriverCode="CONNECTION",FullName="Connection",VehicleTypeId=90,
+            Db.Drivers.Add(new Driver { Id=7,AccountId=1001,DriverCode="CONNECTION",FullName="Connection",VehicleTypeId=90,
                 EmploymentStatus=DriverEmploymentStatus.Active,LicenseExpiresAt=new(2031,1,1) });
             Db.WorkSchedules.Add(new WorkSchedule {Id=90,ScheduleCode="CONNECTION",PeriodStart=new(2030,1,7),PeriodEnd=new(2030,1,13),Status=WorkScheduleStatus.Published});
             Db.WorkScheduleEntries.Add(new WorkScheduleEntry {Id=90,WorkScheduleId=90,DriverId=7,EntryType=ScheduleEntryType.Shift,ShiftType=ShiftType.Morning,StartAt=Day,EndAt=Day.AddHours(8)});
@@ -426,7 +424,7 @@ public sealed class CompletedTripConnectionTests
                 PlanningSnapshot = System.Text.Json.JsonSerializer.Serialize(plan), PlanningPolicyVersion = plan.PolicyVersion },
                 Db.Drivers.Local.Single(d => d.Id == 7), manifest, default, requireDispatch: false);
         }
-        public void Dispose(){scope.Dispose();factory.Dispose();}
+        public void Dispose(){Db.Dispose();}
     }
     private sealed class Clock : TimeProvider {public DateTimeOffset Now;public override DateTimeOffset GetUtcNow()=>Now;}
     private sealed class Routes : IRoutingService

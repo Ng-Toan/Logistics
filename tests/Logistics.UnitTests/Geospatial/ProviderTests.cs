@@ -1,9 +1,11 @@
-using System.Globalization;
-using System.Net;
 using Logistics.Application.Geospatial;
 using Logistics.Domain.ValueObjects;
 using Logistics.Infrastructure.Geospatial;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using System.Globalization;
+using System.Net;
 
 namespace Logistics.UnitTests.Geospatial;
 
@@ -151,5 +153,78 @@ public sealed class ProviderTests
             Calls++;
             return send(request, cancellationToken);
         }
+    }
+}
+
+public class GeoTimeoutConfigurationTests
+{
+    [Theory]
+    [InlineData(null, 15)]
+    [InlineData(30, 30)]
+    public void GeocodingCanUseIndependentTimeoutWhileRoutingKeepsOriginalBudget(int? geocodingSeconds, int expected)
+    {
+        var settings = new Dictionary<string, string?> { ["Geo:TimeoutSeconds"] = "15" };
+        if (geocodingSeconds is not null) settings["Geo:GeocodingTimeoutSeconds"] = geocodingSeconds.ToString();
+        var services = new ServiceCollection();
+        services.AddGeospatial(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
+        using var photon = factory.CreateClient(nameof(IGeocodingService));
+        using var osrm = factory.CreateClient(nameof(IRoutingService));
+        Assert.Equal(new Uri("https://photon.komoot.io/"), photon.BaseAddress);
+        Assert.Equal(TimeSpan.FromSeconds(expected), photon.Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(15), osrm.Timeout);
+    }
+    [Theory]
+    [InlineData(0)]
+    [InlineData(301)]
+    public void InvalidGeocodingTimeoutIsRejected(int seconds)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Geo:GeocodingTimeoutSeconds"] = seconds.ToString() }).Build();
+        var services = new ServiceCollection(); services.AddGeospatial(config);
+        using var provider = services.BuildServiceProvider();
+        Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<GeoOptions>>().Value);
+    }
+}
+
+public sealed class ReversePhotonTests
+{
+    private sealed class Handler(Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> send):HttpMessageHandler
+    { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken t)=>send(r,t); }
+    private const string Valid="{\"features\":[{\"geometry\":{\"type\":\"Point\",\"coordinates\":[106.7,10.8]},\"properties\":{\"name\":\"Kho gợi ý\",\"street\":\"Đường tổng hợp\",\"city\":\"Hồ Chí Minh\"}}]}";
+    [Fact]public async Task ReverseUsesInvariantLatLonAndSharesBoundedCacheButNeverForwardKey()
+    {
+        var calls=0;using var http=new HttpClient(new Handler((r,t)=>
+        {
+            calls++;Assert.Equal("/reverse",r.RequestUri!.AbsolutePath);Assert.Contains("lat=10.765433",r.RequestUri.Query);Assert.Contains("lon=106.123457",r.RequestUri.Query);Assert.Contains("limit=1",r.RequestUri.Query);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(Valid)});
+        })){BaseAddress=new("https://fixture.invalid/")};
+        using var cache=new GeocodingCache(TimeProvider.System,10,TimeSpan.FromMinutes(5),1);
+        var provider=new PhotonGeocodingService(http,Options.Create(new GeoOptions()),cache);
+        var original=CultureInfo.CurrentCulture;try
+        {
+            CultureInfo.CurrentCulture=CultureInfo.GetCultureInfo("vi-VN");
+            var result=await provider.ReverseAsync(new(10.765433,106.123457),default);Assert.Contains("Kho gợi ý",result.Single().DisplayName);
+            Assert.Equal(10.8,result.Single().Coordinate.Latitude);
+            await provider.ReverseAsync(new(10.765433,106.123457),default);Assert.Equal(1,calls);
+            Assert.NotEqual(new GeocodingCacheKey("x","url",1),new GeocodingCacheKey("x","url",1,"reverse"));
+        }
+        finally{CultureInfo.CurrentCulture=original;}
+    }
+    [Theory][InlineData("{\"features\":[]}",false)][InlineData("invalid",true)][InlineData("{\"features\":[{}]}",true)]
+    public async Task EmptyAndMalformedReverseResponsesAreDistinct(string body,bool error)
+    {
+        using var http=new HttpClient(new Handler((_,_)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(body)}))){BaseAddress=new("https://fixture.invalid/")};
+        var provider=new PhotonGeocodingService(http,Options.Create(new GeoOptions()));
+        if(error)Assert.Equal(GeoFailure.InvalidResponse,(await Assert.ThrowsAsync<GeoProviderException>(()=>provider.ReverseAsync(new(10,106),default))).Failure);
+        else Assert.Empty(await provider.ReverseAsync(new(10,106),default));
+    }
+    [Fact]public async Task ReverseDoesNotCacheFailureAndCallerCancellationPropagates()
+    {
+        var calls=0;using var http=new HttpClient(new Handler((_,t)=>++calls==1?throw new HttpRequestException():Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(Valid)}))){BaseAddress=new("https://fixture.invalid/")};
+        using var cache=new GeocodingCache(TimeProvider.System,10,TimeSpan.FromMinutes(5),1);var provider=new PhotonGeocodingService(http,Options.Create(new GeoOptions()),cache);
+        await Assert.ThrowsAsync<GeoProviderException>(()=>provider.ReverseAsync(new(10,106),default));
+        Assert.Single(await provider.ReverseAsync(new(10,106),default));Assert.Equal(2,calls);
+        using var cts=new CancellationTokenSource();cts.Cancel();await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>provider.ReverseAsync(new(10,106),cts.Token));
     }
 }
