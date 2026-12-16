@@ -119,15 +119,12 @@ public sealed class ContractOperationsTests
  {
   var f=PdfFixture(80);var bytes=await new ContractPdfRenderer().RenderAsync("CON-TEST",f.Snapshot,f.Terms,default);
   using var stream=new MemoryStream(bytes);using var doc=PdfReader.Open(stream,PdfDocumentOpenMode.Import);Assert.True(doc.PageCount>=3);
-  var output=Environment.GetEnvironmentVariable("LOGISTICS_LOG25_PDF_PREVIEW");
-  if(!string.IsNullOrWhiteSpace(output)){Assert.True(Path.IsPathFullyQualified(output));await File.WriteAllBytesAsync(output,bytes);}
  }
  [Theory][InlineData(false)][InlineData(true)]public async Task Customer_type_pdf_samples_render_without_changing_frozen_files(bool business)
  {
   var f=PdfFixture();var s=f.Snapshot with {Customer=f.Snapshot.Customer with {Name=business?"CÔNG TY KIỂM THỬ":"NGUYỄN VĂN KIỂM THỬ",CustomerType=business?"BUSINESS":"INDIVIDUAL",TaxCode=business?"0123456789":null,Phone="+84901234567"}};
   var t=f.Terms with {CustomerRepresentative=business?"TRẦN THỊ ĐẠI DIỆN":"",CustomerTitle=business?"Giám đốc":""};
   var bytes=await new ContractPdfRenderer().RenderAsync("CON-TYPE-TEST",s,t,default);Assert.True(bytes.Length>1000);
-  var dir=Environment.GetEnvironmentVariable("LOGISTICS_CUSTOMER_TYPE_PDF_PREVIEW");if(!string.IsNullOrEmpty(dir))await File.WriteAllBytesAsync(Path.Combine(dir,business?"business.pdf":"individual.pdf"),bytes);
  }
  private sealed class Store(byte[] bytes) : IContractFileStore
  {

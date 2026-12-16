@@ -48,7 +48,7 @@ try {
     $env:PGPASSWORD = $previousPassword
     $env:LOGISTICS_DBUP_TEST_DATABASE = "Host=127.0.0.1;Port=$port;Database=$anchor;Username=log37test;Password=$password"
 
-    $arguments = @('test', $testProject, '--filter', 'FullyQualifiedName~Logistics.IntegrationTests.Log37',
+    $arguments = @('test', $testProject, '--filter', 'FullyQualifiedName~DriverPayrollTests|FullyQualifiedName~RoutePricingTests|FullyQualifiedName~RouteTariffHttpTests',
         '--verbosity', 'minimal', '-m:1', '-nr:false')
     if ($NoRestore) { $arguments += '--no-restore' }
     & dotnet @arguments

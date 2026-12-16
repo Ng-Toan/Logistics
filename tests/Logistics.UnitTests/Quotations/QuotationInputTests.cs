@@ -16,7 +16,9 @@ public class QuotationInputTests
     [InlineData("09012a4567", false)]
     [InlineData("090 1234567", false)]
     [InlineData("0901234567\n1", false)]
+    [InlineData("0901234567\nX", false)]
     [InlineData("０９０１２３４５６７", false)]
+    [InlineData("0٩٠١٢٣٤٥٦٧", false)]
     public void Phone_preserves_strict_ascii_rule(string input, bool valid)
         => Assert.Equal(valid, QuotationValidation.PhoneError(input, true) is null);
 
@@ -58,6 +60,21 @@ public class QuotationInputTests
         Assert.Contains("Items[0].Quantity", result.Keys);
     }
 
+    [Fact]
+    public void Quantity_and_price_reject_null_and_decimal_max_and_accept_min_positive()
+    {
+        foreach (var q in new decimal?[] { null, decimal.MaxValue })
+            Assert.Contains("Items[0].Quantity", QuotationDraftValidator.Validate(Draft(new QuotationChargeInput
+            { ClientKey = Guid.NewGuid(), ChargeType = "ADJUSTMENT", Description = "Phí", Quantity = q, UnitPrice = 100, SequenceNumber = 1 })).Keys);
+        foreach (var q in new[] { .001m, .125m })
+            Assert.Empty(QuotationDraftValidator.Validate(Draft(Line(q, 0))));
+        foreach (var p in new decimal?[] { null, decimal.MaxValue })
+            Assert.Contains("Items[0].UnitPrice", QuotationDraftValidator.Validate(Draft(new QuotationChargeInput
+            { ClientKey = Guid.NewGuid(), ChargeType = "ADJUSTMENT", Description = "Phí", Quantity = 1, UnitPrice = p, SequenceNumber = 1 })).Keys);
+        Assert.Contains("Items", QuotationDraftValidator.Validate(new CreateQuotationDraftRequest { RequestId = 1, Items = [null!] }).Keys);
+        Assert.Contains("RequestId", QuotationDraftValidator.Validate(new CreateQuotationDraftRequest { RequestId = 0 }).Keys);
+    }
+
     [Theory]
     [InlineData("-0.01")]
     [InlineData("1.001")]
@@ -78,10 +95,24 @@ public class QuotationInputTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(251)]
-    public void Description_rejects_blank_and_overlength(int length)
-        => Assert.Contains("Items[0].Description", QuotationDraftValidator.Validate(Draft(Line(description: length == 0 ? "  " : new string('x', length)))).Keys);
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData(" \t\r\n", false)]
+    [InlineData("123", false)]
+    [InlineData("١٢٣", false)]
+    [InlineData("---", false)]
+    [InlineData(" Phí có dấu ", true)]
+    [InlineData("Phí bốc xếp đợt 2", true)]
+    [InlineData("3M", true)]
+    [InlineData("Phí\nvận chuyển", true)]
+    public void Description_requires_letters_and_trims(string? value, bool valid)
+        => Assert.Equal(valid, !QuotationDraftValidator.Validate(Draft(Line(description: value!))).ContainsKey("Items[0].Description"));
+
+    [Theory]
+    [InlineData(250, true)]
+    [InlineData(251, false)]
+    public void Description_respects_exact_length_boundary(int length, bool valid)
+        => Assert.Equal(valid, !QuotationDraftValidator.Validate(Draft(Line(description: new string('Á', length)))).ContainsKey("Items[0].Description"));
 
     [Fact]
     public void Duplicate_line_identity_is_rejected_independently_of_sequence()
@@ -103,5 +134,48 @@ public class QuotationInputTests
         var line = new QuotationChargeInput { ClientKey = Guid.NewGuid(), SequenceNumber = 1,
             ChargeType = "DISCOUNT", Description = "Chiết khấu", Quantity = 1, UnitPrice = 0 };
         Assert.Contains("Items[0].ChargeType", QuotationDraftValidator.Validate(Draft(line)).Keys);
+    }
+}
+
+public sealed class QuotationNumberTests
+{
+    [Theory]
+    [InlineData(1L, "QUO-000001")]
+    [InlineData(999999L, "QUO-999999")]
+    [InlineData(1000000L, "QUO-1000000")]
+    public void Formats_reserved_server_identity_without_truncation(long id, string expected)
+        => Assert.Equal(expected, QuotationNumber.Format(id));
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void Invalid_identity_is_rejected(long id)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => QuotationNumber.Format(id));
+}
+
+public sealed class QuotationValidityTests
+{
+    [Theory]
+    [InlineData(0)]
+    [InlineData(7)]
+    [InlineData(-5)]
+    public void Default_is_exactly_168_hours_from_server_creation(int offset)
+    {
+        var created = new DateTimeOffset(2030, 12, 28, 23, 59, 38, TimeSpan.FromHours(offset));
+        var expiry = QuotationValidity.AtCreation(created, null);
+        Assert.Equal(TimeSpan.FromHours(168), expiry - created);
+        Assert.Equal(created.AddHours(168), expiry);
+    }
+    [Fact]
+    public void Admin_selected_expiry_is_preserved_exactly()
+    {
+        var created = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var selected = created.AddHours(11).AddSeconds(9);
+        Assert.Equal(selected, QuotationValidity.AtCreation(created, selected));
+    }
+    [Fact]
+    public void Only_creation_accepts_missing_expiry_as_server_default()
+    {
+        Assert.Empty(QuotationDraftValidator.Validate(new CreateQuotationDraftRequest { RequestId = 1 }));
+        Assert.Contains("ValidUntil", QuotationDraftValidator.Validate(new UpdateQuotationDraftRequest { RequestId = 1, RowVersion = 0 }).Keys);
     }
 }

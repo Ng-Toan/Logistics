@@ -13,6 +13,16 @@ using Npgsql;
 
 namespace Logistics.IntegrationTests.Quotations;
 
+public sealed class Log25PostgreSqlWriteFactAttribute : FactAttribute
+{
+    public Log25PostgreSqlWriteFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LOGISTICS_LOG25_TEST_DATABASE"))
+            || Environment.GetEnvironmentVariable("LOGISTICS_LOG25_ALLOW_WRITE_TESTS") != "YES")
+            Skip = "Requires dedicated LOGISTICS_LOG25_TEST_DATABASE plus explicit LOGISTICS_LOG25_ALLOW_WRITE_TESTS=YES; never application/team DB.";
+    }
+}
+
 // Used only by opt-in PostgreSQL facts. No host, workers, SMTP, keyring or migrations start.
 // All synthetic fixture rows are retained in the explicitly selected dedicated DB.
 internal sealed class QuotationPostgreSqlFixture

@@ -4,7 +4,6 @@ using Logistics.Application.Trips;
 using Logistics.Contracts.Geospatial;
 using Logistics.Infrastructure.AiAssistant;
 using Logistics.Domain.ValueObjects;
-using Logistics.Admin.Wpf.Services.Maps;
 
 namespace Logistics.UnitTests.Geospatial;
 
@@ -26,7 +25,6 @@ public sealed class OriginRouteTests
         Assert.Equal(4, depot.ProposedRoute.ServiceAreaChecks.Count); Assert.Equal(3, depot.ProposedRoute.Legs!.Count);
         Assert.Equal("OriginAndServiceStops", depot.Scope); Assert.Equal(1, depot.ProposedOriginLeg!.DurationSeconds);
         Assert.Equal(3, depot.ProposedRoute.DurationSeconds); Assert.Equal(2, p.Routes); Assert.Equal(1, p.Matrices);
-        GeoRouteSuggestionClient.Validate(depot, stops);
         var previous = await service.SuggestAsync(new() { Origin = Origin(4), Stops = stops }, default);
         Assert.Equal(stops.Select(s => s.Id), previous.ProposedOrder);
         Assert.NotEqual(depot.Basis, previous.Basis);

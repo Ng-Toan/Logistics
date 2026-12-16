@@ -15,15 +15,13 @@ public sealed class QuotationEmailTemplateTests
         Assert.Contains(System.Net.WebUtility.HtmlEncode(data.CustomerName), html);
         Assert.Contains("100,013", html);
         Assert.DoesNotContain("<form", html);
-        var directory = Path.Combine(Path.GetTempPath(), "log25-template-preview");
-        Directory.CreateDirectory(directory);
-        File.WriteAllText(Path.Combine(directory, "quotation-sheet-preview.html"), html);
         var snapshot = Snapshot() with {
             Quotation = Snapshot().Quotation with { QuotationNumber = data.Number, CustomerName = data.CustomerName!, RequestCode = data.RequestCode!, TotalAmount = data.Total, SubtotalAmount = data.Total },
             Items = data.Lines.Select((line, index) => new QuotationChargeResponse(index + 1, "Adjustment", line.Description, line.Quantity, line.UnitPrice, line.Amount, index + 1)).ToArray()
         };
-        File.WriteAllText(Path.Combine(directory, "quotation-email-preview.html"),
-            QuotationEmailTemplate.Render(snapshot, new("https://example.invalid/preview-not-an-issued-quotation")).HtmlBody);
+        var emailHtml = QuotationEmailTemplate.Render(snapshot, new("https://example.invalid/preview-not-an-issued-quotation")).HtmlBody;
+        Assert.Contains(data.Number, emailHtml);
+        Assert.False(string.IsNullOrWhiteSpace(emailHtml));
     }
 
     [Fact]
