@@ -431,5 +431,9 @@ FodyWeavers.xsd
 # Local Map Test credentials (never publish automatically)
 mapsettings.local.json
 
+# Local multi-agent configuration (machine-local, do not commit)
+/AGENTS.md
+/.agents/
 
-/docs/
+/docs/*
+!/docs/archive/
