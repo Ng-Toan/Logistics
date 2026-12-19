@@ -31,5 +31,6 @@ public sealed record QuotationDetailResponse(QuotationSummaryResponse Quotation,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, IReadOnlyList<QuotationChargeResponse> Items,
     QuotationCustomerDecisionResponse? CustomerResponse)
 {
+    public Logistics.Contracts.Settings.DocumentBranding? Branding { get; init; }
     public QuotationRouteBasis? Route { get; init; }
 }

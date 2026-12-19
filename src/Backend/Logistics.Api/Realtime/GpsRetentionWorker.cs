@@ -14,7 +14,8 @@ internal sealed class GpsRetentionWorker(IServiceScopeFactory scopes, TimeProvid
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<LogisticsDbContext>();
-                var counts = await CleanupAsync(db, clock.GetUtcNow(), ct);
+                var settings = await scope.ServiceProvider.GetRequiredService<Logistics.Application.Settings.ISystemSettingsReader>().ReadAsync(ct);
+                var counts = await CleanupAsync(db, clock.GetUtcNow(), ct, settings.GpsRetentionHours);
                 logger.LogInformation("GPS retention removed {OutboxCount} delivered events and {GpsCount} expired samples", counts.Outbox, counts.Gps);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
@@ -22,7 +23,7 @@ internal sealed class GpsRetentionWorker(IServiceScopeFactory scopes, TimeProvid
             await Task.Delay(TimeSpan.FromMinutes(15), ct);
         }
     }
-    internal static async Task<(int Outbox, int Gps)> CleanupAsync(LogisticsDbContext db, DateTimeOffset now, CancellationToken ct)
+    internal static async Task<(int Outbox, int Gps)> CleanupAsync(LogisticsDbContext db, DateTimeOffset now, CancellationToken ct, int retentionHours = 24)
     {
                 var outbox = await db.Database.ExecuteSqlInterpolatedAsync($"""
                     DELETE FROM public.gps_realtime_outbox WHERE gps_location_id IN
@@ -32,8 +33,8 @@ internal sealed class GpsRetentionWorker(IServiceScopeFactory scopes, TimeProvid
                 var gps = await db.Database.ExecuteSqlInterpolatedAsync($"""
                     DELETE FROM public.gps_locations WHERE gps_location_id IN
                     (SELECT g.gps_location_id FROM public.gps_locations g JOIN public.trips t ON t.trip_id=g.trip_id
-                     WHERE (t.work_completed_at<={now.AddHours(-24)}
-                       OR (t.work_completed_at IS NULL AND t.status='COMPLETED' AND t.completed_at<={now.AddHours(-24)}
+                     WHERE (t.work_completed_at<={now.AddHours(-retentionHours)}
+                       OR (t.work_completed_at IS NULL AND t.status='COMPLETED' AND t.completed_at<={now.AddHours(-retentionHours)}
                          AND NOT public.company_work_unresolved(t.trip_id)
                          AND EXISTS(SELECT 1 FROM public.trip_assignments a WHERE a.trip_id=t.trip_id
                            AND public.has_actual_completion_log30(t.trip_id,a.driver_id))))

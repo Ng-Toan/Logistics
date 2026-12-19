@@ -57,14 +57,14 @@ public sealed class QuotationEmailTemplateTests
         Assert.Contains("TỔNG CỘNG (VND)", content.HtmlBody);
         Assert.Contains("100,013", content.HtmlBody);
         Assert.Contains("0.125", content.HtmlBody);
-        Assert.Contains("giá cuối cùng", content.HtmlBody);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("giá cuối cùng"), content.HtmlBody);
         Assert.Contains("<tfoot>", content.HtmlBody);
         Assert.DoesNotContain("chưa bao gồm", content.HtmlBody, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("VAT 0%", content.HtmlBody);
         Assert.DoesNotContain("thuế", content.HtmlBody, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ĐVT", content.HtmlBody); // Quote fee lines have no unit field.
-        Assert.Contains("CÔNG TY LOGISTICS", content.HtmlBody);
-        Assert.Contains("451 Lê Văn Việt", content.HtmlBody);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("CÔNG TY LOGISTICS"), content.HtmlBody);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("451 Lê Văn Việt"), content.HtmlBody);
         Assert.DoesNotContain("<form", content.HtmlBody);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(email.HtmlBody, "<a class=").Cast<System.Text.RegularExpressions.Match>());
         Assert.DoesNotContain("<table", email.HtmlBody); Assert.DoesNotContain("REQ-test", email.HtmlBody); Assert.Contains("THÔNG BÁO BÁO GIÁ VẬN CHUYỂN", email.HtmlBody);
@@ -90,7 +90,7 @@ public sealed class QuotationEmailTemplateTests
         var snapshot = Snapshot();
         var content = QuotationEmailTemplate.Render(snapshot, new("https://example.invalid/reply?token=test-only&version=3"));
         Assert.DoesNotContain("<script>", content.HtmlBody); Assert.DoesNotContain("<img src=x", content.HtmlBody);
-        Assert.Contains("alt=\"Logo UTC2\"", content.HtmlBody);
+        Assert.Contains("alt=\"Logo công ty\"", content.HtmlBody);
         Assert.Contains("data:image/png;base64,", content.HtmlBody);
         Assert.Contains("&lt;script&gt;", content.HtmlBody); Assert.Contains("&amp;version=3", content.HtmlBody);
         Assert.Contains("10/01/2030 10:15", content.HtmlBody); Assert.Contains("13", content.HtmlBody);

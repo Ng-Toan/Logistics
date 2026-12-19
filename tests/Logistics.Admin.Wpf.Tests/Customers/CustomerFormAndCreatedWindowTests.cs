@@ -26,6 +26,20 @@ public sealed class CustomerFormValidationTests
     private static T Find<T>(Window window, string name) where T : FrameworkElement => (T)window.FindName(name);
     private static void Save(Window window) => Find<Button>(window, "SaveButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
+    [Theory]
+    [InlineData(false,"b@gmail.com")][InlineData(true,"b@gmail.com")]
+    [InlineData(false,"123@gmail.com")][InlineData(true,"123@gmail.com")]
+    [InlineData(false,"abcd@company.vn")][InlineData(true,"abcd@company.vn")]
+    public void ShortEmailCannotBeSubmittedByEitherCustomerForm(bool update,string email) => TripPlanningWorkflowTests.Sta(() => {
+        var api=new Api();Window window=update?new UpdateCustomerWindow(Existing(),api):new CreateCustomerWindow(api);
+        try {
+            Find<TextBox>(window,"CustomerNameBox").Text="Khách hàng";Find<TextBox>(window,"PhoneBox").Text="0901234567";
+            Find<TextBox>(window,"EmailBox").Text=email;Save(window);
+            Assert.Contains("ít nhất 5",Find<TextBlock>(window,"EmailErrorText").Text);Assert.Equal(0,api.Writes);
+            Find<TextBox>(window,"EmailBox").Text="abcde@company.vn";Assert.Empty(Find<TextBlock>(window,"EmailErrorText").Text);
+        }finally {window.Close();}return Task.CompletedTask;
+    });
+
     [Fact]
     public void DuplicateEmailIsShownInlineWithoutLosingInputOrResubmittingUnchangedEmail() => TripPlanningWorkflowTests.Sta(() =>
     {
@@ -133,14 +147,14 @@ public sealed class CustomerFormValidationTests
     });
 
     [Fact]
-    public void EmailLostFocusExplainsMissingOrNonGmailAndAcceptsShortGmailMailbox() => TripPlanningWorkflowTests.Sta(() =>
+    public void EmailLostFocusExplainsMissingOrShortMailboxAndAcceptsDifferentProviders() => TripPlanningWorkflowTests.Sta(() =>
     {
         var window = new CreateCustomerWindow(new Api());
         try
         {
             var email = Find<TextBox>(window, "EmailBox"); email.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
             Assert.Equal("Vui lòng nhập email khách hàng.", Find<TextBlock>(window, "EmailErrorText").Text);
-            email.Text = "a@gmail.com"; Assert.Empty(Find<TextBlock>(window, "EmailErrorText").Text);
+            email.Text = "a@gmail.com"; Assert.Contains("ít nhất 5",Find<TextBlock>(window, "EmailErrorText").Text);
             email.Text = "abc12@gmail.com"; email.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
             Assert.Empty(Find<TextBlock>(window, "EmailErrorText").Text);
             email.Text = "abcde@outlook.com"; email.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
@@ -234,7 +248,7 @@ public sealed class CustomerFormValidationTests
             Find<TextBox>(window, "CustomerNameBox").Text = "Tuấn Anh";
             Find<TextBox>(window, "TaxCodeBox").Text = "1234567890";
             Find<TextBox>(window, "PhoneBox").Text = "+84 901 234 567";
-            Find<TextBox>(window, "EmailBox").Text = "tuan@gmail.com";
+            Find<TextBox>(window, "EmailBox").Text = "tuanh@gmail.com";
             Layout();
             Assert.Equal(compactHeight, root.DesiredSize.Height);
             foreach (var name in errorNames) Assert.Equal(Visibility.Collapsed, Find<TextBlock>(window, name).Visibility);

@@ -14,6 +14,7 @@ public sealed class LogisticsDbContext
     }
 
     public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<SystemSettings> SystemSettings => Set<SystemSettings>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();

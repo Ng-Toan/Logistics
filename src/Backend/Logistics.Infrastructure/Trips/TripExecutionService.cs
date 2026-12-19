@@ -15,7 +15,8 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
     IOptions<CompanyHandoverOptions> company, ExecutionFileStore files,
     Logistics.Application.Geospatial.IRoutingService? routing = null,
     IOptionsMonitor<GpsSimulationOptions>? simulation = null,
-    Microsoft.Extensions.Caching.Memory.IMemoryCache? routeCache = null) : ITripExecutionService
+    Microsoft.Extensions.Caching.Memory.IMemoryCache? routeCache = null,
+    Logistics.Application.Settings.ISystemSettingsReader? settings = null) : ITripExecutionService
 {
     private async Task<Account> ActorAsync(long id, CancellationToken ct)
     {

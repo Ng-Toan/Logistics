@@ -12,7 +12,8 @@ namespace Logistics.Infrastructure.Realtime;
 
 internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider clock,
     IOptionsMonitor<GpsSimulationOptions>? simulation = null,
-    IOptions<CompanyHandoverOptions>? company = null) : IRealtimeTripService
+    IOptions<CompanyHandoverOptions>? company = null,
+    Logistics.Application.Settings.ISystemSettingsReader? settings = null) : IRealtimeTripService
 {
     public async Task<AccountRole> GetRealtimeRoleAsync(long accountId, CancellationToken cancellationToken)
     {
@@ -80,8 +81,9 @@ internal sealed class RealtimeTripService(LogisticsDbContext db, TimeProvider cl
         if (duplicate is not null) throw new ConflictException("Mẫu GPS đã được nhận; không gửi lặp.");
         var last = await db.GpsLocations.Where(g => g.TripId == request.TripId && g.DriverId == driver.Id)
             .OrderByDescending(g => g.ReceivedAt).FirstOrDefaultAsync(cancellationToken);
-        if (last is not null && (now - last.ReceivedAt < TimeSpan.FromSeconds(30) || captured <= last.RecordedAt))
-            throw new ConflictException("GPS tối đa một mẫu mỗi 30 giây; mẫu cũ không được ghi đè mẫu mới.");
+        var interval = settings is null ? 30 : (await settings.ReadAsync(cancellationToken)).GpsUpdateIntervalSeconds;
+        if (last is not null && (now - last.ReceivedAt < TimeSpan.FromSeconds(interval) || captured <= last.RecordedAt))
+            throw new ConflictException($"GPS tối đa một mẫu mỗi {interval} giây; mẫu cũ không được ghi đè mẫu mới.");
         var location = new GpsLocation
         {
             TripId = request.TripId,
