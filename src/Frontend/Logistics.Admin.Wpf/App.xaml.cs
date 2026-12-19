@@ -54,6 +54,8 @@ namespace Logistics.Admin.Wpf
                     provider.GetRequiredService<IAuthenticationSession>()),
                 provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AuthenticationRefreshCoordinator>>()));
             services.AddTransient<AuthenticatedHttpHandler>();
+            services.AddHttpClient<ISystemSettingsApiClient, SystemSettingsApiClient>(client => {client.BaseAddress=baseAddress;client.Timeout=TimeSpan.FromSeconds(20);})
+                .AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddHttpClient<IDashboardApiClient, DashboardApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;

@@ -12,6 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Resource Include="..\..\Backend\Logistics.Application\Quotations\Assets\utc2-logo.png" Link="Resources\settings-default-logo.png" />
     <None Include="..\..\..\resources\templates\TransportRequest_Excel_WeightOnly.xlsx" Link="Templates\TransportRequest_Excel_V1.xlsx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="mapsettings.json;MapAssets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="MapAssets\poi\**\*" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />

@@ -20,9 +20,13 @@ public static class QuotationSheetTemplate
 
     public static string Body(QuotationPublicPage data, bool notificationOnly = false)
     {
+        var company = data.Branding ?? Logistics.Contracts.Settings.DocumentBranding.From(new());
+        var logo = company.LogoBytes is {Length:>0} bytes && company.LogoContentType is "image/png" or "image/jpeg"
+            ? "data:"+company.LogoContentType+";base64,"+Convert.ToBase64String(bytes) : Logo.Value;
         var body = new StringBuilder("<header style=\"display:flex;align-items:center;gap:20px;border-bottom:2px solid #2563eb;padding-bottom:20px;margin-bottom:24px\">")
-            .Append("<img alt=\"Logo UTC2\" width=\"84\" height=\"84\" style=\"display:block;object-fit:contain;flex:0 0 84px\" src=\"").Append(Logo.Value).Append("\">")
-            .Append("<div style=\"flex:1;text-align:center\"><p style=\"margin:0;font-size:22px;font-weight:700;letter-spacing:.4px\">CÔNG TY LOGISTICS</p><p style=\"margin:6px 0 0;color:#536780\">Địa chỉ: 451 Lê Văn Việt</p></div></header>")
+            .Append("<img alt=\"Logo công ty\" width=\"84\" height=\"84\" style=\"display:block;object-fit:contain;flex:0 0 84px\" src=\"").Append(logo).Append("\">")
+            .Append("<div style=\"flex:1;text-align:center\"><p style=\"margin:0;font-size:22px;font-weight:700;letter-spacing:.4px\">").Append(E(company.CompanyName))
+            .Append("</p><p style=\"margin:6px 0 0;color:#536780\">Địa chỉ: ").Append(E(company.CompanyAddress)).Append("</p><p>").Append(E(company.CompanyEmail)).Append("</p></div></header>")
             .Append("<h1 style=\"text-align:center;margin:20px 0 24px;font-size:28px;letter-spacing:1px\">").Append(notificationOnly ? "THÔNG BÁO BÁO GIÁ VẬN CHUYỂN" : "BẢNG BÁO GIÁ").Append("</h1>");
         body.Append("<p><strong>Số báo giá:</strong> ").Append(E(data.Number)).Append(" · Phiên bản: ").Append(data.Version).Append("</p>");
         if (!string.IsNullOrWhiteSpace(data.CustomerName))
@@ -66,7 +70,7 @@ public static class QuotationSheetTemplate
             .Append("</td></tr></tfoot></table></div><p style=\"padding:14px 16px;background:#eff6ff;border-radius:8px;color:#1d4ed8;font-size:18px\"><strong>Tổng tiền khách thanh toán (VND): ").Append(Money(data.Total))
             .Append("</strong></p><p style=\"color:#536780\"><strong>Hạn hiệu lực (giờ Việt Nam):</strong> ")
             .Append(data.ValidUntil.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture))
-            .Append("</p><p><strong>Ghi chú:</strong> Đơn giá là giá cuối cùng. Tổng báo giá được chấp nhận là tổng tiền khách phải thanh toán.</p>");
+            .Append("</p><p><strong>Ghi chú:</strong> ").Append(E(company.QuotationNote)).Append("</p>");
         return body.ToString();
     }
 

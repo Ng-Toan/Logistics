@@ -17,7 +17,7 @@ public static class QuotationEmailTemplate
         var data = new QuotationPublicPage(quote.QuotationNumber, quote.VersionNumber, quote.ValidUntil,
             quote.TotalAmount, snapshot.Items.OrderBy(i => i.SequenceNumber)
                 .Select(i => new QuotationPublicLine(i.Description, i.Quantity, i.UnitPrice, i.Amount)).ToArray(), false, "")
-            { CustomerName = quote.CustomerName, RequestCode = quote.RequestCode };
+            { CustomerName = quote.CustomerName, RequestCode = quote.RequestCode, Branding = snapshot.Branding };
         var body = QuotationSheetTemplate.Body(data, notificationOnly: true)
             + "<div class=\"review-action\"><p><a class=\"review-button\" style=\"display:inline-block;background:#2563eb;color:white;padding:12px 20px;text-decoration:none;border-radius:6px\" href=\""
             + WebUtility.HtmlEncode(reviewLink.AbsoluteUri)

@@ -135,7 +135,7 @@ public partial class DriverView : UserControl
                 created.Driver.Username,
                 editor.TemporaryPassword,
                 header: "Tạo tài khoản thành công",
-                description: "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực 24 giờ.",
+                description: "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực theo cấu hình hệ thống tại lúc cấp.",
                 title: "Driver được tạo")
             {
                 Owner = Window.GetWindow(this)
@@ -187,7 +187,7 @@ public partial class DriverView : UserControl
                     result.Driver.Username,
                     result.NewTemporaryPassword,
                     header: "Đã mở khóa tài khoản",
-                    description: "Gửi mật khẩu tạm mới cho Driver qua kênh ngoài. Mật khẩu có hiệu lực 24 giờ.",
+                    description: "Gửi mật khẩu tạm mới cho Driver qua kênh ngoài. Mật khẩu có hiệu lực theo cấu hình hệ thống tại lúc cấp.",
                     title: "Mật khẩu tạm mới")
                 {
                     Owner = Window.GetWindow(this)

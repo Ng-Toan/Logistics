@@ -22,6 +22,7 @@ public sealed class CustomerService : ICustomerService
     private readonly TimeProvider _timeProvider;
     private readonly IEmailSender _emailSender;
     private readonly IStaffWorkflowActor? _actor;
+    private readonly Logistics.Application.Settings.ISystemSettingsReader? _settings;
 
     public CustomerService(
         LogisticsDbContext dbContext,
@@ -29,7 +30,7 @@ public sealed class CustomerService : ICustomerService
         IOptions<CustomerEmailVerificationOptions> verificationOptions,
         TimeProvider timeProvider,
         IEmailSender emailSender,
-        IStaffWorkflowActor? actor = null)
+        IStaffWorkflowActor? actor = null, Logistics.Application.Settings.ISystemSettingsReader? settings = null)
     {
         _dbContext = dbContext;
         _tokenGenerator = tokenGenerator;
@@ -37,6 +38,7 @@ public sealed class CustomerService : ICustomerService
         _timeProvider = timeProvider;
         _emailSender = emailSender;
         _actor = actor;
+        _settings = settings;
     }
 
     public async Task<IReadOnlyList<CustomerResponse>> GetListAsync(
@@ -579,7 +581,7 @@ public sealed class CustomerService : ICustomerService
             TokenHash = generatedToken.TokenHash,
             CreatedAt = now,
             ExpiresAt = now.AddHours(
-                _verificationOptions.TokenLifetimeHours)
+                _settings is null ? _verificationOptions.TokenLifetimeHours : (await _settings.ReadAsync(cancellationToken)).CustomerEmailVerificationHours)
         };
 
         _dbContext.CustomerEmailVerificationTokens.Add(

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Logistics.Application.Contracts;
+using Logistics.Application.Quotations;
 using Logistics.Contracts.Contracts;
 using MigraDoc.DocumentObjectModel;
 using MigraDoc.DocumentObjectModel.Tables;
@@ -27,6 +28,13 @@ public sealed class ContractPdfRenderer : IContractPdfRenderer
         var section=doc.AddSection();section.PageSetup.PageFormat=PageFormat.A4;
         section.PageSetup.TopMargin=Unit.FromCentimeter(2);section.PageSetup.BottomMargin=Unit.FromCentimeter(2);
         section.PageSetup.LeftMargin=Unit.FromCentimeter(2);section.PageSetup.RightMargin=Unit.FromCentimeter(2);
+        var logo = snapshot.CompanyLogoBytes;
+        if (logo is null) {
+            using var resource = typeof(QuotationSheetTemplate).Assembly.GetManifestResourceStream("Logistics.Quotations.Utc2Logo");
+            if (resource is not null) { using var buffer=new MemoryStream();resource.CopyTo(buffer);logo=buffer.ToArray(); }
+        }
+        if (logo is {Length:>0}) { var image=section.AddImage("base64:"+Convert.ToBase64String(logo));image.Width=Unit.FromCentimeter(2);image.LockAspectRatio=true; }
+        if (!string.IsNullOrWhiteSpace(snapshot.CompanyEmail)) section.AddParagraph("Liên hệ: "+snapshot.CompanyEmail);
         var footer=section.Footers.Primary.AddParagraph();footer.Format.Alignment=ParagraphAlignment.Right;
         footer.AddText($"{number} / v{snapshot.ContractVersion} - Trang ");footer.AddPageField();footer.AddText(" / ");footer.AddNumPagesField();
         void Heading(string text){var p=section.AddParagraph(text);p.Format.Font.Bold=true;p.Format.Font.Size=12;p.Format.SpaceBefore=Unit.FromPoint(10);p.Format.KeepWithNext=true;}
