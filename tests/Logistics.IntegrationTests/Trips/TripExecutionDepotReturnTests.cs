@@ -287,7 +287,8 @@ public sealed partial class TripExecutionPostgreSqlTests
     {
         private bool _legacyPreLog37;
         public NpgsqlConnection Connection = null!;
-        public readonly Logistics.IntegrationTests.Support.LegacyFulfillmentCommands LegacyProgress=new();
+        public readonly Logistics.IntegrationTests.Support.LegacyFulfillmentCommands LegacyProgress =
+            new() { BeforeLog40 = true, BeforeLog42 = true };
         public LogisticsDbContext Db = null!;
         public DepotClock Clock = null!;
         public ReturnSourceRoutes Routes = new();
@@ -380,6 +381,8 @@ public sealed partial class TripExecutionPostgreSqlTests
             await new NpgsqlCommand(script.Sql, Connection, tx) { CommandTimeout = 90 }.ExecuteNonQueryAsync();
             await tx.CommitAsync();
             if(script.Name.Contains("service_fulfillment",StringComparison.Ordinal))LegacyProgress.Enabled=false;
+            if (script.Name.Contains("LOG_40_regular_customer_workflow", StringComparison.Ordinal)) LegacyProgress.BeforeLog40 = false;
+            if (script.Name.Contains("LOG_42_system_settings", StringComparison.Ordinal)) LegacyProgress.BeforeLog42 = false;
         }
         public async Task<PostgresException?> TrySqlReturnAsync(long trip)
         {

@@ -34,7 +34,11 @@ public sealed class SystemSettingsPostgreSqlTests
     [DbUpFact]
     public void UpgradeAddsOnlySettingsAndOptionalBrandingWithoutChangingHistoricalQuotes() {
         using var owned=new DatabaseMigrationTests.OwnedDatabase();var catalog=new MigrationCatalog();
-        var previous=new MigrationCatalog(catalog.Scripts.Where(s=>!s.Name.Contains("LOG_42_")),catalog.ExpectedLegacySchemaHash);
+        const string settingsMigration = "20261218_120000_LOG_42_system_settings.sql";
+        var preSettings = catalog.Scripts.TakeWhile(s => s.Name != settingsMigration).ToArray();
+        Assert.Equal(settingsMigration, catalog.Scripts[preSettings.Length].Name);
+        var previous = new MigrationCatalog(preSettings, catalog.ExpectedLegacySchemaHash);
+        var throughSettings = new MigrationCatalog(catalog.Scripts.Take(preSettings.Length + 1), catalog.ExpectedLegacySchemaHash);
         owned.Run(previous,MigrationOperation.Bootstrap);
         owned.Execute("""
             INSERT INTO public.customers(customer_code,customer_name,customer_type,phone,email,email_verified_at)
@@ -46,11 +50,12 @@ public sealed class SystemSettingsPostgreSqlTests
             """);
         var oldQuote=owned.Scalar("SELECT to_jsonb(q)::text FROM public.quotations q WHERE quotation_number='LOG42-LEGACY'");
         var before=owned.Scalar("SELECT count(*) FROM logistics_migrations.history");
-        owned.Run(catalog,MigrationOperation.Migrate);
+        owned.Run(throughSettings,MigrationOperation.Migrate);
         Assert.Equal(oldQuote,owned.Scalar("SELECT (to_jsonb(q)-'document_branding')::text FROM public.quotations q WHERE quotation_number='LOG42-LEGACY'"));
         Assert.Equal((long)before!+1,owned.Scalar("SELECT count(*) FROM logistics_migrations.history"));
         Assert.Equal(true,owned.Scalar("SELECT is_nullable='YES' AND data_type='jsonb' FROM information_schema.columns WHERE table_schema='public' AND table_name='quotations' AND column_name='document_branding'"));
         Assert.Equal("{}",owned.Scalar("SELECT payload::text FROM public.system_settings"));
         Assert.Empty(owned.Run(catalog,MigrationOperation.Migrate).Pending);
+        Assert.Equal(oldQuote,owned.Scalar("SELECT (to_jsonb(q)-'document_branding')::text FROM public.quotations q WHERE quotation_number='LOG42-LEGACY'"));
     }
 }

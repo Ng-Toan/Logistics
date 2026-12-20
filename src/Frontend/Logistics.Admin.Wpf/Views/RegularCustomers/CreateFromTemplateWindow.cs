@@ -33,9 +33,6 @@ internal sealed class CreateFromTemplateWindow : Window
     private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _templateLoadCts;
 
-    // Both entry points use this dialog on the WPF dispatcher, even after a page reload.
-    private static readonly Dictionary<(long Account, long Customer, long Template), CreateTransportRequestFromTemplateRequest> Pending = new();
-
     private readonly ComboBox _customerCombo = new()
     {
         Height = 34,
@@ -342,9 +339,25 @@ internal sealed class CreateFromTemplateWindow : Window
             return;
         }
 
-        var key = (accountId, customerId, templateId);
-        if (Pending.TryGetValue(key, out var command))
+        var store = App.Services.GetRequiredService<PendingTemplateOrders>();
+        PendingTemplateOrders.Entry? previous;
+        try { previous = store.Read(accountId, customerId, templateId); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
+            _errorText.Text = "Không đọc được lệnh tạo đơn đã lưu. Hãy đối chiếu yêu cầu vận chuyển trước khi tiếp tục.";
+            return;
+        }
+
+        CreateTransportRequestFromTemplateRequest command;
+        if (previous is not null)
+        {
+            // The server keeps the idempotency key for 30 days. Leave a margin for clock skew.
+            if (previous.SavedAt <= DateTimeOffset.UtcNow.AddDays(-29))
+            {
+                _errorText.Text = "Lệnh cũ đã quá hạn thử lại an toàn. Hãy đối chiếu danh sách yêu cầu vận chuyển.";
+                return;
+            }
+            command = previous.Command;
             var customerLabel = string.IsNullOrWhiteSpace(_selectedCustomerDisplay)
                 ? customerId.ToString(CultureInfo.InvariantCulture)
                 : _selectedCustomerDisplay;
@@ -374,6 +387,12 @@ internal sealed class CreateFromTemplateWindow : Window
                 Note = string.IsNullOrWhiteSpace(_noteBox.Text) ? null : _noteBox.Text.Trim(),
                 CommandId = Guid.NewGuid()
             };
+            try { store.Save(accountId, customerId, templateId, new(DateTimeOffset.UtcNow, command)); }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                _errorText.Text = "Không lưu được lệnh tạo đơn để thử lại an toàn. Hãy tải lại hoặc đóng cửa sổ rồi mở lại.";
+                return;
+            }
         }
 
         _saving = true;
@@ -382,7 +401,7 @@ internal sealed class CreateFromTemplateWindow : Window
         try
         {
             CreatedRequest = await _requestApi.CreateFromTemplateAsync(command);
-            Pending.Remove(key);
+            RemovePending();
             _saving = false;
             DialogResult = true;
         }
@@ -395,6 +414,7 @@ internal sealed class CreateFromTemplateWindow : Window
             }
             else
             {
+                if (previous is null) RemovePending();
                 _errorText.Text = ex.Message;
             }
         }
@@ -405,10 +425,19 @@ internal sealed class CreateFromTemplateWindow : Window
         }
         finally
         {
-            if (OutcomeUnknown) Pending[key] = command;
             _saving = false;
             _cancelButton.IsEnabled = true;
             _createButton.IsEnabled = !OutcomeUnknown;
+        }
+
+        void RemovePending()
+        {
+            try { store.Remove(accountId, customerId, templateId, command.CommandId); }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // An undeleted receipt can only replay the same command.
+                System.Diagnostics.Trace.TraceWarning("Could not remove the template order retry entry.");
+            }
         }
     }
 }

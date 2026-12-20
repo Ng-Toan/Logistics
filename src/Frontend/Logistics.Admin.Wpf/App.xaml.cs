@@ -43,6 +43,9 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<MapTestViewModel>();
             services.AddTransient<IRequestStopLocationPicker, RequestStopLocationPicker>();
             services.AddSingleton<IAuthenticationSession, AuthenticationSession>();
+            services.AddSingleton(new PendingTemplateOrders(
+                System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Logistics", "PendingTemplateOrders"), baseAddress));
             services.AddHttpClient("AuthenticationRefreshTransport", client =>
             {
                 client.BaseAddress = baseAddress;
