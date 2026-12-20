@@ -38,7 +38,7 @@ using Microsoft.Extensions.Logging;
 namespace Logistics.IntegrationTests.Staff;
 
 [Collection(PostgreSqlCollection.Name)]
-public sealed class StaffWorkflowHttpTests
+public sealed partial class StaffWorkflowHttpTests
 {
     private const string Temporary = "Log29-fixture-temporary!";
     private const string Password = "Log29-fixture-private-password!";
@@ -141,7 +141,7 @@ public sealed class StaffWorkflowHttpTests
             stops = request.Stops.Select(stop => new
             {
                 stop.Id, stop.ClientKey, stop.SequenceNumber, stop.ContactName, stop.ContactPhone, stop.Address,
-                stop.Latitude, stop.Longitude, stopType = stop.StopType.ToUpperInvariant()
+                stop.Latitude, stop.Longitude, stop.HandlingProvider, stopType = stop.StopType.ToUpperInvariant()
             }),
             cargoLots = request.CargoLots.Select(lot => new
             {
@@ -159,11 +159,12 @@ public sealed class StaffWorkflowHttpTests
         var eligible = await staffA.GetFromJsonAsync<QuotationEligibleRequestPage>("/api/quotations/eligible-requests");
         Assert.Equal(staffDrafts ? 1 : 0, eligible!.TotalCount);
 
+        var vehicle = await PrepareRouteTariff(factory, admin);
+        var routePrice = (await author.GetFromJsonAsync<QuotationRoutePreview>(
+            $"/api/route-pricing/preview?requestId={request.Request.Id}&vehicleTypeId={vehicle}"))!;
         var quoteInput = new CreateQuotationDraftRequest
         {
-            RequestId = request.Request.Id,
-            Items = [new() { ClientKey = Guid.NewGuid(), SequenceNumber = 1, ChargeType = "ADJUSTMENT",
-                Description = "Synthetic freight fee", Quantity = 1m, UnitPrice = 100_000m }]
+            RequestId = request.Request.Id, UseRoutePricing = true, RoutePricingReceipt = routePrice.Receipt
         };
         await Expect(staffB, "/api/quotations", quoteInput, HttpStatusCode.NotFound);
         var quote = await Send<QuotationDetailResponse>(author, "/api/quotations", quoteInput, HttpStatusCode.Created);
@@ -190,11 +191,13 @@ public sealed class StaffWorkflowHttpTests
         await Expect(author, quotePath + "/internal-review/submit", new { quote.Quotation.RowVersion }, HttpStatusCode.Conflict);
         UpdateQuotationDraftRequest QuoteEdit(QuotationDetailResponse draft, bool change = true) => new()
         {
-            RequestId = request.Request.Id, RowVersion = draft.Quotation.RowVersion, ValidUntil = draft.Quotation.ValidUntil,
+            RequestId = request.Request.Id, RowVersion = draft.Quotation.RowVersion,
+            UseRoutePricing = true,
+            ValidUntil = change ? draft.Quotation.ValidUntil.AddMinutes(1) : draft.Quotation.ValidUntil,
             Items = draft.Items.Select(line => new QuotationChargeInput
             {
-                Id = line.Id, ClientKey = Guid.NewGuid(), SequenceNumber = line.SequenceNumber, ChargeType = "ADJUSTMENT",
-                Description = change ? "Adjusted after review" : line.Description, Quantity = line.Quantity, UnitPrice = decimal.Truncate(line.UnitPrice)
+                Id = line.Id, ClientKey = Guid.NewGuid(), SequenceNumber = line.SequenceNumber, ChargeType = line.ChargeType == "TripFare" ? "TRIP_FARE" : line.ChargeType == "ExtraStop" ? "EXTRA_STOP" : line.ChargeType.ToUpperInvariant(),
+                Description = line.Description, Quantity = line.Quantity, UnitPrice = decimal.Truncate(line.UnitPrice)
             }).ToList()
         };
         using (var pendingEdit = await Put(author, quotePath, QuoteEdit(quotePending)))
@@ -320,7 +323,7 @@ public sealed class StaffWorkflowHttpTests
                 new ConfirmRequestLocationRequest { ClientKey = key, Address = address, Latitude = 10.77m, Longitude = 106.69m });
             return new RequestStopInput { ClientKey = key, StopType = type, SequenceNumber = number, Address = address,
                 ContactName = "Liên hệ test", ContactPhone = "0901234567", Latitude = 10.77m, Longitude = 106.69m,
-                LocationConfirmationToken = confirmation.Token };
+                LocationConfirmationToken = confirmation.Token, HandlingProvider = "CUSTOMER" };
         }
         if (excel)
         {
@@ -559,6 +562,8 @@ public sealed class StaffWorkflowHttpTests
                     services.Remove(worker);
                 services.RemoveAll<IEmailSender>();
                 services.AddSingleton<IEmailSender, QuotationPostgreSqlFixture.FakeSender>();
+                services.RemoveAll<IRoutingService>();
+                services.AddSingleton<IRoutingService, StaffTestRouting>();
                 services.RemoveAll<IServiceAreaValidator>();
                 services.AddSingleton<IServiceAreaValidator, Area>();
                 services.RemoveAll<IQuotationPayloadProtector>();

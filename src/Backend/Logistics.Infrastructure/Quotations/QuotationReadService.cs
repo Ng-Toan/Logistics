@@ -37,7 +37,13 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
         if (!Validator.TryValidateObject(query, new(query), [], true))
             throw new BadRequestException("Phân trang hoặc mã yêu cầu không hợp lệ.");
         var source = ScopedQuotations();
-        if (!string.IsNullOrWhiteSpace(query.Status))
+        if (query.Status?.StartsWith("REVIEW_", StringComparison.Ordinal) == true)
+        {
+            if (!Enum.TryParse<InternalReviewStatus>(query.Status[7..], out var review) || !Enum.IsDefined(review))
+                throw new BadRequestException("Trạng thái duyệt nội bộ không hợp lệ.");
+            source = source.Where(q => q.InternalReviewStatus == review);
+        }
+        else if (!string.IsNullOrWhiteSpace(query.Status))
         {
             if (!Enum.TryParse<QuotationStatus>(query.Status, out var status) || !Enum.IsDefined(status))
                 throw new BadRequestException("Trạng thái báo giá không hợp lệ.");

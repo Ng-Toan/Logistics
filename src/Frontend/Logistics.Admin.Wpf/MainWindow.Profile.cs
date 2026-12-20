@@ -26,6 +26,7 @@ namespace Logistics.Admin.Wpf
         {
             var refreshToken = _authenticationSession.RefreshToken;
             ClearAiAssistant();
+            StopStaffWorkspace();
             try
             {
                 if (!string.IsNullOrWhiteSpace(refreshToken))
@@ -43,7 +44,8 @@ namespace Logistics.Admin.Wpf
             }
             finally
             {
-                _authenticationSession.Clear();
+                StopStaffWorkspace();
+            _authenticationSession.Clear();
                 OpenLoginAndClose();
             }
         }
@@ -57,6 +59,7 @@ namespace Logistics.Admin.Wpf
             dialog.Owner = this;
             if (dialog.ShowDialog() != true) return;
 
+            StopStaffWorkspace();
             _authenticationSession.Clear();
             MessageBox.Show(
                 "Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại.",
@@ -69,7 +72,8 @@ namespace Logistics.Admin.Wpf
         private void OpenLoginAndClose()
         {
             ClearAiAssistant();
-            if (Application.Current.MainWindow != this) return;
+            StopStaffWorkspace();
+            if (Application.Current?.MainWindow != this) return;
             ProfileOverlay.Visibility = Visibility.Collapsed;
             MainContent.Content = null;
             var loginWindow = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions

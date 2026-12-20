@@ -14,13 +14,20 @@ public partial class IncidentView : UserControl
     private readonly ITripApiClient trips;
     private IReadOnlyList<IncidentRow> rows = [];
     private readonly long? initialIncidentId;
+    private readonly bool readOnly;
 
-    internal IncidentView(IIncidentApiClient incidents, ITripApiClient trips,long? initialIncidentId=null)
+    internal IncidentView(IIncidentApiClient incidents, ITripApiClient trips,long? initialIncidentId=null, bool readOnly=false)
     {
         InitializeComponent();
         this.incidents = incidents;
         this.trips = trips;
         this.initialIncidentId=initialIncidentId;
+        this.readOnly = readOnly;
+        if (readOnly)
+        {
+            CreateButton.Visibility = AcceptButton.Visibility = UpdateButton.Visibility = ResolveButton.Visibility = Visibility.Collapsed;
+            CreateButton.IsEnabled = AcceptButton.IsEnabled = UpdateButton.IsEnabled = ResolveButton.IsEnabled = false;
+        }
         Loaded += async (_, _) => await LoadAsync();
     }
 
@@ -59,9 +66,9 @@ public partial class IncidentView : UserControl
     private void Selection_Changed(object sender, SelectionChangedEventArgs e)
     {
         var row = IncidentGrid.SelectedItem as IncidentRow;
-        AcceptButton.IsEnabled = row?.Item.Status == "Open";
-        UpdateButton.IsEnabled = row is not null && row.Item.Status != "Resolved";
-        ResolveButton.IsEnabled = row?.Item.Status == "InProgress";
+        AcceptButton.IsEnabled = !readOnly && row?.Item.Status == "Open";
+        UpdateButton.IsEnabled = !readOnly && row is not null && row.Item.Status != "Resolved";
+        ResolveButton.IsEnabled = !readOnly && row?.Item.Status == "InProgress";
         TripButton.IsEnabled = row is not null;
         DetailText.Text = row is null ? "Chọn một sự cố để xem chi tiết." :
             $"Người tạo: {row.Item.CreatedByRole ?? "Không rõ"} · Điểm liên quan: {row.Item.StopAddress ?? "Không có"}\n" +
@@ -73,7 +80,7 @@ public partial class IncidentView : UserControl
         if (row is null) return;
         foreach (var file in row.Item.Attachments)
         {
-            var button = new Button { Content = file.FileName, Tag = global::Wpf.Ui.Controls.SymbolRegular.Eye24 };
+            var button = new Button { Content = new TextBlock { Text = file.FileName }, Tag = global::Wpf.Ui.Controls.SymbolRegular.Eye24 };
             button.SetResourceReference(StyleProperty, "RequestListToolbarButton");
             button.Click += async (_, _) =>
             {
@@ -95,7 +102,7 @@ public partial class IncidentView : UserControl
     private void OpenTrip_Click(object sender, RoutedEventArgs e)
     {
         if (IncidentGrid.SelectedItem is IncidentRow row)
-            new TripDetailWindow(trips, row.Item.TripId, true) { Owner = Window.GetWindow(this) }.Show();
+            new TripDetailWindow(trips, row.Item.TripId, !readOnly) { Owner = Window.GetWindow(this) }.Show();
     }
 
     private static string ContinuationLabel(string? value) => value switch

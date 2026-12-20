@@ -11,6 +11,7 @@ namespace Logistics.Admin.Wpf.Views.Quotes
             InitializeComponent();
             ReviewColumn.Visibility = model.IsReviewEnabled ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             DataContext = model;
+            StaffReturnReasonColumn.Visibility = model.IsStaff ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             Loaded += async (_, _) => await model.LoadAsync();
         }
         private bool _openingDetail;

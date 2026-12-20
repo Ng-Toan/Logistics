@@ -142,6 +142,7 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddHttpClient<StaffWorkspaceApiClient>(client => { client.BaseAddress = baseAddress; client.Timeout = TimeSpan.FromSeconds(25); }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
             services.AddHttpClient<StaffAccountsApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;

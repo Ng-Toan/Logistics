@@ -12,7 +12,6 @@ namespace Logistics.Api.Controllers;
 public sealed class RoutePricingController(QuotationPricingService pricing) : ControllerBase
 {
     [HttpGet("handling-tariffs")]
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     public Task<IReadOnlyList<HandlingTariffResponse>> HandlingTariffs([FromServices] Logistics.Infrastructure.Persistence.LogisticsDbContext db, [FromServices] TimeProvider clock, CancellationToken ct) => new HandlingPricingService(db,clock).ListAsync(ct);
 
     [HttpPost("handling-tariffs")]
@@ -28,7 +27,6 @@ public sealed class RoutePricingController(QuotationPricingService pricing) : Co
         pricing.PreviewAsync(requestId, vehicleTypeId, ct);
 
     [HttpGet("tariffs")]
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     public Task<IReadOnlyList<RouteTariffResponse>> Tariffs(CancellationToken ct) => pricing.ListAsync(ct);
 
     [HttpPost("tariffs")]

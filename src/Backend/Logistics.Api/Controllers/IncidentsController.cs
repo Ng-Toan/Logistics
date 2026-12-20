@@ -22,10 +22,12 @@ public sealed class IncidentsController(IIncidentService incidents) : Controller
         => incidents.GetAsync(ActorId, id, cancellationToken);
 
     [HttpPost]
+    [Authorize(Roles = "Admin,Driver")]
     public Task<IncidentResponse> Create(IncidentCreateRequest request, CancellationToken cancellationToken)
         => incidents.CreateAsync(ActorId, request, cancellationToken);
 
     [HttpPost("{id:long:min(1)}/updates")]
+    [Authorize(Roles = "Admin,Driver")]
     public Task<IncidentResponse> Update(long id, IncidentUpdateRequest request, CancellationToken cancellationToken)
         => incidents.AddUpdateAsync(ActorId, id, request, cancellationToken);
 
@@ -40,6 +42,7 @@ public sealed class IncidentsController(IIncidentService incidents) : Controller
         => incidents.ResolveAsync(ActorId, id, request, cancellationToken);
 
     [HttpPost("{id:long:min(1)}/attachments")]
+    [Authorize(Roles = "Admin,Driver")]
     [RequestSizeLimit(5_100_000)]
     [RequestFormLimits(MultipartBodyLengthLimit = 5_100_000)]
     public async Task<IncidentAttachmentResponse> Upload(long id, IFormFile file, CancellationToken cancellationToken)

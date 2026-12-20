@@ -16,6 +16,8 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
     {
         var actor = await ActorAsync(actorId, cancellationToken);
         var query = db.Incidents.AsNoTracking().AsQueryable();
+        if (actor.Role == AccountRole.Staff)
+            query = query.Where(i => i.Trip.Request.CreatedByAccountId == actorId && i.Trip.Request.DeletedAt == null);
         if (actor.Role == AccountRole.Driver)
         {
             var driverId = await DriverIdAsync(actorId, cancellationToken);
@@ -41,6 +43,7 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
     public async Task<IncidentResponse> CreateAsync(long actorId, IncidentCreateRequest request, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(actorId, cancellationToken);
+        if (actor.Role == AccountRole.Staff) throw new ForbiddenException("Nhân viên chỉ được xem sự cố.");
         var description = ValidateDescription(request.Description);
         var type = ParseType(request.Type);
         var continuation = ValidateChoice(request.Continuation, ["CAN_CONTINUE", "CANNOT_CONTINUE", "UNKNOWN"], "khả năng tiếp tục");
@@ -117,6 +120,7 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
     public async Task<IncidentResponse> AddUpdateAsync(long actorId, long incidentId, IncidentUpdateRequest request, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(actorId, cancellationToken);
+        if (actor.Role == AccountRole.Staff) throw new ForbiddenException("Nhân viên chỉ được xem sự cố.");
         var description = ValidateDescription(request.Description);
         if (request.RequestId == Guid.Empty) throw new BadRequestException("Mã yêu cầu không hợp lệ.");
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -153,6 +157,7 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
     public async Task<IncidentAttachmentResponse> UploadAsync(long actorId, long incidentId, string name, string contentType, byte[] bytes, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(actorId, cancellationToken);
+        if (actor.Role == AccountRole.Staff) throw new ForbiddenException("Nhân viên chỉ được xem sự cố.");
         var before = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(item => item.Id == incidentId, cancellationToken)
             ?? throw new NotFoundException("Không tìm thấy báo cáo sự cố.");
         await CheckAccessAsync(actor, before, cancellationToken);
@@ -226,7 +231,7 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
     private async Task<Account> ActorAsync(long actorId, CancellationToken ct)
     {
         var actor = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(item => item.Id == actorId, ct);
-        if (actor is null || actor.Status != AccountStatus.Active || actor.MustChangePassword || actor.Role is not (AccountRole.Admin or AccountRole.Driver))
+        if (actor is null || actor.Status != AccountStatus.Active || actor.MustChangePassword || actor.Role is not (AccountRole.Admin or AccountRole.Driver or AccountRole.Staff))
             throw new ForbiddenException("Tài khoản không có quyền sử dụng sự cố.");
         return actor;
     }
@@ -242,6 +247,13 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
     private async Task CheckAccessAsync(Account actor, Incident incident, CancellationToken ct)
     {
         if (actor.Role == AccountRole.Admin) return;
+        if (actor.Role == AccountRole.Staff)
+        {
+            if (!await db.Trips.AnyAsync(t => t.Id == incident.TripId
+                && t.Request.CreatedByAccountId == actor.Id && t.Request.DeletedAt == null, ct))
+                throw new NotFoundException("Không tìm thấy sự cố trong phạm vi.");
+            return;
+        }
         var driverId = await DriverIdAsync(actor.Id, ct);
         if (incident.RelatedDriverId != driverId && incident.ReportedByAccountId != actor.Id)
             throw new ForbiddenException("Bạn không có quyền xem sự cố này.");

@@ -48,7 +48,13 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(db,ct);
         var query=ScopedContracts();var text=search?.Trim();
         if(!string.IsNullOrEmpty(text))query=query.Where(c=>c.ContractNumber.Contains(text)||c.Request.RequestCode.Contains(text)||c.Request.Customer.CustomerName.Contains(text));
-        if (!string.IsNullOrWhiteSpace(status))
+        if (status?.StartsWith("REVIEW_", StringComparison.Ordinal) == true)
+        {
+            if (!Enum.TryParse<InternalReviewStatus>(status[7..], out var review) || !Enum.IsDefined(review))
+                throw new BadRequestException("Trạng thái duyệt nội bộ không hợp lệ.");
+            query = query.Where(c => c.InternalReviewStatus == review);
+        }
+        else if (!string.IsNullOrWhiteSpace(status))
         {
             var wanted = status.Trim();
             var state = Enum.GetValues<ContractStatus>().FirstOrDefault(value =>

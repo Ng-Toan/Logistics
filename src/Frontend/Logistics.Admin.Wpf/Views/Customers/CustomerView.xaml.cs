@@ -17,13 +17,19 @@ public partial class CustomerView : UserControl
     public ObservableCollection<CustomerResponse> Customers { get; } = new();
 
     public CustomerView()
+        : this(
+            App.Services.GetRequiredService<ICustomerApiClient>(),
+            App.Services.GetRequiredService<IAuthenticationSession>())
+    {
+    }
+
+    internal CustomerView(ICustomerApiClient customerApiClient, IAuthenticationSession session)
     {
         InitializeComponent();
 
-        _customerApiClient =
-            App.Services.GetRequiredService<ICustomerApiClient>();
+        _customerApiClient = customerApiClient;
 
-        _isStaff = WorkspaceAccess.IsStaff(App.Services.GetRequiredService<IAuthenticationSession>());
+        _isStaff = WorkspaceAccess.IsStaff(session);
         if (_isStaff)
         {
             UpdateCustomerButton.Visibility = SendVerificationButton.Visibility = Visibility.Collapsed;
@@ -31,7 +37,7 @@ public partial class CustomerView : UserControl
             foreach (var column in CustomersGrid.Columns)
                 column.Visibility = Visibility.Collapsed;
 
-            LookupCodeColumn.Visibility = LookupNameColumn.Visibility = LookupEligibilityColumn.Visibility = Visibility.Visible;
+            LookupCodeColumn.Visibility = LookupNameColumn.Visibility = LookupPhoneColumn.Visibility = LookupEmailColumn.Visibility = LookupEligibilityColumn.Visibility = Visibility.Visible;
         }
         DataContext = this;
         UpdateAvailableActions();

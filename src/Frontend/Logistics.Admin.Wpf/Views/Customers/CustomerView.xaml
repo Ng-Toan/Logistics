@@ -180,6 +180,8 @@
                             </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Mã khách hàng" Binding="{Binding Code}" Width="140" MinWidth="105" ElementStyle="{StaticResource CellText}" x:Name="LookupCodeColumn" Visibility="Collapsed" />
                             <DataGridTextColumn Header="Tên khách hàng" Binding="{Binding Name}" Width="*" MinWidth="150" ElementStyle="{StaticResource CellText}" x:Name="LookupNameColumn" Visibility="Collapsed" />
+                            <DataGridTextColumn x:Name="LookupPhoneColumn" Header="Số điện thoại" Binding="{Binding Phone}" Width="140" Visibility="Collapsed" />
+                            <DataGridTextColumn x:Name="LookupEmailColumn" Header="Email" Binding="{Binding Email}" Width="210" Visibility="Collapsed" />
                             <DataGridTemplateColumn Header="Điều kiện lập yêu cầu" Width="195" MinWidth="130" x:Name="LookupEligibilityColumn" Visibility="Collapsed">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>

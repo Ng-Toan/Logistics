@@ -54,6 +54,7 @@ public static class DependencyInjection
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddOptions<Logistics.Application.Staff.StaffWorkflowOptions>().Bind(configuration.GetSection("StaffWorkflow"));
         services.AddScoped<Logistics.Application.Staff.IStaffAccountService, Logistics.Infrastructure.Staff.StaffAccountService>();
+        services.AddScoped<Logistics.Application.Staff.IStaffWorkspaceService, Logistics.Infrastructure.Staff.StaffWorkspaceService>();
         services.AddScoped<Logistics.Application.Staff.IStaffCustomerLookup, Logistics.Infrastructure.Staff.StaffCustomerLookup>();
         services.AddScoped<Logistics.Application.Staff.IInternalReviewService, Logistics.Infrastructure.Staff.InternalReviewService>();
         services.AddScoped<IDriverManagementService, DriverManagementService>();

@@ -27,6 +27,17 @@ public sealed class StaffAccountsController(IStaffAccountService accounts) : Con
     public Task<StaffAccountResponse> Lock(long id, StaffAccountChangeRequest input, CancellationToken ct)
         => accounts.LockAsync(id, input, ct);
 
+    [HttpPut("{id:long:min(1)}")]
+    public Task<StaffAccountResponse> Update(long id, UpdateStaffProfileRequest input, CancellationToken ct)
+        => accounts.UpdateAsync(id, input, ct);
+
+    [HttpPost("{id:long:min(1)}/reset-password")]
+    public Task<StaffAccountUnlockResponse> Reset(long id, ResetStaffPasswordRequest input, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return accounts.ResetPasswordAsync(id, input, ct);
+    }
+
     [HttpPost("{id:long:min(1)}/unlock")]
     public Task<StaffAccountUnlockResponse> Unlock(long id, StaffAccountChangeRequest input, CancellationToken ct)
     {

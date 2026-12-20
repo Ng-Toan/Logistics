@@ -17,6 +17,7 @@ public partial class ContractView : UserControl
     {
         InitializeComponent();
         _model = model;
+        StaffReviewColumn.Visibility = StaffReturnReasonColumn.Visibility = model.IsStaff ? Visibility.Visible : Visibility.Collapsed;
         DataContext = _model;
         Loaded += async (_, _) => await _model.LoadAsync();
     }

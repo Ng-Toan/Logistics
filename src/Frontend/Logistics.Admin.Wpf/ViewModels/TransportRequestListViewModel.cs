@@ -10,6 +10,7 @@ namespace Logistics.Admin.Wpf.ViewModels;
 public sealed partial class TransportRequestListViewModel : BaseViewModel
 {
     private readonly ITransportRequestApiClient _apiClient;
+    public bool IsStaff { get; }
 
     private bool _isBusy;
     private string _statusMessage = string.Empty;
@@ -27,9 +28,10 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
     public AsyncRelayCommand NextPageCommand { get; }
 
     public TransportRequestListViewModel(
-        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null)
+        ITransportRequestApiClient apiClient, RequestReviewCoordinator? review = null, IAuthenticationSession? session = null)
     {
         _apiClient = apiClient;
+        IsStaff = WorkspaceAccess.IsStaff(session);
         ExcelImport = new RequestExcelImportSession(apiClient);
         Review = review;
 
