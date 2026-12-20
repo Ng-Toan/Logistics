@@ -61,6 +61,8 @@ public sealed partial class TransportRequestDetailViewModel : BaseViewModel
                 OnPropertyChanged(nameof(Heading));
                 OnPropertyChanged(nameof(PickupTimeText));
                 OnPropertyChanged(nameof(DeliveryTimeText));
+                OnPropertyChanged(nameof(IsFastTrack));
+                OnPropertyChanged(nameof(FastTrackSummaryText));
                 OnPropertyChanged(nameof(DecisionText));NotifyReviewState();
             }
         }
@@ -75,6 +77,39 @@ public sealed partial class TransportRequestDetailViewModel : BaseViewModel
         Detail is null
             ? "Chi tiết yêu cầu vận chuyển"
             : $"Chi tiết {Detail.Request.RequestCode}";
+
+    public bool IsFastTrack => Detail?.Request.IsFastTrack == true;
+    public string FastTrackSummaryText
+    {
+        get
+        {
+            if (Detail is not { Request.IsFastTrack: true } d)
+            {
+                return "";
+            }
+
+            var vn = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
+            var header = $"Hợp đồng nguyên tắc: {d.Request.FrameworkAgreementNumber ?? $"#{d.Request.FrameworkAgreementId}"}";
+            if (!d.Request.AgreedTotalAmount.HasValue)
+            {
+                return header + "\nChưa khóa giá (sẽ tự động tính khi Admin chấp nhận yêu cầu).";
+            }
+
+            var lines = new List<string>
+            {
+                header,
+                $"Tổng tiền đã khóa (miễn cọc): {d.Request.AgreedTotalAmount.Value.ToString("N0", vn)} VND"
+            };
+            if (d.FrameworkRouteBasis is { } basis)
+            {
+                lines.Add($"Quãng đường: {basis.DistanceKm:0.##} km");
+                lines.Add($"Cước cơ bản: {basis.FareVnd.ToString("N0", vn)} VND");
+                lines.Add($"Điểm dừng thêm ({basis.ExtraStops}): {(basis.ExtraStops * basis.ExtraStopVnd).ToString("N0", vn)} VND");
+                lines.Add($"Bốc/dỡ: {basis.Handling?.TotalVnd.ToString("N0", vn) ?? "0"} VND");
+            }
+            return string.Join("\n", lines);
+        }
+    }
 
     public string PickupTimeText =>
         FormatTime(Detail?.RequestedPickupAt);

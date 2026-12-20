@@ -307,7 +307,13 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                 || replanAssigned&&request.Status==TransportRequestStatus.Dispatched;
             Add("RequestStatus",dispatchable?"Passed":"Failed",dispatchable?"Yêu cầu đủ điều kiện điều phối.":"Yêu cầu chưa đủ điều kiện điều phối.","Kiểm tra yêu cầu vận chuyển.");
             Add("RequestApproval",request.ApprovedAt is not null ? "Passed" : "Failed",request.ApprovedAt is not null ? "Yêu cầu đã được duyệt." : "Yêu cầu chưa được duyệt.","Kiểm tra bước duyệt yêu cầu.");
-            var paid=await TripDepositGuard.HasPaidRootAsync(db,trip.RequestId,token);
+            var requireActiveAgreement = !replanAssigned && !departing && request.RequestType == TransportRequestType.Normal;
+            var paid = await TripDepositGuard.HasDispatchAuthorizationAsync(
+                db,
+                trip.RequestId,
+                requireActiveAgreement,
+                clock.GetUtcNow(),
+                token);
             if(request.RequestType==TransportRequestType.Redelivery){var source=await TripManagementService.WarehouseManifestReadyAsync(db,request.Id,token);Add("WarehouseSource",source?"Passed":"Failed",source?"Nguồn Kho và lượng/kg giữ chỗ hợp lệ.":"Nguồn Kho, điểm giao hoặc lượng/kg giữ chỗ không còn hợp lệ.","Kiểm tra hồ sơ Quản lý giao bổ sung.");}
             Add("ContractDeposit",paid ? "Passed" : "Failed",paid ? "Hợp đồng/cọc đáp ứng điều kiện phân công." : "Chưa có hợp đồng và khoản cọc đáp ứng điều kiện phân công.","Kiểm tra hợp đồng và xác nhận cọc của yêu cầu.");
             var waiting=trip.ActualStartAt is null && (replanAssigned

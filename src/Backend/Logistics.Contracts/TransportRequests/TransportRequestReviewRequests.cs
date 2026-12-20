@@ -12,6 +12,7 @@ public abstract class TransportRequestVersionRequest
 public sealed class ApproveTransportRequestRequest : TransportRequestVersionRequest
 {
     public bool AcknowledgeOutsideWarning { get; init; }
+    public string? RoutePricingReceipt { get; init; }
 }
 
 public sealed class RejectTransportRequestRequest : TransportRequestVersionRequest

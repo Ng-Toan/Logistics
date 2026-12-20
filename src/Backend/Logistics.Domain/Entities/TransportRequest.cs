@@ -72,8 +72,26 @@ public class TransportRequest
     public DateTimeOffset? DeletedAt { get; set; }
     public long? DeletedByAccountId { get; set; }
 
+    public long? FrameworkAgreementId { get; set; }
+
+    public long? SourceTemplateId { get; set; }
+
+    public decimal? AgreedTotalAmount { get; set; }
+
+    public long? PricingVehicleTypeId { get; set; }
+
+    public string? FrameworkPriceBasisJson { get; set; }
+
+    public DateTimeOffset? FrameworkPricedAt { get; set; }
+
     // Navigation properties
     public Customer Customer { get; set; } = null!;
+
+    public CustomerFrameworkAgreement? FrameworkAgreement { get; set; }
+
+    public CustomerOrderTemplate? SourceTemplate { get; set; }
+
+    public VehicleType? PricingVehicleType { get; set; }
 
     public TransportRequest? ParentRequest { get; set; }
 

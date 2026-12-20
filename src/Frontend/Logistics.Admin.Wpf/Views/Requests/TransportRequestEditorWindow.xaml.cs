@@ -152,6 +152,83 @@ public partial class TransportRequestEditorWindow : Window
     private void ClearStopSelection_Click(object sender, RoutedEventArgs e) => _viewModel.SelectedStop = null;
     private void ClearCargoSelection_Click(object sender, RoutedEventArgs e) => _viewModel.SelectedLot = null;
 
+    private async void PickSavedAddress_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.CanEdit || _viewModel.SelectedStop is not { } stop || _viewModel.SelectedCustomerId is not { } customerId)
+        {
+            MessageBox.Show(this, "Vui lòng chọn khách hàng và điểm dừng trước khi chọn từ sổ địa chỉ.", "Sổ địa chỉ");
+            return;
+        }
+
+        var regularApi = App.Services.GetService<IRegularCustomerApiClient>();
+        if (regularApi is null) return;
+        var snapshot = stop.CaptureLocationRequest();
+        try
+        {
+            var addresses = await regularApi.GetSavedAddressesAsync(customerId, includeInactive: false);
+            if (!_viewModel.CanEdit
+                || _viewModel.SelectedCustomerId != customerId
+                || !ReferenceEquals(_viewModel.SelectedStop, stop)
+                || stop.CaptureLocationRequest() != snapshot)
+            {
+                MessageBox.Show(this, "Khách hàng hoặc điểm dừng đã thay đổi trong lúc tải sổ địa chỉ.", "Sổ địa chỉ");
+                return;
+            }
+            if (addresses.Count == 0)
+            {
+                MessageBox.Show(this, "Khách hàng chưa có địa chỉ đã lưu đang hoạt động.", "Sổ địa chỉ");
+                return;
+            }
+
+            var combo = new ComboBox
+            {
+                ItemsSource = addresses,
+                DisplayMemberPath = "Label",
+                SelectedIndex = 0,
+                Height = 34,
+                Margin = new Thickness(0, 8, 0, 12)
+            };
+            var ok = new Button { Content = "Áp dụng", Width = 92, Height = 34, IsDefault = true };
+            var dlg = new Window
+            {
+                Title = "Chọn từ sổ địa chỉ đã xác nhận",
+                Width = 400,
+                Height = 180,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this
+            };
+            ok.Click += (_, _) => dlg.DialogResult = true;
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            panel.Children.Add(new TextBlock { Text = "Chọn địa chỉ khách quen đã xác nhận bản đồ:" });
+            panel.Children.Add(combo);
+            panel.Children.Add(ok);
+            dlg.Content = panel;
+            if (dlg.ShowDialog() != true || combo.SelectedItem is not Logistics.Contracts.RegularCustomers.SavedAddressResponse addr)
+                return;
+
+            var confirmation = await regularApi.IssueSavedAddressLocationConfirmationAsync(customerId, addr.Id, stop.ClientKey);
+            if (!_viewModel.CanEdit
+                || _viewModel.SelectedCustomerId != customerId
+                || !ReferenceEquals(_viewModel.SelectedStop, stop)
+                || stop.CaptureLocationRequest() != snapshot)
+            {
+                MessageBox.Show(this, "Khách hàng hoặc điểm dừng đã thay đổi; đã hủy áp dụng địa chỉ cũ.", "Sổ địa chỉ");
+                return;
+            }
+            stop.Address = addr.Address;
+            stop.LatitudeText = addr.Latitude.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            stop.LongitudeText = addr.Longitude.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            stop.ContactName = addr.ContactName;
+            stop.ContactPhone = addr.ContactPhone;
+            stop.HandlingProvider = addr.DefaultHandlingProvider;
+            stop.SetLocationReceipt(confirmation.Token);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Không áp dụng được sổ địa chỉ", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private async void PickLocation_Click(object sender, RoutedEventArgs e)
     {
         if (_pickingLocation || !_viewModel.CanEdit) return;

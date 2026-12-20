@@ -57,6 +57,8 @@ public sealed class RequestFulfillmentService(LogisticsDbContext db,TimeProvider
         var evidence=await ReadAsync(root,ct);
         if(evidence.CurrentContractId is {} contract)
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.contracts WHERE contract_id={contract} FOR UPDATE",ct);
+        else if(evidence.FrameworkAgreementId is {} faId)
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.customer_framework_agreements WHERE agreement_id={faId} FOR SHARE",ct);
         return await ReadAsync(root,ct);
     }
     internal static async Task<IDbContextTransaction?> ReadSnapshotAsync(LogisticsDbContext db,CancellationToken ct)
@@ -81,26 +83,54 @@ public sealed class RequestFulfillmentService(LogisticsDbContext db,TimeProvider
         if(verifiedPaymentId==null&&!await db.Accounts.AnyAsync(a=>a.Id==actor&&a.Role==AccountRole.Admin&&a.Status==AccountStatus.Active&&!a.MustChangePassword,ct))
             throw new ForbiddenException("Chỉ Admin đang hoạt động được xác nhận kết quả thanh toán.");
         var p=await ReadForUpdateAsync(requestId,ct);
-        if(!p.TransportCompleted||!p.CurrentContractActive||p.RootStatus is not ("COMPLETED" or "CLOSED"))
+        if(!p.TransportCompleted||(!p.CurrentContractActive&&!p.FrameworkSettlementReady)||p.RootStatus is not ("COMPLETED" or "CLOSED"))
             throw new ConflictException("Chưa đủ căn cứ hoàn tất vận chuyển hoặc hợp đồng hiện hành không hợp lệ.");
-        if(verifiedPaymentId is long paymentId && !await db.PaymentCallbackLogs.AnyAsync(l=>l.PaymentTransactionId==paymentId &&
-            l.IsSignatureValid && l.ProcessingStatus==PaymentCallbackProcessingStatus.Processed &&
-            (l.CallbackType==PaymentCallbackType.Ipn || l.CallbackType==PaymentCallbackType.QueryDr) &&
-            l.PaymentTransaction!.ContractId==p.CurrentContractId && l.PaymentTransaction.Purpose==PaymentPurpose.FinalPayment &&
-            l.PaymentTransaction.Provider=="VNPAY_SANDBOX" && l.PaymentTransaction.Status==PaymentStatus.Success,ct))
-            throw new ConflictException("Thiếu kết quả VNPay đã xác minh cho hợp đồng hiện hành.");
-        var contract=await db.Contracts.AsNoTracking().SingleAsync(c=>c.Id==p.CurrentContractId,ct);
-        var paid=await db.PaymentTransactions.Where(t=>t.ContractId==contract.Id&&t.Status==PaymentStatus.Success
-            &&t.AmountComparisonStatus==AmountComparisonStatus.Exact&&t.PaidAmount==t.ExpectedAmount&&t.PaidAmount>0
-            &&t.PaidAt!=null&&((t.Provider=="MANUAL"&&t.ConfirmedByAccountId!=null)||(t.ProviderReference!=null&&t.ProviderReference.Trim()!=""))).SumAsync(t=>t.PaidAmount,ct)??0;
-        if(contract.TotalAmount<=0||paid<contract.TotalAmount)throw new ConflictException("Chưa xác nhận đủ số tiền thực thu hợp lệ của hợp đồng hiện hành.");
+
+        decimal paid;
+        object auditMetadata;
+        if(p.CurrentContractId is { } contractId && p.CurrentContractActive)
+        {
+            if(verifiedPaymentId is long paymentId && !await db.PaymentCallbackLogs.AnyAsync(l=>l.PaymentTransactionId==paymentId &&
+                l.IsSignatureValid && l.ProcessingStatus==PaymentCallbackProcessingStatus.Processed &&
+                (l.CallbackType==PaymentCallbackType.Ipn || l.CallbackType==PaymentCallbackType.QueryDr) &&
+                l.PaymentTransaction!.ContractId==contractId && l.PaymentTransaction.Purpose==PaymentPurpose.FinalPayment &&
+                l.PaymentTransaction.Provider=="VNPAY_SANDBOX" && l.PaymentTransaction.Status==PaymentStatus.Success,ct))
+                throw new ConflictException("Thiếu kết quả VNPay đã xác minh cho hợp đồng hiện hành.");
+            var contract=await db.Contracts.AsNoTracking().SingleAsync(c=>c.Id==contractId,ct);
+            paid=await db.PaymentTransactions.Where(t=>t.ContractId==contract.Id&&t.Status==PaymentStatus.Success
+                &&t.AmountComparisonStatus==AmountComparisonStatus.Exact&&t.PaidAmount==t.ExpectedAmount&&t.PaidAmount>0
+                &&t.PaidAt!=null&&((t.Provider=="MANUAL"&&t.ConfirmedByAccountId!=null)||(t.ProviderReference!=null&&t.ProviderReference.Trim()!=""))).SumAsync(t=>t.PaidAmount,ct)??0;
+            if(contract.TotalAmount<=0||paid<contract.TotalAmount)throw new ConflictException("Chưa xác nhận đủ số tiền thực thu hợp lệ của hợp đồng hiện hành.");
+            auditMetadata=new{basis,rootRowVersion,contractId=contract.Id,contractVersion=contract.RowVersion,paid};
+        }
+        else if(p.FrameworkSettlementReady && p.FrameworkAgreementId is { } faId && p.AgreedTotalAmount is { } agreedTotal)
+        {
+            if(verifiedPaymentId is long paymentId && !await db.PaymentCallbackLogs.AnyAsync(l=>l.PaymentTransactionId==paymentId &&
+                l.IsSignatureValid && l.ProcessingStatus==PaymentCallbackProcessingStatus.Processed &&
+                (l.CallbackType==PaymentCallbackType.Ipn || l.CallbackType==PaymentCallbackType.QueryDr) &&
+                l.PaymentTransaction!.RequestId==p.RootRequestId && l.PaymentTransaction.ContractId==null &&
+                l.PaymentTransaction.Purpose==PaymentPurpose.FinalPayment &&
+                l.PaymentTransaction.Provider=="VNPAY_SANDBOX" && l.PaymentTransaction.Status==PaymentStatus.Success,ct))
+                throw new ConflictException("Thiếu kết quả VNPay đã xác minh cho đơn hợp đồng nguyên tắc.");
+            paid=await db.PaymentTransactions.Where(t=>t.RequestId==p.RootRequestId&&t.ContractId==null
+                &&t.Purpose==PaymentPurpose.FinalPayment&&t.Status==PaymentStatus.Success
+                &&t.AmountComparisonStatus==AmountComparisonStatus.Exact&&t.PaidAmount==t.ExpectedAmount&&t.PaidAmount>0
+                &&t.PaidAt!=null&&((t.Provider=="MANUAL"&&t.ConfirmedByAccountId!=null)||(t.ProviderReference!=null&&t.ProviderReference.Trim()!=""))).SumAsync(t=>t.PaidAmount,ct)??0;
+            if(agreedTotal<=0||paid<agreedTotal)throw new ConflictException("Chưa xác nhận đủ số tiền thực thu hợp lệ của đơn hợp đồng nguyên tắc.");
+            auditMetadata=new{basis,rootRowVersion,frameworkAgreementId=faId,agreedTotalAmount=agreedTotal,paid};
+        }
+        else
+        {
+            throw new ConflictException("Chưa có căn cứ hợp đồng hoặc hợp đồng nguyên tắc hợp lệ để đóng hồ sơ.");
+        }
+
         if(p.RootStatus=="CLOSED")return p; // Naturally idempotent; caller also retains its payment CommandId.
         if(p.RootRowVersion!=rootRowVersion||string.IsNullOrWhiteSpace(basis)||p.Basis!=basis)
             throw new ConflictException("Căn cứ hoàn tất hoặc hợp đồng đã thay đổi. Tải lại trước khi xác nhận thanh toán.");
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.transport_requests SET status='CLOSED' WHERE request_id={p.RootRequestId}",ct);
         db.AuditLogs.Add(new(){ActorAccountId=actor,ActorType=actor.HasValue?AuditActorType.Admin:AuditActorType.System,Action="REQUEST_CLOSED_AFTER_PAYMENT",EntityType="TRANSPORT_REQUEST",EntityId=p.RootRequestId,
             Description="Đóng yêu cầu gốc sau khi xác minh vận chuyển và thực thu hợp lệ",CreatedAt=(clock??TimeProvider.System).GetUtcNow(),
-            Metadata=JsonSerializer.SerializeToDocument(new{basis,rootRowVersion,contractId=contract.Id,contractVersion=contract.RowVersion,paid})});
+            Metadata=JsonSerializer.SerializeToDocument(auditMetadata)});
         await db.SaveChangesAsync(ct);
         foreach(var entry in db.ChangeTracker.Entries<TransportRequest>().Where(e=>e.State==EntityState.Unchanged).ToArray())await entry.ReloadAsync(ct);
         return await ReadAsync(p.RootRequestId!.Value,ct);
@@ -119,7 +149,7 @@ public sealed class RequestFulfillmentService(LogisticsDbContext db,TimeProvider
             foreach(var id in result.Keys.ToArray())
             {
                 var p=result[id];p=p with{Executions=p.Executions.Where(e=>visible.Contains(e.RequestId)).ToArray()};
-                if(p.RootRequestId is {} root&&!visible.Contains(root))p=p with{RootRequestId=null,RootRequestCode=null,RootStatus=null,RootRowVersion=0,RootStarted=false,RootDispatched=false,RootExpectedStatus=null,RootObligationsComplete=false,RootTripsCompleted=false,RootLines=[],CurrentContractId=null,CurrentContractRowVersion=null,CurrentContractActive=false,Basis="",Issues=["RootOutsideReadScope"]};
+                if(p.RootRequestId is {} root&&!visible.Contains(root))p=p with{RootRequestId=null,RootRequestCode=null,RootStatus=null,RootRowVersion=0,RootStarted=false,RootDispatched=false,RootExpectedStatus=null,RootObligationsComplete=false,RootTripsCompleted=false,RootLines=[],CurrentContractId=null,CurrentContractRowVersion=null,CurrentContractActive=false,FrameworkAgreementId=null,FrameworkAgreementNumber=null,AgreedTotalAmount=null,FrameworkSettlementReady=false,Basis="",Issues=["RootOutsideReadScope"]};
                 result[id]=p;
             }
         }

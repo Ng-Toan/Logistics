@@ -7,6 +7,9 @@ public sealed record CreateTripRequest(long RequestId, DateTimeOffset PlannedSta
     DateTimeOffset PlannedEndAt, bool ConfirmedCustomerContact = false,
     string? CustomerContactNote = null);
 
+public sealed record CancelFrameworkTripRequest(long RowVersion, long RequestVersion, string Reason);
+public sealed record FrameworkCancellation(long RequestVersion, string AgreementNumber, string Status, decimal Amount);
+
 public sealed record UpdateTripTimeRequest(DateTimeOffset PlannedStartAt,
     DateTimeOffset PlannedEndAt, long RowVersion);
 
@@ -37,6 +40,7 @@ public sealed record TripDetailResponse(TripSummaryResponse Trip,
     IReadOnlyList<TripStopResponse> Stops, IReadOnlyList<TripCargoResponse> CargoLots,
     bool CanEditPlannedTime = false)
 {
+    public FrameworkCancellation? CancellationOption { get; init; }
     public Logistics.Contracts.TransportRequests.RequestFulfillment? Fulfillment { get; init; }
 }
 

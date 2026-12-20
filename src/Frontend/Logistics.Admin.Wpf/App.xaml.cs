@@ -124,6 +124,12 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+            services.AddHttpClient<IRegularCustomerApiClient, RegularCustomerApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(30);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<RegularCustomerViewModel>();
             services.AddHttpClient<ITransportRequestApiClient,TransportRequestApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;

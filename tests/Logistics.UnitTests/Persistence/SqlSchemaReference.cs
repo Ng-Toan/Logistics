@@ -323,10 +323,45 @@ internal sealed class SqlSchemaReference
             var columns=SplitExpressions(index.Groups[2].Value);
             payments.Indexes.Add(new Index(index.Groups[1].Value,columns,true,index.Groups[3].Value,new bool[columns.Length]));
         }
-        var failureSql=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261216_090000_LOG_39_incident_failed_trip.sql"));
-        var statusCheck=Regex.Match(failureSql,@"ADD CONSTRAINT trips_status_check CHECK\s*\((.*?)\);",RegexOptions.Singleline);
+        var cancellationSql=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Schema","20261219_170000_LOG_40_cancel_unassigned_framework_trip.sql"));
+        var statusCheck=Regex.Match(cancellationSql,@"ADD CONSTRAINT trips_status_check CHECK\s*\((.*?)\);",RegexOptions.Singleline);
         Assert.True(statusCheck.Success);
         result.Tables["trips"].Checks["trips_status_check"]=NormalizeWhitespace(statusCheck.Groups[1].Value);
+
+        // LOG-40 deltas on base tables: customers, transport_requests, payment_transactions.
+        var log40Sql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Schema", "20261219_150000_LOG_40_regular_customer_workflow.sql"));
+        Assert.Contains("ADD COLUMN is_regular boolean NOT NULL DEFAULT false", log40Sql);
+        result.Tables["customers"].Columns.Add("is_regular", new Column("boolean", false, "false"));
+
+        var reqTable = result.Tables["transport_requests"];
+        reqTable.Columns.Add("framework_agreement_id", new Column("bigint", true, null));
+        reqTable.Columns.Add("source_template_id", new Column("bigint", true, null));
+        reqTable.Columns.Add("agreed_total_amount", new Column("numeric(18,2)", true, null));
+        reqTable.Columns.Add("pricing_vehicle_type_id", new Column("bigint", true, null));
+        reqTable.Columns.Add("framework_price_basis", new Column("jsonb", true, null));
+        reqTable.Columns.Add("framework_priced_at", new Column("timestamptz", true, null));
+        reqTable.ForeignKeys.Add(new ForeignKey("transport_requests_framework_agreement_id_fkey", ["framework_agreement_id"], "customer_framework_agreements", ["agreement_id"], "RESTRICT"));
+        reqTable.ForeignKeys.Add(new ForeignKey("transport_requests_source_template_id_fkey", ["source_template_id"], "customer_order_templates", ["template_id"], "SET NULL"));
+        reqTable.ForeignKeys.Add(new ForeignKey("transport_requests_pricing_vehicle_type_id_fkey", ["pricing_vehicle_type_id"], "vehicle_types", ["vehicle_type_id"], "RESTRICT"));
+        reqTable.Indexes.Add(new Index("ix_transport_requests_framework_agreement", ["framework_agreement_id"], false, "framework_agreement_id IS NOT NULL", [false]));
+        foreach (Match reqCheck in Regex.Matches(log40Sql, @"ADD CONSTRAINT (ck_request_framework_\w+)\s+CHECK\s*\((.*?)\)(?=,|\s*;)", RegexOptions.Singleline))
+        {
+            reqTable.Checks[reqCheck.Groups[1].Value] = NormalizeWhitespace(reqCheck.Groups[2].Value.Trim())
+                .Replace("( ", "(")
+                .Replace(" )", ")");
+        }
+
+        var payTable = result.Tables["payment_transactions"];
+        Assert.Contains("ALTER COLUMN contract_id DROP NOT NULL", log40Sql);
+        payTable.Columns["contract_id"] = payTable.Columns["contract_id"] with { Nullable = true };
+        payTable.Columns.Add("request_id", new Column("bigint", true, null));
+        payTable.ForeignKeys.Add(new ForeignKey("payment_transactions_request_id_fkey", ["request_id"], "transport_requests", ["request_id"], "RESTRICT"));
+        var payXorCheck = Regex.Match(log40Sql, @"ADD CONSTRAINT ck_payment_target_xor\s+CHECK\s*\((.*?)\)\s*;", RegexOptions.Singleline);
+        Assert.True(payXorCheck.Success);
+        payTable.Checks["ck_payment_target_xor"] = NormalizeWhitespace(payXorCheck.Groups[1].Value.Trim());
+        payTable.Indexes.Add(new Index("ux_payment_request_one_exact_success", ["request_id", "purpose"], true, "request_id IS NOT NULL AND status = 'SUCCESS' AND amount_comparison_status = 'EXACT'", [false, false]));
+        payTable.Indexes.Add(new Index("uq_final_pending_request", ["request_id"], true, "request_id IS NOT NULL AND purpose = 'FINAL_PAYMENT' AND status = 'PENDING'", [false]));
+        payTable.Indexes.Add(new Index("ix_payments_request", ["request_id", "purpose", "status"], false, "request_id IS NOT NULL", [false, false, false]));
         return result;
     }
 

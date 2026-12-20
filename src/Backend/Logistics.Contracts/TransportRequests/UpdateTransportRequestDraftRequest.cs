@@ -12,4 +12,6 @@ public sealed class UpdateTransportRequestDraftRequest
         "9223372036854775807",
         ErrorMessage = "Phiên bản cập nhật không hợp lệ.")]
     public long? RowVersion { get; init; }
+
+    public bool? UseFrameworkAgreement { get; init; }
 }

@@ -194,7 +194,10 @@ public sealed class SchemaMappingTests
             // Additive LOG-36 tables are verified against the migrated PostgreSQL schema in AiMigrationTests.
             or "ai_conversations" or "ai_turns" or "ai_proposals" or "ai_draft_commands" or "ai_conversation_cards"
             // LOG-35 adds this table through a forward migration, not the immutable reference.
-            or "incident_updates"));
+            or "incident_updates"
+            // LOG-40 adds these tables through a forward migration verified by Log40AdditiveSchemaMappingTests.
+            or "customer_framework_agreements" or "customer_saved_addresses"
+            or "customer_order_templates" or "customer_order_template_stops" or "customer_order_template_lots"));
 
     private static IEnumerable<IProperty> LegacyProperties(IEntityType entity) =>
         entity.GetProperties().Where(property => property.GetColumnName() != "handling_provider").Where(property => entity.GetTableName() != "incidents" || property.GetColumnName() is not

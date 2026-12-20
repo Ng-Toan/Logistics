@@ -87,6 +87,9 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<Logistics.Application.RegularCustomers.IFrameworkAgreementService, Logistics.Infrastructure.RegularCustomers.FrameworkAgreementService>();
+        services.AddScoped<Logistics.Application.RegularCustomers.ICustomerSavedAddressService, Logistics.Infrastructure.RegularCustomers.CustomerSavedAddressService>();
+        services.AddScoped<Logistics.Application.RegularCustomers.ICustomerOrderTemplateService, Logistics.Infrastructure.RegularCustomers.CustomerOrderTemplateService>();
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
         services.AddScoped<Logistics.Infrastructure.Contracts.FinalPaymentGateway>();
         services.AddScoped<IRequestFulfillmentService, RequestFulfillmentService>();

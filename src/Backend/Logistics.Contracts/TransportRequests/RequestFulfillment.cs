@@ -22,6 +22,10 @@ public sealed record RequestFulfillment
     public long? CurrentContractId { get; init; }
     public long? CurrentContractRowVersion { get; init; }
     public bool CurrentContractActive { get; init; }
+    public long? FrameworkAgreementId { get; init; }
+    public string? FrameworkAgreementNumber { get; init; }
+    public decimal? AgreedTotalAmount { get; init; }
+    public bool FrameworkSettlementReady { get; init; }
     public string Basis { get; init; } = "";
     public DateTimeOffset EvaluatedAt { get; init; }
     public IReadOnlyList<string> Issues { get; init; } = [];
@@ -46,10 +50,15 @@ public sealed record RequestFulfillment
     public IReadOnlyList<string> CompletionBlockers => Issues.Concat(!RootStarted?["TransportNotStarted"]:Array.Empty<string>())
         .Concat(!RootObligationsComplete?["OutstandingCargo"]:Array.Empty<string>())
         .Concat(!RootTripsCompleted?["PendingOperationalCompletion"]:Array.Empty<string>()).ToArray();
-    public IReadOnlyList<string> CollectionBlockers=>CompletionBlockers.Concat(RootStatus!="COMPLETED"?["RequestNotCompleted"]:Array.Empty<string>())
-        .Concat(!CurrentContractActive?["CurrentContractNeedsReview"]:Array.Empty<string>()).ToArray();
-    // Read evidence only. A payment command MUST lock/re-read this basis and the current contract in its transaction.
-    public bool CanAssessFinalCollection => TransportCompleted && RootStatus == "COMPLETED" && CurrentContractActive;
+    public IReadOnlyList<string> CollectionBlockers => CompletionBlockers
+        .Concat(RootStatus != "COMPLETED" ? ["RequestNotCompleted"] : Array.Empty<string>())
+        .Concat(FrameworkAgreementId.HasValue
+            ? (!FrameworkSettlementReady ? ["FrameworkAgreementNeedsReview"] : Array.Empty<string>())
+            : (!CurrentContractActive ? ["CurrentContractNeedsReview"] : Array.Empty<string>()))
+        .ToArray();
+    // Read evidence only. A payment command MUST lock/re-read this basis and the current contract or framework agreement in its transaction.
+    public bool CanAssessFinalCollection => TransportCompleted && RootStatus == "COMPLETED"
+        && (CurrentContractActive || FrameworkSettlementReady);
     public string ProgressCode => Issues.Count > 0||NeedsStatusReconciliation ? "NeedsReview" : TransportCompleted ? "Completed" : !RootStarted ? RootDispatched ? "Dispatched" : "NotStarted"
         : RootLines.Any(l=>l.UncollectedQuantity>0||l.UncollectedWeightKg>0) ? "Uncollected"
         : !RootObligationsComplete ? "RedeliveryRequired" : "AwaitingOperationalCompletion";

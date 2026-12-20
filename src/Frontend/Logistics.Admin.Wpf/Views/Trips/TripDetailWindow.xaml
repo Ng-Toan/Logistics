@@ -81,6 +81,7 @@
             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock x:Name="DetailFeedback" TextWrapping="Wrap" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,16,0"/>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="CancelFramework" Content="Hủy chuyến và đơn" Visibility="Collapsed" Style="{StaticResource TripDetailButton}" Margin="0,0,8,0"/>
                     <Button x:Name="DetailReload" Content="Tải lại" Tag="ArrowClockwise24" Click="Reload_Click" Visibility="Collapsed" Style="{StaticResource TripDetailButton}" Margin="0,0,8,0"/>
                     <Button x:Name="DetailClose" Content="Đóng" Tag="Dismiss24" Click="Close_Click" IsCancel="True" Style="{StaticResource TripDetailButton}"/>
                 </StackPanel>

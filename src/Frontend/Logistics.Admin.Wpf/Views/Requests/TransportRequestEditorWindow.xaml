@@ -95,6 +95,16 @@
                     <TextBlock Text="Email" FontSize="13" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,12,8" Grid.Row="3" />
                     <TextBlock Text="{Binding SelectedCustomer.Email}" Foreground="#172033" TextWrapping="Wrap" Margin="0,0,0,8" Grid.Row="3" Grid.Column="1" />
                   </Grid>
+                  <Border Margin="0,10,0,0" Padding="10" CornerRadius="6" Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="1"
+                          Visibility="{Binding HasFrameworkAgreementOption, Converter={StaticResource EditorBoolVisibility}}">
+                    <StackPanel>
+                      <CheckBox x:Name="UseFrameworkAgreementCheck"
+                                Content="Áp dụng Hợp đồng nguyên tắc (bỏ qua báo giá &amp; cọc)"
+                                IsChecked="{Binding UseFrameworkAgreement, Mode=TwoWay}"
+                                FontWeight="SemiBold" Foreground="#1E40AF"/>
+                      <TextBlock Text="{Binding FrameworkAgreementSummaryText}" FontSize="12.5" Foreground="#1E3A8A" Margin="24,4,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Border>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource RequestCard}" Margin="0">
@@ -176,6 +186,7 @@
           </Grid.RowDefinitions>
           <WrapPanel Margin="0,0,0,14">
             <Button x:Name="OpenRequestMapButton" Content="Mở bản đồ" Click="PickLocation_Click" Style="{StaticResource RequestPrimaryButton}" Margin="0,0,8,6" />
+            <Button x:Name="PickSavedAddressButton" Content="Chọn từ sổ địa chỉ" Click="PickSavedAddress_Click" Style="{StaticResource WorkspaceToolbarButton}" Height="38" Margin="0,0,8,6" />
             <Button Content="Thêm điểm lấy" Command="{Binding AddPickupCommand}" Foreground="#047857" Margin="0,0,8,6" Click="AddStop_Click" />
             <Button Content="Thêm điểm giao" Command="{Binding AddDeliveryCommand}" Foreground="#C2410C" Margin="0,0,8,6" Click="AddStop_Click" />
             <Button Content="↑ Lên" Command="{Binding MoveStopUpCommand}" Margin="0,0,8,6" />

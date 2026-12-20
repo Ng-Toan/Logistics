@@ -8,7 +8,8 @@ public class PaymentTransaction
     public long? ConfirmedByAccountId { get; set; }
     public long? CollectionRequestedBy { get; set; }
     public Guid? CommandId { get; set; }
-    public long ContractId { get; set; }
+    public long? ContractId { get; set; }
+    public long? RequestId { get; set; }
     public PaymentPurpose Purpose { get; set; }
     public string Provider { get; set; } = string.Empty;
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
@@ -28,5 +29,6 @@ public class PaymentTransaction
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
-    public Contract Contract { get; set; } = null!;
+    public Contract? Contract { get; set; }
+    public TransportRequest? Request { get; set; }
 }

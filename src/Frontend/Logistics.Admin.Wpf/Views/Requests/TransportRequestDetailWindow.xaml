@@ -15,6 +15,7 @@
     <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries>
         <local:RequestDetailTimeConverter x:Key="TimeConverter"/>
         <local:RequestStopReferenceConverter x:Key="StopReferenceConverter"/>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <Style x:Key="InfoCard" TargetType="Border">
             <Setter Property="Background" Value="White"/>
             <Setter Property="BorderBrush" Value="#E4E8F0"/>
@@ -79,6 +80,13 @@
                     <StackPanel Margin="16">
                         <TextBlock Text="{Binding TripProgress}" TextWrapping="Wrap" Foreground="#334155" FontSize="15"/>
                         <TextBlock Text="{Binding DecisionText}" TextWrapping="Wrap" Foreground="#334155" FontSize="15" Margin="0,0,0,16"/>
+                        <Border Style="{StaticResource InfoCard}" Background="#EFF6FF" BorderBrush="#93C5FD" Margin="0,0,0,16"
+                                Visibility="{Binding IsFastTrack, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="HỢP ĐỒNG NGUYÊN TẮC &amp; GIÁ ĐÃ KHÓA" Foreground="#1D4ED8" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="{Binding FastTrackSummaryText}" TextWrapping="Wrap" Foreground="#172033" FontSize="15"/>
+                            </StackPanel>
+                        </Border>
                         <Border Style="{StaticResource InfoCard}" Margin="0,0,0,16">
                             <StackPanel>
                                 <TextBlock Text="Nghĩa vụ và các lần thực hiện" FontSize="17" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>

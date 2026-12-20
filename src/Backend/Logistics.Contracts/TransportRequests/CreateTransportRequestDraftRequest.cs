@@ -9,6 +9,8 @@ public sealed class CreateTransportRequestDraftRequest
     [RegularExpression("^(Manual|Excel)$", ErrorMessage = "Nguồn tạo yêu cầu chỉ nhận Manual hoặc Excel.")]
     public string SourceType { get; init; } = "Manual";
 
+    public bool UseFrameworkAgreement { get; init; }
+
     public override IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {

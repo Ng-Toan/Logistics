@@ -73,25 +73,36 @@ public sealed partial class TransportRequestWriteService(
         {
             if (before is not null) await before(cancellationToken);
             var customerId = request.CustomerId!.Value;
+            long? frameworkAgreementId = null;
 
-            // Giữ Customer ổn định trong lúc tạo Request.
-            // Một phiên khác không thể đổi email hoặc ngừng sử dụng
-            // Customer cho đến khi transaction này kết thúc.
-            var customers = await dbContext.Customers
-                .FromSqlInterpolated(
-                    $"""
-                    SELECT *
-                    FROM public.customers
-                    WHERE customer_id = {customerId}
-                    FOR SHARE
-                    """)
-                .AsNoTracking()
-                .ToListAsync(cancellationToken);
-
-            if (customers.Count == 0)
+            if (request.UseFrameworkAgreement)
             {
-                throw new NotFoundException(
-                    "Không tìm thấy khách hàng.");
+                var (agreement, customer) = await LockActiveAgreementAndCustomerAsync(customerId, cancellationToken);
+                if (customer is null)
+                {
+                    throw new NotFoundException("Không tìm thấy khách hàng.");
+                }
+                if (agreement is null)
+                {
+                    throw new ConflictException("Khách hàng chưa có hợp đồng nguyên tắc còn hiệu lực.");
+                }
+                if (request.Stops.Any(s => s.HandlingProvider is not ("CUSTOMER" or "COMPANY")))
+                {
+                    throw new BadRequestException("Đơn theo hợp đồng nguyên tắc phải chọn bên bốc/dỡ cho toàn bộ điểm dừng.");
+                }
+                frameworkAgreementId = agreement.Id;
+            }
+            else
+            {
+                // Giữ Customer ổn định trong lúc tạo Request.
+                // Một phiên khác không thể đổi email hoặc ngừng sử dụng
+                // Customer cho đến khi transaction này kết thúc.
+                var customers = await LockCustomerForShareAsync(customerId, cancellationToken);
+                if (customers is null)
+                {
+                    throw new NotFoundException(
+                        "Không tìm thấy khách hàng.");
+                }
             }
 
             // Tái sử dụng kiểm tra nghiệp vụ đã có từ LOG-20.
@@ -107,6 +118,7 @@ public sealed partial class TransportRequestWriteService(
                 // Sau khi database cấp ID sẽ thay bằng mã chính thức.
                 RequestCode = TemporaryCode(),
                 CustomerId = customerId,
+                FrameworkAgreementId = frameworkAgreementId,
                 CreatedByAccountId = actor?.AccountId,
                 ParentRequestId = null,
                 RequestType = TransportRequestType.Normal,

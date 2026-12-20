@@ -44,6 +44,17 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
         if (trip.RowVersion != rowVersion || trip.PlanningBasis != basis)
             throw new ConflictException("Chuyến hoặc kế hoạch đã thay đổi. Hãy tải lại.");
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={trip.RequestId} FOR UPDATE", cancellationToken);
+        var lockedRequest = await db.TransportRequests.AsNoTracking()
+            .Where(r => r.Id == trip.RequestId)
+            .Select(r => new { r.RequestType, r.FrameworkAgreementId })
+            .SingleAsync(cancellationToken);
+        if (lockedRequest.RequestType == TransportRequestType.Normal && lockedRequest.FrameworkAgreementId is { } faId)
+        {
+            // Canonical DAG: root -> trip -> request -> customer_framework_agreements (FOR SHARE) before sampling decisionNow.
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM public.customer_framework_agreements WHERE agreement_id={faId} FOR SHARE",
+                cancellationToken);
+        }
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.accounts WHERE account_id={driver.AccountId} OR account_id={actorId} ORDER BY account_id FOR SHARE", cancellationToken);
         if (driver.VehicleTypeId is { } vehicleId)
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.vehicle_types WHERE vehicle_type_id={vehicleId} FOR SHARE", cancellationToken);

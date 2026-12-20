@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup><None Include="..\..\database\migrations\20261202_160000_LOG_33_operational_close_and_redelivery.sql" Link="Schema/20261202_160000_LOG_33_operational_close_and_redelivery.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><None Include="../../database/migrations/20261125_210000_LOG_31_driver_trip_execution.sql" Link="Schema/20261125_210000_LOG_31_driver_trip_execution.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 
@@ -60,4 +60,7 @@
     <None Include="..\..\database\migrations\20261208_120000_LOG_34_final_payment.sql" Link="Schema\20261208_120000_LOG_34_final_payment.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-<ItemGroup><None Include="../../database/migrations/20261216_090000_LOG_39_incident_failed_trip.sql" Link="Schema/20261216_090000_LOG_39_incident_failed_trip.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>
+<ItemGroup><None Include="../../database/migrations/20261216_090000_LOG_39_incident_failed_trip.sql" Link="Schema/20261216_090000_LOG_39_incident_failed_trip.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+<ItemGroup><None Include="../../database/migrations/20261219_150000_LOG_40_regular_customer_workflow.sql" Link="Schema/20261219_150000_LOG_40_regular_customer_workflow.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+<ItemGroup><None Include="../../database/migrations/20261219_170000_LOG_40_cancel_unassigned_framework_trip.sql" Link="Schema/20261219_170000_LOG_40_cancel_unassigned_framework_trip.sql" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>

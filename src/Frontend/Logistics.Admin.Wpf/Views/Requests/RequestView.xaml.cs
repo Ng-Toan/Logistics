@@ -14,6 +14,7 @@ public partial class RequestView : UserControl
     private readonly TransportRequestListViewModel _viewModel;
     private CancellationTokenSource? _loadCancellation;
     private bool _editorOpen;
+    private bool _draftWriteOutcomeUnknown;
 
     public RequestView() : this(App.Services.GetRequiredService<TransportRequestListViewModel>())
     {
@@ -34,6 +35,8 @@ public partial class RequestView : UserControl
         RoutedEventArgs e)
     {
         _viewModel.AttachReview();
+        _viewModel.DataLoaded -= OnDataLoaded;
+        _viewModel.DataLoaded += OnDataLoaded;
         if (_loadCancellation is not null)
         {
             return;
@@ -63,8 +66,11 @@ public partial class RequestView : UserControl
     {
         _loadCancellation?.Cancel();
         _viewModel.ExcelImport.Cancel();
+        _viewModel.DataLoaded -= OnDataLoaded;
         _viewModel.DetachReview();
     }
+
+    private void OnDataLoaded() => _draftWriteOutcomeUnknown = false;
 
     private void RequestSearch_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -159,6 +165,112 @@ public partial class RequestView : UserControl
         }
         catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
         { MessageBox.Show(Window.GetWindow(this), "Không lưu được mẫu Excel. Chọn vị trí khác và thử lại.", "Mẫu Excel", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+
+    private async void CreateFromTemplate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editorOpen || _viewModel.IsBusy || _viewModel.ExcelImport.IsBusy) return;
+        if (_draftWriteOutcomeUnknown)
+        {
+            MessageBox.Show(Window.GetWindow(this), "Có thao tác tạo đơn nháp trước đó chưa rõ kết quả. Hãy bấm Làm mới để đối chiếu danh sách trước khi tạo thêm.", "Cần làm mới");
+            return;
+        }
+        var regularApi = App.Services.GetRequiredService<IRegularCustomerApiClient>();
+        var requestApi = App.Services.GetRequiredService<ITransportRequestApiClient>();
+        var customerApi = App.Services.GetRequiredService<ICustomerApiClient>();
+        var dialog = new Views.RegularCustomers.CreateFromTemplateWindow(
+            regularApi,
+            requestApi,
+            customerApi,
+            null,
+            null,
+            false)
+        {
+            Owner = Window.GetWindow(this)
+        };
+        _editorOpen = true;
+        try { dialog.ShowDialog(); }
+        finally { _editorOpen = false; }
+        if (dialog.CreatedRequest is not null)
+        {
+            await _viewModel.LoadAsync();
+            _draftWriteOutcomeUnknown = false;
+            var match = _viewModel.RequestItems.FirstOrDefault(item => item.Id == dialog.CreatedRequest.Request.Id);
+            if (match is not null) _viewModel.SelectedRequest = match;
+        }
+        else if (dialog.OutcomeUnknown)
+        {
+            _draftWriteOutcomeUnknown = true;
+            MessageBox.Show(Window.GetWindow(this), "Chưa rõ kết quả tạo đơn từ mẫu. Hệ thống tạm khóa tạo nhanh/nhân bản; hãy bấm Làm mới để đối chiếu danh sách.", "Cần kiểm tra");
+        }
+    }
+
+    private async void CloneRequest_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = _viewModel.SelectedRequest;
+        if (selected is null || selected.RequestType != "Normal" || _editorOpen || _viewModel.IsBusy || _viewModel.ExcelImport.IsBusy)
+            return;
+        if (_draftWriteOutcomeUnknown)
+        {
+            MessageBox.Show(Window.GetWindow(this), "Có thao tác tạo đơn nháp trước đó chưa rõ kết quả. Hãy bấm Làm mới để đối chiếu danh sách trước khi nhân bản tiếp.", "Cần làm mới");
+            return;
+        }
+
+        bool useFramework = false;
+        if (selected.IsFastTrack)
+        {
+            var choice = MessageBox.Show(
+                Window.GetWindow(this),
+                $"Yêu cầu {selected.RequestCode} gắn Hợp đồng nguyên tắc.\nChọn Yes để giữ HĐNT (cần HĐNT còn hiệu lực), No để nhân bản thành đơn thường, hoặc Cancel để hủy.",
+                "Nhân bản yêu cầu",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question);
+            if (choice == MessageBoxResult.Cancel) return;
+            useFramework = choice == MessageBoxResult.Yes;
+        }
+        else if (MessageBox.Show(
+                Window.GetWindow(this),
+                $"Nhân bản yêu cầu {selected.RequestCode} thành bản nháp mới?",
+                "Nhân bản yêu cầu",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _editorOpen = true;
+        try
+        {
+            var requestApi = App.Services.GetRequiredService<ITransportRequestApiClient>();
+            var cloned = await requestApi.CloneAsync(selected.Id, new CloneTransportRequestRequest
+            {
+                UseFrameworkAgreement = useFramework,
+                CommandId = Guid.NewGuid()
+            });
+            await _viewModel.LoadAsync();
+            _draftWriteOutcomeUnknown = false;
+            var match = _viewModel.RequestItems.FirstOrDefault(item => item.Id == cloned.Request.Id);
+            if (match is not null) _viewModel.SelectedRequest = match;
+        }
+        catch (AuthenticationApiException ex)
+        {
+            if (ex.OutcomeUnknown)
+            {
+                _draftWriteOutcomeUnknown = true;
+            }
+            MessageBox.Show(
+                Window.GetWindow(this),
+                ex.OutcomeUnknown
+                    ? ex.Message + " Hệ thống tạm khóa tạo nhanh/nhân bản; hãy bấm Làm mới để đối chiếu danh sách."
+                    : ex.Message,
+                "Nhân bản yêu cầu",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _editorOpen = false;
+        }
     }
 
     private async void EditDraft_Click(

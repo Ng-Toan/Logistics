@@ -39,6 +39,7 @@ public partial class UpdateCustomerWindow : Window
         PhoneBox.Text = customer.Phone;
         EmailBox.Text = customer.Email;
         ActivityStatusBox.SelectedIndex = customer.IsActive ? 0 : 1;
+        IsRegularCheckBox.IsChecked = customer.IsRegular;
         EmailBox.LostFocus += (_, _) => EmailErrorText.Text = CustomerValidation.EmailError(EmailBox.Text) ?? "";
         CustomerNameBox.TextChanged += (_, _) => { if (CustomerNameErrorText.Text.Length > 0) CustomerNameErrorText.Text = CustomerValidation.NameError(CustomerNameBox.Text) ?? ""; };
         PhoneBox.TextChanged += (_, _) => { if (PhoneErrorText.Text.Length > 0) PhoneErrorText.Text = PhoneError() ?? ""; };
@@ -107,6 +108,7 @@ public partial class UpdateCustomerWindow : Window
                 ? CustomerValidation.NormalizePhone(PhoneBox.Text) : _originalCustomer.Phone,
             Email = EmailBox.Text.Trim(),
             IsActive = ActivityStatusBox.SelectedIndex == 0,
+            IsRegular = IsRegularCheckBox.IsChecked == true,
             RowVersion = _originalCustomer.RowVersion
         };
 

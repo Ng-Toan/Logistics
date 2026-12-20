@@ -33,8 +33,18 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         if(contracts.Length==0)return [];
         var ids=contracts.Select(c=>c.Id).ToArray();
         var labels=await db.Contracts.AsNoTracking().Where(c=>ids.Contains(c.Id)).Select(c=>new{c.Id,RequestCode=c.Request.RequestCode,Customer=c.Request.Customer.CustomerName,Quotation=c.Quotation.QuotationNumber,Selected=db.CurrentContractRecords.Any(x=>x.ContractId==c.Id)}).ToDictionaryAsync(c=>c.Id,ct);
-        var paid=await db.PaymentTransactions.AsNoTracking().Where(p=>ids.Contains(p.ContractId)&&p.Status==PaymentStatus.Success&&p.AmountComparisonStatus==AmountComparisonStatus.Exact&&p.ExpectedAmount==p.PaidAmount&&p.PaidAt!=null&&p.ProviderReference!=null&&p.ProviderReference!="")
-            .GroupBy(p=>p.ContractId).Select(g=>new{Id=g.Key,Amount=g.Sum(p=>p.PaidAmount??0)}).ToDictionaryAsync(p=>p.Id,p=>p.Amount,ct);
+        var paid = await db.PaymentTransactions.AsNoTracking()
+            .Where(p => p.ContractId != null
+                && ids.Contains(p.ContractId.Value)
+                && p.Status == PaymentStatus.Success
+                && p.AmountComparisonStatus == AmountComparisonStatus.Exact
+                && p.ExpectedAmount == p.PaidAmount
+                && p.PaidAt != null
+                && p.ProviderReference != null
+                && p.ProviderReference != "")
+            .GroupBy(p => p.ContractId!.Value)
+            .Select(g => new { Id = g.Key, Amount = g.Sum(p => p.PaidAmount ?? 0) })
+            .ToDictionaryAsync(p => p.Id, p => p.Amount, ct);
         var progress=await RequestFulfillmentService.LoadAsync(db,contracts.Select(c=>c.RequestId).Distinct().ToArray(),actorContext,ct);
         return contracts.Select(c=>{
             var label=labels[c.Id];return new ContractSummary(c.Id,c.ContractNumber,c.RequestId,label.RequestCode,c.QuotationId,label.Quotation,label.Customer,

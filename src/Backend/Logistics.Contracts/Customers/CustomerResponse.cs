@@ -12,7 +12,8 @@ public sealed record CustomerResponse(
     bool IsActive,
     long RowVersion,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    bool IsRegular = false)
 {
     public bool IsEmailVerified => EmailVerifiedAt.HasValue;
 }

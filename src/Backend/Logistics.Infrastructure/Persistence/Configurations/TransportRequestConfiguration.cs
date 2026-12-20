@@ -24,6 +24,8 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
             table.HasCheckConstraint("transport_requests_status_check", "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PENDING_REVIEW'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'READY_FOR_DISPATCH'::character varying, 'DISPATCHED'::character varying, 'IN_PROGRESS'::character varying, 'COMPLETED'::character varying, 'CLOSED'::character varying, 'CANCELLED'::character varying])::text[]))");
             table.HasCheckConstraint("transport_requests_total_volume_m3_check", "(total_volume_m3 >= (0)::numeric)");
             table.HasCheckConstraint("transport_requests_total_weight_kg_check", "(total_weight_kg >= (0)::numeric)");
+            table.HasCheckConstraint("ck_request_framework_normal", "framework_agreement_id IS NULL OR (request_type = 'NORMAL' AND parent_request_id IS NULL)");
+            table.HasCheckConstraint("ck_request_framework_pricing_bundle", "(agreed_total_amount IS NULL AND pricing_vehicle_type_id IS NULL AND framework_price_basis IS NULL AND framework_priced_at IS NULL) OR (framework_agreement_id IS NOT NULL AND agreed_total_amount IS NOT NULL AND agreed_total_amount > 0 AND agreed_total_amount <> 'NaN'::numeric AND agreed_total_amount = trunc(agreed_total_amount) AND pricing_vehicle_type_id IS NOT NULL AND framework_price_basis IS NOT NULL AND jsonb_typeof(framework_price_basis) = 'object' AND framework_priced_at IS NOT NULL)");
         });
 
         builder.Property(e => e.ApprovedByAccountId).HasColumnName("approved_by_account_id");
@@ -32,6 +34,34 @@ internal sealed class TransportRequestConfiguration : IEntityTypeConfiguration<T
         builder.Property(e => e.RejectionReason).HasColumnName("rejection_reason").HasColumnType("text");
         builder.Property(e => e.DeletedAt).HasColumnName("deleted_at").HasColumnType("timestamptz");
         builder.Property(e => e.DeletedByAccountId).HasColumnName("deleted_by_account_id");
+        builder.Property(e => e.FrameworkAgreementId).HasColumnName("framework_agreement_id");
+        builder.Property(e => e.SourceTemplateId).HasColumnName("source_template_id");
+        builder.Property(e => e.AgreedTotalAmount).HasColumnName("agreed_total_amount").HasPrecision(18, 2);
+        builder.Property(e => e.PricingVehicleTypeId).HasColumnName("pricing_vehicle_type_id");
+        builder.Property(e => e.FrameworkPriceBasisJson).HasColumnName("framework_price_basis").HasColumnType("jsonb");
+        builder.Property(e => e.FrameworkPricedAt).HasColumnName("framework_priced_at").HasColumnType("timestamptz");
+
+        builder.HasOne(e => e.FrameworkAgreement)
+            .WithMany()
+            .HasForeignKey(e => e.FrameworkAgreementId)
+            .HasConstraintName("transport_requests_framework_agreement_id_fkey")
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.SourceTemplate)
+            .WithMany()
+            .HasForeignKey(e => e.SourceTemplateId)
+            .HasConstraintName("transport_requests_source_template_id_fkey")
+            .OnDelete(DeleteBehavior.SetNull);
+
+        builder.HasOne(e => e.PricingVehicleType)
+            .WithMany()
+            .HasForeignKey(e => e.PricingVehicleTypeId)
+            .HasConstraintName("transport_requests_pricing_vehicle_type_id_fkey")
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(e => e.FrameworkAgreementId, "ix_transport_requests_framework_agreement")
+            .HasDatabaseName("ix_transport_requests_framework_agreement")
+            .HasFilter("framework_agreement_id IS NOT NULL");
         builder.HasOne<Account>().WithMany().HasForeignKey(e => e.ApprovedByAccountId)
             .HasConstraintName("transport_requests_approved_by_account_id_fkey").OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Account>().WithMany().HasForeignKey(e => e.RejectedByAccountId)

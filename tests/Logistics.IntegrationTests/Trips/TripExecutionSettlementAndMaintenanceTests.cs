@@ -399,7 +399,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             using var written = await admin.PostAsJsonAsync(url + "/manual", command);
             Assert.Equal(HttpStatusCode.NoContent, written.StatusCode);
             Assert.Equal("00", await PostFinalIpn(admin, ipn, opt));
-            Assert.True(Assert.Single(await gateway.ReadManualSettlementEvents(grant.Contract, default)).ProviderCollected);
+            Assert.True(Assert.Single(await gateway.ReadManualSettlementEvents(grant.Contract!.Value, default)).ProviderCollected);
         }
         else
         {
@@ -422,7 +422,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             using var written = await admin.PostAsJsonAsync(url + "/manual", command);
             Assert.Equal(HttpStatusCode.Conflict, written.StatusCode);
             Assert.Equal("02", await PostFinalIpn(admin, ipn, opt));
-            Assert.Empty(await gateway.ReadManualSettlementEvents(grant.Contract, default));
+            Assert.Empty(await gateway.ReadManualSettlementEvents(grant.Contract!.Value, default));
         }
         Assert.Equal(recoverWithQuery ? 2 : 1, stub.Calls);
         Assert.Equal("CLOSED", (await Progress(f, root)).RootStatus);
