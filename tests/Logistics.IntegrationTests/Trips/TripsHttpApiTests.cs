@@ -268,6 +268,8 @@ public sealed class TripsControllerTests
             => throw new NotImplementedException();
         public Task<TripDetailResponse> GetAsync(long id, CancellationToken token)
             => throw new NotImplementedException();
+        public Task<TripDetailResponse> CancelFrameworkAsync(long id, CancelFrameworkTripRequest input,
+            long actorId, CancellationToken token) => throw new NotImplementedException();
         public Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input,
             long actorId, CancellationToken token) => throw new NotImplementedException();
     }

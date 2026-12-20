@@ -194,10 +194,13 @@ public sealed class SchemaMappingTests
             // Additive LOG-36 tables are verified against the migrated PostgreSQL schema in AiMigrationTests.
             or "ai_conversations" or "ai_turns" or "ai_proposals" or "ai_draft_commands" or "ai_conversation_cards"
             // LOG-35 adds this table through a forward migration, not the immutable reference.
-            or "incident_updates" or "staff_profiles" or "staff_notification_reads"));
+            or "incident_updates" or "system_settings" or "staff_profiles" or "staff_notification_reads"
+            // LOG-40 adds these tables through a forward migration verified by Log40AdditiveSchemaMappingTests.
+            or "customer_framework_agreements" or "customer_saved_addresses"
+            or "customer_order_templates" or "customer_order_template_stops" or "customer_order_template_lots"));
 
     private static IEnumerable<IProperty> LegacyProperties(IEntityType entity) =>
-        entity.GetProperties().Where(property => property.GetColumnName() != "handling_provider").Where(property => entity.GetTableName() != "incidents" || property.GetColumnName() is not
+        entity.GetProperties().Where(property => property.GetColumnName() is not ("handling_provider" or "document_branding")).Where(property => entity.GetTableName() != "incidents" || property.GetColumnName() is not
             ("related_driver_id" or "continuation_status" or "injury_status" or "creation_request_id"
                 or "latitude" or "longitude" or "location_recorded_at"));
 
@@ -207,6 +210,20 @@ public sealed class SchemaMappingTests
         using var db=CreateContext();var entity=db.GetService<IDesignTimeModel>().Model.FindEntityType(typeof(RequestStop))!;
         var field=entity.FindProperty(nameof(RequestStop.HandlingProvider))!;
         Assert.Equal("handling_provider",field.GetColumnName());Assert.True(field.IsNullable);Assert.Equal(20,field.GetMaxLength());
+    }
+    [Fact]
+    public void SettingsForwardMigrationUsesOneRowOptimisticVersionAndNullableQuotationBranding()
+    {
+        using var db=CreateContext();var model=db.GetService<IDesignTimeModel>().Model;
+        var settings=model.FindEntityType(typeof(SystemSettings))!;
+        Assert.Equal("system_settings",settings.GetTableName());
+        Assert.Equal(nameof(SystemSettings.Id),Assert.Single(settings.FindPrimaryKey()!.Properties).Name);
+        Assert.Equal(ValueGenerated.Never,settings.FindProperty(nameof(SystemSettings.Id))!.ValueGenerated);
+        Assert.True(settings.FindProperty(nameof(SystemSettings.Version))!.IsConcurrencyToken);
+        Assert.Equal("jsonb",settings.FindProperty(nameof(SystemSettings.Payload))!.GetColumnType());
+        Assert.Contains(settings.GetCheckConstraints(),c=>c.Name=="ck_system_settings_singleton"&&c.Sql=="id = 1");
+        var branding=model.FindEntityType(typeof(Quotation))!.FindProperty(nameof(Quotation.DocumentBrandingJson))!;
+        Assert.Equal("document_branding",branding.GetColumnName());Assert.True(branding.IsNullable);Assert.Equal("jsonb",branding.GetColumnType());
     }
     [Fact]
     public void IncidentForwardMigrationFieldsAndRelationshipsAreMapped()

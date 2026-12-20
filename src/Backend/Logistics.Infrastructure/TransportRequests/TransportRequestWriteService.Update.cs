@@ -56,11 +56,11 @@ public sealed partial class TransportRequestWriteService
                     "Chỉ được sửa yêu cầu đang ở trạng thái nháp.");
             }
 
-            if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel)
+            if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel or TransportRequestSourceType.FixedForm)
                 || entity.RequestType != TransportRequestType.Normal)
             {
                 throw new BadRequestException(
-                    "Chức năng này chỉ sửa yêu cầu thường từ Manual hoặc Excel.");
+                    "Chức năng này chỉ sửa yêu cầu thường từ Manual, Excel hoặc FixedForm.");
             }
 
             if (entity.RowVersion != request.RowVersion!.Value)
@@ -146,21 +146,55 @@ public sealed partial class TransportRequestWriteService
                     "không được đổi Customer.");
             }
 
-            var customers = await dbContext.Customers
-                .FromSqlInterpolated(
-                    $"""
-                    SELECT *
-                    FROM public.customers
-                    WHERE customer_id = {customerId}
-                    FOR SHARE
-                    """)
-                .AsNoTracking()
-                .ToListAsync(cancellationToken);
-
-            if (customers.Count == 0)
+            if (customerId != entity.CustomerId
+                && entity.FrameworkAgreementId.HasValue
+                && request.UseFrameworkAgreement is null)
             {
-                throw new NotFoundException(
-                    "Không tìm thấy khách hàng.");
+                throw new BadRequestException(
+                    "Không thể đổi khách hàng khi đơn đang gắn hợp đồng nguyên tắc. Hãy bỏ chọn hợp đồng nguyên tắc trước.");
+            }
+
+            long? nextFrameworkAgreementId = entity.FrameworkAgreementId;
+            if (request.UseFrameworkAgreement == false)
+            {
+                nextFrameworkAgreementId = null;
+                var lockedCustomer = await LockCustomerForShareAsync(customerId, cancellationToken);
+                if (lockedCustomer is null)
+                {
+                    throw new NotFoundException("Không tìm thấy khách hàng.");
+                }
+            }
+            else if (request.UseFrameworkAgreement == true
+                || (request.UseFrameworkAgreement is null && entity.FrameworkAgreementId.HasValue))
+            {
+                var (activeAgreement, lockedCustomer) = await LockActiveAgreementAndCustomerAsync(customerId, cancellationToken);
+                if (lockedCustomer is null)
+                {
+                    throw new NotFoundException("Không tìm thấy khách hàng.");
+                }
+
+                if (request.UseFrameworkAgreement == true)
+                {
+                    if (activeAgreement is null)
+                    {
+                        throw new ConflictException("Khách hàng chưa có hợp đồng nguyên tắc còn hiệu lực.");
+                    }
+
+                    if (request.Stops.Any(s => s.HandlingProvider is not ("CUSTOMER" or "COMPANY")))
+                    {
+                        throw new BadRequestException("Đơn theo hợp đồng nguyên tắc phải chọn bên bốc/dỡ cho toàn bộ điểm dừng.");
+                    }
+
+                    nextFrameworkAgreementId = activeAgreement.Id;
+                }
+            }
+            else
+            {
+                var lockedCustomer = await LockCustomerForShareAsync(customerId, cancellationToken);
+                if (lockedCustomer is null)
+                {
+                    throw new NotFoundException("Không tìm thấy khách hàng.");
+                }
             }
 
             await customerService.EnsureEligibleForRequestAsync(
@@ -334,6 +368,7 @@ public sealed partial class TransportRequestWriteService
             dbContext.RequestStops.RemoveRange(removedStops);
 
             entity.CustomerId = customerId;
+            entity.FrameworkAgreementId = nextFrameworkAgreementId;
             entity.TotalWeightKg = totalWeight;
             entity.GeographicStatus = geographicStatus;
             entity.GeographicOverrideReason = null;

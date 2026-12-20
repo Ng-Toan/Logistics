@@ -77,7 +77,7 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
             quote.Request.Customer.IsActive, quote.Request.Customer.EmailVerifiedAt.HasValue,
             quote.CreatedAt, quote.UpdatedAt, items, decision is null ? null : new(decision.ResponseType.ToString(),
                 decision.CustomerComment, decision.RespondedEmail, decision.RespondedAt))
-            { Route = QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson) };
+            { Route = QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson), Branding = ReadBranding(quote.DocumentBrandingJson) };
     }
     private IQueryable<Quotation> ScopedQuotations()
     {
@@ -86,6 +86,8 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
         var requestIds = db.TransportRequests.ForStaff(actor).Select(r => r.Id);
         return source.Where(q => requestIds.Contains(q.RequestId));
     }
+    internal static Logistics.Contracts.Settings.DocumentBranding? ReadBranding(string? json) =>
+        string.IsNullOrEmpty(json) ? null : System.Text.Json.JsonSerializer.Deserialize<Logistics.Contracts.Settings.DocumentBranding>(json);
 
     private static QuotationSummaryResponse Summary(Quotation q, string code, string customer) => new(q.Id,
         q.QuotationNumber, q.RequestId, code, customer, q.VersionNumber, q.Status.ToString(),

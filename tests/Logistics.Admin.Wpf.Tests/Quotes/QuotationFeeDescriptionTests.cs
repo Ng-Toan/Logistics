@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
+
+
 using System.Windows.Media;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
@@ -135,7 +135,7 @@ public sealed class QuotationFeeDescriptionTests
             // Historical manual quotes retain their long fee tables across repeated edits. New quotes use the pricing fixture above.
             for(var attempt=1;attempt<=2;attempt++)
             {
-                ((IInvokeProvider)new ButtonAutomationPeer(save).GetPattern(PatternInterface.Invoke)).Invoke();
+                save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                 await Idle();window.UpdateLayout();
                 Assert.True(vm.Saved);Assert.Equal(attempt,api.Writes);Assert.Equal(originalState,window.WindowState);
                 Assert.Equal(SizeToContent.Manual,window.SizeToContent);
@@ -195,7 +195,7 @@ public sealed class QuotationFeeDescriptionTests
     private static void Click(QuotationEditorWindow window,string name)
     {
         var button=(Button)window.FindName(name);
-        ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
     }
     [Theory][InlineData(false)][InlineData(true)]
     public void AddingAndRemovingFeeRowsFitsWindowUpToScreenLimitWithoutResizingOnSave(bool maximized)=>TripPlanningWorkflowTests.Sta(async()=>
@@ -240,7 +240,7 @@ public sealed class QuotationFeeDescriptionTests
             }
             var beforeSave=window.RenderSize;
             var save=(Button)window.FindName("SaveButton");
-            ((IInvokeProvider)new ButtonAutomationPeer(save).GetPattern(PatternInterface.Invoke)).Invoke();
+            save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             await Idle();scroll.ScrollToBottom();await Idle();window.UpdateLayout();
             Assert.True(vm.Saved);Assert.Equal(1,api.Writes);
             Assert.Equal(beforeSave,window.RenderSize);Assert.Equal(originalState,window.WindowState);

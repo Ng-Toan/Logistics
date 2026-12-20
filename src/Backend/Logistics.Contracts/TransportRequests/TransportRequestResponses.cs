@@ -14,6 +14,13 @@ public sealed record TransportRequestSummaryResponse(
     public DateTimeOffset? RejectedAt { get; init; }
     public string? RejectionReason { get; init; }
     public RequestFulfillment? Fulfillment { get; init; }
+    public long? FrameworkAgreementId { get; init; }
+    public string? FrameworkAgreementNumber { get; init; }
+    public long? SourceTemplateId { get; init; }
+    public decimal? AgreedTotalAmount { get; init; }
+    public long? PricingVehicleTypeId { get; init; }
+    public DateTimeOffset? FrameworkPricedAt { get; init; }
+    public bool IsFastTrack => FrameworkAgreementId.HasValue;
 }
 
 public sealed record TransportRequestDetailResponse(
@@ -24,6 +31,8 @@ public sealed record TransportRequestDetailResponse(
     IReadOnlyList<RequestStopResponse> Stops, IReadOnlyList<CargoLotResponse> CargoLots)
 {
     public IReadOnlyList<TransportRequestReviewWarning> ReviewWarnings { get; init; } = [];
+    public string? FrameworkPriceBasisJson { get; init; }
+    public Logistics.Contracts.Quotations.QuotationRouteBasis? FrameworkRouteBasis { get; init; }
 }
 
 public sealed record RequestStopResponse(

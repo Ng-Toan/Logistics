@@ -285,14 +285,52 @@ public sealed partial class RoutePricingTests
     }
     [DbUpFact] public async Task HandlingMigrationUpgradesOldQuotesAndRerunDoesNotApplyAgain()
     {
-        using var database=new DatabaseMigrationTests.OwnedDatabase("test_log25_");var catalog=new MigrationCatalog();var before=new MigrationCatalog(catalog.Scripts.TakeWhile(s=>s.Name!="20261215_120000_LOG_37_handling_pricing.sql"),catalog.ExpectedLegacySchemaHash);
-        database.Run(before,MigrationOperation.Bootstrap);var data=await QuotationPostgreSqlFixture.Create(database.ConnectionString);var draft=await data.CreateDraft();
-        var count=(long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!;
-        database.Run(catalog,MigrationOperation.Migrate);Assert.Equal(catalog.Scripts.Count,(long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!);Assert.True(catalog.Scripts.Count>count);
-        await using var db=await data.Db();var read=await new QuotationReadService(db).GetByIdAsync(draft.Quotation.Id);Assert.Equal(draft.Quotation.TotalAmount,read.Quotation.TotalAmount);Assert.Null(read.Route);
-        var journal=(string)database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history")!;
-        database.Run(catalog,MigrationOperation.Migrate);Assert.Equal(journal,database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history"));
-        Assert.Equal(0L,(long)database.Scalar("SELECT count(*) FROM public.request_stops WHERE handling_provider IS NOT NULL")!);
+        using var database = new DatabaseMigrationTests.OwnedDatabase("test_log25_");
+        var catalog = new MigrationCatalog();
+        var before = new MigrationCatalog(
+            catalog.Scripts.TakeWhile(s => s.Name != "20261215_120000_LOG_37_handling_pricing.sql"),
+            catalog.ExpectedLegacySchemaHash);
+        database.Run(before, MigrationOperation.Bootstrap);
+        var tag = Guid.NewGuid().ToString("N")[..10];
+        var customerId = (long)database.Scalar($"""
+            INSERT INTO public.customers(customer_code, customer_name, customer_type, phone, email, email_verified_at, is_active)
+            VALUES ('Q37_{tag}', 'Legacy Handling Test', 'INDIVIDUAL', '0901234567', '{tag}@example.invalid', CURRENT_TIMESTAMP, true)
+            RETURNING customer_id;
+            """)!;
+        var requestId = (long)database.Scalar($"""
+            INSERT INTO public.transport_requests(request_code, customer_id, source_type, request_type, status, approved_at)
+            VALUES ('R37_{tag}', {customerId}, 'MANUAL', 'NORMAL', 'APPROVED', CURRENT_TIMESTAMP)
+            RETURNING request_id;
+            """)!;
+        database.Execute($"""
+            INSERT INTO public.request_stops(request_id, stop_type, sequence_number, contact_name, contact_phone, address, latitude, longitude, location_confirmed_at)
+            VALUES
+                ({requestId}, 'PICKUP', 1, 'Sender Name', '0901112222', '123 Legacy Pickup', 10.77, 106.70, CURRENT_TIMESTAMP),
+                ({requestId}, 'DELIVERY', 2, 'Receiver Name', '0903334444', '456 Legacy Delivery', 10.78, 106.71, CURRENT_TIMESTAMP);
+            """);
+        var quotationId = (long)database.Scalar($"""
+            INSERT INTO public.quotations(quotation_number, request_id, version_number, status, subtotal_amount, discount_amount, total_amount, valid_until)
+            VALUES ('QUO37_{tag}', {requestId}, 1, 'DRAFT', 150000, 0, 150000, CURRENT_TIMESTAMP + interval '7 days')
+            RETURNING quotation_id;
+            """)!;
+        database.Execute($"""
+            INSERT INTO public.quotation_charge_items(quotation_id, charge_type, description, quantity, unit_price, amount, sequence_number)
+            VALUES ({quotationId}, 'TRIP_FARE', 'Legacy line', 1, 150000, 150000, 1);
+            """);
+        var count = (long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!;
+        database.Run(catalog, MigrationOperation.Migrate);
+        Assert.Equal(catalog.Scripts.Count, (long)database.Scalar("SELECT count(*) FROM logistics_migrations.history")!);
+        Assert.True(catalog.Scripts.Count > count);
+        await using var db = new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>()
+            .UseNpgsql(database.ConnectionString)
+            .Options);
+        var read = await new QuotationReadService(db).GetByIdAsync(quotationId);
+        Assert.Equal(150000m, read.Quotation.TotalAmount);
+        Assert.Null(read.Route);
+        var journal = (string)database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history")!;
+        database.Run(catalog, MigrationOperation.Migrate);
+        Assert.Equal(journal, database.Scalar("SELECT string_agg(script_name||sha256,'|' ORDER BY ordinal) FROM logistics_migrations.history"));
+        Assert.Equal(0L, (long)database.Scalar("SELECT count(*) FROM public.request_stops WHERE handling_provider IS NOT NULL")!);
     }
     [DbUpFact] public async Task DefinedHandlingCannotBeClearedToNullOnUpdateWhileHistoricalNullIsPreserved()
     {

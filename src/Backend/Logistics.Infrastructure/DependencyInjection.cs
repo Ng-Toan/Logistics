@@ -47,6 +47,9 @@ public static class DependencyInjection
                 name: "postgresql");
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<Settings.SystemSettingsService>();
+        services.AddScoped<Settings.SettingsPreviewService>();
+        services.AddScoped<Logistics.Application.Settings.ISystemSettingsReader>(sp => sp.GetRequiredService<Settings.SystemSettingsService>());
         services.AddScoped<Logistics.Application.Dashboard.IDashboardReadService, Logistics.Infrastructure.Dashboard.DashboardReadService>();
         services.AddScoped<Logistics.Infrastructure.Dashboard.DashboardInsightsReader>();
         services.AddScoped<Logistics.Infrastructure.Notifications.OperationalAlertReader>();
@@ -88,6 +91,9 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<Logistics.Application.RegularCustomers.IFrameworkAgreementService, Logistics.Infrastructure.RegularCustomers.FrameworkAgreementService>();
+        services.AddScoped<Logistics.Application.RegularCustomers.ICustomerSavedAddressService, Logistics.Infrastructure.RegularCustomers.CustomerSavedAddressService>();
+        services.AddScoped<Logistics.Application.RegularCustomers.ICustomerOrderTemplateService, Logistics.Infrastructure.RegularCustomers.CustomerOrderTemplateService>();
         services.AddScoped<ITransportRequestReadService, TransportRequestReadService>();
         services.AddScoped<Logistics.Infrastructure.Contracts.FinalPaymentGateway>();
         services.AddScoped<IRequestFulfillmentService, RequestFulfillmentService>();

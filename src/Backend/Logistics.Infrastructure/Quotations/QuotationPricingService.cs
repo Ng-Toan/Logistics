@@ -131,6 +131,160 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         return new(JsonSerializer.Serialize(new StoredBasis(basis, Hash(points), receipt.RouteHash)), ChargeLines(basis));
     }
 
+    public async Task<Logistics.Contracts.TransportRequests.FastTrackPricingPreviewResponse> PreviewForFastTrackAsync(
+        long requestId,
+        long? vehicleTypeId,
+        CancellationToken ct)
+    {
+        await using var snapshot = db.Database.CurrentTransaction is null && db.Database.IsNpgsql()
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct)
+            : null;
+        var request = await db.TransportRequests.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == requestId && x.DeletedAt == null, ct)
+            ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
+        if (request.Status != TransportRequestStatus.PendingReview)
+        {
+            throw new ConflictException("Chỉ xem trước giá hợp đồng nguyên tắc cho yêu cầu đang chờ duyệt.");
+        }
+        if (request.FrameworkAgreementId is not { } faId)
+        {
+            throw new BadRequestException("Yêu cầu này không gắn hợp đồng nguyên tắc.");
+        }
+
+        var now = clock.GetUtcNow();
+        var agreement = await db.CustomerFrameworkAgreements.AsNoTracking()
+            .SingleOrDefaultAsync(a => a.Id == faId, ct)
+            ?? throw new ConflictException("Không tìm thấy hợp đồng nguyên tắc của yêu cầu.");
+        if (agreement.CustomerId != request.CustomerId
+            || !Logistics.Application.RegularCustomers.FrameworkAgreementRules.IsCurrentlyValid(
+                agreement.Status,
+                agreement.EffectiveFrom,
+                agreement.EffectiveTo,
+                now))
+        {
+            throw new ConflictException("Hợp đồng nguyên tắc không còn hiệu lực để tính giá duyệt nhanh.");
+        }
+
+        long? templateVehicleId = null;
+        if (vehicleTypeId is null && request.SourceTemplateId is { } sourceTemplateId)
+        {
+            templateVehicleId = await db.CustomerOrderTemplates.AsNoTracking()
+                .Where(t => t.Id == sourceTemplateId)
+                .Select(t => t.DefaultVehicleTypeId)
+                .SingleOrDefaultAsync(ct);
+        }
+
+        var targetVehicleId = vehicleTypeId ?? templateVehicleId ?? agreement.DefaultVehicleTypeId
+            ?? throw new BadRequestException("Vui lòng chọn loại xe để tính giá duyệt nhanh.");
+        var points = await PointsAsync(requestId, ct);
+        var missingHandling = await db.RequestStops.AsNoTracking()
+            .AnyAsync(s => s.RequestId == requestId && (s.HandlingProvider == null || s.HandlingProvider == ""), ct);
+        if (missingHandling)
+        {
+            throw new BadRequestException("Mọi điểm dừng của đơn hợp đồng nguyên tắc phải chọn bên bốc/dỡ trước khi tính giá.");
+        }
+
+        var vehicle = await db.VehicleTypes.AsNoTracking().SingleOrDefaultAsync(v => v.Id == targetVehicleId, ct)
+            ?? throw new NotFoundException("Không tìm thấy nhóm xe.");
+        CheckVehicle(vehicle, request.TotalWeightKg);
+
+        var tariff = await ActiveTariffAsync(vehicle.Id, now, ct);
+        var route = await routing.CalculateAsync(
+            points.Select(p => new GeoCoordinate((double)p.Latitude, (double)p.Longitude)).ToArray(),
+            ct);
+        if (!double.IsFinite(route.DistanceMeters) || route.DistanceMeters is < 0 or > 100_000_000)
+        {
+            throw new BadRequestException("Quãng đường định tuyến không hợp lệ.");
+        }
+
+        var meters = Math.Round((decimal)route.DistanceMeters, 3, MidpointRounding.AwayFromZero);
+        var handling = await HandlingAsync(requestId, ct);
+        var basis = Calculate(tariff, points, meters) with { Handling = handling };
+        var totalAmount = basis.FareVnd + (basis.ExtraStops * basis.ExtraStopVnd) + handling.TotalVnd;
+        if (!QuotationMoney.IsWholeVnd(totalAmount) || totalAmount <= 0)
+        {
+            throw new BadRequestException("Tổng cước duyệt nhanh không hợp lệ.");
+        }
+
+        var expiresAt = now.AddMinutes(30);
+        var sourceHash = await SourceHashAsync(requestId, points, ct);
+        var receipt = new Receipt(
+            requestId,
+            vehicle.Id,
+            meters,
+            tariff.Id,
+            basis.FareVnd,
+            basis.ExtraStops,
+            basis.ExtraStopVnd,
+            sourceHash,
+            expiresAt,
+            handling.TariffId,
+            handling.TotalVnd,
+            2);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(receipt);
+        var token = Convert.ToBase64String(payload) + "." + Convert.ToBase64String(Sign(payload));
+
+        return new Logistics.Contracts.TransportRequests.FastTrackPricingPreviewResponse(
+            requestId,
+            agreement.Id,
+            agreement.AgreementNumber,
+            vehicle.Id,
+            vehicle.Name,
+            totalAmount,
+            basis,
+            token,
+            expiresAt);
+    }
+
+    internal async Task<(long VehicleTypeId, decimal TotalAmount, string BasisJson)> VerifyAndFreezeFastTrackAsync(
+        string? receiptToken,
+        TransportRequest request,
+        CancellationToken ct)
+    {
+        var receipt = Decode(receiptToken);
+        if (receipt.PricingVersion != 2 || receipt.RequestId != request.Id || receipt.ExpiresAt <= clock.GetUtcNow())
+        {
+            throw new ConflictException("Căn cứ tính giá duyệt nhanh đã hết hạn hoặc không thuộc yêu cầu này. Hãy tính lại cước.");
+        }
+
+        var points = await PointsAsync(request.Id, ct);
+        if (await SourceHashAsync(request.Id, points, ct) != receipt.RouteHash)
+        {
+            throw new ConflictException("Điểm dừng, khối lượng hoặc bên bốc/dỡ đã thay đổi. Hãy tính lại cước trước khi duyệt.");
+        }
+
+        var vehicle = await LockVehicleAsync(receipt.VehicleTypeId, false, ct);
+        CheckVehicle(vehicle, request.TotalWeightKg);
+        var tariff = await ActiveTariffAsync(vehicle.Id, clock.GetUtcNow(), ct);
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock_shared({HandlingPricingService.LockId})",
+                ct);
+        }
+
+        var handling = await HandlingAsync(request.Id, ct);
+        var basis = Calculate(tariff, points, receipt.Meters) with { Handling = handling };
+        if (basis.TariffId != receipt.TariffId
+            || basis.FareVnd != receipt.Fare
+            || basis.ExtraStops != receipt.ExtraStops
+            || basis.ExtraStopVnd != receipt.ExtraStopVnd
+            || handling.TariffId != receipt.HandlingTariffId
+            || handling.TotalVnd != receipt.HandlingTotal)
+        {
+            throw new ConflictException("Bảng giá tuyến hoặc bốc/dỡ đã thay đổi. Hãy tính lại cước trước khi duyệt.");
+        }
+
+        var totalAmount = basis.FareVnd + (basis.ExtraStops * basis.ExtraStopVnd) + handling.TotalVnd;
+        if (!QuotationMoney.IsWholeVnd(totalAmount) || totalAmount <= 0)
+        {
+            throw new ConflictException("Tổng cước duyệt nhanh không hợp lệ.");
+        }
+
+        var basisJson = JsonSerializer.Serialize(new StoredBasis(basis, Hash(points), receipt.RouteHash));
+        return (vehicle.Id, totalAmount, basisJson);
+    }
+
     internal async Task VerifyPublicationAsync(Quotation quote, TransportRequest request,
         IReadOnlyList<QuotationChargeItem> lines, CancellationToken ct)
     {

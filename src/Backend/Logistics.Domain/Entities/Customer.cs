@@ -23,6 +23,8 @@ public class Customer
 
     public bool IsActive { get; set; } = true;
 
+    public bool IsRegular { get; set; }
+
     public long RowVersion { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }

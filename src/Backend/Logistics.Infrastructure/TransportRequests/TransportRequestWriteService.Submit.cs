@@ -26,14 +26,44 @@ public sealed partial class TransportRequestWriteService
             var beforeVersion = entity.RowVersion;
             if (entity.Status != TransportRequestStatus.Draft || entity.RowVersion != request.RowVersion)
                 throw new ConflictException("Yêu cầu đã thay đổi hoặc không còn ở trạng thái nháp. Hãy tải lại trước khi gửi.");
-            if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel) || entity.RequestType != TransportRequestType.Normal)
-                throw new BadRequestException("Chỉ gửi duyệt yêu cầu thường từ Manual hoặc Excel qua chức năng này.");
-            await dbContext.Customers.FromSqlInterpolated(
-                $"SELECT * FROM public.customers WHERE customer_id = {entity.CustomerId} FOR SHARE")
-                .AsNoTracking().ToListAsync(cancellationToken);
+            if (entity.SourceType is not (TransportRequestSourceType.Manual or TransportRequestSourceType.Excel or TransportRequestSourceType.FixedForm) || entity.RequestType != TransportRequestType.Normal)
+                throw new BadRequestException("Chỉ gửi duyệt yêu cầu thường từ Manual, Excel hoặc FixedForm qua chức năng này.");
+
+            if (entity.FrameworkAgreementId is { } faId)
+            {
+                // Canonical DAG: transport_requests (already locked) -> customer_framework_agreements (FOR SHARE) -> customers (FOR SHARE).
+                var agreement = dbContext.Database.IsNpgsql()
+                    ? (await dbContext.CustomerFrameworkAgreements.FromSqlInterpolated(
+                        $"SELECT * FROM public.customer_framework_agreements WHERE agreement_id = {faId} FOR SHARE")
+                        .AsNoTracking().ToListAsync(cancellationToken)).SingleOrDefault()
+                    : await dbContext.CustomerFrameworkAgreements.AsNoTracking()
+                        .SingleOrDefaultAsync(a => a.Id == faId, cancellationToken);
+                var customer = await LockCustomerForShareAsync(entity.CustomerId, cancellationToken);
+                var decisionNow = timeProvider.GetUtcNow();
+                if (customer is null || !customer.IsActive || !customer.EmailVerifiedAt.HasValue || !customer.IsRegular)
+                    throw new ConflictException("Khách hàng phải đang hoạt động, đã xác minh email và là khách quen khi gửi đơn hợp đồng nguyên tắc.");
+                if (agreement is null
+                    || agreement.CustomerId != entity.CustomerId
+                    || !Logistics.Application.RegularCustomers.FrameworkAgreementRules.IsCurrentlyValid(
+                        agreement.Status,
+                        agreement.EffectiveFrom,
+                        agreement.EffectiveTo,
+                        decisionNow))
+                    throw new ConflictException("Hợp đồng nguyên tắc không còn hiệu lực tại thời điểm gửi duyệt.");
+            }
+            else
+            {
+                await LockCustomerForShareAsync(entity.CustomerId, cancellationToken);
+            }
+
             await customerService.EnsureEligibleForRequestAsync(entity.CustomerId, cancellationToken);
             await dbContext.Entry(entity).Collection(r => r.Stops).LoadAsync(cancellationToken);
             await dbContext.Entry(entity).Collection(r => r.CargoLots).LoadAsync(cancellationToken);
+            var isCloned = await dbContext.AuditLogs.AsNoTracking()
+                .AnyAsync(a => a.EntityType == "TRANSPORT_REQUEST" && a.EntityId == entity.Id && a.Action == "REQUEST_CLONED", cancellationToken);
+            if ((entity.FrameworkAgreementId.HasValue || isCloned)
+                && entity.Stops.Any(s => s.HandlingProvider is not ("CUSTOMER" or "COMPANY")))
+                throw new BadRequestException("Mọi điểm dừng phải chọn bên bốc/dỡ trước khi gửi duyệt.");
             var errors = TransportRequestSubmissionValidator.Validate(entity);
             if (errors.Count > 0) throw new ValidationException(errors);
             var keys = entity.Stops.ToDictionary(s => s.Id, _ => Guid.NewGuid());

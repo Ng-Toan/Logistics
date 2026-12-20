@@ -106,7 +106,11 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
                 s.RequestStop.WindowEndAt, s.RequestStop.Note)).ToArray(),
             lots.Select(c => new TripCargoResponse(c.Id, c.CargoCode, c.CargoName,
                 c.Quantity, c.Unit, c.WeightKg, c.VolumeM3, c.PickupStopId,
-                c.DeliveryStopId)).ToArray(), canEdit){Fulfillment=fulfillment};
+                c.DeliveryStopId)).ToArray(), canEdit)
+        {
+            Fulfillment = fulfillment,
+            CancellationOption = await CancellationOptionAsync(trip, trip.Request, false, token)
+        };
     }
 
     public async Task<TripDetailResponse> CreateAsync(CreateTripRequest input, long actorId, CancellationToken token)
@@ -141,7 +145,7 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
                 if(!await WarehouseManifestReadyAsync(db,request.Id,token))
                     throw new ConflictException("Nguồn Kho hoặc số dư lượng/kg không nhất quán. Cần đối chiếu hồ sơ giao bổ sung trước khi tạo chuyến.");
             }
-            await new TripDepositGuard(db).EnsureEligibleAsync(request.Id, token);
+            await new TripDepositGuard(db, clock).EnsureEligibleAsync(request.Id, token);
             var oldTimePassed =
                 request.RequestedPickupAt is { } pickup && pickup <= clock.GetUtcNow()
                 || request.RequestedDeliveryAt is { } delivery && delivery <= clock.GetUtcNow();
@@ -194,6 +198,82 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         { throw new ConflictException("Dữ liệu đang được xử lý đồng thời. Hãy tải lại và thử lại.", ex); }
         // A read failure here cannot undo the committed write. Do not classify it as a rolled-back conflict.
         return await GetAsync(createdId, token);
+    }
+
+    private async Task<FrameworkCancellation?> CancellationOptionAsync(Trip trip, TransportRequest request,
+        bool forUpdate, CancellationToken token)
+    {
+        if (request.FrameworkAgreementId is not long agreementId || request.ParentRequestId != null ||
+            request.RequestType != TransportRequestType.Normal || request.Status != TransportRequestStatus.ReadyForDispatch ||
+            request.ApprovedAt == null || request.DeletedAt != null || request.AgreedTotalAmount is not decimal amount ||
+            trip.Status != TripStatus.WaitingAssignment || trip.CurrentDriverId != null || trip.ActualStartAt != null)
+            return null;
+
+        var agreement = forUpdate
+            ? (await db.CustomerFrameworkAgreements.FromSqlInterpolated(
+                $"SELECT * FROM public.customer_framework_agreements WHERE agreement_id={agreementId} FOR SHARE")
+                .AsNoTracking().ToListAsync(token)).SingleOrDefault()
+            : await db.CustomerFrameworkAgreements.AsNoTracking().SingleOrDefaultAsync(a => a.Id == agreementId, token);
+        if (agreement == null || agreement.CustomerId != request.CustomerId) return null;
+        var status = agreement.Status switch
+        {
+            FrameworkAgreementStatus.Suspended => "Tạm ngưng",
+            FrameworkAgreementStatus.Terminated => "Đã chấm dứt",
+            FrameworkAgreementStatus.Expired => "Hết hạn",
+            FrameworkAgreementStatus.Active when agreement.EffectiveTo <= clock.GetUtcNow() => "Hết hạn",
+            _ => null
+        };
+        if (status == null || await db.TripAssignments.AnyAsync(a => a.TripId == trip.Id, token) ||
+            await db.PaymentTransactions.AnyAsync(p => p.RequestId == request.Id && p.Status == PaymentStatus.Success, token) ||
+            await db.TripStops.AnyAsync(s => s.TripId == trip.Id && (s.Status != TripStopStatus.Pending ||
+                s.ArrivedAt != null || s.ServiceStartedAt != null || s.CompletedAt != null ||
+                db.StopCargoResults.Any(v => v.TripStopId == s.Id && v.ResultStatus != StopCargoResultStatus.Pending)), token))
+            return null;
+        return new(request.RowVersion, agreement.AgreementNumber, status, amount);
+    }
+
+    public async Task<TripDetailResponse> CancelFrameworkAsync(long id, CancelFrameworkTripRequest input,
+        long actorId, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(input.Reason)) throw new BadRequestException("Cần nhập lý do hủy.");
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
+        await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='5s'", token);
+        try
+        {
+            await EnsureAdminAsync(actorId, token);
+            await Fulfillment.LockTripAsync(db, id, token);
+            var trip = (await db.Trips.FromSqlInterpolated(
+                $"SELECT * FROM public.trips WHERE trip_id={id} FOR UPDATE").ToListAsync(token)).Single();
+            var request = (await db.TransportRequests.FromSqlInterpolated(
+                $"SELECT * FROM public.transport_requests WHERE request_id={trip.RequestId} FOR UPDATE").ToListAsync(token)).Single();
+            if (trip.RowVersion != input.RowVersion || request.RowVersion != input.RequestVersion ||
+                await CancellationOptionAsync(trip, request, true, token) is not { } option)
+                throw new ConflictException("Chuyến hoặc hợp đồng đã thay đổi, không thể hủy. Hãy tải lại.");
+
+            // The request guard must see the cancelled trip before the second update.
+            trip.Status = TripStatus.Cancelled;
+            await db.SaveChangesAsync(token);
+            request.Status = TransportRequestStatus.Cancelled;
+            request.CancelledAt = clock.GetUtcNow();
+            request.CancellationReason = input.Reason.Trim();
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorAccountId = actorId, ActorType = AuditActorType.Admin,
+                Action = "FRAMEWORK_TRIP_CANCELLED", EntityType = "TRIP", EntityId = id,
+                CreatedAt = request.CancelledAt.Value,
+                Description = "Hủy chuyến chưa phân công và đơn theo hợp đồng nguyên tắc.",
+                Metadata = JsonSerializer.SerializeToDocument(new { trip.RequestId, request.FrameworkAgreementId,
+                    request.CancellationReason, option.AgreementNumber, option.Status, option.Amount })
+            });
+            await db.SaveChangesAsync(token);
+            await tx.CommitAsync(token);
+        }
+        catch (Exception ex) when (ex is DbUpdateConcurrencyException || IsDatabaseConcurrency(ex) ||
+            ex.GetBaseException() is PostgresException { SqlState: "P1053" or "P1010" })
+        {
+            throw new ConflictException("Không thể hủy vì dữ liệu đã thay đổi. Hãy tải lại.", ex);
+        }
+        return await GetAsync(id, token);
     }
 
     public async Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input,
@@ -310,12 +390,42 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
 
     private async Task<long[]> PaidDispatchRequestsAsync(CancellationToken ct)
     {
-        var paid=(await TripDepositGuard.PaidRequestIds(db).ToArrayAsync(ct)).ToHashSet();
-        var requests=await db.TransportRequests.AsNoTracking().Where(r=>r.DeletedAt==null&&r.Status!=TransportRequestStatus.Cancelled).Select(r=>new{r.Id,r.ParentRequestId,r.CustomerId,r.RequestType}).ToListAsync(ct);
-        var byId=requests.ToDictionary(r=>r.Id);var eligible=new List<long>();
-        foreach(var request in requests){var current=request;var seen=new HashSet<long>();while(current.RequestType==TransportRequestType.Redelivery&&current.ParentRequestId is {} parent&&seen.Add(current.Id)&&byId.TryGetValue(parent,out var ancestor)&&ancestor.CustomerId==request.CustomerId)current=ancestor;
-            if(current.RequestType==TransportRequestType.Normal&&current.ParentRequestId==null&&paid.Contains(current.Id)
-                &&(request.RequestType==TransportRequestType.Normal||await WarehouseManifestReadyAsync(db,request.Id,ct)))eligible.Add(request.Id);}
+        var (standardPaid, activeFramework, frozenFramework) =
+            await TripDepositGuard.AuthorizedDispatchRootIdsAsync(db, clock.GetUtcNow(), ct);
+        var requests = await db.TransportRequests.AsNoTracking()
+            .Where(r => r.DeletedAt == null && r.Status != TransportRequestStatus.Cancelled)
+            .Select(r => new { r.Id, r.ParentRequestId, r.CustomerId, r.RequestType })
+            .ToListAsync(ct);
+        var byId = requests.ToDictionary(r => r.Id);
+        var eligible = new List<long>();
+        foreach (var request in requests)
+        {
+            var current = request;
+            var seen = new HashSet<long>();
+            while (current.RequestType == TransportRequestType.Redelivery
+                && current.ParentRequestId is { } parent
+                && seen.Add(current.Id)
+                && byId.TryGetValue(parent, out var ancestor)
+                && ancestor.CustomerId == request.CustomerId)
+            {
+                current = ancestor;
+            }
+
+            if (current.RequestType != TransportRequestType.Normal || current.ParentRequestId != null)
+            {
+                continue;
+            }
+
+            var authorized = request.RequestType == TransportRequestType.Normal
+                ? standardPaid.Contains(current.Id) || activeFramework.Contains(current.Id)
+                : standardPaid.Contains(current.Id) || frozenFramework.Contains(current.Id);
+
+            if (authorized && (request.RequestType == TransportRequestType.Normal || await WarehouseManifestReadyAsync(db, request.Id, ct)))
+            {
+                eligible.Add(request.Id);
+            }
+        }
+
         return eligible.ToArray();
     }
     internal static Task<bool> WarehouseManifestReadyAsync(LogisticsDbContext context,long request,CancellationToken ct)=>

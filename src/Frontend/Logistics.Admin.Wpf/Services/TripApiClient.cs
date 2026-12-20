@@ -60,6 +60,8 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
     }
     public Task<TripDetailResponse> CreateAsync(CreateTripRequest input, CancellationToken token = default)
         => SendAsync<TripDetailResponse>(HttpMethod.Post, "api/trips", input, token, true);
+    public Task<TripDetailResponse> CancelFrameworkAsync(long id, CancelFrameworkTripRequest input, CancellationToken token = default)
+        => SendAsync<TripDetailResponse>(HttpMethod.Post, $"api/trips/{id}/cancel-framework", input, token, true);
     public Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input, CancellationToken token = default)
         => SendAsync<TripDetailResponse>(HttpMethod.Put, $"api/trips/{id}/planned-time", input, token, true);
 

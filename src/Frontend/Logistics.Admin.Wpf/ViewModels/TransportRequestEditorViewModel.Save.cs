@@ -285,6 +285,7 @@ public sealed partial class TransportRequestEditorViewModel
                 RowVersion = _rowVersion,
                 RequestedPickupAt = pickupAt,
                 RequestedDeliveryAt = deliveryAt,
+                UseFrameworkAgreement = _frameworkAgreementChanged ? _useFrameworkAgreement : null,
                 Stops = stopInputs,
                 CargoLots = lotInputs
             };
@@ -297,6 +298,7 @@ public sealed partial class TransportRequestEditorViewModel
                 CustomerId = SelectedCustomerId,
                 RequestedPickupAt = pickupAt,
                 RequestedDeliveryAt = deliveryAt,
+                UseFrameworkAgreement = _useFrameworkAgreement == true,
                 Stops = stopInputs,
                 CargoLots = lotInputs
             };

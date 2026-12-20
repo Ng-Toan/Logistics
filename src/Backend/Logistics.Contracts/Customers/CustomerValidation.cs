@@ -20,6 +20,7 @@ public static class CustomerValidation
         if (!new EmailAddressAttribute().IsValid(email) || email.Any(char.IsWhiteSpace))
             return "Email không đúng định dạng. Ví dụ: tenban@gmail.com.";
         var localPart = email[..email.LastIndexOf('@')];
+        if (localPart.Length < 5) return "Phần trước @ của email cần ít nhất 5 ký tự.";
         return localPart.StartsWith('.') || localPart.EndsWith('.') || localPart.Contains("..")
             || email.Any(char.IsControl) ? "Email không đúng định dạng." : null;
     }

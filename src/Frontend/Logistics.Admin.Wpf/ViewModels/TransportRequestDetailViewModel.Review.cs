@@ -32,6 +32,6 @@ public sealed partial class TransportRequestDetailViewModel
     {
         if(!CanReview||Detail is null||Review is null)return Task.CompletedTask;
         var row=Detail.Request;
-        return RequestReviewDialog.OpenAsync(owner,Review,new(row.Id,row.RequestCode,row.RowVersion,row.Status,row.RequestType),action);
+        return RequestReviewDialog.OpenAsync(owner,Review,new(row.Id,row.RequestCode,row.RowVersion,row.Status,row.RequestType,row.IsFastTrack),action);
     }
 }

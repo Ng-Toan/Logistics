@@ -54,12 +54,12 @@ public sealed class QuotationPublicPageTests
         Assert.Contains("&lt;script&gt;", html); Assert.DoesNotContain("<img src=x", html);
         Assert.Contains("Tổng tiền khách thanh toán (VND)", html);
         Assert.Contains("BẢNG BÁO GIÁ", html);
-        Assert.Contains("CÔNG TY LOGISTICS", html);
-        Assert.Contains("451 Lê Văn Việt", html);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("CÔNG TY LOGISTICS"), html);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode("451 Lê Văn Việt"), html);
         Assert.Contains("Kính gửi:", html);
         Assert.DoesNotContain("REQ-TEST-001", html);
         Assert.Contains("TỔNG CỘNG (VND)", html);
-        Assert.Contains("alt=\"Logo UTC2\"", html);
+        Assert.Contains("alt=\"Logo công ty\"", html);
         Assert.Contains("data:image/png;base64,", html);
         Assert.Contains("img-src data:", get.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Contains("name=\"Decision\" value=\"REJECTED\"", html);

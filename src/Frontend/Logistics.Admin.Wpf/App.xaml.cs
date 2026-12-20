@@ -43,6 +43,9 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<MapTestViewModel>();
             services.AddTransient<IRequestStopLocationPicker, RequestStopLocationPicker>();
             services.AddSingleton<IAuthenticationSession, AuthenticationSession>();
+            services.AddSingleton(new PendingTemplateOrders(
+                System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Logistics", "PendingTemplateOrders"), baseAddress));
             services.AddHttpClient("AuthenticationRefreshTransport", client =>
             {
                 client.BaseAddress = baseAddress;
@@ -54,6 +57,8 @@ namespace Logistics.Admin.Wpf
                     provider.GetRequiredService<IAuthenticationSession>()),
                 provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AuthenticationRefreshCoordinator>>()));
             services.AddTransient<AuthenticatedHttpHandler>();
+            services.AddHttpClient<ISystemSettingsApiClient, SystemSettingsApiClient>(client => {client.BaseAddress=baseAddress;client.Timeout=TimeSpan.FromSeconds(20);})
+                .AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddHttpClient<IDashboardApiClient, DashboardApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;
@@ -124,6 +129,12 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>();
+            services.AddHttpClient<IRegularCustomerApiClient, RegularCustomerApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(30);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddTransient<RegularCustomerViewModel>();
             services.AddHttpClient<ITransportRequestApiClient,TransportRequestApiClient>(client =>
             {
                 client.BaseAddress = baseAddress;

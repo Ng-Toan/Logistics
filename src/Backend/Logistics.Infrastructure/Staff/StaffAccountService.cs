@@ -15,7 +15,7 @@ namespace Logistics.Infrastructure.Staff;
 
 internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher hasher, TimeProvider clock,
     IOptions<DriverAccountOptions> accountOptions, IOptions<StaffWorkflowOptions> workflow,
-    IStaffWorkflowActor actor) : IStaffAccountService
+    IStaffWorkflowActor actor, Logistics.Application.Settings.ISystemSettingsReader? settings = null) : IStaffAccountService
 {
     private IQueryable<Account> Staff => db.Accounts.Where(account => account.Role == AccountRole.Staff);
 
@@ -53,7 +53,7 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = clock.GetUtcNow();
         var account = new Account { Username = username, Role = AccountRole.Staff, CreatedAt = now, UpdatedAt = now };
-        SetTemporaryPassword(account, input.TemporaryPassword, now);
+        await SetTemporaryPassword(account, input.TemporaryPassword, now,ct);
         db.Accounts.Add(account);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException error) when (error.InnerException is PostgresException { SqlState: "23505" })
@@ -110,7 +110,7 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
             throw new ConflictException("Tài khoản đã thay đổi hoặc không hoạt động. Hãy tải lại.");
         var now = clock.GetUtcNow();
         var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(18)) + "a!";
-        SetTemporaryPassword(account, password, now);
+        await SetTemporaryPassword(account, password, now, ct);
         await db.RefreshTokens.Where(t => t.AccountId == id && t.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now)
                 .SetProperty(t => t.RevokeReason, "Admin cấp lại mật khẩu tạm."), ct);
@@ -169,7 +169,7 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
         if (target == AccountStatus.Active)
         {
             password = Convert.ToHexString(RandomNumberGenerator.GetBytes(18)) + "a!";
-            SetTemporaryPassword(account, password, now);
+            await SetTemporaryPassword(account, password, now,ct);
         }
         account.Status = target;
         await db.RefreshTokens.Where(t => t.AccountId == id && t.RevokedAt == null)
@@ -185,12 +185,12 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
         return (response, password);
     }
 
-    private void SetTemporaryPassword(Account account, string password, DateTimeOffset now)
+    private async Task SetTemporaryPassword(Account account, string password, DateTimeOffset now,CancellationToken ct)
     {
         account.PasswordHash = hasher.HashPassword(account, password);
         account.PasswordChangedAt = now;
         account.MustChangePassword = true;
-        account.TemporaryPasswordExpiresAt = now.AddHours(accountOptions.Value.TemporaryPasswordHours);
+        account.TemporaryPasswordExpiresAt = now.AddHours(settings is null ? accountOptions.Value.TemporaryPasswordHours : (await settings.ReadAsync(ct)).TemporaryPasswordHours);
         account.FailedLoginCount = 0;
         account.LockoutEndAt = null;
     }

@@ -103,6 +103,9 @@
                                 <Button x:Name="CustomerButton" Content="Khách hàng" Tag="Person24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Customer_Click"/>
+                                <Button x:Name="RegularCustomerButton" Content="Khách quen" Tag="Star24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="RegularCustomer_Click"/>
                                 <Button x:Name="RequestButton" Content="Yêu cầu vận chuyển" Tag="Document24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Request_Click"/>

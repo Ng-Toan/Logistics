@@ -14,7 +14,8 @@ public interface IDashboardCompletionReader
     Task<IReadOnlyDictionary<long, RequestFulfillment>> ReadAsync(long[] ids, CancellationToken ct);
 }
 
-public sealed class DashboardInsightsReader(LogisticsDbContext db, IDashboardCompletionReader? completion = null, OperationalAlertReader? operations = null)
+public sealed class DashboardInsightsReader(LogisticsDbContext db, IDashboardCompletionReader? completion = null, OperationalAlertReader? operations = null,
+    Logistics.Application.Settings.ISystemSettingsReader? settings = null)
 {
     public const int GpsStaleSeconds = OperationalAlertReader.GpsStaleSeconds;
 
@@ -37,7 +38,9 @@ public sealed class DashboardInsightsReader(LogisticsDbContext db, IDashboardCom
         var alerts = new List<DashboardAlertResponse>();
         Add("WaitingAssignment", "chuyến chờ phân công", "Chuyến dự kiến bắt đầu trước hết hôm nay, chưa được phân công.");
         Add("OverdueDelivery", "yêu cầu quá giờ khách cần kiểm tra", "Đã qua giờ giao khách mong muốn; xem căn cứ hoàn tất giao/dỡ của toàn yêu cầu.");
-        Add("StaleGps", "chuyến có GPS đã cũ", $"Vị trí cuối quá {GpsStaleSeconds} giây. Cần kiểm tra kết nối Driver.");
+        var staleSeconds = settings is null ? GpsStaleSeconds : (await settings.ReadAsync(ct)).GpsStaleSeconds;
+        live = live.Select(t => t with { GpsStaleSeconds=staleSeconds }).ToArray();
+        Add("StaleGps", "chuyến có GPS đã cũ", $"Vị trí cuối quá {staleSeconds} giây. Cần kiểm tra kết nối Driver.");
         Add("MissingGps", "chuyến chưa có GPS", "Chưa có vị trí của tài xế hiện hành từ khi bắt đầu công việc.");
         return new(exclusions.Length == 0 ? values[^1].Amount : null, exclusions.Length, onTime, evaluated.Length,
             deliveries.Length - evaluated.Length, values, alerts, live) { FinanceExclusions = exclusions, CustomerOnTimePercentage = evaluated.Length == 0 ? null : 100m * onTime / evaluated.Length };

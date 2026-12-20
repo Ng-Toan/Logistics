@@ -216,6 +216,22 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   try{Limits=await api.LimitsAsync();OnPropertyChanged(nameof(Limits));OnPropertyChanged(nameof(EvidenceHint));OnPropertyChanged(nameof(CanUpload));}
   catch(Exception e){Message="Không tải được giới hạn bằng chứng: "+e.Message;}
  }
+ public async Task LoadDefaultsAsync(ISystemSettingsApiClient? settings = null)
+ {
+  if(Detail is not null)return;
+  settings ??= SystemSettingsApiClient.Current;if(settings is null)return;
+  try {
+   var v=await settings.DefaultsAsync();if(Detail is not null)return;
+   if(string.IsNullOrWhiteSpace(IssuerName))IssuerName=v.CompanyName;
+   if(string.IsNullOrWhiteSpace(IssuerAddress))IssuerAddress=v.CompanyAddress;
+   if(string.IsNullOrWhiteSpace(IssuerTaxCode))IssuerTaxCode=v.CompanyTaxCode;
+   if(string.IsNullOrWhiteSpace(IssuerPhone))IssuerPhone=v.CompanyPhone;
+   if(string.IsNullOrWhiteSpace(IssuerRepresentative))IssuerRepresentative=v.IssuerRepresentative;
+   if(string.IsNullOrWhiteSpace(IssuerTitle))IssuerTitle=v.IssuerTitle;
+   if(string.IsNullOrWhiteSpace(LegalTerms))LegalTerms=v.DefaultLegalTerms;
+   OnPropertyChanged("");
+  } catch(SystemSettingsApiException e) {Message="Chưa điền được cấu hình công ty: "+e.Message;}
+ }
  public bool CanResend=>!IsStaff&&!IsBusy&&!OutcomeUnknown&&Detail?.Contract.Status=="ACTIVE"&&Detail.Delivery?.State is "FAILED" or "UNKNOWN" or "SENT";
  public string Title=>Detail is null?"Tạo hợp đồng từ báo giá đã chấp nhận":$"{Detail.Contract.Number} · Phiên bản {Detail.Contract.Version} · {Detail.Contract.Status}";
  public string AmountSummary=>Detail is null?"Số tiền được lấy từ báo giá đã được khách hàng chấp nhận.":$"Tổng {Detail.Contract.Total:N0} VND · Cọc theo hợp đồng {Detail.Contract.Deposit:N0} VND · Phần thanh toán sau theo hợp đồng {Detail.Contract.Remaining:N0} VND";

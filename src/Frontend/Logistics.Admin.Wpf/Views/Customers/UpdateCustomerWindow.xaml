@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Cập nhật khách hàng"
         Width="480"
-        Height="720"
+        Height="760"
         MinWidth="420" MinHeight="420"
         MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width, Mode=OneWay}"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height, Mode=OneWay}"
@@ -90,6 +90,9 @@
                 <ComboBoxItem Content="Đang hoạt động"/>
                 <ComboBoxItem Content="Ngừng sử dụng"/>
             </ComboBox>
+            <CheckBox x:Name="IsRegularCheckBox"
+                      Content="Khách hàng quen (được gán Hợp đồng nguyên tắc)"
+                      Margin="0,0,0,12"/>
             <TextBlock Text="Nếu đổi email, khách hàng phải xác minh lại. Admin cần gửi email xác minh đến địa chỉ mới."
                        TextWrapping="Wrap"
                        Foreground="#B54708"/>

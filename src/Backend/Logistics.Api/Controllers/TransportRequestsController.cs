@@ -17,6 +17,48 @@ public sealed class TransportRequestsController(
     : ControllerBase
 {
     [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [HttpGet("{id:long:min(1)}/fast-track-pricing-preview")]
+    public async Task<ActionResult<FastTrackPricingPreviewResponse>> FastTrackPricingPreview(
+        long id,
+        [FromQuery] long? vehicleTypeId,
+        [FromServices] Logistics.Infrastructure.Quotations.QuotationPricingService pricingService,
+        CancellationToken cancellationToken)
+        => Ok(await pricingService.PreviewForFastTrackAsync(id, vehicleTypeId, cancellationToken));
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
+    [HttpPost("from-template")]
+    public async Task<ActionResult<TransportRequestDetailResponse>> CreateFromTemplate(
+        CreateTransportRequestFromTemplateRequest request,
+        CancellationToken cancellationToken)
+    {
+        var idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
+        if (!request.CommandId.HasValue && string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            throw new Logistics.Application.Common.Exceptions.BadRequestException(
+                "Thiếu mã thao tác (CommandId hoặc Idempotency-Key) để tránh tạo trùng đơn nháp.");
+        }
+        var created = await writeService.CreateFromTemplateAsync(request, cancellationToken, idempotencyKey);
+        return CreatedAtAction(nameof(GetById), new { id = created.Request.Id }, created);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOrStaff)]
+    [HttpPost("{id:long:min(1)}/clone")]
+    public async Task<ActionResult<TransportRequestDetailResponse>> Clone(
+        long id,
+        CloneTransportRequestRequest request,
+        CancellationToken cancellationToken)
+    {
+        var idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
+        if (!request.CommandId.HasValue && string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            throw new Logistics.Application.Common.Exceptions.BadRequestException(
+                "Thiếu mã thao tác (CommandId hoặc Idempotency-Key) để tránh tạo trùng đơn nháp.");
+        }
+        var created = await writeService.CloneAsync(id, request, cancellationToken, idempotencyKey);
+        return CreatedAtAction(nameof(GetById), new { id = created.Request.Id }, created);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
     [HttpPost("{id:long:min(1)}/approve")]
     public async Task<ActionResult<TransportRequestDetailResponse>> Approve(long id,
         ApproveTransportRequestRequest request, CancellationToken cancellationToken)

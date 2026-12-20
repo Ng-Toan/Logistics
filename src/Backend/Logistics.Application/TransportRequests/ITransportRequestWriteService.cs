@@ -14,4 +14,15 @@ public interface ITransportRequestWriteService
         long id,
         UpdateTransportRequestDraftRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<TransportRequestDetailResponse> CreateFromTemplateAsync(
+        CreateTransportRequestFromTemplateRequest request,
+        CancellationToken cancellationToken = default,
+        string? idempotencyKey = null);
+
+    Task<TransportRequestDetailResponse> CloneAsync(
+        long sourceRequestId,
+        CloneTransportRequestRequest request,
+        CancellationToken cancellationToken = default,
+        string? idempotencyKey = null);
 }

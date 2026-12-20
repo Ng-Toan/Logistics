@@ -385,7 +385,7 @@ public sealed partial class TransportRequestEditorValidationTests
     });
 
     [Theory][InlineData("Manual", "Normal", true)][InlineData("Excel", "Normal", true)]
-    [InlineData("FixedForm", "Normal", false)][InlineData("Excel", "Redelivery", false)]
+    [InlineData("FixedForm", "Normal", true)][InlineData("Excel", "Redelivery", false)]
     public void DraftEditingOnlyAddsExcelNormal(string source, string type, bool editable) => OnSta(() =>
     {
         var summary = Summary() with { SourceType = source, RequestType = type };
@@ -492,7 +492,7 @@ public sealed partial class TransportRequestEditorValidationTests
         var create = (Button)view.FindName("CreateRequestButton");
         var cancel = (Button)view.FindName("CancelExcelImportButton");
         Assert.False(create.IsEnabled); Assert.True(cancel.IsEnabled);
-        Assert.Equal(new[] { "Nhập thủ công", "Nhập từ Excel", "Tải mẫu Excel" }, create.ContextMenu.Items.OfType<MenuItem>().Select(m => m.Header));
+        Assert.Equal(new[] { "Nhập thủ công", "Nhập từ Excel", "Tạo từ mẫu khách quen", "Tải mẫu Excel" }, create.ContextMenu.Items.OfType<MenuItem>().Select(m => m.Header));
         Assert.True(System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "Templates", "TransportRequest_Excel_V1.xlsx")));
         cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); pending.SetResult(new()); run.GetAwaiter().GetResult();
         Layout(view, 1000, 700); Assert.Equal(0, opened); Assert.True(create.IsEnabled);

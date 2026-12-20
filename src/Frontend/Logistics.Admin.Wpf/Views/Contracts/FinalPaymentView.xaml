@@ -139,7 +139,7 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Yêu cầu gốc" Binding="{Binding RequestCode}" Width="111" SortMemberPath="RequestCode"
                                                 ElementStyle="{StaticResource PaymentIdentifier}" />
-                            <DataGridTextColumn Header="Hợp đồng" Binding="{Binding ContractNumber}" Width="111" SortMemberPath="ContractNumber"
+                            <DataGridTextColumn Header="Hợp đồng" Binding="{Binding ContractDisplay}" Width="140" SortMemberPath="ContractNumber"
                                                 ElementStyle="{StaticResource PaymentIdentifier}" />
                             <DataGridTextColumn Header="Khách hàng" Binding="{Binding CustomerName}" Width="*" MinWidth="106" ElementStyle="{StaticResource CellText}" />
                             <DataGridTextColumn Header="Tổng (VND)" Binding="{Binding TotalText}" SortMemberPath="TotalAmount" Width="110"

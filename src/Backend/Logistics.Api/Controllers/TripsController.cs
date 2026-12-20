@@ -44,6 +44,11 @@ public sealed class TripsController(ITripManagementService trips) : ControllerBa
     public Task<TripDetailResponse> UpdateTime(long id, UpdateTripTimeRequest input, CancellationToken token)
         => trips.UpdateTimeAsync(id, input, ActorId(), token);
 
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [HttpPost("{id:long:min(1)}/cancel-framework")]
+    public Task<TripDetailResponse> CancelFramework(long id, CancelFrameworkTripRequest input, CancellationToken token)
+        => trips.CancelFrameworkAsync(id, input, ActorId(), token);
+
     private long ActorId()
     {
         var value = User.FindFirstValue(ClaimTypes.NameIdentifier)

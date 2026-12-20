@@ -16,12 +16,19 @@ public sealed class LogisticsDbContext
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<StaffProfile> StaffProfiles => Set<StaffProfile>();
     public DbSet<StaffNotificationRead> StaffNotificationReads => Set<StaffNotificationRead>();
+    public DbSet<SystemSettings> SystemSettings => Set<SystemSettings>();
+
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<IdempotencyRequest> IdempotencyRequests => Set<IdempotencyRequest>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<CustomerEmailVerificationToken> CustomerEmailVerificationTokens => Set<CustomerEmailVerificationToken>();
+    public DbSet<CustomerFrameworkAgreement> CustomerFrameworkAgreements => Set<CustomerFrameworkAgreement>();
+    public DbSet<CustomerSavedAddress> CustomerSavedAddresses => Set<CustomerSavedAddress>();
+    public DbSet<CustomerOrderTemplate> CustomerOrderTemplates => Set<CustomerOrderTemplate>();
+    public DbSet<CustomerOrderTemplateStop> CustomerOrderTemplateStops => Set<CustomerOrderTemplateStop>();
+    public DbSet<CustomerOrderTemplateLot> CustomerOrderTemplateLots => Set<CustomerOrderTemplateLot>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<VehicleType> VehicleTypes => Set<VehicleType>();
     public DbSet<Driver> Drivers => Set<Driver>();

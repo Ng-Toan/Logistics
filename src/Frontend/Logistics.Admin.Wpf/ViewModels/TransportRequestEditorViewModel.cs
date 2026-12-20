@@ -11,8 +11,13 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
 {
     private readonly ITransportRequestApiClient _requestClient;
     private readonly ICustomerApiClient _customerClient;
+    private readonly IRegularCustomerApiClient? _regularCustomerClient;
     private readonly TimeProvider _clock;
     private readonly IAuthenticationSession? _session;
+    private Logistics.Contracts.RegularCustomers.FrameworkAgreementResponse? _activeAgreement;
+    private bool? _useFrameworkAgreement;
+    private bool _frameworkAgreementChanged;
+    private long _agreementVersion;
     public bool IsStaff => WorkspaceAccess.IsStaff(_session);
     public string CustomerSearch { get; set; } = "";
     public System.Windows.Visibility CustomerLookupVisibility => IsStaff ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
@@ -40,10 +45,14 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
 
     public TransportRequestEditorViewModel(
         ITransportRequestApiClient requestClient,
-        ICustomerApiClient customerClient, TimeProvider? clock = null, IAuthenticationSession? session = null)
+        ICustomerApiClient customerClient,
+        TimeProvider? clock = null,
+        IAuthenticationSession? session = null,
+        IRegularCustomerApiClient? regularCustomerClient = null)
     {
         _requestClient = requestClient;
         _customerClient = customerClient;
+        _regularCustomerClient = regularCustomerClient;
         _session = session;
         _clock = clock ?? TimeProvider.System;
 
@@ -102,6 +111,72 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
         private set => SetProperty(ref _statusMessage, value);
     }
 
+    public Logistics.Contracts.RegularCustomers.FrameworkAgreementResponse? ActiveAgreement
+    {
+        get => _activeAgreement;
+        private set
+        {
+            if (SetProperty(ref _activeAgreement, value))
+            {
+                OnPropertyChanged(nameof(HasFrameworkAgreementOption));
+                OnPropertyChanged(nameof(FrameworkAgreementSummaryText));
+            }
+        }
+    }
+
+    public bool HasFrameworkAgreementOption =>
+        _activeAgreement is not null || _loadedDetail?.Request.FrameworkAgreementId.HasValue == true;
+
+    public bool UseFrameworkAgreement
+    {
+        get => _useFrameworkAgreement ?? _loadedDetail?.Request.FrameworkAgreementId.HasValue == true;
+        set
+        {
+            if (_useFrameworkAgreement == value && _frameworkAgreementChanged) return;
+            _useFrameworkAgreement = value;
+            _frameworkAgreementChanged = true;
+            OnPropertyChanged(nameof(UseFrameworkAgreement));
+            OnPropertyChanged(nameof(FrameworkAgreementSummaryText));
+        }
+    }
+
+    public string FrameworkAgreementSummaryText
+    {
+        get
+        {
+            if (_activeAgreement is { } fa)
+            {
+                return $"HĐNT đang hiệu lực: {fa.AgreementNumber} (đến {fa.EffectiveTo.ToLocalTime():dd/MM/yyyy HH:mm})";
+            }
+            if (_loadedDetail?.Request.FrameworkAgreementNumber is { } existingNum)
+            {
+                return $"Đang gắn HĐNT: {existingNum}";
+            }
+            return "Khách hàng chưa có hợp đồng nguyên tắc hiệu lực.";
+        }
+    }
+
+    private async Task LoadActiveAgreementAsync(long? customerId)
+    {
+        var version = ++_agreementVersion;
+        if (_regularCustomerClient is null || customerId is not { } id || id <= 0)
+        {
+            ActiveAgreement = null;
+            return;
+        }
+
+        try
+        {
+            var active = await _regularCustomerClient.GetActiveAgreementAsync(id);
+            if (version != _agreementVersion || SelectedCustomerId != id) return;
+            ActiveAgreement = active;
+        }
+        catch (Exception)
+        {
+            if (version == _agreementVersion) ActiveAgreement = null;
+        }
+    }
+
     public long? SelectedCustomerId
     {
         get => _selectedCustomerId;
@@ -109,6 +184,13 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
         {
             if (SetProperty(ref _selectedCustomerId, value))
             {
+                if (_initialized)
+                {
+                    _frameworkAgreementChanged = false;
+                    _useFrameworkAgreement = _requestId.HasValue ? null : false;
+                    OnPropertyChanged(nameof(UseFrameworkAgreement));
+                }
+                _ = LoadActiveAgreementAsync(value);
                 NotifyEditorStateChanged();
             }
         }
@@ -221,11 +303,11 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
                     cancellationToken);
 
                 if (detail.Request.Status != "Draft"
-                    || detail.Request.SourceType is not ("Manual" or "Excel")
+                    || detail.Request.SourceType is not ("Manual" or "Excel" or "FixedForm")
                     || detail.Request.RequestType != "Normal")
                 {
                     throw new AuthenticationApiException(
-                        "Chỉ mở sửa yêu cầu thường từ thủ công hoặc Excel đang là nháp.");
+                        "Chỉ mở sửa yêu cầu thường đang ở trạng thái nháp.");
                 }
             }
 
@@ -287,8 +369,13 @@ public sealed partial class TransportRequestEditorViewModel : BaseViewModel
             _rowVersion = detail?.Request.RowVersion;
             _requestCode = detail?.Request.RequestCode ?? string.Empty;
             _originalLotCount = cargoItems.Length;
+            _frameworkAgreementChanged = false;
+            _useFrameworkAgreement = detail is null ? false : null;
 
             SelectedCustomerId = detail?.Request.CustomerId;
+            OnPropertyChanged(nameof(UseFrameworkAgreement));
+            OnPropertyChanged(nameof(HasFrameworkAgreementOption));
+            OnPropertyChanged(nameof(FrameworkAgreementSummaryText));
 
             RequestedPickupText = FormatEditorTime(
                 detail?.RequestedPickupAt);

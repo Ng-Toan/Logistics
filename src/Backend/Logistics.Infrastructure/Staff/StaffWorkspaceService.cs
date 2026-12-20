@@ -103,10 +103,10 @@ internal sealed class StaffWorkspaceService(LogisticsDbContext db, IStaffWorkflo
                      .Select(r => new { r.Id, r.QuotationId, r.Quotation.QuotationNumber, r.ResponseType, r.RespondedAt }).ToListAsync(ct))
             Event("quote", reply.QuotationId, reply.QuotationNumber, $"reply:{reply.Id}",
                 reply.ResponseType switch { CustomerResponseType.Accepted => "Khách đã chấp nhận báo giá", CustomerResponseType.Rejected => "Khách đã từ chối báo giá", _ => "Khách đề nghị chỉnh sửa báo giá" }, null, reply.RespondedAt);
-        foreach (var p in await db.PaymentTransactions.AsNoTracking().Where(p => contracts.Select(c => c.Id).Contains(p.ContractId)
+        foreach (var p in await db.PaymentTransactions.AsNoTracking().Where(p => p.ContractId.HasValue && contracts.Select(c => c.Id).Contains(p.ContractId.Value)
                      && p.Purpose == PaymentPurpose.Deposit && p.Status == PaymentStatus.Success
                      && p.AmountComparisonStatus == AmountComparisonStatus.Exact && p.ExpectedAmount == p.PaidAmount && p.PaidAt != null)
-                     .Select(p => new { p.Id, p.ContractId, p.PaidAt }).ToListAsync(ct))
+                     .Select(p => new { p.Id, ContractId = p.ContractId!.Value, p.PaidAt }).ToListAsync(ct))
         {
             var code = await contracts.Where(c => c.Id == p.ContractId).Select(c => c.ContractNumber).SingleAsync(ct);
             Event("contract", p.ContractId, code, $"deposit:{p.Id}", "Hợp đồng đã nhận cọc", null, p.PaidAt);

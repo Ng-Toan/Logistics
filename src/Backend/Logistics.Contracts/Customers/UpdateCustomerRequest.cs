@@ -28,6 +28,8 @@ public sealed class UpdateCustomerRequest : IValidatableObject
 
     public bool? IsActive { get; init; }
 
+    public bool? IsRegular { get; init; }
+
     [Required]
     [Range(typeof(long), "0", "9223372036854775807")]
     public long? RowVersion { get; init; }

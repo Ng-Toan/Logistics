@@ -21,6 +21,8 @@ public interface ITripApiClient
     Task<IReadOnlyList<TripSummaryResponse>> ListAsync(CancellationToken token = default);
     Task<TripDetailResponse> GetAsync(long id, CancellationToken token = default);
     Task<TripDetailResponse> CreateAsync(CreateTripRequest input, CancellationToken token = default);
+    Task<TripDetailResponse> CancelFrameworkAsync(long id, CancelFrameworkTripRequest input, CancellationToken token = default)
+        => throw new NotSupportedException();
     Task<TripDetailResponse> UpdateTimeAsync(long id, UpdateTripTimeRequest input, CancellationToken token = default);
     Task<PlanningResult> PlanningPreviewAsync(long id, CancellationToken token = default) => throw new NotSupportedException();
     Task<TripPlanningReadResponse> PlanningAsync(long id, CancellationToken token = default) => throw new NotSupportedException();

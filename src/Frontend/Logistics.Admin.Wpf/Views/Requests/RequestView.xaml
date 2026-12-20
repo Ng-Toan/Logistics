@@ -184,6 +184,7 @@
                             <ContextMenu Background="White" Foreground="#172033">
                                 <MenuItem Header="Nhập thủ công" Click="CreateDraft_Click"/>
                                 <MenuItem Header="Nhập từ Excel" Click="ImportExcel_Click"/>
+                                <MenuItem Header="Tạo từ mẫu khách quen" Click="CreateFromTemplate_Click"/>
                                 <Separator/>
                                 <MenuItem Header="Tải mẫu Excel" Click="DownloadExcelTemplate_Click"/>
                             </ContextMenu>
@@ -245,6 +246,19 @@
 						</Button.Style>
 					</Button>
 
+                    <Button x:Name="CloneRequestButton" Tag="Copy24" Content="Nhân bản"
+                            Height="38" Padding="16,0" Margin="0,0,8,6" Click="CloneRequest_Click">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource RequestListToolbarButton}">
+                                <Setter Property="IsEnabled" Value="False"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ExcelImport.IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding SelectedRequest.RequestType}" Value="Normal"><Setter Property="IsEnabled" Value="True"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button Visibility="{Binding AdminVisibility}" x:Name="ApproveRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Checkmark24" Content="Chấp nhận" IsEnabled="{Binding CanReview}" Click="Approve_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một yêu cầu Chờ duyệt và làm mới dữ liệu trước khi xử lý."/>
                     <Button Visibility="{Binding AdminVisibility}" x:Name="RejectRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Dismiss24" Content="Từ chối" IsEnabled="{Binding CanReview}" Click="Reject_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chỉ Admin được từ chối yêu cầu Chờ duyệt."/>
                     <Button Visibility="{Binding AdminVisibility}" x:Name="DeleteDraftRequest" Style="{StaticResource RequestListToolbarButton}" Tag="Delete24" Content="Xóa nháp" IsEnabled="{Binding CanDeleteDraft}" Click="DeleteDraft_Click" ToolTipService.ShowOnDisabled="True" ToolTip="Chọn một bản nháp. Dữ liệu vẫn được giữ trong hệ thống."/>
@@ -394,6 +408,29 @@
                                 <DataTemplate>
                                     <Border Style="{StaticResource RequestStateBadge}" ToolTip="{Binding StatusText}">
                                         <TextBlock Text="{Binding StatusText}" Style="{StaticResource RequestStateText}"/>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="HĐNT" Width="125" MinWidth="95">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Height="26" CornerRadius="6" Padding="8,0" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#F1F5F9"/>
+                                                <Setter Property="BorderBrush" Value="#CBD5E1"/>
+                                                <Setter Property="TextElement.Foreground" Value="#475569"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFastTrack}" Value="True">
+                                                        <Setter Property="Background" Value="#DBEAFE"/>
+                                                        <Setter Property="BorderBrush" Value="#93C5FD"/>
+                                                        <Setter Property="TextElement.Foreground" Value="#1D4ED8"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding FastTrackBadgeText}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                     </Border>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>

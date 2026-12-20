@@ -3,7 +3,7 @@ using Logistics.Contracts.TransportRequests;
 namespace Logistics.Admin.Wpf.Services;
 
 public enum RequestReviewAction { Approve, Reject, DeleteDraft }
-public sealed record RequestReviewTarget(long Id,string Code,long Version,string Status,string RequestType);
+public sealed record RequestReviewTarget(long Id,string Code,long Version,string Status,string RequestType,bool IsFastTrack=false);
 public sealed record RequestReviewChange(long Id,TransportRequestDetailResponse? Detail,bool Deleted,string Message);
 
 // UI-thread scoped notifications; singleton across list/detail, never touches an editor.
@@ -37,12 +37,22 @@ public sealed class RequestReviewCoordinator(ITransportRequestApiClient api,IAut
     }
     public async Task<TransportRequestDetailResponse> ReadAsync(long id)
     {var revision=Revision;var detail=await api.GetByIdAsync(id);ReadSucceeded(id,revision);return detail;}
-    public async Task ExecuteAsync(RequestReviewTarget target,RequestReviewAction action,string reason,bool acknowledgment)
+    public Task<FastTrackPricingPreviewResponse> PreviewFastTrackPricingAsync(long id, long? vehicleTypeId, CancellationToken ct = default)
+        => api.GetFastTrackPricingPreviewAsync(id, vehicleTypeId, ct);
+
+    public async Task ExecuteAsync(RequestReviewTarget target,RequestReviewAction action,string reason,bool acknowledgment,string? routePricingReceipt=null)
     {
         TransportRequestDetailResponse? detail=null;bool deleted=action==RequestReviewAction.DeleteDraft;
         switch(action)
         {
-            case RequestReviewAction.Approve: detail=await api.ApproveAsync(target.Id,new(){RowVersion=target.Version,AcknowledgeOutsideWarning=acknowledgment});break;
+            case RequestReviewAction.Approve:
+                detail=await api.ApproveAsync(target.Id,new()
+                {
+                    RowVersion=target.Version,
+                    AcknowledgeOutsideWarning=acknowledgment,
+                    RoutePricingReceipt=routePricingReceipt
+                });
+                break;
             case RequestReviewAction.Reject: detail=await api.RejectAsync(target.Id,new(){RowVersion=target.Version,Reason=reason});break;
             case RequestReviewAction.DeleteDraft: await api.DeleteDraftAsync(target.Id,target.Version);break;
         }

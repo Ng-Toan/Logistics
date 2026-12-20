@@ -5,6 +5,7 @@ namespace Logistics.Domain.Entities;
 public class Quotation : IInternalReviewDocument
 {
     public long Id { get; set; }
+    public string? DocumentBrandingJson { get; set; }
     public long? CreatedByAccountId { get; set; }
     public InternalReviewStatus InternalReviewStatus { get; set; }
     public long? InternalReviewSubmittedBy { get; set; }

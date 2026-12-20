@@ -187,7 +187,7 @@ public sealed class DashboardLiveRow(DashboardLiveTrip source, TimeProvider cloc
     public DashboardLiveTrip Source { get; } = source;
     public string Name => Source.DriverName ?? Source.TripCode;
     public string SourceLabel => Source.Position == null ? "Chưa có GPS" : Source.Position.IsSimulated ? "GPS mô phỏng" : "GPS thiết bị";
-    public bool IsStale => Source.Position != null && clock.GetUtcNow() - Source.Position.RecordedAt > TimeSpan.FromSeconds(90);
+    public bool IsStale => Source.Position != null && clock.GetUtcNow() - Source.Position.RecordedAt > TimeSpan.FromSeconds(Source.GpsStaleSeconds);
     public string Freshness => Source.Position == null ? "Chưa có vị trí" : IsStale ? "Vị trí đã cũ" : "Vị trí mới";
     public string RecordedTime => Source.Position?.RecordedAt.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm:ss") ?? "—";
     public void UpdateAge() { OnPropertyChanged(nameof(Freshness)); OnPropertyChanged(nameof(IsStale)); }

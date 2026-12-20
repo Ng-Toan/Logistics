@@ -31,8 +31,13 @@ public partial class NotificationView : UserControl
             lifetime?.Cancel(); _viewModel.Deactivate(); lifetime?.Dispose();
         };
     }
-    private Task WithLifetime(Func<CancellationToken, Task> action) => _lifetime is { } lifetime
-        ? action(lifetime.Token) : Task.CompletedTask;
+    private async Task WithLifetime(Func<CancellationToken, Task> action) {
+        if(_lifetime is not {} lifetime)return;
+        var token=lifetime.Token;
+        await action(token);
+        if(token.IsCancellationRequested)return;
+        await SettingsRefreshInterval.ApplyAsync(_timer,token);
+    }
     private async void ApplyFilters_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.ApplyFiltersAsync);
     private async void Reload_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.RefreshAsync);
     private async void Previous_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.PreviousAsync);
