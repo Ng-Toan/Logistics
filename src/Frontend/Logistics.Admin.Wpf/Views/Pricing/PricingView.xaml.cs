@@ -32,10 +32,12 @@ public partial class PricingView : UserControl
     private bool IsHandling => HandlingTab.IsChecked == true;
 
     public PricingView() : this(null) { }
-    internal PricingView(Log37ApiClient? api, TimeProvider? clock = null)
+    internal PricingView(Log37ApiClient? api, TimeProvider? clock = null, bool readOnly = false)
     {
         _api = api; _clock = clock ?? TimeProvider.System;
         InitializeComponent();
+        if (readOnly || (api is null && Application.Current is App && WorkspaceAccess.IsStaff(App.Services.GetRequiredService<IAuthenticationSession>())))
+            UpdatePriceButton.Visibility = Visibility.Collapsed;
         RouteTab.GroupName = HandlingTab.GroupName = "Pricing-" + Guid.NewGuid().ToString("N");
         _initialized = true;
         Loaded += async (_, _) => await LoadAsync();

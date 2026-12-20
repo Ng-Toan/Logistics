@@ -85,6 +85,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
+                    <DataGridTextColumn x:Name="StaffReturnReasonColumn" Visibility="Collapsed" Header="Lý do trả lại" Binding="{Binding InternalReview.ReturnReason}" Width="240" ElementStyle="{StaticResource CellText}" />
                     <DataGridTextColumn Header="Phiên bản" Binding="{Binding VersionNumber}" Width="90" ElementStyle="{StaticResource CenterText}" />
                     <DataGridTextColumn Header="Tổng tiền (VND)" Binding="{Binding TotalAmount, StringFormat='{}{0:#,##0.##}'}" Width="150" MinWidth="125" ElementStyle="{StaticResource NumberText}" />
                 </DataGrid.Columns>

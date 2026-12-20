@@ -391,6 +391,9 @@
                     </DataGrid.CellStyle>
 
 					<DataGrid.Columns>
+                        <DataGridTextColumn x:Name="StaffRejectionColumn" Visibility="Collapsed" Header="Lý do từ chối" Binding="{Binding RejectionReason}" Width="240" MinWidth="170">
+                            <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Foreground" Value="#9A4D00"/></Style></DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
 						<DataGridTextColumn Header="Mã yêu cầu"
                                             Binding="{Binding RequestCode}"
                                             Width="140" MinWidth="105" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource CellEditor}"/>

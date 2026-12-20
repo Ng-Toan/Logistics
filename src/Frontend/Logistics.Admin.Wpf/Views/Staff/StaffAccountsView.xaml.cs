@@ -10,6 +10,7 @@ public partial class StaffAccountsView : UserControl
 {
     private readonly StaffAccountsApiClient _api;
     private bool _busy;
+    private StaffAccountResponse[] _accounts = [];
     public StaffAccountsView(StaffAccountsApiClient api)
     {
         InitializeComponent();
@@ -23,38 +24,7 @@ public partial class StaffAccountsView : UserControl
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var username = new TextBox { MaxLength = 100 };
-        var password = new PasswordBox { MaxLength = 128 };
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var create = new Button { Content = "Tạo tài khoản", IsDefault = true, Margin = new Thickness(0, 12, 0, 0) };
-        var form = new StackPanel { Margin = new Thickness(20) };
-        form.Children.Add(new TextBlock { Text = "Tên đăng nhập" });
-        form.Children.Add(username);
-        form.Children.Add(new TextBlock { Text = "Mật khẩu tạm (ít nhất 12 ký tự)", Margin = new Thickness(0, 8, 0, 0) });
-        form.Children.Add(password);
-        form.Children.Add(error);
-        form.Children.Add(create);
-        var dialog = new Window { Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Title = "Tạo tài khoản nhân viên", Width = 420, SizeToContent = SizeToContent.Height, Content = form };
-        dialog.Closing += (_, args) => args.Cancel = !form.IsEnabled;
-        create.Click += async (_, _) =>
-        {
-            if (username.Text.Trim().Length < 3 || password.Password.Length < 12)
-            {
-                error.Text = "Tên đăng nhập cần ít nhất 3 ký tự và mật khẩu tạm cần ít nhất 12 ký tự.";
-                return;
-            }
-            form.IsEnabled = false;
-            try
-            {
-                await _api.CreateAsync(new(username.Text.Trim(), password.Password));
-                password.Clear();
-                form.IsEnabled = true;
-                dialog.DialogResult = true;
-            }
-            catch (Exception failure) { error.Text = failure.Message; }
-            finally { form.IsEnabled = true; }
-        };
+        var dialog = new StaffEditorWindow(_api) { Owner = Window.GetWindow(this) };
         if (dialog.ShowDialog() == true) await RunAsync();
     }
 
@@ -68,6 +38,8 @@ public partial class StaffAccountsView : UserControl
         AccountAction.Tag = locked ? "LockOpen24" : "LockClosed24";
         AccountAction.IsEnabled = !_busy && row?.Status is "ACTIVE" or "LOCKED";
         CreateButton.IsEnabled = ReloadButton.IsEnabled = !_busy;
+        EditButton.IsEnabled = !_busy && row is not null;
+        ResetButton.IsEnabled = !_busy && row?.Status == "ACTIVE";
     }
 
     private async void AccountAction_Click(object sender, RoutedEventArgs e)
@@ -83,9 +55,43 @@ public partial class StaffAccountsView : UserControl
             if (unlock)
             {
                 var result = await _api.UnlockAsync(row.AccountId, dialog.Reason!);
-                MessageBox.Show(Window.GetWindow(this), $"Mật khẩu tạm mới: {result.TemporaryPassword}", title);
+                new StaffCredentialsWindow(row.Username, result.TemporaryPassword) { Owner = Window.GetWindow(this) }.ShowDialog();
             }
             else await _api.LockAsync(row.AccountId, dialog.Reason!);
+        });
+    }
+
+    private void Search_Changed(object sender, TextChangedEventArgs e) => ApplyFilter();
+    private void Status_SelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyFilter();
+    private void ApplyFilter()
+    {
+        if (Rows is null || Search is null || StatusFilter is null) return;
+        var selected = (Rows.SelectedItem as StaffAccountResponse)?.AccountId;
+        var search = Search.Text.Trim();
+        var status = (StatusFilter.SelectedItem as ComboBoxItem)?.Tag as string;
+        var filtered = _accounts.Where(a => (string.IsNullOrEmpty(status) || a.Status == status)
+            && $"{a.StaffCode} {a.FullName} {a.Username} {a.Phone} {a.Email}".Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        Rows.ItemsSource = filtered;
+        Rows.SelectedItem = filtered.FirstOrDefault(a => a.AccountId == selected);
+        if (EmptyState is not null)
+        {
+            EmptyState.Text = _accounts.Length == 0 ? "Chưa có tài khoản nhân viên" : "Không tìm thấy nhân viên phù hợp";
+            EmptyState.Visibility = filtered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+    private async void Edit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || Rows.SelectedItem is not StaffAccountResponse row) return;
+        if (new StaffEditorWindow(_api, row) { Owner = Window.GetWindow(this) }.ShowDialog() == true) await RunAsync();
+    }
+    private async void Reset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || Rows.SelectedItem is not StaffAccountResponse { Status: "ACTIVE" } row) return;
+        if (MessageBox.Show(Window.GetWindow(this), $"Cấp lại mật khẩu tạm cho {row.Username}?", "Cấp lại mật khẩu", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        var command = Guid.NewGuid();
+        await RunAsync(async () => {
+            var result = await _api.ResetAsync(row.AccountId, new(row.RowVersion, command));
+            new StaffCredentialsWindow(row.Username, result.TemporaryPassword) { Owner = Window.GetWindow(this) }.ShowDialog();
         });
     }
 
@@ -101,13 +107,14 @@ public partial class StaffAccountsView : UserControl
             if (change is not null) await change();
             var selectedId = (Rows.SelectedItem as StaffAccountResponse)?.AccountId;
             var accounts = await _api.ListAsync();
-            Rows.ItemsSource = accounts;
-            Rows.SelectedItem = accounts.FirstOrDefault(account => account.AccountId == selectedId);
+            _accounts = accounts;
+            ApplyFilter();
             Feedback.Text = accounts.Length == 0 ? "" : $"Đã tải {accounts.Length} tài khoản nhân viên.";
-            EmptyState.Text = "Chưa có tài khoản nhân viên";
-            EmptyState.Visibility = accounts.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        catch (Exception error) { Feedback.Text = error.Message; }
+        catch (AuthenticationApiException error) { Feedback.Text = error.Message; }
+        catch (Exception) { Feedback.Text = change is null
+            ? "Không tải được danh sách. Dữ liệu trước đó được giữ lại; bấm Làm mới để thử lại."
+            : "Chưa xác nhận được kết quả thao tác. Hãy tải lại danh sách trước khi thực hiện tiếp."; }
         finally
         {
             _busy = false;

@@ -31,7 +31,8 @@ public sealed class QuotationListViewModel : BaseViewModel
         DetailCommand = new(LoadDetailAsync, () => !IsBusy && Selected is not null);
         SendCommand = new(() => DispatchAsync(false), () => CanPublish);
         DeliveryCommand = new(LoadDeliveryAsync, () => !IsBusy && !IsStaff && Detail is not null);
-        StatusOptions = Statuses.Select(status => new RequestStatusOption(status, Views.Quotes.QuoteStatusConverter.Label(status))).ToArray();
+        StatusOptions = Statuses.Select(status => new RequestStatusOption(status, Views.Quotes.QuoteStatusConverter.Label(status)))
+            .Concat(IsStaff ? StaffReviewFilters.Options : []).ToArray();
     }
     public ObservableCollection<QuotationSummaryResponse> Items { get; } = [];
     public string[] Statuses { get; } = ["", "Draft", "Sent", "Accepted", "Rejected", "RevisionRequested", "Superseded"];

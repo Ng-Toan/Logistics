@@ -10,6 +10,10 @@ public sealed class StaffAccountsApiClient(HttpClient http, IAuthenticationSessi
     public Task<StaffAccountResponse[]> ListAsync() => ReadAsync<StaffAccountResponse[]>(HttpMethod.Get, "");
     public Task<StaffAccountResponse> CreateAsync(CreateStaffRequest input) =>
         ReadAsync<StaffAccountResponse>(HttpMethod.Post, "", input);
+    public Task<StaffAccountResponse> UpdateAsync(long id, UpdateStaffProfileRequest input) =>
+        ReadAsync<StaffAccountResponse>(HttpMethod.Put, $"/{id}", input);
+    public Task<StaffAccountUnlockResponse> ResetAsync(long id, ResetStaffPasswordRequest input) =>
+        ReadAsync<StaffAccountUnlockResponse>(HttpMethod.Post, $"/{id}/reset-password", input);
     public Task<StaffAccountResponse> LockAsync(long id, string reason) =>
         ReadAsync<StaffAccountResponse>(HttpMethod.Post, $"/{id}/lock", new StaffAccountChangeRequest(reason));
     public Task<StaffAccountUnlockResponse> UnlockAsync(long id, string reason) =>

@@ -36,6 +36,7 @@ namespace Logistics.Admin.Wpf
         private readonly IDashboardApiClient? _dashboardApiClient;
         private readonly DashboardLiveServices? _dashboardLiveServices;
         private readonly INotificationApiClient? _notificationApiClient;
+        private readonly StaffWorkspaceApiClient? _staffWorkspaceApiClient;
         private Button? _activeMenu;
         private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
         private bool _simulationEnabled;
@@ -48,7 +49,8 @@ namespace Logistics.Admin.Wpf
             IAuthenticationSession authenticationSession,
             IDashboardApiClient? dashboardApiClient = null,
             DashboardLiveServices? dashboardLiveServices = null,
-            INotificationApiClient? notificationApiClient = null)
+            INotificationApiClient? notificationApiClient = null,
+            StaffWorkspaceApiClient? staffWorkspaceApiClient = null)
         {
             InitializeComponent();
 
@@ -57,6 +59,7 @@ namespace Logistics.Admin.Wpf
             _dashboardApiClient = dashboardApiClient;
             _dashboardLiveServices = dashboardLiveServices;
             _notificationApiClient = notificationApiClient;
+            _staffWorkspaceApiClient = staffWorkspaceApiClient;
             AiAssistantButton.Visibility = authenticationSession.Role == "Admin" ? Visibility.Visible : Visibility.Collapsed;
             Closed += (_, _) => ClearAiAssistant();
             SizeChanged += (_, _) => { if (AiPanelColumn.Width.Value > 0) AiPanelColumn.Width = new GridLength(Math.Min(480, ActualWidth * 0.42)); };
@@ -74,7 +77,7 @@ namespace Logistics.Admin.Wpf
             }
             ApplyNavigationFilter();
             if (WorkspaceAccess.IsStaff(authenticationSession))
-                Customer_Click(this, new RoutedEventArgs());
+                { InitializeStaffWorkspace(); ShowStaffDashboard(); }
             else
                 ShowDashboard();
             Loaded+=async(_,_)=>{await RefreshSimulationCapability();_simulationCapabilityTimer.Start();};
@@ -89,7 +92,9 @@ namespace Logistics.Admin.Wpf
             if(button==FinalPaymentButton||button==RedeliveryButton)return _authenticationSession.Role=="Admin";
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
             return !WorkspaceAccess.IsStaff(_authenticationSession)
-                || button == CustomerButton || button == RegularCustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
+                || button == DashboardButton || button == NotificationButton || button == PricingButton || button == IncidentButton
+                || button == CustomerButton || button == RegularCustomerButton || button == RequestButton
+                || button == QuoteButton || button == ContractButton || button == TripButton;
         }
         private async Task RefreshSimulationCapability()
         {
@@ -118,7 +123,9 @@ namespace Logistics.Admin.Wpf
 
         private void StaffSessionEnded(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
         {
-            if (_authenticationSession.IsAuthenticated || Application.Current.MainWindow != this) return;
+            if (_authenticationSession.IsAuthenticated) return;
+            StopStaffWorkspace();
+            if (Application.Current?.MainWindow != this) return;
             MainContent.Content = null;
             OpenLoginAndClose();
         });
@@ -266,6 +273,7 @@ namespace Logistics.Admin.Wpf
 
         private void ShowDashboard()
         {
+            if (WorkspaceAccess.IsStaff(_authenticationSession)) { ShowStaffDashboard(); return; }
             ShowPage(
                 () =>
                 {
@@ -300,6 +308,7 @@ namespace Logistics.Admin.Wpf
             object sender,
             RoutedEventArgs e)
         {
+            if (WorkspaceAccess.IsStaff(_authenticationSession)) { ShowStaffNotifications(); return; }
             ShowPage(
                 () =>
                 {
@@ -346,7 +355,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                () => new PricingView(),
+                () => new PricingView(null, null, readOnly: WorkspaceAccess.IsStaff(_authenticationSession)),
                 "Bảng giá",
                 PricingButton);
         }
@@ -421,7 +430,7 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                () => new IncidentView(App.Services.GetRequiredService<IIncidentApiClient>(), App.Services.GetRequiredService<ITripApiClient>()),
+                () => new IncidentView(App.Services.GetRequiredService<IIncidentApiClient>(), App.Services.GetRequiredService<ITripApiClient>(), readOnly: WorkspaceAccess.IsStaff(_authenticationSession)),
                 "Sự cố & giao lại",
                 IncidentButton);
         }

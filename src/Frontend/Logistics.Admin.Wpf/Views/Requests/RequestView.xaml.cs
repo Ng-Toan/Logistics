@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Logistics.Admin.Wpf.ViewModels;
@@ -25,6 +25,7 @@ public partial class RequestView : UserControl
         InitializeComponent();
 
         _viewModel = viewModel;
+        StaffRejectionColumn.Visibility = viewModel.IsStaff ? Visibility.Visible : Visibility.Collapsed;
 
         DataContext = _viewModel;
         _viewModel.ExcelImport.AlertRequested += message => MessageBox.Show(Window.GetWindow(this), message, "Nhập Excel", MessageBoxButton.OK, MessageBoxImage.Warning);

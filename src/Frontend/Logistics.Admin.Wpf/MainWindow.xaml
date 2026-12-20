@@ -30,7 +30,7 @@
                 <ui:ControlsDictionary/>
             </ui:TitleBar.Resources>
             <ui:TitleBar.Icon>
-                <ui:SymbolIcon Symbol="ArrowUpRight24" Foreground="{StaticResource PrimaryBrush}"/>
+                <ui:SymbolIcon Symbol="ArrowUpRight24" Foreground="{DynamicResource PrimaryBrush}"/>
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
@@ -62,7 +62,7 @@
                                 Style="{StaticResource WorkspaceNavigationButton}" Click="StaffAccounts_Click"/>
                         <Button x:Name="SettingsButton" Content="Cấu hình hệ thống" Tag="Settings24"
                                 Style="{StaticResource WorkspaceNavigationButton}" Click="Settings_Click"/>
-                        <Button Style="{StaticResource WorkspaceToolbarButton}" Padding="4,3" Margin="0,4,0,0"
+                        <Button x:Name="ProfileButton" Style="{StaticResource WorkspaceToolbarButton}" Padding="4,3" Margin="0,4,0,0"
                                 HorizontalContentAlignment="Stretch" ToolTip="Hồ sơ quản trị"
                                 AutomationProperties.Name="Hồ sơ quản trị" Click="OpenProfile_Click">
                             <Grid>
@@ -70,9 +70,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource PrimaryLightBrush}">
+                                <Border Width="26" Height="26" CornerRadius="13" Background="{DynamicResource PrimaryLightBrush}">
                                     <TextBlock x:Name="AdminInitialsText" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Foreground="{StaticResource PrimaryBrush}" FontWeight="SemiBold"/>
+                                               Foreground="{DynamicResource PrimaryBrush}" FontWeight="SemiBold"/>
                                 </Border>
                                 <StackPanel x:Name="AdminIdentity" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                     <TextBlock x:Name="AdminNameText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -241,7 +241,7 @@
                             </Grid.ColumnDefinitions>
 
                             <TextBlock
-                                Text="Hồ sơ quản trị"
+                                x:Name="ProfileHeading" Text="Hồ sơ quản trị"
                                 FontSize="24"
                                 FontWeight="SemiBold"
                                 Foreground="#172033"
@@ -290,7 +290,7 @@
                                     Text="AD"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
-                                    Foreground="{StaticResource PrimaryBrush}"
+                                    Foreground="{DynamicResource PrimaryBrush}"
                                     FontSize="11"
                                     FontWeight="SemiBold"/>
 
@@ -353,15 +353,44 @@
                             <StackPanel Grid.Column="2">
 
                                 <TextBlock
-                                    Text="Phiên"
+                                    x:Name="ProfileInfoLabel" Text="Phiên"
                                     Foreground="#8090A8"
                                     FontSize="12"/>
 
                                 <TextBlock
-                                    Text="Đã xác thực bằng JWT"
+                                    x:Name="StaffProfileText" TextWrapping="Wrap" Text="Đã xác thực bằng JWT"
                                     Margin="0,12,0,0"
                                     FontSize="15"
                                     Foreground="#344054"/>
+
+                                <Grid x:Name="StaffProfileGrid" Visibility="Collapsed" Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Mã nhân viên" Foreground="#64748B" FontSize="12" Margin="0,0,8,8"/>
+                                    <TextBlock x:Name="StaffCodeValue" Grid.Row="0" Grid.Column="1" Text="Chưa cập nhật" Foreground="#172033" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Bộ phận" Foreground="#64748B" FontSize="12" Margin="0,0,8,8"/>
+                                    <TextBlock x:Name="StaffDepartmentValue" Grid.Row="1" Grid.Column="1" Text="Chưa cập nhật" Foreground="#172033" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Chức danh" Foreground="#64748B" FontSize="12" Margin="0,0,8,8"/>
+                                    <TextBlock x:Name="StaffJobTitleValue" Grid.Row="2" Grid.Column="1" Text="Chưa cập nhật" Foreground="#172033" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Số điện thoại" Foreground="#64748B" FontSize="12" Margin="0,0,8,8"/>
+                                    <TextBlock x:Name="StaffPhoneValue" Grid.Row="3" Grid.Column="1" Text="Chưa cập nhật" Foreground="#172033" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Email" Foreground="#64748B" FontSize="12" Margin="0,0,8,0"/>
+                                    <TextBlock x:Name="StaffEmailValue" Grid.Row="4" Grid.Column="1" Text="Chưa cập nhật" Foreground="#172033" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+                                </Grid>
 
                                 <Border
                                     Height="1"

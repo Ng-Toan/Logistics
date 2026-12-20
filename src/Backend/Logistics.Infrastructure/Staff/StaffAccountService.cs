@@ -23,7 +23,8 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
     {
         await EnsureAdmin(ct);
         var rows = await Staff.AsNoTracking().OrderBy(a => a.Username).ToArrayAsync(ct);
-        return rows.Select(Summary).ToArray();
+        var profiles = await db.StaffProfiles.AsNoTracking().ToDictionaryAsync(p => p.AccountId, ct);
+        return rows.Select(a => Summary(a, profiles.GetValueOrDefault(a.Id))).ToArray();
     }
 
     public async Task<StaffAccountResponse> ReadAsync(long id, CancellationToken ct)
@@ -31,16 +32,24 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
         await EnsureAdmin(ct);
         var row = await Staff.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct)
             ?? throw new NotFoundException("Không tìm thấy tài khoản Staff.");
-        return Summary(row);
+        return Summary(row, await db.StaffProfiles.AsNoTracking().SingleOrDefaultAsync(p => p.AccountId == id, ct));
     }
 
     public async Task<StaffAccountResponse> CreateAsync(CreateStaffRequest input, CancellationToken ct)
     {
         await EnsureAdmin(ct);
-        var username = input.Username.Trim();
-        if (username.Length is < 3 or > 100 || input.TemporaryPassword.Length is < 12 or > 128
-            || string.IsNullOrWhiteSpace(input.TemporaryPassword))
-            throw new BadRequestException("Tên đăng nhập hoặc mật khẩu tạm không hợp lệ.");
+        if (StaffInputValidation.ValidateUsername(input.Username, out var username) is { } userError)
+            throw new BadRequestException(userError);
+        if (StaffInputValidation.ValidateTemporaryPassword(input.TemporaryPassword) is { } passwordError)
+            throw new BadRequestException(passwordError);
+        StaffProfileInput? validatedProfile = null;
+        if (input.Profile is not null)
+        {
+            var profileCheck = StaffInputValidation.ValidateProfile(input.Profile);
+            if (!profileCheck.IsValid)
+                throw new BadRequestException(profileCheck.FirstError!);
+            validatedProfile = profileCheck.NormalizedProfile;
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = clock.GetUtcNow();
         var account = new Account { Username = username, Role = AccountRole.Staff, CreatedAt = now, UpdatedAt = now };
@@ -51,11 +60,86 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
         {
             throw new ConflictException("Tên đăng nhập đã được sử dụng.");
         }
+        StaffProfile? profile = null;
+        if (validatedProfile is not null)
+        {
+            profile = new StaffProfile { AccountId = account.Id, StaffCode = $"NV-{account.Id:D6}" };
+            ApplyValidatedProfile(profile, validatedProfile, now);
+            db.StaffProfiles.Add(profile);
+        }
         StaffScope.Audit(db, actor, now, "ACCOUNT", account.Id, "STAFF_ACCOUNT_CREATED",
             new { afterStatus = "ACTIVE", afterVersion = account.RowVersion });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return Summary(account);
+        return Summary(account, profile);
+    }
+
+    public async Task<StaffAccountResponse> UpdateAsync(long id, UpdateStaffProfileRequest input, CancellationToken ct)
+    {
+        await EnsureAdmin(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var account = await LockedStaff(id, ct);
+        var profile = await db.StaffProfiles.SingleOrDefaultAsync(p => p.AccountId == id, ct);
+        if ((profile?.RowVersion ?? 0) != input.RowVersion)
+            throw new ConflictException("Hồ sơ đã thay đổi. Hãy tải lại trước khi sửa.");
+        if (profile is null)
+        {
+            profile = new StaffProfile { AccountId = id, StaffCode = $"NV-{id:D6}" };
+            db.StaffProfiles.Add(profile);
+        }
+        ApplyProfile(profile, input.Profile, clock.GetUtcNow());
+        profile.RowVersion++;
+        StaffScope.Audit(db, actor, clock.GetUtcNow(), "ACCOUNT", id, "STAFF_PROFILE_UPDATED",
+            new { profile.StaffCode, profile.RowVersion });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Summary(account, profile);
+    }
+
+    public async Task<StaffAccountUnlockResponse> ResetPasswordAsync(long id, ResetStaffPasswordRequest input, CancellationToken ct)
+    {
+        await EnsureAdmin(ct);
+        if (input.CommandId == Guid.Empty) throw new BadRequestException("Thiếu mã thao tác.");
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var account = await LockedStaff(id, ct);
+        var command = input.CommandId.ToString("N");
+        if (await db.AuditLogs.AnyAsync(a => a.EntityType == "ACCOUNT" && a.EntityId == id
+                && a.Action == "STAFF_PASSWORD_RESET" && a.Reason == command, ct))
+            throw new ConflictException("Thao tác đã được xử lý. Tải lại tài khoản trước khi cấp lại mật khẩu.");
+        if (account.Status != AccountStatus.Active || account.RowVersion != input.RowVersion)
+            throw new ConflictException("Tài khoản đã thay đổi hoặc không hoạt động. Hãy tải lại.");
+        var now = clock.GetUtcNow();
+        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(18)) + "a!";
+        await SetTemporaryPassword(account, password, now, ct);
+        await db.RefreshTokens.Where(t => t.AccountId == id && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now)
+                .SetProperty(t => t.RevokeReason, "Admin cấp lại mật khẩu tạm."), ct);
+        StaffScope.Audit(db, actor, now, "ACCOUNT", id, "STAFF_PASSWORD_RESET", reason: command);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return new(await ReadAsync(id, ct), password);
+    }
+
+    private async Task<Account> LockedStaff(long id, CancellationToken ct) =>
+        await db.Accounts.FromSqlInterpolated($"SELECT * FROM public.accounts WHERE account_id={id} AND role='STAFF' FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw new NotFoundException("Không tìm thấy tài khoản Staff.");
+
+    private static void ApplyProfile(StaffProfile profile, StaffProfileInput input, DateTimeOffset now)
+    {
+        var check = StaffInputValidation.ValidateProfile(input);
+        if (!check.IsValid)
+            throw new BadRequestException(check.FirstError!);
+        ApplyValidatedProfile(profile, check.NormalizedProfile!, now);
+    }
+
+    private static void ApplyValidatedProfile(StaffProfile profile, StaffProfileInput input, DateTimeOffset now)
+    {
+        profile.FullName = input.FullName;
+        profile.Phone = input.Phone;
+        profile.Email = input.Email;
+        profile.Department = input.Department;
+        profile.JobTitle = input.JobTitle;
+        profile.UpdatedAt = now;
     }
 
     public async Task<StaffAccountResponse> LockAsync(long id, StaffAccountChangeRequest input, CancellationToken ct)
@@ -119,7 +203,8 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
             throw new ForbiddenException("Cần Admin đang hoạt động và chức năng Staff đã bật.");
     }
 
-    private static StaffAccountResponse Summary(Account account) => new(account.Id, account.Username,
+    private static StaffAccountResponse Summary(Account account, StaffProfile? profile = null) => new(account.Id, account.Username,
         account.Status.ToString().ToUpperInvariant(), account.MustChangePassword,
-        account.TemporaryPasswordExpiresAt, account.RowVersion);
+        account.TemporaryPasswordExpiresAt, account.RowVersion, profile?.StaffCode, profile?.FullName,
+        profile?.Phone, profile?.Email, profile?.Department, profile?.JobTitle, profile?.RowVersion ?? 0);
 }

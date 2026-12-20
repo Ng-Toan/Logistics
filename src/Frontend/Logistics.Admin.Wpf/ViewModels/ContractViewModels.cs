@@ -8,7 +8,7 @@ using Logistics.Contracts.Staff;
 
 namespace Logistics.Admin.Wpf.ViewModels;
 
-public sealed class ContractListViewModel(IContractApiClient api) : BaseViewModel
+public sealed class ContractListViewModel(IContractApiClient api, IAuthenticationSession? session = null) : BaseViewModel
 {
     public static IReadOnlyList<RequestStatusOption> StatusOptions { get; } =
     [
@@ -18,6 +18,9 @@ public sealed class ContractListViewModel(IContractApiClient api) : BaseViewMode
         new("SUPERSEDED", "Đã thay thế"), new("EXPIRED_UNPAID_DEPOSIT", "Hết hạn cọc")
     ];
 
+    public bool IsStaff => WorkspaceAccess.IsStaff(session);
+    public IReadOnlyList<RequestStatusOption> ReviewStatusOptions => IsStaff
+        ? StatusOptions.Concat(StaffReviewFilters.Options).ToArray() : StatusOptions;
     public ObservableCollection<ContractSummary> Items { get; } = [];
     private string _search="",_status="";
     public string Search { get=>_search;set{if(SetProperty(ref _search,value??""))OnPropertyChanged(nameof(CanSearch));} }
