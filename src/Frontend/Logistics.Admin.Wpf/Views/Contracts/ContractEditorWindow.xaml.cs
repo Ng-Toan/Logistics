@@ -21,6 +21,7 @@ public partial class ContractEditorWindow : Window
   QuotePicker.Visibility=model.Detail is null?Visibility.Visible:Visibility.Collapsed;
   Loaded+=async(_,_)=>
   {
+   await model.LoadDefaultsAsync();
    await model.LoadLimitsAsync();
    if(model.Detail is null&&!_initialQuotesLoaded)
    {

@@ -67,7 +67,10 @@ public partial class DashboardView : UserControl
     {
         var lifetime = _lifetime;
         if (lifetime == null) return;
-        await _viewModel.RefreshAsync(lifetime.Token);
+        var token=lifetime.Token;
+        await _viewModel.RefreshAsync(token);
+        if (!Current(lifetime)) return;
+        await SettingsRefreshInterval.ApplyAsync(_timer,token);
         if (!Current(lifetime)) return;
         await EnsureMapAsync(lifetime);
         if (!Current(lifetime) || !_viewModel.HasSnapshot || _live == null || _joining) return;

@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Logistics.Infrastructure.Quotations;
 
 public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadService read, TimeProvider clock, IStaffWorkflowActor? actor = null,
-    QuotationPricingService? pricing = null)
+    QuotationPricingService? pricing = null, Logistics.Application.Settings.ISystemSettingsReader? settings = null)
     : IQuotationDraftService
 {
     public async Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input, CancellationToken ct = default)
@@ -21,7 +21,9 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
         var calculated = QuotationAmountCalculator.Calculate(input);
         if (calculated.Errors.Count != 0) throw new ValidationException(calculated.Errors);
         var createdAt = clock.GetUtcNow();
-        var validUntil = QuotationValidity.AtCreation(createdAt, input.ValidUntil);
+        var configured = settings is null ? new Logistics.Contracts.Settings.SystemSettingsData() : await settings.ReadAsync(ct);
+        var brandingJson = System.Text.Json.JsonSerializer.Serialize(Logistics.Contracts.Settings.DocumentBranding.From(configured));
+        var validUntil = input.ValidUntil ?? createdAt.AddDays(configured.DefaultQuotationValidityDays);
         if (validUntil <= createdAt) throw Field("ValidUntil", "Hạn hiệu lực của nháp mới phải sau thời điểm tạo.");
         await using var tx = db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct) : null;
@@ -58,10 +60,10 @@ public sealed class QuotationDraftService(LogisticsDbContext db, IQuotationReadS
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO public.quotations
                   (quotation_id, quotation_number, request_id, pricing_rule_id, version_number, status,
-                   subtotal_amount, discount_amount, total_amount, valid_until, created_at, created_by_account_id, route_price_basis)
+                   subtotal_amount, discount_amount, total_amount, valid_until, created_at, created_by_account_id, route_price_basis, document_branding)
                 OVERRIDING SYSTEM VALUE
                 VALUES ({id}, {number}, {input.RequestId}, {input.PricingRuleId}, {version}, 'DRAFT',
-                        {total}, 0, {total}, {validUntil}, {createdAt}, {actor?.AccountId}, CAST({routeJson} AS jsonb))
+                        {total}, 0, {total}, {validUntil}, {createdAt}, {actor?.AccountId}, CAST({routeJson} AS jsonb), CAST({brandingJson} AS jsonb))
                 """, ct);
             var amounts = calculated.Lines.ToDictionary(i => i.ClientKey, i => i.Amount);
             foreach (var row in items)

@@ -47,6 +47,9 @@ public static class DependencyInjection
                 name: "postgresql");
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<Settings.SystemSettingsService>();
+        services.AddScoped<Settings.SettingsPreviewService>();
+        services.AddScoped<Logistics.Application.Settings.ISystemSettingsReader>(sp => sp.GetRequiredService<Settings.SystemSettingsService>());
         services.AddScoped<Logistics.Application.Dashboard.IDashboardReadService, Logistics.Infrastructure.Dashboard.DashboardReadService>();
         services.AddScoped<Logistics.Infrastructure.Dashboard.DashboardInsightsReader>();
         services.AddScoped<Logistics.Infrastructure.Notifications.OperationalAlertReader>();

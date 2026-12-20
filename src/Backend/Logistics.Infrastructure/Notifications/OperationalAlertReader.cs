@@ -13,11 +13,13 @@ public sealed record OperatingLocation(long TripId, string TripCode, long? Drive
 public sealed record OperationalAlerts(IReadOnlyList<NotificationFeedItem> Items, IReadOnlyList<OperatingLocation> Locations);
 
 // Shared read rules keep Dashboard totals and the detailed notification feed consistent.
-public sealed class OperationalAlertReader(LogisticsDbContext db, IDashboardCompletionReader? completion = null)
+public sealed class OperationalAlertReader(LogisticsDbContext db, IDashboardCompletionReader? completion = null,
+    Logistics.Application.Settings.ISystemSettingsReader? settings = null)
 {
     public const int GpsStaleSeconds = 90;
     public async Task<OperationalAlerts> ReadAsync(DateTimeOffset now, DateOnly date, CancellationToken ct)
     {
+        var staleSeconds = settings is null ? GpsStaleSeconds : (await settings.ReadAsync(ct)).GpsStaleSeconds;
         var end = new DateTimeOffset(date.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
         var operating = db.Trips.AsNoTracking().Where(t => t.Request.DeletedAt == null && t.ActualStartAt != null &&
             t.WorkCompletedAt == null && (t.Status == TripStatus.InProgress || t.Status == TripStatus.Paused));
@@ -49,9 +51,9 @@ public sealed class OperationalAlertReader(LogisticsDbContext db, IDashboardComp
         {
             if (t.Position == null) items.Add(new($"missing:{t.TripId:D20}:{t.DriverId}", NotificationKinds.MissingGps, t.TripId, t.TripCode,
                 t.DriverName, "Chuyến chưa có GPS", $"{t.TripCode}: chưa có vị trí của tài xế hiện hành từ khi bắt đầu công việc.", t.WorkStartedAt));
-            else if (now - t.Position.RecordedAt > TimeSpan.FromSeconds(GpsStaleSeconds))
+            else if (now - t.Position.RecordedAt > TimeSpan.FromSeconds(staleSeconds))
                 items.Add(new($"stale:{t.TripId:D20}:{t.DriverId}", NotificationKinds.StaleGps, t.TripId, t.TripCode, t.DriverName,
-                    "GPS đã cũ", $"{t.TripCode}: vị trí cuối quá {GpsStaleSeconds} giây. Cần kiểm tra kết nối Driver.",
+                    "GPS đã cũ", $"{t.TripCode}: vị trí cuối quá {staleSeconds} giây. Cần kiểm tra kết nối Driver.",
                     t.Position.RecordedAt, t.Position.IsSimulated));
         }
         return new(items, locations);

@@ -38,7 +38,12 @@ jobs:
         run: dotnet build Logistics.sln --configuration Release --no-restore
 
       - name: Run tests
-        run: dotnet test Logistics.sln --configuration Release --no-build --verbosity normal --logger trx --results-directory TestResults/windows
+        # Quotation layout tests open/resize many WPF windows. Give them a separate
+        # testhost so cached UI Automation peers from other windows cannot leak in.
+        run: dotnet test Logistics.sln --configuration Release --no-build --filter "FullyQualifiedName!~QuotationFeeDescriptionTests" --verbosity normal --logger trx --results-directory TestResults/windows
+
+      - name: Run quotation layout regressions in isolated testhost
+        run: dotnet test tests/Logistics.Admin.Wpf.Tests --configuration Release --no-build --filter "FullyQualifiedName~QuotationFeeDescriptionTests" --verbosity normal --logger trx --results-directory TestResults/windows
 
       - name: Setup Node for Driver GPS regressions
         uses: actions/setup-node@v4
@@ -49,6 +54,7 @@ jobs:
         run: >-
           node --test
           tests/Logistics.UnitTests/Geospatial/driver-execution-gps.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-settings.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-handover-draft.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-gps-simulation.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-simulation-ui.test.cjs

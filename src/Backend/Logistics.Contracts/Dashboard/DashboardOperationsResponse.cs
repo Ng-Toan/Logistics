@@ -26,4 +26,5 @@ public sealed record DashboardAlertResponse(string Kind, string Title, string De
 public sealed record DashboardGpsPoint(long LocationId, decimal Latitude, decimal Longitude,
     DateTimeOffset RecordedAt, bool IsSimulated);
 public sealed record DashboardLiveTrip(long TripId, string TripCode, long? DriverId, string? DriverName,
-    DateTimeOffset WorkStartedAt, DashboardGpsPoint? Position);
+    DateTimeOffset WorkStartedAt, DashboardGpsPoint? Position)
+{ public int GpsStaleSeconds { get; init; } = 90; }

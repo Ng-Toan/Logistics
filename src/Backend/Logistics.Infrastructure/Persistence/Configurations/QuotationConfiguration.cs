@@ -10,6 +10,7 @@ internal sealed class QuotationConfiguration : IEntityTypeConfiguration<Quotatio
 {
     public void Configure(EntityTypeBuilder<Quotation> builder)
     {
+        builder.Property(e => e.DocumentBrandingJson).HasColumnName("document_branding").HasColumnType("jsonb");
         builder.ToTable("quotations", table =>
         {
             table.HasCheckConstraint("ck_quotation_whole_vnd", "subtotal_amount = trunc(subtotal_amount) AND total_amount = trunc(total_amount) AND discount_amount = 0");

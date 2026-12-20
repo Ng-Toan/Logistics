@@ -20,7 +20,8 @@ public sealed record ContractDocumentSnapshot(ContractSnapshotData Data, Contrac
 
 public sealed class ContractService(LogisticsDbContext db, ICurrentContractReader current, IQuotationCommandRunner commands,
     IContractFileStore files, IContractEvidenceContentInspector inspector, IContractPdfRenderer renderer,
-    IContractEmailProtector protector, IOptions<ContractBusinessOptions> business, TimeProvider clock, IStaffWorkflowActor? actorContext = null, IOptions<StaffWorkflowOptions>? staffWorkflow = null) : IContractService
+    IContractEmailProtector protector, IOptions<ContractBusinessOptions> business, TimeProvider clock, IStaffWorkflowActor? actorContext = null, IOptions<StaffWorkflowOptions>? staffWorkflow = null,
+    Logistics.Application.Settings.ISystemSettingsReader? settings = null) : IContractService
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static string State(ContractStatus status)=>status switch {ContractStatus.PendingConfirmation=>"PENDING_CONFIRMATION",ContractStatus.RevisionRequested=>"REVISION_REQUESTED",ContractStatus.ExpiredUnpaidDeposit=>"EXPIRED_UNPAID_DEPOSIT",_=>status.ToString().ToUpperInvariant()};
@@ -161,7 +162,8 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         var customerType=request.Customer.Type switch { CustomerType.Individual=>"INDIVIDUAL",CustomerType.Business=>"BUSINESS",_=>throw new ConflictException("Loại Customer chưa hợp lệ.") };
         if(customerType=="INDIVIDUAL")terms=terms with {CustomerRepresentative=request.Customer.CustomerName,CustomerTitle=""};
         var version=checked((await db.Contracts.Where(c=>c.RequestId==quote.RequestId).Select(c=>(int?)c.VersionNumber).MaxAsync(ct)??0)+1);
-        var money=ContractBusinessPolicy.AtCreation(quote.TotalAmount,business.Value);
+        var configured = settings is null ? null : await settings.ReadAsync(ct);
+        var money=ContractBusinessPolicy.CalculateDeposit(quote.TotalAmount,configured?.DefaultDepositPercentage ?? business.Value.DepositPercentage);
         var stops=await db.RequestStops.AsNoTracking().Where(s=>s.RequestId==quote.RequestId).OrderBy(s=>s.SequenceNumber).ToArrayAsync(ct);
         var cargo=await db.CargoLots.AsNoTracking().Where(c=>c.RequestId==quote.RequestId).ToArrayAsync(ct);
         var charges=await db.QuotationChargeItems.AsNoTracking().Where(c=>c.QuotationId==quote.Id).OrderBy(c=>c.SequenceNumber).ToArrayAsync(ct);
@@ -172,7 +174,9 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
             cargo.Select(c=>new SnapshotCargo(c.Id,c.CargoName,c.PickupStopId,c.DeliveryStopId,c.Quantity,c.Unit)).ToArray(),
             charges.Select(c=>new SnapshotCharge(c.Description,c.Quantity,c.UnitPrice,c.Amount)).ToArray(),
             new(money.Total,money.Percentage,money.Deposit,money.Remaining),terms.LegalTerms,terms.LegalTermsVersion,new(48,"FIRST_RECORDED_CONTRACT_EMAIL_SUCCESS",true))
-        { PricingBasis = Logistics.Infrastructure.Quotations.QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson) };
+        { PricingBasis = Logistics.Infrastructure.Quotations.QuotationPricingService.ReadBasis(quote.RoutePriceBasisJson),
+            CompanyLogoBytes = configured?.LogoBytes, CompanyLogoContentType = configured?.LogoContentType,
+            CompanyEmail = configured?.CompanyEmail };
         return await Insert(quote.Id,data,terms,actor,ct);
     }
     private async Task<ContractDetail> Insert(long quote,ContractSnapshotData data,ContractTermsInput terms,long actor,CancellationToken ct)

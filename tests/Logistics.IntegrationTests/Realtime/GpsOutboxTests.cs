@@ -12,7 +12,8 @@ public sealed class GpsOutboxTests
     {
         using var db = new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>()
             .UseNpgsql("Host=unused.invalid;Database=test_model_only;Username=unused").Options);
-        Assert.Equal(71, db.Model.GetEntityTypes().Count()); // 49 baseline + 10 LOG-25 + 1 LOG-26 + 5 LOG-36 + 1 LOG-35 + 5 LOG-40.
+        Assert.Equal(72, db.Model.GetEntityTypes().Count());
+        Assert.NotNull(db.Model.FindEntityType(typeof(SystemSettings)));
         Assert.NotNull(db.Model.FindEntityType(typeof(AiConversationCard)));
         Assert.NotNull(db.Model.FindEntityType(typeof(AiConversation)));
         Assert.NotNull(db.Model.FindEntityType(typeof(AiTurn)));

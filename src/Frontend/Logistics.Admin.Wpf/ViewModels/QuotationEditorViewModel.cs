@@ -108,7 +108,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
         _api = api; _clock = clock ?? TimeProvider.System;
         _useDefaultValidity = true;
         SaveCommand = new(SaveAsync, () => CanSave);
-        Message = "Hạn mặc định 7×24 giờ từ lúc server tạo nháp. Bỏ chọn mặc định nếu muốn khai báo hạn khác.";
+        Message = "Hạn mặc định theo Cấu hình hệ thống tại lúc tạo nháp. Bỏ chọn mặc định nếu muốn khai báo hạn khác.";
     }
     public static QuotationEditorViewModel Revision(IQuotationApiClient api, QuotationDetailResponse source, QuotationRevisionContext? context = null)
     {
@@ -128,7 +128,7 @@ public sealed class QuotationEditorViewModel : BaseViewModel
             Quantity = line.Quantity.ToString("0.###", CultureInfo.InvariantCulture),
             UnitPrice = line.UnitPrice.ToString("0.##", CultureInfo.InvariantCulture)
         });
-        model.Message = $"Nháp mới từ {source.Quotation.QuotationNumber}; chưa vô hiệu bản cũ. Hạn mặc định 7×24 giờ từ lúc server tạo bản mới.";
+        model.Message = $"Nháp mới từ {source.Quotation.QuotationNumber}; chưa vô hiệu bản cũ. Hạn mặc định theo Cấu hình hệ thống tại lúc tạo bản mới.";
         if (context is not null || !model._revisionContext.CanRevise) model.Message = model._revisionContext.Notice;
         return model;
     }
@@ -142,6 +142,15 @@ public sealed class QuotationEditorViewModel : BaseViewModel
     public string RequestPageLabel => $"Trang {_requestPage} · {_requestTotal} yêu cầu phù hợp";
     public bool CanChooseRequest => _original is null && !_revision && !IsBusy;
     public bool IsNew => _original is null;
+    private int _defaultValidityDays=7;
+    public string DefaultValidityLabel=>$"Mặc định {_defaultValidityDays} ngày từ lúc tạo nháp";
+    public string DefaultValidityHint=>$"Đang dùng mặc định: {_defaultValidityDays} × 24 giờ từ lúc tạo nháp. Bỏ tick để chọn ngày, giờ khác.";
+    public async Task LoadDefaultsAsync(ISystemSettingsApiClient? settings = null) {
+        if(!IsNew)return;settings ??= SystemSettingsApiClient.Current;if(settings is null)return;
+        try { var v=await settings.DefaultsAsync();_defaultValidityDays=v.DefaultQuotationValidityDays;
+            OnPropertyChanged(nameof(DefaultValidityLabel));OnPropertyChanged(nameof(DefaultValidityHint));
+        } catch(SystemSettingsApiException e) {Message="Chưa tải được hạn mặc định: "+e.Message;}
+    }
     public bool UseDefaultValidity { get => _useDefaultValidity; set { SetProperty(ref _useDefaultValidity, value); OnPropertyChanged(nameof(CanChooseExpiry)); } }
     public bool CanChooseExpiry => CanEdit && !UseDefaultValidity;
     public string[] Hours { get; } = Enumerable.Range(0, 24).Select(i => i.ToString("D2")).ToArray();
