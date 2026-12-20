@@ -37,7 +37,11 @@ public sealed record ExecutionDepotReturn(string Address, DateTimeOffset? Starte
     decimal? Latitude = null, decimal? Longitude = null);
 public sealed record ExecutionLimits(int MaxFiles = 10, long MaxFileBytes = 5_000_000, long MaxTotalBytes = 10_000_000);
 public sealed record GpsJourney(bool Enabled, bool CanSend, string? BlockedReason, string? Basis = null,
-    GpsJourneySegment? Segment = null);
+    GpsJourneySegment? Segment = null)
+{
+    public int UpdateIntervalSeconds { get; init; } = 30;
+    public int ProximityMeters { get; init; } = 100;
+}
 public sealed record GpsJourneyPoint(decimal Latitude, decimal Longitude);
 public sealed record GpsJourneySegment(string Key, string Kind, string From, string To, double DurationSeconds,
     double DistanceMeters, string RouteBasis, bool AtDestination, IReadOnlyList<GpsJourneyPoint> Geometry,

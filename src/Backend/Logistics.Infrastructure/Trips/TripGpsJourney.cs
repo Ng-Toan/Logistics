@@ -14,6 +14,12 @@ internal sealed partial class TripExecutionService
 {
     public async Task<GpsJourney> ReadGpsJourneyAsync(long actor, long id, CancellationToken ct)
     {
+        var result = await ReadGpsJourneyCoreAsync(actor,id,ct);
+        var configured = settings is null ? new Logistics.Contracts.Settings.SystemSettingsData() : await settings.ReadAsync(ct);
+        return result with { UpdateIntervalSeconds=configured.GpsUpdateIntervalSeconds, ProximityMeters=configured.GpsProximityMeters };
+    }
+    private async Task<GpsJourney> ReadGpsJourneyCoreAsync(long actor, long id, CancellationToken ct)
+    {
         await AccessAsync(actor, id, false, ct);
         if ((await ActorAsync(actor, ct)).Role != AccountRole.Driver)
             throw new ForbiddenException("Chỉ tài xế sở hữu công việc được sử dụng nguồn GPS.");

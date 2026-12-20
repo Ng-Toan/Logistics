@@ -17,6 +17,7 @@ public partial class QuotationEditorWindow : Window
         {
             if (_initialFitDone) return;
             _initialFitDone = true;
+            await model.LoadDefaultsAsync();
             if (model.IsNew && model.SelectedRequest is null) await model.LoadRequestsAsync();
             await model.LoadPricingAsync();
             await Dispatcher.InvokeAsync(FitToContent, DispatcherPriority.Loaded);

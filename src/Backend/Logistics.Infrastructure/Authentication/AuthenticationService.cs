@@ -23,6 +23,7 @@ internal sealed class AuthenticationService : IAuthenticationService
     private readonly JwtOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly bool _staffEnabled;
+    private readonly Logistics.Application.Settings.ISystemSettingsReader? _settings;
 
     public AuthenticationService(
         LogisticsDbContext dbContext,
@@ -31,7 +32,8 @@ internal sealed class AuthenticationService : IAuthenticationService
         IRefreshTokenGenerator refreshTokenGenerator,
         IOptions<JwtOptions> options,
         TimeProvider timeProvider,
-        IOptions<StaffWorkflowOptions>? staffWorkflow = null)
+        IOptions<StaffWorkflowOptions>? staffWorkflow = null,
+        Logistics.Application.Settings.ISystemSettingsReader? settings = null)
     {
         _dbContext = dbContext;
         _jwtTokenService = jwtTokenService;
@@ -40,6 +42,7 @@ internal sealed class AuthenticationService : IAuthenticationService
         _options = options.Value;
         _timeProvider = timeProvider;
         _staffEnabled = staffWorkflow?.Value.Enabled == true;
+        _settings = settings;
     }
 
     public Task<LoginResponse> LoginAsync(LoginRequest request, AccountRole requiredRole, AuthenticationRequestContext context, CancellationToken cancellationToken = default) =>
@@ -72,11 +75,12 @@ internal sealed class AuthenticationService : IAuthenticationService
         var verification = _passwordHasher.VerifyPassword(account, account.PasswordHash, request.Password);
         if (verification == PasswordVerificationOutcome.Failed)
         {
+            var settings = _settings is null ? null : await _settings.ReadAsync(cancellationToken);
             account.FailedLoginCount++;
             account.UpdatedAt = now;
-            if (account.FailedLoginCount >= _options.MaxFailedLoginAttempts)
+            if (account.FailedLoginCount >= (settings?.MaxFailedLoginAttempts ?? _options.MaxFailedLoginAttempts))
             {
-                account.LockoutEndAt = now.AddMinutes(_options.LockoutMinutes);
+                account.LockoutEndAt = now.AddMinutes(settings?.LockoutMinutes ?? _options.LockoutMinutes);
             }
 
             await _dbContext.SaveChangesAsync(cancellationToken);

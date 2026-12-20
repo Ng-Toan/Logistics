@@ -35,7 +35,7 @@
         stop(){
             this.save();++this.generation;this.motion?.stop();this.motion=null;this.sender?.clear();this.sender=null;this.latest=null;
             if(this.watch!=null)navigator.geolocation?.clearWatch(this.watch);this.watch=null;
-            clearInterval(this.timer);clearInterval(this.fixTimer);this.timer=null;this.fixTimer=null;
+            clearInterval(this.timer);clearInterval(this.fixTimer);this.timer=null;this.fixTimer=null;this.requestFix=null;
             this.releaseLock?.();this.releaseLock=null;this.pause.textContent='Tạm dừng';this.state.textContent='Chưa chạy / đã dừng';this.render();
         }
         dispose(){this.stop();clearInterval(this.pollTimer);this.pollTimer=null;++this.binding;}
@@ -55,7 +55,13 @@
                     this.stop();this.confirm.checked=false;this.needsReload=true;this.reason.textContent='Tuyến di chuyển đã thay đổi. Bấm Tải lại tiến trình để kiểm tra lại điểm xuất phát.';
                 }
                 if(!j.canSend||(this.source==='Simulated'&&(!j.enabled||!j.segment)))this.stop();
-                this.journey=j;if(!j.enabled&&this.source==='Simulated'){this.source='Real';this.sourceSelect.value='Real';}
+                this.journey=j;
+                const oldInterval=this.intervalMs;
+                this.intervalMs=Number.isInteger(j.updateIntervalSeconds)&&j.updateIntervalSeconds>=10&&j.updateIntervalSeconds<=60?j.updateIntervalSeconds*1000:30000;
+                this.proximityMeters=Number.isInteger(j.proximityMeters)&&j.proximityMeters>=50&&j.proximityMeters<=500?j.proximityMeters:100;
+                if(this.sender)this.sender.intervalMs=this.intervalMs;
+                if(this.requestFix&&oldInterval!==this.intervalMs){clearInterval(this.fixTimer);this.fixTimer=setInterval(this.requestFix,this.intervalMs);}
+                if(!j.enabled&&this.source==='Simulated'){this.source='Real';this.sourceSelect.value='Real';}
                 this.render();return true;
             }catch(e){if(binding===this.binding){const key=this.key();this.stop();if([401,403].includes(e.status))try{sessionStorage.removeItem(key);}catch{}this.reason.textContent=e.message;}return false;}
         }
@@ -86,7 +92,7 @@
                 return await this.request('gps/location',{method:'POST',signal,headers:{'Content-Type':'application/json',RequestVerificationToken:this.csrf},
                     body:JSON.stringify({tripId:trip,latitude:sample.coords.latitude,longitude:sample.coords.longitude,accuracyMeters:sample.coords.accuracy,
                         capturedAt:new Date(sample.timestamp).toISOString(),sampleId:crypto.randomUUID(),isSimulated,journeyBasis:isSimulated?basis:null})});
-            });
+            },()=>Date.now(),this.intervalMs??30000);
             const accept=sample=>{
                 if(gen!==this.generation||document.hidden||!LogisticsExecutionGps.fresh(sample,Date.now()))return;
                 this.latest=sample;this.lastSample=sample;this.sender?.offer(sample);this.near(sample);this.render();
@@ -99,13 +105,14 @@
                 const fail=()=>{if(gen!==this.generation)return;this.latest=null;this.sender?.clear();this.state.textContent='Mất GPS hoặc quyền vị trí bị từ chối.';};
                 const options={enableHighAccuracy:true,maximumAge:0,timeout:15000};
                 try{this.watch=navigator.geolocation.watchPosition(accept,fail,options);
-                    this.fixTimer=setInterval(()=>{if(gen===this.generation)navigator.geolocation.getCurrentPosition(accept,fail,options);},30000);
+                    this.requestFix=()=>{if(gen===this.generation)navigator.geolocation.getCurrentPosition(accept,fail,options);};
+                    this.fixTimer=setInterval(this.requestFix,this.intervalMs??30000);
                 }catch(e){this.stop();this.reason.textContent=e.message;return;}
             }
             this.timer=setInterval(async()=>{
                 if(gen!==this.generation||document.hidden)return;
                 if(this.motion){const sample=this.motion.sample();if(sample)accept(sample);else{this.latest=null;this.sender?.clear();}this.save();this.render();}
-                if(this.inFlight||Date.now()-this.lastAttempt<30000||!LogisticsExecutionGps.fresh(this.latest,Date.now()))return;
+                if(this.inFlight||Date.now()-this.lastAttempt<(this.intervalMs??30000)||!LogisticsExecutionGps.fresh(this.latest,Date.now()))return;
                 this.inFlight=true;this.lastAttempt=Date.now();
                 try{const result=await this.sender?.tick();if(result&&gen===this.generation){this.lastAcknowledged=Date.now();this.sendError=null;this.render();}}
                 catch(e){if(gen===this.generation){this.sendError=e.message;if([401,403,409].includes(e.status)){this.stop();void this.refresh(binding);}this.state.textContent='Lỗi gửi: '+e.message;}}
@@ -123,7 +130,7 @@
                     ?{id:'depot',latitude:p.depotReturn.latitude,longitude:p.depotReturn.longitude}:
                 held&&!p?.workCompletedAt&&p?.companyLatitude!=null&&p?.companyLongitude!=null
                     ?{id:'company',latitude:p.companyLatitude,longitude:p.companyLongitude}:null);
-            if(!target||!LogisticsExecutionGps.near(sample,target,Date.now()))return;
+            if(!target||!LogisticsExecutionGps.near(sample,target,Date.now(),this.proximityMeters??100))return;
             const key=`log32-near:${p.tripId}:${this.journey?.segment?.key??target.id}`;
             try{if(sessionStorage.getItem(key))return;sessionStorage.setItem(key,'1');}catch{if(this.nearKey===key)return;}
             this.nearKey=key;this.notice('Bạn đang gần đến điểm tiếp theo. Hãy tự xác nhận Đã đến khi tới nơi.');

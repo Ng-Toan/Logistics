@@ -9,7 +9,7 @@ public partial class DriverCredentialsWindow : Window
         string username,
         string temporaryPassword,
         string header = "Tạo tài khoản thành công",
-        string description = "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực 24 giờ.",
+        string description = "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực theo cấu hình hệ thống tại lúc cấp.",
         string title = "Tài khoản Driver")
     {
         InitializeComponent();

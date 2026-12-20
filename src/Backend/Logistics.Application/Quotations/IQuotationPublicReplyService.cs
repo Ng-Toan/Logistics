@@ -16,6 +16,7 @@ public sealed record QuotationPublicPage(string Number, int Version, DateTimeOff
     decimal Total, IReadOnlyList<QuotationPublicLine> Lines, bool CanReply, string Notice)
 {
     public string? CustomerName { get; init; }
+    public Logistics.Contracts.Settings.DocumentBranding? Branding { get; init; }
     public string? RequestCode { get; init; }
     public QuotationRouteBasis? Route { get; init; }
 }

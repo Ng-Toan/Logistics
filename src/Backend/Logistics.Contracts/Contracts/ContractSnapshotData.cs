@@ -8,7 +8,12 @@ public sealed record ContractSnapshotData(
  IReadOnlyList<SnapshotStop> Stops, IReadOnlyList<SnapshotCargo> CargoLots,
  IReadOnlyList<SnapshotCharge> Charges, SnapshotAmounts Amounts,
  string? ApprovedLegalTerms, string? LegalTermsVersion, ContractDepositTerms? DepositTerms = null)
-{ public Logistics.Contracts.Quotations.QuotationRouteBasis? PricingBasis { get; init; } }
+{
+ public Logistics.Contracts.Quotations.QuotationRouteBasis? PricingBasis { get; init; }
+ public byte[]? CompanyLogoBytes { get; init; }
+ public string? CompanyLogoContentType { get; init; }
+ public string? CompanyEmail { get; init; }
+}
 public sealed record ContractDepositTerms(int DeadlineHours, string StartsFrom, bool StopsEffectAfterUnpaidExpiry);
 public sealed record SnapshotParty(long? CustomerId, string Name, string Address, string? TaxCode, string? Email, string? Phone, string? CustomerType = null);
 public sealed record SnapshotStop(long Id, string Type, int Sequence, string Address, decimal? Latitude, decimal? Longitude);

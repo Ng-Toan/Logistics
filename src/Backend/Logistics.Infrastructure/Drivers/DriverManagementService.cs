@@ -20,14 +20,16 @@ internal sealed class DriverManagementService : IDriverManagementService
     private readonly IPasswordHasher _passwordHasher;
     private readonly TimeProvider _timeProvider;
     private readonly DriverAccountOptions _accountOptions;
+    private readonly Logistics.Application.Settings.ISystemSettingsReader? _settings;
 
     public DriverManagementService(LogisticsDbContext db, IPasswordHasher passwordHasher, TimeProvider timeProvider,
-        IOptions<DriverAccountOptions> accountOptions)
+        IOptions<DriverAccountOptions> accountOptions, Logistics.Application.Settings.ISystemSettingsReader? settings = null)
     {
         _db = db;
         _passwordHasher = passwordHasher;
         _timeProvider = timeProvider;
         _accountOptions = accountOptions.Value;
+        _settings = settings;
     }
 
     public async Task<IReadOnlyList<DriverListItemResponse>> GetDriversAsync(
@@ -132,7 +134,7 @@ internal sealed class DriverManagementService : IDriverManagementService
                 Role = AccountRole.Driver,
                 Status = AccountStatus.Active,
                 MustChangePassword = true,
-                TemporaryPasswordExpiresAt = now.AddHours(_accountOptions.TemporaryPasswordHours),
+                TemporaryPasswordExpiresAt = now.AddHours(_settings is null ? _accountOptions.TemporaryPasswordHours : (await _settings.ReadAsync(cancellationToken)).TemporaryPasswordHours),
                 CreatedAt = now,
                 UpdatedAt = now
             };
@@ -280,7 +282,7 @@ internal sealed class DriverManagementService : IDriverManagementService
         var issuedPassword = GenerateTemporaryPassword();
         account.PasswordHash = _passwordHasher.HashPassword(account, issuedPassword);
         account.MustChangePassword = true;
-        account.TemporaryPasswordExpiresAt = now.AddHours(_accountOptions.TemporaryPasswordHours);
+        account.TemporaryPasswordExpiresAt = now.AddHours(_settings is null ? _accountOptions.TemporaryPasswordHours : (await _settings.ReadAsync(cancellationToken)).TemporaryPasswordHours);
         account.PasswordChangedAt = now;
         account.FailedLoginCount = 0;
         account.LockoutEndAt = null;

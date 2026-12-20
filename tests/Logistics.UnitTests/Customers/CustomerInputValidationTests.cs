@@ -20,11 +20,12 @@ public sealed class CustomerInputValidationTests
         Assert.Equal(valid, CustomerValidation.NameError(value) == null);
 
     [Theory]
-    [InlineData("contact@company.vn", true)] [InlineData("a@gmail.com", true)] [InlineData("abcd@gmail.com", true)] [InlineData("abc12@gmail.com", true)]
+    [InlineData("contact@company.vn", true)] [InlineData("a@gmail.com", false)] [InlineData("abcd@gmail.com", false)] [InlineData("abc12@gmail.com", true)]
+    [InlineData("123@gmail.com", false)] [InlineData(" abcde@company.vn ", true)]
     [InlineData("12345@gmail.com", true)] [InlineData("abcd.e@gmail.com", true)] [InlineData("ABCDE1@gmail.com", true)]
     [InlineData("abcde@gmail.com", true)] [InlineData("khachhang+test@gmail.com", true)] [InlineData("abcde", false)]
-    [InlineData("a@GMAIL.COM", true)] [InlineData("a@outlook.com", true)] [InlineData("a@gmail.com.evil", true)]
-    [InlineData("a@gmial.com", true)] [InlineData("a_b@gmail.com", true)] [InlineData("a..b@gmail.com", false)]
+    [InlineData("abcde@GMAIL.COM", true)] [InlineData("abcde@outlook.com", true)] [InlineData("abcde@gmail.com.evil", true)]
+    [InlineData("abcde@gmial.com", true)] [InlineData("a_bcd@gmail.com", true)] [InlineData("a..b@gmail.com", false)]
     [InlineData(".abc@gmail.com", false)] [InlineData("abc.@gmail.com", false)] [InlineData("a b@gmail.com", false)]
     [InlineData("abcde@@gmail.com", false)] [InlineData(null, false)] [InlineData("", false)] [InlineData(" ", false)]
     public void EmailChecksSyntaxWithoutProviderAllowlist(string? value, bool valid) =>
@@ -72,7 +73,7 @@ public sealed class CustomerInputValidationTests
     public void AcceptedPhoneFormatsHaveOneCanonicalStorageRepresentation(string input, string expected)
     {
         Assert.Null(CustomerValidation.PhoneError(input)); Assert.Equal(expected, CustomerValidation.NormalizePhone(input));
-        var request = new CreateCustomerRequest { CustomerName = "Test customer", CustomerType = "INDIVIDUAL", Phone = input, Email = "a@gmail.com" };
+        var request = new CreateCustomerRequest { CustomerName = "Test customer", CustomerType = "INDIVIDUAL", Phone = input, Email = "abcde@gmail.com" };
         Assert.True(Validator.TryValidateObject(request, new(request), [], true)); Assert.Equal(input, request.Phone);
     }
 
