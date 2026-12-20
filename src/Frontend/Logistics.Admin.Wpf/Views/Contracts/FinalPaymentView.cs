@@ -16,17 +16,20 @@ namespace Logistics.Admin.Wpf.Views.Contracts;
 internal sealed partial class FinalPaymentView : UserControl
 {
     private sealed record Row(long RequestId, string? RequestCode, string? ContractNumber, string? CustomerName,
-        decimal? TotalAmount, string? State)
+        decimal? TotalAmount, string? State, bool IsFramework = false, long? FrameworkAgreementId = null,
+        string? FrameworkAgreementNumber = null)
     {
         public string TotalText => Money(TotalAmount, includeCurrency: false);
+        public string ContractDisplay => IsFramework ? $"HĐNT · {ContractNumber}" : ContractNumber ?? "";
         public string StateLabel => State switch
         {
             "paid" => "Đã thanh toán", "pending" => "Đang chờ / kiểm tra", "waiting" => "Chờ thu", _ => "Chưa xác định"
         };
     }
 
-    private sealed record Contract(long Id, string? ContractNumber, string? CustomerName, string? Email,
-        decimal? TotalAmount, decimal? DepositAmount);
+    private sealed record Contract(long? Id, string? ContractNumber, string? CustomerName, string? Email,
+        decimal? TotalAmount, decimal? DepositAmount, bool IsFramework = false, long? FrameworkAgreementId = null,
+        string? FrameworkAgreementNumber = null);
     private sealed record Entry(string? Provider, decimal? ExpectedAmount, decimal? PaidAmount, DateTimeOffset? CreatedAt,
         DateTimeOffset? PaidAt, long? ConfirmedByAccountId, JsonElement Purpose, JsonElement Status);
     private sealed record ProviderEvent(string? Source, bool ProviderCollected, decimal? Amount, DateTimeOffset? ProviderPaidAt,
@@ -34,8 +37,9 @@ internal sealed partial class FinalPaymentView : UserControl
     private sealed record Mail(string? Recipient, string? State, DateTimeOffset? CreatedAt, DateTimeOffset? CompletedAt);
     private sealed record Detail(RequestFulfillment? Evidence, Contract? Contract, decimal? Remaining, decimal? DepositPaid,
         Entry[]? History, Mail[]? Emails, ProviderEvent[]? ProviderEvents, string? EmailBlockedReason, bool CanRecordManual,
-        bool CanSendEmail, bool CanCheckVnPay);
-    private sealed record ManualCommand(Guid CommandId, long ContractId, long RootRowVersion, string Basis);
+        bool CanSendEmail, bool CanCheckVnPay, long? OutsidePaymentAttemptId = null);
+    private sealed record ManualCommand(Guid CommandId, long? ContractId, long RootRowVersion, string Basis,
+        long? FrameworkAgreementId = null, long? OutsidePaymentAttemptId = null);
     private sealed record PaymentHistoryRow(DateTimeOffset? Timestamp, string Source, string State, decimal? NumericAmount)
     {
         public string Time => LocalTime(Timestamp);
@@ -215,8 +219,15 @@ internal sealed partial class FinalPaymentView : UserControl
             using var response = await Send(HttpMethod.Get, $"/{row.RequestId}", load.Token);
             var value = await response.Content.ReadFromJsonAsync<Detail>(load.Token);
             if (detailLoad != load || selected?.RequestId != row.RequestId || !loaded) return false;
-            if (value?.Contract is not { Id: > 0 } || value.Evidence?.RootRequestId != row.RequestId ||
-                value.Evidence.CurrentContractId is long contractId && contractId != value.Contract.Id)
+            if (value?.Contract is null || value.Evidence?.RootRequestId != row.RequestId)
+                throw new JsonException();
+            var validContract = value.Contract.Id is > 0 && !value.Contract.IsFramework
+                && (value.Evidence.CurrentContractId is null || value.Evidence.CurrentContractId == value.Contract.Id);
+            var validFramework = value.Contract.Id is null && value.Contract.IsFramework
+                && value.Contract.FrameworkAgreementId is > 0
+                && value.Evidence.CurrentContractId is null
+                && value.Evidence.FrameworkAgreementId == value.Contract.FrameworkAgreementId;
+            if (!validContract && !validFramework)
                 throw new JsonException();
             snapshot = value;
             Present(row, value, outsideFilter);
@@ -272,21 +283,27 @@ internal sealed partial class FinalPaymentView : UserControl
         var state = paid ? "Đã thanh toán" : pending ? "Đang chờ thanh toán hoặc kiểm tra"
             : detail.CanRecordManual ? "Chờ thu" : "Chưa mở thu";
 
-        IdentityTitle.Text = $"{Text(evidence.RootRequestCode ?? row.RequestCode)}  /  {Text(contract.ContractNumber)}";
+        var contractLabel = contract.IsFramework ? $"HĐNT · {Text(contract.ContractNumber)}" : Text(contract.ContractNumber);
+        IdentityTitle.Text = $"{Text(evidence.RootRequestCode ?? row.RequestCode)}  /  {contractLabel}";
         CustomerTitle.Text = Text(contract.CustomerName);
         CustomerEmail.Text = string.IsNullOrWhiteSpace(contract.Email) ? "Chưa có email" : contract.Email;
         TotalAmount.Text = Money(contract.TotalAmount);
         DepositPaid.Text = Money(detail.DepositPaid);
-        DepositInfo.Text = detail.DepositPaid is decimal deposit && contract.DepositAmount is decimal required
-            ? $"{(deposit >= required ? "Đủ cọc" : "Chưa đủ cọc")} · Phải thu {Money(required)}"
-            : $"Phải thu {Money(contract.DepositAmount)}";
+        DepositInfo.Text = contract.IsFramework
+            ? "Miễn cọc (Hợp đồng nguyên tắc)"
+            : detail.DepositPaid is decimal deposit && contract.DepositAmount is decimal required
+                ? $"{(deposit >= required ? "Đủ cọc" : "Chưa đủ cọc")} · Phải thu {Money(required)}"
+                : $"Phải thu {Money(contract.DepositAmount)}";
         RemainingAmount.Text = Money(detail.Remaining);
         ProgressItems.ItemsSource = new[]
         {
             $"Nghĩa vụ hàng hóa · {(evidence.RootObligationsComplete ? "Đã hoàn tất" : "Chưa hoàn tất")}",
             $"Vận hành chuyến · {(evidence.RootTripsCompleted ? "Đã hoàn tất" : "Chưa hoàn tất")}",
-            $"Hợp đồng hiện hành · {(evidence.CurrentContractActive ? "Có hiệu lực" : "Cần kiểm tra")}"
+            contract.IsFramework
+                ? $"Hợp đồng nguyên tắc · {(evidence.FrameworkSettlementReady ? "Sẵn sàng quyết toán" : "Cần kiểm tra")}"
+                : $"Hợp đồng hiện hành · {(evidence.CurrentContractActive ? "Có hiệu lực" : "Cần kiểm tra")}"
         };
+        OpenContractButton.Visibility = contract.Id is > 0 ? Visibility.Visible : Visibility.Collapsed;
         EligibilityInfo.Text = Eligibility(evidence, detail, paid);
         FinalState.Text = captured ? $"{state} · Có khoản VNPay cần đối soát" : state;
         FinalReceipt.Text = receipt is null
@@ -320,13 +337,17 @@ internal sealed partial class FinalPaymentView : UserControl
         var contract = snapshot?.Contract;
         var evidence = snapshot?.Evidence;
         var ready = loaded && !working && listLoad is null && detailLoad is null && snapshot is not null;
+        var targetMatches = contract is not null && evidence is not null && (contract.IsFramework
+            ? evidence.CurrentContractId is null && evidence.FrameworkSettlementReady && evidence.FrameworkAgreementId == contract.FrameworkAgreementId
+            : contract.Id is > 0 && evidence.CurrentContractId == contract.Id);
         var allowed = ready && evidence is { RootRowVersion: > 0 } && !string.IsNullOrWhiteSpace(evidence.Basis) &&
-            evidence.CurrentContractId == contract?.Id && snapshot!.Remaining is > 0;
+            targetMatches && snapshot!.Remaining is > 0;
         ManualButton.IsEnabled = allowed && snapshot!.CanRecordManual;
         EmailButton.IsEnabled = allowed && snapshot!.CanSendEmail && !string.IsNullOrWhiteSpace(contract?.Email);
         CheckButton.IsEnabled = ready && snapshot!.CanCheckVnPay;
         OpenRequestButton.IsEnabled = ready;
-        OpenContractButton.IsEnabled = ready;
+        OpenContractButton.IsEnabled = ready && contract?.Id is > 0;
+        OpenContractButton.Visibility = contract?.Id is > 0 ? Visibility.Visible : Visibility.Collapsed;
         PaymentsGrid.IsEnabled = !working;
         ReloadButton.IsEnabled = SearchBox.IsEnabled = SearchButton.IsEnabled = ClearButton.IsEnabled = StatusFilter.IsEnabled = !working;
     }
@@ -348,8 +369,21 @@ internal sealed partial class FinalPaymentView : UserControl
         {
             if (action != PaymentAction.Check && !Confirm(action, row, contract, evidence, snapshot.Remaining)) return;
             var prior = unconfirmedManual;
-            var command = prior is not null && prior.ContractId == contract.Id && prior.RootRowVersion == evidence.RootRowVersion &&
-                          prior.Basis == evidence.Basis ? prior : new ManualCommand(Guid.NewGuid(), contract.Id, evidence.RootRowVersion, evidence.Basis);
+            var matchesPrior = prior is not null
+                && prior.ContractId == contract.Id
+                && prior.FrameworkAgreementId == contract.FrameworkAgreementId
+                && prior.RootRowVersion == evidence.RootRowVersion
+                && prior.Basis == evidence.Basis
+                && prior.OutsidePaymentAttemptId == snapshot.OutsidePaymentAttemptId;
+            var command = matchesPrior
+                ? prior!
+                : new ManualCommand(
+                    Guid.NewGuid(),
+                    contract.IsFramework ? null : contract.Id,
+                    evidence.RootRowVersion,
+                    evidence.Basis,
+                    contract.IsFramework ? contract.FrameworkAgreementId : null,
+                    snapshot.OutsidePaymentAttemptId);
             var (operation, progress) = action switch
             {
                 PaymentAction.Manual => ("manual", "Đang ghi nhận thanh toán…"),
@@ -359,8 +393,15 @@ internal sealed partial class FinalPaymentView : UserControl
             object input = action switch
             {
                 PaymentAction.Manual => command,
-                PaymentAction.Email => new { commandId = Guid.NewGuid(), contractId = contract.Id,
-                    evidence.RootRowVersion, evidence.Basis, recipient = contract.Email },
+                PaymentAction.Email => new
+                {
+                    commandId = Guid.NewGuid(),
+                    contractId = contract.IsFramework ? (long?)null : contract.Id,
+                    frameworkAgreementId = contract.IsFramework ? contract.FrameworkAgreementId : null,
+                    evidence.RootRowVersion,
+                    evidence.Basis,
+                    recipient = contract.Email
+                },
                 _ => new { }
             };
 
@@ -385,9 +426,12 @@ internal sealed partial class FinalPaymentView : UserControl
     private bool Confirm(PaymentAction action, Row row, Contract contract, RequestFulfillment evidence, decimal? amount)
     {
         var subject = action == PaymentAction.Manual ? "Ghi nhận thanh toán" : "Gửi email thanh toán";
+        var docLabel = contract.IsFramework ? "Hợp đồng nguyên tắc" : "Hợp đồng";
         var prompt = $"{subject}?\n\nYêu cầu: {Text(evidence.RootRequestCode ?? row.RequestCode)}\n" +
-            $"Hợp đồng: {Text(contract.ContractNumber)}\nKhách hàng: {Text(contract.CustomerName)}\nSố tiền: {Money(amount)}";
+            $"{docLabel}: {Text(contract.ContractNumber)}\nKhách hàng: {Text(contract.CustomerName)}\nSố tiền: {Money(amount)}";
         if (action == PaymentAction.Email) prompt += $"\nNgười nhận: {Text(contract.Email)}";
+        if (action == PaymentAction.Manual && snapshot?.OutsidePaymentAttemptId != null)
+            prompt += "\n\nLink VNPay đã hết hạn nhưng chưa rõ kết quả. Bạn xác nhận đã thực nhận đủ số tiền trên ngoài kênh VNPay? Nếu VNPay báo thu tiền muộn, cần kiểm tra khoản thu trùng.";
         if (confirmation is not null) return confirmation(prompt);
         var owner = Window.GetWindow(this);
         return (owner is null ? MessageBox.Show(prompt, subject, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
@@ -402,14 +446,14 @@ internal sealed partial class FinalPaymentView : UserControl
 
     private async void OpenContract_Click(object sender, RoutedEventArgs e)
     {
-        if (working || snapshot?.Contract is not { } contract) return;
+        if (working || snapshot?.Contract is not { Id: long contractId }) return;
         var opened = false;
         try
         {
             working = true;
             UpdateActions();
             var vm = new ViewModels.ContractEditorViewModel(App.Services.GetRequiredService<IContractApiClient>(), session: session);
-            await vm.LoadAsync(contract.Id);
+            await vm.LoadAsync(contractId);
             if (loaded && vm.Detail is not null)
             {
                 new ContractEditorWindow(vm) { Owner = Window.GetWindow(this) }.ShowDialog();

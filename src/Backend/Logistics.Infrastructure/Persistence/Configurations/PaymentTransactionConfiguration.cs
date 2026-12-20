@@ -21,6 +21,7 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
             table.HasCheckConstraint("payment_transactions_provider_check", "(provider = 'VNPAY_SANDBOX' AND confirmed_by_account_id IS NULL AND command_id IS NULL) OR (provider = 'MANUAL' AND purpose = 'FINAL_PAYMENT' AND status = 'SUCCESS' AND confirmed_by_account_id IS NOT NULL AND command_id IS NOT NULL AND provider_reference IS NULL AND merchant_reference IS NULL AND payment_url IS NULL)");
             table.HasCheckConstraint("payment_transactions_purpose_check", "((purpose)::text = ANY ((ARRAY['DEPOSIT'::character varying, 'FINAL_PAYMENT'::character varying])::text[]))");
             table.HasCheckConstraint("payment_transactions_status_check", "((status)::text = ANY ((ARRAY['PENDING'::character varying, 'SUCCESS'::character varying, 'FAILED'::character varying, 'EXPIRED'::character varying])::text[]))");
+            table.HasCheckConstraint("ck_payment_target_xor", "(contract_id IS NOT NULL AND request_id IS NULL) OR (contract_id IS NULL AND request_id IS NOT NULL AND purpose = 'FINAL_PAYMENT')");
         });
 
         builder.HasKey(e => e.Id)
@@ -42,6 +43,29 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.ContractId)
             .HasColumnName("contract_id");
+
+        builder.Property(e => e.RequestId)
+            .HasColumnName("request_id");
+
+        builder.HasIndex(e => new { e.RequestId, e.Purpose }, "ux_payment_request_one_exact_success")
+            .HasDatabaseName("ux_payment_request_one_exact_success")
+            .IsUnique()
+            .HasFilter("request_id IS NOT NULL AND status = 'SUCCESS' AND amount_comparison_status = 'EXACT'");
+
+        builder.HasIndex(e => e.RequestId, "uq_final_pending_request")
+            .HasDatabaseName("uq_final_pending_request")
+            .IsUnique()
+            .HasFilter("request_id IS NOT NULL AND purpose = 'FINAL_PAYMENT' AND status = 'PENDING'");
+
+        builder.HasIndex(e => new { e.RequestId, e.Purpose, e.Status }, "ix_payments_request")
+            .HasDatabaseName("ix_payments_request")
+            .HasFilter("request_id IS NOT NULL");
+
+        builder.HasOne(e => e.Request)
+            .WithMany()
+            .HasForeignKey(e => e.RequestId)
+            .HasConstraintName("payment_transactions_request_id_fkey")
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.Property(e => e.Purpose)
             .HasColumnName("purpose")

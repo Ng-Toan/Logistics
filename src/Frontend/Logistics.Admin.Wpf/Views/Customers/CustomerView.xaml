@@ -178,6 +178,37 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Khách quen" Width="130" MinWidth="115" HeaderStyle="{StaticResource CustomerStatusHeader}">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border>
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CustomerBadge}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsRegular}" Value="True">
+                                                            <Setter Property="Background" Value="#DCFCE7" />
+                                                            <Setter Property="BorderBrush" Value="#86EFAC" />
+                                                            <Setter Property="TextElement.Foreground" Value="#166534" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock>
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource CustomerBadgeText}">
+                                                        <Setter Property="Text" Value="Thường" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsRegular}" Value="True">
+                                                                <Setter Property="Text" Value="Khách quen" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="Mã khách hàng" Binding="{Binding Code}" Width="140" MinWidth="105" ElementStyle="{StaticResource CellText}" x:Name="LookupCodeColumn" Visibility="Collapsed" />
                             <DataGridTextColumn Header="Tên khách hàng" Binding="{Binding Name}" Width="*" MinWidth="150" ElementStyle="{StaticResource CellText}" x:Name="LookupNameColumn" Visibility="Collapsed" />
                             <DataGridTemplateColumn Header="Điều kiện lập yêu cầu" Width="195" MinWidth="130" x:Name="LookupEligibilityColumn" Visibility="Collapsed">

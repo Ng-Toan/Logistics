@@ -264,6 +264,23 @@ public sealed class CustomerService : ICustomerService
             customer.IsActive = request.IsActive.Value;
         }
 
+        var previousIsRegular = customer.IsRegular;
+        if (request.IsRegular.HasValue)
+        {
+            if (!request.IsRegular.Value && customer.IsRegular)
+            {
+                var hasActiveAgreement = await _dbContext.CustomerFrameworkAgreements
+                    .AnyAsync(a => a.CustomerId == id && a.Status == FrameworkAgreementStatus.Active, cancellationToken);
+                if (hasActiveAgreement)
+                {
+                    throw new ConflictException(
+                        "Không thể tắt cờ khách quen khi khách hàng còn hợp đồng nguyên tắc đang hoạt động.");
+                }
+            }
+
+            customer.IsRegular = request.IsRegular.Value;
+        }
+
         if (emailChanged)
         {
             customer.EmailVerifiedAt = null;
@@ -286,12 +303,30 @@ public sealed class CustomerService : ICustomerService
         {
             await _dbContext.SaveChangesAsync(cancellationToken);
             await _dbContext.Entry(customer).ReloadAsync(cancellationToken);
+            if (previousIsRegular != customer.IsRegular)
+            {
+                StaffScope.Audit(
+                    _dbContext,
+                    _actor,
+                    _timeProvider.GetUtcNow(),
+                    "CUSTOMER",
+                    customer.Id,
+                    "CUSTOMER_REGULAR_CHANGED",
+                    new { before = previousIsRegular, after = customer.IsRegular });
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
             throw new ConflictException(
                 "Hồ sơ đã thay đổi. Hãy tải lại trước khi cập nhật.");
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: "P1401" })
+        {
+            throw new ConflictException(
+                "Không thể tắt cờ khách quen khi khách hàng còn hợp đồng nguyên tắc đang hoạt động.");
         }
         catch (DbUpdateException exception)
             when (exception.InnerException is PostgresException
@@ -648,6 +683,7 @@ public sealed class CustomerService : ICustomerService
             customer.IsActive,
             customer.RowVersion,
             customer.CreatedAt,
-            customer.UpdatedAt);
+            customer.UpdatedAt,
+            customer.IsRegular);
     }
 }

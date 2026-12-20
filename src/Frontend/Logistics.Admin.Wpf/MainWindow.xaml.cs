@@ -7,6 +7,7 @@ using System.Windows.Threading;
 
 using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Views.Customers;
+using Logistics.Admin.Wpf.Views.RegularCustomers;
 using Logistics.Admin.Wpf.Views;
 using Logistics.Admin.Wpf.Views.Tracking;
 using Logistics.Admin.Wpf.Views.Notifications;
@@ -88,7 +89,7 @@ namespace Logistics.Admin.Wpf
             if(button==FinalPaymentButton||button==RedeliveryButton)return _authenticationSession.Role=="Admin";
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
             return !WorkspaceAccess.IsStaff(_authenticationSession)
-                || button == CustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
+                || button == CustomerButton || button == RegularCustomerButton || button == RequestButton || button == QuoteButton || button == ContractButton || button == TripButton;
         }
         private async Task RefreshSimulationCapability()
         {
@@ -318,6 +319,16 @@ namespace Logistics.Admin.Wpf
                 () => new CustomerView(),
                 "Khách hàng",
                 CustomerButton);
+        }
+
+        private void RegularCustomer_Click(
+            object sender,
+            RoutedEventArgs e)
+        {
+            ShowPage(
+                () => new RegularCustomerView(),
+                "Khách quen",
+                RegularCustomerButton);
         }
 
         private void Request_Click(

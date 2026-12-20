@@ -52,6 +52,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
 
     public ICollectionView RequestsView { get; }
 
+    public event Action? DataLoaded;
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand SearchCommand { get; }
     public bool ShowEmptyState => _hasLoaded && !IsBusy && _dataCurrent && !_filtersPending && RequestItems.Count == 0;
@@ -212,6 +213,7 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             StatusMessage = RequestItems.Count == 0
                 ? EmptyStateText
                 : $"Đã tải {RequestItems.Count} yêu cầu vận chuyển.";
+            DataLoaded?.Invoke();
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -285,9 +287,17 @@ public sealed class TransportRequestListItem(
     public string Status => response.Status;
 
     public bool CanEditDraft =>
-    response.Status == "Draft"
-    && response.SourceType is "Manual" or "Excel"
-    && response.RequestType == "Normal";
+        response.Status == "Draft"
+        && response.SourceType is "Manual" or "Excel" or "FixedForm"
+        && response.RequestType == "Normal";
+
+    public long? FrameworkAgreementId => response.FrameworkAgreementId;
+    public string? FrameworkAgreementNumber => response.FrameworkAgreementNumber;
+    public decimal? AgreedTotalAmount => response.AgreedTotalAmount;
+    public bool IsFastTrack => response.IsFastTrack;
+    public string FastTrackBadgeText => response.IsFastTrack
+        ? (string.IsNullOrWhiteSpace(response.FrameworkAgreementNumber) ? "HĐNT" : $"HĐNT · {response.FrameworkAgreementNumber}")
+        : "Thường";
 
     public decimal TotalWeightKg => response.TotalWeightKg;
 

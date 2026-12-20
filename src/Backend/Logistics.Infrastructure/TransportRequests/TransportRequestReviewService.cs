@@ -3,12 +3,14 @@ using System.Text.Json;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Customers;
 using Logistics.Application.Geospatial;
+using Logistics.Application.RegularCustomers;
 using Logistics.Application.TransportRequests;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Domain.ValueObjects;
 using Logistics.Infrastructure.Persistence;
+using Logistics.Infrastructure.Quotations;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -16,22 +18,60 @@ namespace Logistics.Infrastructure.TransportRequests;
 
 public sealed class TransportRequestReviewService(LogisticsDbContext db,
     ITransportRequestReadService readService, ICustomerService customerService,
-    IServiceAreaValidator areaValidator, TimeProvider clock) : ITransportRequestReviewService
+    IServiceAreaValidator areaValidator, TimeProvider clock,
+    QuotationPricingService? pricingService = null) : ITransportRequestReviewService
 {
     public Task<TransportRequestDetailResponse> ApproveAsync(long id, ApproveTransportRequestRequest input,
         long actorAccountId, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<TransportRequestReviewWarning> warnings = [];
+        var actionName = "REQUEST_APPROVED";
         return ExecuteAsync(id, input, actorAccountId, TransportRequestStatus.PendingReview,
-            "REQUEST_APPROVED", null, async (request, now) =>
+            () => actionName, null, async (request, now) =>
             {
-                await db.Customers.FromSqlInterpolated($"SELECT * FROM public.customers WHERE customer_id={request.CustomerId} FOR SHARE")
-                    .AsNoTracking().ToListAsync(cancellationToken);
+                CustomerFrameworkAgreement? agreement = null;
+                if (request.FrameworkAgreementId is { } faId)
+                {
+                    // Canonical DAG: transport_requests (already locked) -> customer_framework_agreements (FOR SHARE) -> customers (FOR SHARE).
+                    agreement = (await db.CustomerFrameworkAgreements
+                        .FromSqlInterpolated($"SELECT * FROM public.customer_framework_agreements WHERE agreement_id={faId} FOR SHARE")
+                        .AsNoTracking().ToListAsync(cancellationToken)).SingleOrDefault()
+                        ?? throw new ConflictException("Không tìm thấy hợp đồng nguyên tắc gắn với yêu cầu.");
+                }
+
+                var lockedCustomer = (await db.Customers.FromSqlInterpolated($"SELECT * FROM public.customers WHERE customer_id={request.CustomerId} FOR SHARE")
+                    .AsNoTracking().ToListAsync(cancellationToken)).SingleOrDefault();
                 await customerService.EnsureEligibleForRequestAsync(request.CustomerId, cancellationToken);
+                var decisionNow = clock.GetUtcNow();
+
                 await db.Entry(request).Collection(r => r.Stops).LoadAsync(cancellationToken);
                 await db.Entry(request).Collection(r => r.CargoLots).LoadAsync(cancellationToken);
                 var errors = TransportRequestReviewRules.ValidateApproval(request);
                 if (errors.Count > 0) throw new ValidationException(errors);
+
+                if (agreement is not null)
+                {
+                    if (lockedCustomer is null || !lockedCustomer.IsActive || !lockedCustomer.EmailVerifiedAt.HasValue || !lockedCustomer.IsRegular)
+                    {
+                        throw new ConflictException("Khách hàng phải đang hoạt động, đã xác minh email và là khách quen khi duyệt đơn hợp đồng nguyên tắc.");
+                    }
+
+                    if (agreement.CustomerId != request.CustomerId
+                        || !FrameworkAgreementRules.IsCurrentlyValid(
+                            agreement.Status,
+                            agreement.EffectiveFrom,
+                            agreement.EffectiveTo,
+                            decisionNow))
+                    {
+                        throw new ConflictException("Hợp đồng nguyên tắc không còn hiệu lực tại thời điểm duyệt đơn.");
+                    }
+
+                    if (request.Stops.Any(s => s.HandlingProvider is not ("CUSTOMER" or "COMPANY")))
+                    {
+                        throw new BadRequestException("Mọi điểm dừng của đơn hợp đồng nguyên tắc phải chọn bên bốc/dỡ.");
+                    }
+                }
+
                 var outside = new List<long>();
                 foreach (var stop in request.Stops)
                 {
@@ -39,16 +79,38 @@ public sealed class TransportRequestReviewService(LogisticsDbContext db,
                     if (!area.IsInServiceArea.HasValue) throw new GeoProviderException(GeoFailure.ServiceAreaUnavailable);
                     if (!area.IsInServiceArea.Value) outside.Add(stop.Id);
                 }
-                warnings = TransportRequestReviewRules.Warnings(request, now, outside);
+                warnings = TransportRequestReviewRules.Warnings(request, decisionNow, outside);
                 if (outside.Count > 0 && !input.AcknowledgeOutsideWarning)
                     throw new RequestReviewAcknowledgmentException(warnings);
                 // Preserve an explicit pre-existing override; never manufacture an override/reason.
                 if (request.GeographicStatus != GeographicStatus.Overridden)
                     request.GeographicStatus = outside.Count > 0 ? GeographicStatus.OutsideWarning : GeographicStatus.InArea;
                 request.TotalWeightKg = request.CargoLots.Sum(l => l.WeightKg);
-                request.Status = TransportRequestStatus.Approved;
-                request.ApprovedAt = now;
-                request.ApprovedByAccountId = actorAccountId;
+
+                if (agreement is not null)
+                {
+                    if (pricingService is null)
+                    {
+                        throw new InvalidOperationException("Chưa cấu hình dịch vụ tính giá duyệt nhanh.");
+                    }
+
+                    var (vehicleTypeId, totalAmount, basisJson) =
+                        await pricingService.VerifyAndFreezeFastTrackAsync(input.RoutePricingReceipt, request, cancellationToken);
+                    request.PricingVehicleTypeId = vehicleTypeId;
+                    request.AgreedTotalAmount = totalAmount;
+                    request.FrameworkPriceBasisJson = basisJson;
+                    request.FrameworkPricedAt = decisionNow;
+                    request.Status = TransportRequestStatus.ReadyForDispatch;
+                    request.ApprovedAt = decisionNow;
+                    request.ApprovedByAccountId = actorAccountId;
+                    actionName = "REQUEST_FAST_TRACK_APPROVED";
+                }
+                else
+                {
+                    request.Status = TransportRequestStatus.Approved;
+                    request.ApprovedAt = decisionNow;
+                    request.ApprovedByAccountId = actorAccountId;
+                }
             }, async request => (await readService.GetByIdAsync(request.Id, cancellationToken)) with { ReviewWarnings = warnings },
             cancellationToken, () => new { acknowledgeOutsideWarning = input.AcknowledgeOutsideWarning,
                 outsideStopIds = warnings.Where(w => w.Code == "OutsideServiceArea").SelectMany(w => w.StopIds).ToArray() });
@@ -57,7 +119,7 @@ public sealed class TransportRequestReviewService(LogisticsDbContext db,
     public Task<TransportRequestDetailResponse> RejectAsync(long id, RejectTransportRequestRequest input,
         long actorAccountId, CancellationToken cancellationToken = default)
         => ExecuteAsync(id, input, actorAccountId, TransportRequestStatus.PendingReview,
-            "REQUEST_REJECTED", input.Reason, (request, now) =>
+            () => "REQUEST_REJECTED", input.Reason, (request, now) =>
             {
                 request.Status = TransportRequestStatus.Rejected;
                 request.RejectedAt = now;
@@ -69,7 +131,7 @@ public sealed class TransportRequestReviewService(LogisticsDbContext db,
     public Task<TransportRequestSoftDeleteResponse> DeleteDraftAsync(long id, DeleteTransportRequestDraftRequest input,
         long actorAccountId, CancellationToken cancellationToken = default)
         => ExecuteAsync(id, input, actorAccountId, TransportRequestStatus.Draft,
-            "REQUEST_DRAFT_SOFT_DELETED", null, async (request, now) =>
+            () => "REQUEST_DRAFT_SOFT_DELETED", null, async (request, now) =>
             {
                 await EnsureNoDependenciesAsync(id, cancellationToken);
                 var origins = await db.CargoLots.Where(c => c.RequestId == id && c.OriginCargoLotId != null)
@@ -99,7 +161,7 @@ public sealed class TransportRequestReviewService(LogisticsDbContext db,
     }
 
     private async Task<T> ExecuteAsync<T>(long id, TransportRequestVersionRequest input, long actor,
-        TransportRequestStatus expectedStatus, string action, string? reason,
+        TransportRequestStatus expectedStatus, Func<string> action, string? reason,
         Func<TransportRequest, DateTimeOffset, Task> mutate, Func<TransportRequest, Task<T>> response,
         CancellationToken token, Func<object>? decisionMetadata = null)
     {
@@ -130,7 +192,7 @@ public sealed class TransportRequestReviewService(LogisticsDbContext db,
             await db.SaveChangesAsync(token); // Trigger supplies the version; never increment in application code.
             db.AuditLogs.Add(new AuditLog
             {
-                ActorAccountId = actor, ActorType = AuditActorType.Admin, Action = action,
+                ActorAccountId = actor, ActorType = AuditActorType.Admin, Action = action(),
                 EntityType = "TRANSPORT_REQUEST", EntityId = id, Description = "Xử lý yêu cầu vận chuyển.",
                 Reason = reason, CreatedAt = now,
                 Metadata = JsonSerializer.SerializeToDocument(new

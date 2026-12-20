@@ -199,6 +199,7 @@ internal static class AiProposalToolInput
     internal static JsonObject ModelPayload(CreateTransportRequestDraftRequest payload)
     {
         var json = JsonSerializer.SerializeToNode(payload, AiJson.Options)!.AsObject();
+        json.Remove("useFrameworkAgreement"); // Framework selection belongs to the order workflow.
         foreach (var row in json["stops"]!.AsArray().Concat(json["cargoLots"]!.AsArray()).OfType<JsonObject>())
         {
             row.Remove("volumeM3"); // Historical proposals remain readable; never sent as a model input.

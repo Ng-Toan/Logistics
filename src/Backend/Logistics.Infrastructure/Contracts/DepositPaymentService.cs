@@ -114,8 +114,8 @@ public sealed class DepositPaymentService(LogisticsDbContext db, ContractDeposit
         if (!fields.TryGetValue("vnp_TxnRef", out var reference) || string.IsNullOrWhiteSpace(reference))
             return new("01", "Order not found");
         var identity = await db.PaymentTransactions.AsNoTracking().Where(p => p.MerchantReference == reference
-                && p.Purpose == PaymentPurpose.Deposit && p.Provider == "VNPAY_SANDBOX")
-            .Select(p => new { p.Id, p.ContractId, p.Contract.RequestId }).SingleOrDefaultAsync(ct);
+                && p.Purpose == PaymentPurpose.Deposit && p.Provider == "VNPAY_SANDBOX" && p.ContractId != null)
+            .Select(p => new { p.Id, ContractId = p.ContractId!.Value, p.Contract!.RequestId }).SingleOrDefaultAsync(ct);
         if (identity is null) return new("01", "Order not found");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync(
@@ -235,8 +235,8 @@ public sealed class DepositPaymentService(LogisticsDbContext db, ContractDeposit
         if (settings.Value.IsReady)
         {
             var unresolved = await db.PaymentTransactions.AsNoTracking().Where(p => p.Purpose == PaymentPurpose.Deposit
-                    && p.Status == PaymentStatus.Pending && p.GatewayExpiresAt <= clock.GetUtcNow())
-                .Select(p => p.ContractId).Distinct().Take(20).ToListAsync(ct);
+                    && p.Status == PaymentStatus.Pending && p.GatewayExpiresAt <= clock.GetUtcNow() && p.ContractId != null)
+                .Select(p => p.ContractId!.Value).Distinct().Take(20).ToListAsync(ct);
             foreach (var contractId in unresolved)
             {
                 try { await CheckResultAsync(contractId, ct); }

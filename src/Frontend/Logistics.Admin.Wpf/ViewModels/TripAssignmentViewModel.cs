@@ -71,10 +71,11 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
         : preview.Outcome != "Calculated" || preview.StartAt is null ? "Phương án chưa đủ căn cứ. Xem các lý do cần xử lý."
         : "Kiểm tra bản xem trước và xác nhận lưu. Chỉ bản đã lưu mới được dùng để phân công.";
     public bool CanSave => CanPreview && preview?.Outcome == "Calculated" && preview.StartAt is not null && saved is not null;
-    public bool CanAssign => ShowManagement && Waiting && !busy && !needsReload && !disposed && saved is { IsCurrent: true, Plan: not null }
+    public bool CanAssign => ShowManagement && Waiting && detail?.CancellationOption == null && !busy && !needsReload && !disposed && saved is { IsCurrent: true, Plan: not null }
         && preview is null && selected?.Eligible == true && detail?.Trip.RowVersion == saved.RowVersion;
     public string AssignmentHint => !ShowManagement ? "Chỉ Admin có quyền phân công."
         : busy ? "Đang xử lý. Vui lòng chờ." : needsReload ? "Cần tải lại và xem xét dữ liệu trước khi xác nhận."
+        : detail?.CancellationOption is { } option ? $"Hợp đồng {option.AgreementNumber} · {option.Status}. Mở chi tiết chuyến để hủy chuyến và đơn hoặc chờ hợp đồng có hiệu lực."
         : !Waiting ? "Chuyến không còn chờ phân công." : saved is not { IsCurrent: true, Plan: not null } ? "Cần xem trước và lưu kế hoạch hiện hành."
         : preview is not null ? "Bản xem trước chưa được lưu. Hãy lưu phương án hoặc làm mới để dùng lại bản đã lưu."
         : selected is null ? "Chọn một tài xế để xem điều kiện và xác nhận." : !selected.Valid ? "Phản hồi đánh giá không hợp lệ. Hãy làm mới; chưa thể xác nhận phân công." : !selected.Eligible ? "Tài xế chưa đáp ứng điều kiện nhận chuyến. Xem các điều kiện không đạt và dữ liệu cần bổ sung."
@@ -109,7 +110,7 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
                 foreach (var item in await historyTask) History.Add(new(item));
                 if (saved.RowVersion != detail.Trip.RowVersion)
                 { message = "Chuyến thay đổi trong lúc tải. Hãy làm mới và xem xét lại."; return; }
-                if (managing && Waiting)
+                if (managing && Waiting && detail.CancellationOption == null)
                 {
                     var rows = await api.CandidatesAsync(id, token);
                     if (!Current(current, id)) return;
@@ -117,7 +118,9 @@ public sealed class TripAssignmentViewModel : BaseViewModel, IDisposable
                 }
             }
             needsReload = false;
-            message = unknown ? "Đã đọc lại trạng thái, kế hoạch và lịch sử. Hãy kiểm tra kết quả trước khi quyết định tiếp." : "Đã tải thông tin chuyến.";
+            message = detail.CancellationOption is { } option
+                ? $"Hợp đồng {option.AgreementNumber} · {option.Status}. Không thể phân công lần đầu."
+                : unknown ? "Đã đọc lại trạng thái, kế hoạch và lịch sử. Hãy kiểm tra kết quả trước khi quyết định tiếp." : "Đã tải thông tin chuyến.";
             unknown = false;
         }
         catch (OperationCanceledException) { }

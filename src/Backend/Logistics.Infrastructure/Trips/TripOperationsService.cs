@@ -256,7 +256,7 @@ public sealed partial class TripOperationsService(LogisticsDbContext db,TimeProv
                 }
                 var errors=Logistics.Application.TransportRequests.TransportRequestReviewRules.ValidateApproval(r);if(errors.Count>0)throw new ValidationException(errors);
                 if(!await TripManagementService.WarehouseManifestReadyAsync(db,id,ct))throw new ConflictException("Nguồn Kho, điểm giao hoặc số dư lượng/kg giữ chỗ không còn hợp lệ. Cần đối chiếu; sửa nháp hoặc hủy hợp lệ trước khi tiếp tục.");
-                r.Status=TransportRequestStatus.ReadyForDispatch;r.ApprovedAt=clock.GetUtcNow();r.ApprovedByAccountId=actor;await db.SaveChangesAsync(ct);await new TripDepositGuard(db).EnsureEligibleAsync(id,ct);
+                r.Status=TransportRequestStatus.ReadyForDispatch;r.ApprovedAt=clock.GetUtcNow();r.ApprovedByAccountId=actor;await db.SaveChangesAsync(ct);await new TripDepositGuard(db,clock).EnsureEligibleAsync(id,ct);
             }
             SaveCommand(actor,path,input.CommandId,input,id,cancel?"REDELIVERY_CANCELLED":"REDELIVERY_READY");await db.SaveChangesAsync(ct);
             await Fulfillment.SyncAsync(db,id,actor,cancel?"Hủy bổ sung hợp lệ":"Sẵn sàng giao bổ sung",ct);

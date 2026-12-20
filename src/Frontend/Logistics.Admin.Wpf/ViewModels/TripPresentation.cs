@@ -9,7 +9,7 @@ public static class TripPresentation
     public static string Status(string value) => value switch
     {
         "WaitingAssignment" => "Chờ phân công", "Assigned" => "Đã phân công", "InProgress" => "Đang thực hiện",
-        "Paused" => "Tạm dừng", "AwaitingReconciliation" => "Chờ đối soát", "Completed" => "Đã hoàn thành", "Failed"=>"Giao thất bại", _ => value
+        "Paused" => "Tạm dừng", "AwaitingReconciliation" => "Chờ đối soát", "Completed" => "Đã hoàn thành", "Cancelled"=>"Đã hủy", "Failed"=>"Giao thất bại", _ => value
     };
 }
 

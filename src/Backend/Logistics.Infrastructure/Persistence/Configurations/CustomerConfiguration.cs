@@ -69,6 +69,11 @@ internal sealed class CustomerConfiguration : IEntityTypeConfiguration<Customer>
             .HasSentinel(true)
             .HasDefaultValueSql("true");
 
+        builder.Property(e => e.IsRegular)
+            .HasColumnName("is_regular")
+            .HasSentinel(false)
+            .HasDefaultValueSql("false");
+
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()

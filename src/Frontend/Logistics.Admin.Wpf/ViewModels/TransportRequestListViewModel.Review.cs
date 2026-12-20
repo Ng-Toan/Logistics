@@ -35,7 +35,7 @@ public sealed partial class TransportRequestListViewModel
     {
         var row=SelectedRequest;
         if(row is null||Review is null||(action==RequestReviewAction.DeleteDraft?!CanDeleteDraft:!CanReview))return Task.CompletedTask;
-        var target=new RequestReviewTarget(row.Id,row.RequestCode,row.RowVersion,row.Status,row.RequestType);
+        var target=new RequestReviewTarget(row.Id,row.RequestCode,row.RowVersion,row.Status,row.RequestType,row.IsFastTrack);
         return RequestReviewDialog.OpenAsync(owner,Review,target,action);
     }
 }

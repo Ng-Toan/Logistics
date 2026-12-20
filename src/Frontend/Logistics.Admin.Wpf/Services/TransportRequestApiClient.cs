@@ -114,11 +114,77 @@ internal sealed class TransportRequestApiClient(
             cancellationToken);
     }
 
+    public Task<FastTrackPricingPreviewResponse> GetFastTrackPricingPreviewAsync(
+        long requestId,
+        long? vehicleTypeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var path = vehicleTypeId.HasValue
+            ? $"api/transport-requests/{requestId}/fast-track-pricing-preview?vehicleTypeId={vehicleTypeId.Value}"
+            : $"api/transport-requests/{requestId}/fast-track-pricing-preview";
+        return SendAsync<FastTrackPricingPreviewResponse>(
+            HttpMethod.Get,
+            path,
+            null,
+            cancellationToken);
+    }
+
+    public Task<TransportRequestDetailResponse> CreateFromTemplateAsync(
+        CreateTransportRequestFromTemplateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var commandId = request.CommandId ?? Guid.NewGuid();
+        var payload = request.CommandId.HasValue
+            ? request
+            : new CreateTransportRequestFromTemplateRequest
+            {
+                CustomerId = request.CustomerId,
+                TemplateId = request.TemplateId,
+                RequestedPickupAt = request.RequestedPickupAt,
+                RequestedDeliveryAt = request.RequestedDeliveryAt,
+                UseFrameworkAgreement = request.UseFrameworkAgreement,
+                Note = request.Note,
+                CommandId = commandId
+            };
+        return SendAsync<TransportRequestDetailResponse>(
+            HttpMethod.Post,
+            "api/transport-requests/from-template",
+            payload,
+            cancellationToken,
+            reviewWrite: true,
+            idempotencyKey: commandId.ToString("N"));
+    }
+
+    public Task<TransportRequestDetailResponse> CloneAsync(
+        long sourceRequestId,
+        CloneTransportRequestRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var commandId = request.CommandId ?? Guid.NewGuid();
+        var payload = request.CommandId.HasValue
+            ? request
+            : new CloneTransportRequestRequest
+            {
+                RequestedPickupAt = request.RequestedPickupAt,
+                RequestedDeliveryAt = request.RequestedDeliveryAt,
+                UseFrameworkAgreement = request.UseFrameworkAgreement,
+                Note = request.Note,
+                CommandId = commandId
+            };
+        return SendAsync<TransportRequestDetailResponse>(
+            HttpMethod.Post,
+            $"api/transport-requests/{sourceRequestId}/clone",
+            payload,
+            cancellationToken,
+            reviewWrite: true,
+            idempotencyKey: commandId.ToString("N"));
+    }
+
     private async Task<T> SendAsync<T>(
         HttpMethod method,
         string path,
         object? body,
-        CancellationToken cancellationToken, bool reviewWrite = false, Func<HttpContent>? contentFactory = null, bool importRead = false)
+        CancellationToken cancellationToken, bool reviewWrite = false, Func<HttpContent>? contentFactory = null, bool importRead = false, string? idempotencyKey = null)
     {
         var accessToken = session.AccessToken;
 
@@ -129,7 +195,8 @@ internal sealed class TransportRequestApiClient(
         }
 
         using var request = new HttpRequestMessage(method, path);
-        if(reviewWrite) request.Options.Set(AuthenticatedHttpHandler.NoReplay,true);
+        if (reviewWrite) request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        if (!string.IsNullOrWhiteSpace(idempotencyKey)) request.Headers.Add("Idempotency-Key", idempotencyKey);
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
@@ -203,7 +270,8 @@ internal sealed class TransportRequestApiClient(
                     ?? fallback;
 
                 IReadOnlyDictionary<string, string[]>? fieldErrors = null;
-                string? code=null;bool unknown=false;
+                string? code = null;
+                bool unknown = reviewWrite && (int)response.StatusCode >= 500;
                 IReadOnlyList<TransportRequestReviewWarning> warnings=[];
                 try
                 {

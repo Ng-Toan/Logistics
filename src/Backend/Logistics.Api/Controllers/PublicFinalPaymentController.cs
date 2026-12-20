@@ -68,18 +68,51 @@ public sealed class PublicFinalPaymentController(
         Logistics.Contracts.TransportRequests.RequestFulfillment evidence;
         try { evidence = await progress.ReadAsync(grant.Root, ct); }
         catch (NotFoundException) { return Page("<h1>Liên kết không còn hiệu lực</h1>", 404); }
-        if (evidence.CurrentContractId != grant.Contract || evidence.RootRequestId != grant.Root)
-            return Page("<h1>Liên kết không còn hiệu lực</h1>", 404);
 
-        var contract = await db.Contracts.AsNoTracking().SingleAsync(c => c.Id == grant.Contract, ct);
-        var remaining = contract.TotalAmount - (await gateway.Paid(contract.Id, ct) ?? 0);
-        var pending = await db.PaymentTransactions.AsNoTracking()
-            .Where(p => p.ContractId == contract.Id && p.Purpose == PaymentPurpose.FinalPayment &&
-                (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Expired))
-            .Select(p => new { p.Status, p.GatewayExpiresAt }).FirstOrDefaultAsync(ct);
-        var verifying = pending is not null && (pending.Status == PaymentStatus.Expired ||
-            pending.GatewayExpiresAt is null || pending.GatewayExpiresAt <= clock.GetUtcNow());
-        var body = "<h1>Thanh toán phần còn lại</h1><p>Hợp đồng <strong>" + Encode(contract.ContractNumber) + "</strong></p>";
+        decimal remaining;
+        object? pendingRow;
+        PaymentStatus? pendingStatus = null;
+        DateTimeOffset? pendingExpiresAt = null;
+        string body;
+
+        if (grant.Contract is { } contractId && !grant.FrameworkAgreementId.HasValue)
+        {
+            if (evidence.CurrentContractId != contractId || evidence.RootRequestId != grant.Root)
+                return Page("<h1>Liên kết không còn hiệu lực</h1>", 404);
+
+            var contract = await db.Contracts.AsNoTracking().SingleAsync(c => c.Id == contractId, ct);
+            remaining = contract.TotalAmount - (await gateway.Paid(contract.Id, ct) ?? 0);
+            var pending = await db.PaymentTransactions.AsNoTracking()
+                .Where(p => p.ContractId == contract.Id && p.Purpose == PaymentPurpose.FinalPayment &&
+                    (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Expired))
+                .Select(p => new { p.Status, p.GatewayExpiresAt }).FirstOrDefaultAsync(ct);
+            pendingRow = pending;
+            pendingStatus = pending?.Status;
+            pendingExpiresAt = pending?.GatewayExpiresAt;
+            body = "<h1>Thanh toán phần còn lại</h1><p>Hợp đồng <strong>" + Encode(contract.ContractNumber) + "</strong></p>";
+        }
+        else if (grant.FrameworkAgreementId is { } faId && !grant.Contract.HasValue)
+        {
+            if (evidence.CurrentContractId != null || evidence.FrameworkAgreementId != faId || evidence.RootRequestId != grant.Root || evidence.AgreedTotalAmount is not { } agreedTotal)
+                return Page("<h1>Liên kết không còn hiệu lực</h1>", 404);
+
+            remaining = agreedTotal - (await gateway.PaidForRequest(grant.Root, ct) ?? 0);
+            var pending = await db.PaymentTransactions.AsNoTracking()
+                .Where(p => p.RequestId == grant.Root && p.ContractId == null && p.Purpose == PaymentPurpose.FinalPayment &&
+                    (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Expired))
+                .Select(p => new { p.Status, p.GatewayExpiresAt }).FirstOrDefaultAsync(ct);
+            pendingRow = pending;
+            pendingStatus = pending?.Status;
+            pendingExpiresAt = pending?.GatewayExpiresAt;
+            body = "<h1>Thanh toán phần còn lại</h1><p>Hợp đồng nguyên tắc <strong>" + Encode(evidence.FrameworkAgreementNumber) + "</strong></p>";
+        }
+        else
+        {
+            return Page("<h1>Liên kết không hợp lệ</h1>", 404);
+        }
+
+        var verifying = pendingRow is not null && (pendingStatus == PaymentStatus.Expired ||
+            pendingExpiresAt is null || pendingExpiresAt <= clock.GetUtcNow());
 
         if (remaining <= 0)
             return Page(body + "<p>Đã thanh toán.</p>");
@@ -92,11 +125,11 @@ public sealed class PublicFinalPaymentController(
         if (!vnPay.Value.IsReady)
             return Page(body + "<p>Thanh toán trực tuyến hiện chưa khả dụng. Vui lòng liên hệ bộ phận hỗ trợ.</p>");
 
-        if (pending is null && !FinalPaymentGateway.SupportsAmount(remaining))
+        if (pendingRow is null && !FinalPaymentGateway.SupportsAmount(remaining))
             return Page(body + "<p>Số tiền nằm ngoài phạm vi hỗ trợ của VNPay Sandbox. Vui lòng liên hệ bộ phận hỗ trợ.</p>");
 
         var form = csrf.GetAndStoreTokens(HttpContext);
-        var caption = pending is null ? "Thanh toán qua VNPay" : "Tiếp tục giao dịch VNPay";
+        var caption = pendingRow is null ? "Thanh toán qua VNPay" : "Tiếp tục giao dịch VNPay";
         return Page(body + $"""
             <form method="post" action="{Encode(Request.PathBase + "/final-payment/start")}">
             <input type="hidden" name="token" value="{Encode(token)}">

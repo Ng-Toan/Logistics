@@ -30,4 +30,21 @@ public interface ITransportRequestApiClient
         long id,
         UpdateTransportRequestDraftRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<FastTrackPricingPreviewResponse> GetFastTrackPricingPreviewAsync(
+        long requestId,
+        long? vehicleTypeId = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    Task<TransportRequestDetailResponse> CreateFromTemplateAsync(
+        CreateTransportRequestFromTemplateRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    Task<TransportRequestDetailResponse> CloneAsync(
+        long sourceRequestId,
+        CloneTransportRequestRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
 }
