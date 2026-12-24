@@ -1,209 +1,469 @@
 <UserControl x:Class="Logistics.Admin.Wpf.Views.Reports.ReportView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Background="#F5F7FB">
-        <ScrollViewer VerticalScrollBarVisibility="Hidden"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="28">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls"
+             xmlns:lvc="clr-namespace:LiveChartsCore.SkiaSharpView.WPF;assembly=LiveChartsCore.SkiaSharpView.WPF"
+             Background="#F5F7FB">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ThemesDictionary Theme="Light"/>
+                <ui:ControlsDictionary/>
+                <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+            <Style x:Key="PresetChipButton" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButton}">
+                <Setter Property="MinHeight" Value="28"/>
+                <Setter Property="Padding" Value="10,2"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Margin" Value="0,0,6,0"/>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
 
-                <Grid Margin="0,0,0,18">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
+    <ScrollViewer x:Name="PageScrollViewer"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="24,16,24,68">
 
-                    <StackPanel>
-                        <TextBlock Text="Báo cáo thống kê"
-                                   FontSize="26"
-                                   FontWeight="SemiBold"
-                                   Foreground="#172033"/>
-                        <TextBlock Text="Tổng hợp vận hành, doanh thu, chi phí, lợi nhuận và tỷ lệ giao đúng hạn."
-                                   Margin="0,6,0,0"
-                                   Foreground="#7A869A"/>
-                    </StackPanel>
+            <!-- Header -->
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-                    <Button Grid.Column="1"
-                            Content="Làm mới báo cáo"
-                            Height="38"
-                            Padding="16,0"
-                            Background="#2563EB"
-                            Foreground="White"
-                            BorderThickness="0"
-                            Click="RefreshReport_Click"/>
-                </Grid>
+                <StackPanel>
+                    <TextBlock Text="Báo cáo &amp; Thống kê" Style="{StaticResource WorkspacePageTitle}"/>
+                    <TextBlock Text="Tổng hợp doanh thu, thực thu, chi phí lương tài xế, tỷ lệ giao đúng hạn và tình hình vận hành theo kỳ."
+                               Margin="0,3,0,0" Foreground="#64748B" FontSize="13"/>
+                </StackPanel>
 
-                <UniformGrid Columns="4" Margin="0,0,0,18">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PreviewPdfButton"
+                            Content="Xem trước &amp; In (PDF)"
+                            Style="{StaticResource WorkspaceToolbarButton}"
+                            Tag="{x:Static ui:SymbolRegular.Print24}"
+                            Margin="0,0,8,0"
+                            Click="PreviewPdf_Click"/>
+                    <Button x:Name="ExportExcelButton"
+                            Content="Xuất Excel"
+                            Style="{StaticResource WorkspaceToolbarButton}"
+                            Tag="{x:Static ui:SymbolRegular.DocumentTable24}"
+                            Margin="0,0,8,0"
+                            Click="ExportExcel_Click"/>
+                    <Button x:Name="ExportCsvButton"
+                            Content="Xuất CSV"
+                            Style="{StaticResource WorkspaceToolbarButton}"
+                            Tag="{x:Static ui:SymbolRegular.ArrowDownload24}"
+                            Margin="0,0,8,0"
+                            Click="ExportCsv_Click"/>
+                    <Button x:Name="RefreshButton"
+                            Content="Làm mới"
+                            Style="{StaticResource WorkspaceToolbarButton}"
+                            Tag="{x:Static ui:SymbolRegular.ArrowClockwise24}"
+                            Click="Refresh_Click"/>
+                </StackPanel>
+            </Grid>
 
-                    <Border Background="White"
-                            BorderBrush="#E4E8F0"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="18"
-                            Margin="0,0,10,0">
-                        <StackPanel>
-                            <TextBlock Text="Chuyến hoàn thành"
-                                       Foreground="#667085"/>
-                            <TextBlock x:Name="CompletedTripsText"
-                                       Text="128"
-                                       FontSize="25"
-                                       FontWeight="SemiBold"
-                                       Margin="0,8,0,0"/>
+            <!-- Compact Filter Bar -->
+            <Border Style="{StaticResource WorkspaceCard}" Padding="14,10" Margin="0,0,0,10">
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Chọn nhanh:" VerticalAlignment="Center" Foreground="#475569" FontSize="12" Margin="0,0,8,0"/>
+                            <Button Content="7 ngày" Style="{StaticResource PresetChipButton}" Click="Preset7Days_Click"/>
+                            <Button Content="Tháng này" Style="{StaticResource PresetChipButton}" Click="PresetThisMonth_Click"/>
+                            <Button Content="Tháng trước" Style="{StaticResource PresetChipButton}" Click="PresetLastMonth_Click"/>
+                            <Button Content="Quý này" Style="{StaticResource PresetChipButton}" Click="PresetThisQuarter_Click"/>
+                            <Button Content="Năm nay" Style="{StaticResource PresetChipButton}" Click="PresetThisYear_Click"/>
                         </StackPanel>
-                    </Border>
 
-                    <Border Background="White"
-                            BorderBrush="#E4E8F0"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="18"
-                            Margin="0,0,10,0">
-                        <StackPanel>
-                            <TextBlock Text="Doanh thu"
-                                       Foreground="#667085"/>
-                            <TextBlock x:Name="RevenueText"
-                                       Text="286.400.000 đ"
-                                       FontSize="25"
-                                       FontWeight="SemiBold"
-                                       Margin="0,8,0,0"/>
+                        <Border x:Name="DirtyBadge"
+                                Grid.Column="1"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,10,0"
+                                Padding="8,3"
+                                CornerRadius="4"
+                                Background="#FFF7ED"
+                                BorderBrush="#FDBA74"
+                                BorderThickness="1"
+                                Visibility="{Binding HasUnappliedFilterChanges, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Có thay đổi chưa áp dụng — bấm Áp dụng" Foreground="#B45309" FontSize="11.5" FontWeight="Medium"/>
+                        </Border>
+
+                        <Button x:Name="ApplyFilterButton"
+                                Grid.Column="2"
+                                Content="Áp dụng"
+                                Style="{StaticResource WorkspacePrimaryButton}"
+                                Tag="{x:Static ui:SymbolRegular.Filter24}"
+                                MinWidth="104"
+                                Click="ApplyFilter_Click"/>
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="180"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                            <TextBlock Text="Từ ngày" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                            <DatePicker x:Name="FromDatePicker"
+                                        Height="36"
+                                        SelectedDateFormat="Short"
+                                        VerticalContentAlignment="Center"
+                                        SelectedDateChanged="DatePicker_Changed"/>
                         </StackPanel>
-                    </Border>
 
-                    <Border Background="White"
-                            BorderBrush="#E4E8F0"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="18"
-                            Margin="0,0,10,0">
-                        <StackPanel>
-                            <TextBlock Text="Chi phí"
-                                       Foreground="#667085"/>
-                            <TextBlock x:Name="CostText"
-                                       Text="154.800.000 đ"
-                                       FontSize="25"
-                                       FontWeight="SemiBold"
-                                       Margin="0,8,0,0"/>
+                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                            <TextBlock Text="Đến ngày" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                            <DatePicker x:Name="ToDatePicker"
+                                        Height="36"
+                                        SelectedDateFormat="Short"
+                                        VerticalContentAlignment="Center"
+                                        SelectedDateChanged="DatePicker_Changed"/>
                         </StackPanel>
-                    </Border>
 
-                    <Border Background="White"
-                            BorderBrush="#E4E8F0"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="18">
-                        <StackPanel>
-                            <TextBlock Text="Lợi nhuận"
-                                       Foreground="#667085"/>
-                            <TextBlock x:Name="ProfitText"
-                                       Text="131.600.000 đ"
-                                       FontSize="25"
-                                       FontWeight="SemiBold"
-                                       Margin="0,8,0,0"/>
+                        <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                            <TextBlock Text="Nhóm theo" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="GroupByFilter"
+                                      Style="{StaticResource WorkspaceChoiceFilter}"
+                                      ItemsSource="{Binding GroupByOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding EditGroupBy, Mode=TwoWay}"/>
                         </StackPanel>
-                    </Border>
 
-                </UniformGrid>
-
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0"
-                            Background="White"
-                            BorderBrush="#E4E8F0"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="18"
-                            Margin="0,0,14,0">
-                        <StackPanel>
-                            <TextBlock Text="Hiệu suất vận hành"
-                                       FontSize="16"
-                                       FontWeight="SemiBold"/>
-
-                            <Grid Margin="0,18,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="180"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="70"/>
-                                </Grid.ColumnDefinitions>
-
-                                <TextBlock Text="Giao đúng hạn"
-                                           VerticalAlignment="Center"/>
-
-                                <ProgressBar Grid.Column="1"
-                                             Height="16"
-                                             Value="96"
-                                             Maximum="100"/>
-
-                                <TextBlock Grid.Column="2"
-                                           Text="96%"
-                                           HorizontalAlignment="Right"/>
-                            </Grid>
-
-                            <Grid Margin="0,14,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="180"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="70"/>
-                                </Grid.ColumnDefinitions>
-
-                                <TextBlock Text="Tài xế hoạt động"
-                                           VerticalAlignment="Center"/>
-
-                                <ProgressBar Grid.Column="1"
-                                             Height="16"
-                                             Value="75"
-                                             Maximum="100"/>
-
-                                <TextBlock Grid.Column="2"
-                                           Text="24/32"
-                                           HorizontalAlignment="Right"/>
-                            </Grid>
-
-                            <Grid Margin="0,14,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="180"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="70"/>
-                                </Grid.ColumnDefinitions>
-
-                                <TextBlock Text="Yêu cầu hoàn tất"
-                                           VerticalAlignment="Center"/>
-
-                                <ProgressBar Grid.Column="1"
-                                             Height="16"
-                                             Value="88"
-                                             Maximum="100"/>
-
-                                <TextBlock Grid.Column="2"
-                                           Text="88%"
-                                           HorizontalAlignment="Right"/>
-                            </Grid>
+                        <StackPanel Grid.Column="3" Margin="0,0,10,0">
+                            <TextBlock Text="Kênh đơn" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="ChannelFilter"
+                                      Style="{StaticResource WorkspaceChoiceFilter}"
+                                      ItemsSource="{Binding ChannelOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding EditOrderChannel, Mode=TwoWay}"/>
                         </StackPanel>
-                    </Border>
 
-                    <Border Grid.Column="1"
-                            Background="White"
-                            BorderBrush="#E4E8F0"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="18">
-                        <StackPanel>
-                            <TextBlock Text="Tóm tắt"
-                                       FontSize="16"
-                                       FontWeight="SemiBold"/>
-
-                            <TextBlock x:Name="SummaryText"
-                                       Margin="0,16,0,0"
-                                       TextWrapping="Wrap"
-                                       Foreground="#667085"
-                                       Text="Hệ thống đang vận hành ổn định. Tỷ lệ giao đúng hạn đạt 96%. Lợi nhuận hiện tại là 131,6 triệu đồng."/>
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="Tài xế (chỉ lọc vận hành)" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                            <ComboBox x:Name="DriverFilter"
+                                      Style="{StaticResource WorkspaceChoiceFilter}"
+                                      ItemsSource="{Binding DriverOptions}"
+                                      DisplayMemberPath="Label"
+                                      SelectedItem="{Binding SelectedDriverOption, Mode=TwoWay}"/>
                         </StackPanel>
-                    </Border>
-                </Grid>
+                    </Grid>
 
+                    <TextBlock Text="{Binding FreshExportNotice}"
+                               FontSize="11" Foreground="#64748B" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Export Progress Strip + Error / Caveat Banners -->
+            <StackPanel Margin="0,0,0,10">
+                <Border x:Name="ExportProgressStrip"
+                        Style="{StaticResource WorkspaceCard}"
+                        Background="#EFF6FF"
+                        BorderBrush="#BFDBFE"
+                        Padding="12,8"
+                        Margin="0,0,0,6"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="220"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ExportStatusText"
+                                   Text="{Binding ExportStatusMessage}"
+                                   VerticalAlignment="Center" Foreground="#1E40AF" FontSize="12.5" FontWeight="Medium"/>
+                        <ProgressBar Grid.Column="1"
+                                     Height="10"
+                                     Margin="12,0"
+                                     VerticalAlignment="Center"
+                                     Maximum="100"
+                                     IsIndeterminate="{Binding ExportIsIndeterminate}"
+                                     Value="{Binding ExportProgressPercent, Mode=OneWay}"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="CancelExportButton"
+                                    Content="Hủy"
+                                    Style="{StaticResource WorkspaceToolbarButton}"
+                                    MinHeight="28"
+                                    Padding="10,2"
+                                    Click="CancelExport_Click"/>
+                            <Button x:Name="DismissExportBannerButton"
+                                    Content="×"
+                                    ToolTip="Ẩn thông báo"
+                                    Style="{StaticResource WorkspaceToolbarButton}"
+                                    MinHeight="28"
+                                    MinWidth="28"
+                                    Padding="6,0"
+                                    FontSize="14"
+                                    FontWeight="SemiBold"
+                                    Visibility="Collapsed"
+                                    Click="DismissExportBanner_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border x:Name="ErrorBanner"
+                        Background="#FEF2F2"
+                        BorderBrush="#FCA5A5"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="12,8"
+                        Margin="0,0,0,6"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="ErrorText" Text="{Binding ErrorMessage}" Foreground="#991B1B" FontSize="12.5" TextWrapping="Wrap"/>
+                </Border>
+
+                <Border x:Name="CaveatBanner"
+                        Background="#FFFBEB"
+                        BorderBrush="#FCD34D"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="12,8"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="CaveatText" Foreground="#92400E" FontSize="12" TextWrapping="Wrap"/>
+                </Border>
             </StackPanel>
-        </ScrollViewer>
-    </Grid>
+
+            <!-- 4 Executive KPI Cards -->
+            <UniformGrid Columns="4" Margin="0,0,0,12">
+                <Border Style="{StaticResource WorkspaceCard}" BorderThickness="1,3,1,1" BorderBrush="#2563EB" Padding="14,10" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock Text="Doanh thu ghi nhận" FontSize="12.5" Foreground="#475569" FontWeight="Medium"/>
+                        <TextBlock x:Name="KpiRevenueValue" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                        <TextBlock x:Name="KpiRevenueSub" Text="Chưa tải dữ liệu" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource WorkspaceCard}" BorderThickness="1,3,1,1" BorderBrush="#16A34A" Padding="14,10" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock Text="Thực thu trong kỳ" FontSize="12.5" Foreground="#475569" FontWeight="Medium"/>
+                        <TextBlock x:Name="KpiCashValue" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                        <TextBlock x:Name="KpiCashSub" Text="Chưa tải dữ liệu" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource WorkspaceCard}" BorderThickness="1,3,1,1" BorderBrush="#7C3AED" Padding="14,10" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock Text="Doanh thu trừ lương tài xế" FontSize="12.5" Foreground="#475569" FontWeight="Medium"/>
+                        <TextBlock x:Name="KpiNetValue" Text="—" FontSize="20" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                        <TextBlock x:Name="KpiNetSub" Text="Chi phí lương tài xế toàn công ty" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource WorkspaceCard}" BorderThickness="1,3,1,1" BorderBrush="#0891B2" Padding="14,10">
+                    <StackPanel>
+                        <TextBlock Text="Tỷ lệ giao đúng hạn" FontSize="12.5" Foreground="#475569" FontWeight="Medium"/>
+                        <TextBlock x:Name="KpiSlaValue" Text="—" FontSize="22" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                        <TextBlock x:Name="KpiSlaSub" Text="Chưa tải dữ liệu" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <!-- 3 Focused Tabs -->
+            <TabControl x:Name="ReportTabControl" Style="{StaticResource WorkspaceTabControl}">
+                <!-- Tab 1: Overview & Charts -->
+                <TabItem Header="Tổng quan &amp; Biểu đồ">
+                    <StackPanel Margin="0,12,0,0">
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource WorkspaceCard}" Padding="14" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="Xu hướng Doanh thu &amp; Thực thu theo kỳ" FontSize="14.5" FontWeight="SemiBold" Foreground="#172033"/>
+                                    <TextBlock Text="Đơn vị: VND • Gán theo ngày hoàn tất vận hành (Doanh thu) và ngày thanh toán (Thực thu)"
+                                               FontSize="11.5" Foreground="#64748B" Margin="0,2,0,8"/>
+                                    <lvc:CartesianChart x:Name="TrendChart"
+                                                        Height="280"
+                                                        controls:NestedScrollBehavior.ForwardWheel="True"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="1" Style="{StaticResource WorkspaceCard}" Padding="14">
+                                <StackPanel>
+                                    <TextBlock Text="Trạng thái chuyến dự kiến" FontSize="14.5" FontWeight="SemiBold" Foreground="#172033"/>
+                                    <TextBlock x:Name="TripCohortSubtitle" Text="Trạng thái hiện tại của chuyến dự kiến trong kỳ"
+                                               FontSize="11.5" Foreground="#64748B" Margin="0,2,0,8" TextWrapping="Wrap"/>
+                                    <lvc:PieChart x:Name="TripStatusChart"
+                                                  Height="280"
+                                                  LegendPosition="Bottom"
+                                                  controls:NestedScrollBehavior.ForwardWheel="True"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource WorkspaceCard}" Padding="14" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="Cơ cấu thực thu &amp; Sự cố" FontSize="14.5" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="CashBreakdownText" FontSize="12.5" Foreground="#334155" TextWrapping="Wrap" LineHeight="20"/>
+                                    <Separator Margin="0,10"/>
+                                    <TextBlock x:Name="IncidentBreakdownText" FontSize="12.5" Foreground="#334155" TextWrapping="Wrap" LineHeight="20"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="1" Style="{StaticResource WorkspaceCard}" Padding="14">
+                                <StackPanel>
+                                    <TextBlock Text="Tình trạng bảng lương &amp; Giao đúng hạn" FontSize="14.5" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="PayrollCoverageText" FontSize="12.5" Foreground="#334155" TextWrapping="Wrap" LineHeight="20"/>
+                                    <TextBlock x:Name="PayrollBasisText" FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="60"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Giao đúng hạn" VerticalAlignment="Center" FontSize="12" Foreground="#475569"/>
+                                        <ProgressBar x:Name="SlaBar" Grid.Column="1" Height="12" Maximum="100" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SlaBarText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
+                                    </Grid>
+                                    <TextBlock x:Name="SlaDetailText" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Tab 2: Finance & Customers -->
+                <TabItem Header="Tài chính &amp; Khách hàng">
+                    <StackPanel Margin="0,12,0,0">
+                        <Border Style="{StaticResource WorkspaceCard}" Padding="12" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Diễn biến doanh thu &amp; thực thu theo kỳ" FontSize="14" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>
+                                <DataGrid x:Name="PeriodSeriesGrid"
+                                          Style="{StaticResource WorkspaceDataGrid}"
+                                          IsReadOnly="True"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          MinHeight="200"
+                                          MaxHeight="360"
+                                          controls:NestedScrollBehavior.ForwardWheel="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Kỳ" Binding="{Binding Label}" Width="120"/>
+                                        <DataGridTextColumn Header="Từ ngày" Binding="{Binding BucketStart, StringFormat={}{0:dd/MM/yyyy}}" Width="115"/>
+                                        <DataGridTextColumn Header="Đến ngày" Binding="{Binding BucketEnd, StringFormat={}{0:dd/MM/yyyy}}" Width="115"/>
+                                        <DataGridTextColumn Header="Đơn hoàn tất" Binding="{Binding CompletedRequestCount}" Width="115"/>
+                                        <DataGridTextColumn Header="Doanh thu ghi nhận (VND)" Binding="{Binding RecognizedRevenueVnd, StringFormat={}{0:N0}}" Width="*"/>
+                                        <DataGridTextColumn Header="Thực thu trong kỳ (VND)" Binding="{Binding CashCollectedVnd, StringFormat={}{0:N0}}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource WorkspaceCard}" Padding="12">
+                            <StackPanel>
+                                <TextBlock Text="Top 20 khách hàng theo doanh thu ghi nhận" FontSize="14" FontWeight="SemiBold" Foreground="#172033"/>
+                                <TextBlock x:Name="TopCustomersNote" FontSize="11.5" Foreground="#64748B" FontStyle="Italic" Margin="0,2,0,8"/>
+                                <DataGrid x:Name="TopCustomersGrid"
+                                          Style="{StaticResource WorkspaceDataGrid}"
+                                          IsReadOnly="True"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          MinHeight="200"
+                                          MaxHeight="360"
+                                          controls:NestedScrollBehavior.ForwardWheel="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Mã KH" Binding="{Binding CustomerCode}" Width="105"/>
+                                        <DataGridTextColumn Header="Tên khách hàng" Binding="{Binding CustomerName}" Width="1.5*"/>
+                                        <DataGridTextColumn Header="Kênh" Binding="{Binding ChannelLabel}" Width="135"/>
+                                        <DataGridTextColumn Header="Đơn HT" Binding="{Binding CompletedRequestCount}" Width="80"/>
+                                        <DataGridTextColumn Header="Doanh thu (VND)" Binding="{Binding RecognizedRevenueVnd, StringFormat={}{0:N0}}" Width="*"/>
+                                        <DataGridTextColumn Header="Thực thu kỳ (VND)" Binding="{Binding CashCollectedVnd, StringFormat={}{0:N0}}" Width="*"/>
+                                        <DataGridTextColumn Header="Đúng hạn (%)" Binding="{Binding OnTimePercentage, StringFormat={}{0:0.0}%, TargetNullValue=—}" Width="105"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Tab 3: Drivers & Operations -->
+                <TabItem Header="Tài xế &amp; Vận hành">
+                    <StackPanel Margin="0,12,0,0">
+                        <Border Style="{StaticResource WorkspaceCard}" Padding="12" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Chuyến hoàn thành &amp; sự cố theo tài xế" FontSize="14" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,4"/>
+                                <lvc:CartesianChart x:Name="DriverOpsChart"
+                                                    Height="220"
+                                                    controls:NestedScrollBehavior.ForwardWheel="True"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource WorkspaceCard}" Padding="12" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Bảng thống kê vận hành theo tài xế" FontSize="14" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>
+                                <DataGrid x:Name="DriverOpsGrid"
+                                          Style="{StaticResource WorkspaceDataGrid}"
+                                          IsReadOnly="True"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          MinHeight="200"
+                                          MaxHeight="360"
+                                          controls:NestedScrollBehavior.ForwardWheel="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Mã TX" Binding="{Binding DriverCode}" Width="105"/>
+                                        <DataGridTextColumn Header="Tài xế" Binding="{Binding DriverName}" Width="1.4*"/>
+                                        <DataGridTextColumn Header="Tổng chuyến" Binding="{Binding TotalTrips}" Width="95"/>
+                                        <DataGridTextColumn Header="Hoàn thành" Binding="{Binding CompletedTrips}" Width="95"/>
+                                        <DataGridTextColumn Header="Thất bại" Binding="{Binding FailedTrips}" Width="80"/>
+                                        <DataGridTextColumn Header="Đã hủy" Binding="{Binding CancelledTrips}" Width="80"/>
+                                        <DataGridTextColumn Header="Đang XL/Chờ" Binding="{Binding ActiveOrPendingTrips}" Width="95"/>
+                                        <DataGridTextColumn Header="Sự cố" Binding="{Binding IncidentCount}" Width="75"/>
+                                        <DataGridTextColumn Header="Không thể tiếp tục" Binding="{Binding CannotContinueIncidentCount}" Width="125"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource WorkspaceCard}" Padding="12">
+                            <StackPanel>
+                                <TextBlock Text="Tổng hợp sự cố báo cáo trong kỳ" FontSize="14" FontWeight="SemiBold" Foreground="#172033" Margin="0,0,0,8"/>
+                                <DataGrid x:Name="IncidentCohortGrid"
+                                          Style="{StaticResource WorkspaceDataGrid}"
+                                          IsReadOnly="True"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          MinHeight="200"
+                                          MaxHeight="360"
+                                          controls:NestedScrollBehavior.ForwardWheel="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Phân loại" Binding="{Binding Group}" Width="210"/>
+                                        <DataGridTextColumn Header="Nội dung" Binding="{Binding Label}" Width="*"/>
+                                        <DataGridTextColumn Header="Số lượng" Binding="{Binding Count}" Width="110"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </TabItem>
+            </TabControl>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

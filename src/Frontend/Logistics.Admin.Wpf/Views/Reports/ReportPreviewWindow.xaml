@@ -1,0 +1,94 @@
+<Window x:Class="Logistics.Admin.Wpf.Views.Reports.ReportPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Xem trước Báo cáo PDF"
+        Width="1060"
+        Height="780"
+        MinWidth="760"
+        MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        Background="#F5F7FB">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ThemesDictionary Theme="Light"/>
+                <ui:ControlsDictionary/>
+                <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource WorkspaceBorderBrush}" BorderThickness="0,0,0,1" Padding="16,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="PreviewTitleText" Text="Xem trước Báo cáo PDF" FontSize="15.5" FontWeight="SemiBold" Foreground="#172033"/>
+                    <TextBlock x:Name="PreviewStatusText" Text="Đang khởi tạo trình xem PDF..." FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PrintButton"
+                            Content="In..."
+                            Style="{StaticResource WorkspaceToolbarButton}"
+                            Tag="{x:Static ui:SymbolRegular.Print24}"
+                            IsEnabled="False"
+                            Margin="0,0,8,0"
+                            Click="Print_Click"/>
+                    <Button x:Name="SavePdfButton"
+                            Content="Lưu PDF..."
+                            Style="{StaticResource WorkspacePrimaryButton}"
+                            Tag="{x:Static ui:SymbolRegular.Save24}"
+                            Margin="0,0,8,0"
+                            Click="SavePdf_Click"/>
+                    <Button x:Name="CloseButton"
+                            Content="Đóng"
+                            Style="{StaticResource WorkspaceToolbarButton}"
+                            Click="Close_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="12">
+            <Border Style="{StaticResource WorkspaceCard}" ClipToBounds="True">
+                <Grid>
+                    <wv2:WebView2CompositionControl x:Name="PreviewWebView"
+                                                    MinWidth="1"
+                                                    MinHeight="1"/>
+
+                    <Border x:Name="FallbackPanel"
+                            Background="White"
+                            Padding="32"
+                            Visibility="Collapsed">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+                            <TextBlock Text="Không thể khởi tạo trình xem PDF nội bộ"
+                                       FontSize="16" FontWeight="SemiBold" Foreground="#991B1B"
+                                       HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                            <TextBlock x:Name="FallbackMessageText"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       Foreground="#475569"
+                                       FontSize="13"
+                                       Margin="0,0,0,16"/>
+                            <Button Content="Lưu tệp PDF để mở bằng ứng dụng khác"
+                                    Style="{StaticResource WorkspacePrimaryButton}"
+                                    HorizontalAlignment="Center"
+                                    Click="SavePdf_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

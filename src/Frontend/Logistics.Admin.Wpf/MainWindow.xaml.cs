@@ -429,7 +429,9 @@ namespace Logistics.Admin.Wpf
             RoutedEventArgs e)
         {
             ShowPage(
-                () => new ReportView(),
+                () => new ReportView(
+                    App.Services.GetRequiredService<IReportApiClient>(),
+                    App.Services.GetRequiredService<IDriverApiClient>()),
                 "Báo cáo thống kê",
                 ReportButton);
         }

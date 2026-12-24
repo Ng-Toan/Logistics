@@ -52,6 +52,12 @@ public static class DependencyInjection
         services.AddScoped<Logistics.Application.Settings.ISystemSettingsReader>(sp => sp.GetRequiredService<Settings.SystemSettingsService>());
         services.AddScoped<Logistics.Application.Dashboard.IDashboardReadService, Logistics.Infrastructure.Dashboard.DashboardReadService>();
         services.AddScoped<Logistics.Infrastructure.Dashboard.DashboardInsightsReader>();
+        services.AddScoped<Logistics.Infrastructure.Reports.AdoNetReportReader>();
+        services.AddScoped<Logistics.Application.Reports.IReportReadService, Logistics.Infrastructure.Reports.ReportReadService>();
+        services.AddSingleton<Logistics.Application.Reports.IReportExporter, Logistics.Infrastructure.Reports.Exporters.ExcelReportExporter>();
+        services.AddSingleton<Logistics.Application.Reports.IReportExporter, Logistics.Infrastructure.Reports.Exporters.CsvReportExporter>();
+        services.AddSingleton<Logistics.Application.Reports.IReportExporter, Logistics.Infrastructure.Reports.Exporters.PdfReportExporter>();
+        services.AddSingleton<Logistics.Application.Reports.ReportExporterRegistry>();
         services.AddScoped<Logistics.Infrastructure.Notifications.OperationalAlertReader>();
         services.AddScoped<Logistics.Application.Notifications.INotificationReadService, Logistics.Infrastructure.Notifications.NotificationReadService>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
