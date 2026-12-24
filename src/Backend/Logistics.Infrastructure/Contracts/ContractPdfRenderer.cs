@@ -2,28 +2,23 @@ using System.Globalization;
 using Logistics.Application.Contracts;
 using Logistics.Application.Quotations;
 using Logistics.Contracts.Contracts;
+using Logistics.Infrastructure.Common;
 using MigraDoc.DocumentObjectModel;
 using MigraDoc.DocumentObjectModel.Tables;
 using MigraDoc.Rendering;
-using PdfSharp.Fonts;
 
 namespace Logistics.Infrastructure.Contracts;
 
 public sealed class ContractPdfRenderer : IContractPdfRenderer
 {
-    private static readonly object Fonts=new();
     public Task<byte[]> RenderAsync(string number,ContractSnapshotData snapshot,ContractTermsInput terms,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if(snapshot.Customer.CustomerType is not ("INDIVIDUAL" or "BUSINESS"))
             throw new ContractUnavailableException("Snapshot thiếu loại khách; không render lại từ hồ sơ hiện tại.");
-        lock(Fonts)
-        {
-            if(GlobalFontSettings.FontResolver is null)
-                GlobalFontSettings.FontResolver=new ContractFontResolver();
-        }
+        LogisticsPdfFontResolver.EnsureRegistered();
         var doc=new Document();doc.Info.Title=$"Hợp đồng {number} - phiên bản {snapshot.ContractVersion}";
-        doc.Styles[StyleNames.Normal]!.Font.Name="LogisticsSans";doc.Styles[StyleNames.Normal]!.Font.Size=10;
+        doc.Styles[StyleNames.Normal]!.Font.Name=LogisticsPdfFontResolver.FontFamilyName;doc.Styles[StyleNames.Normal]!.Font.Size=10;
         doc.Styles[StyleNames.Normal]!.ParagraphFormat.SpaceAfter=Unit.FromPoint(6);
         var section=doc.AddSection();section.PageSetup.PageFormat=PageFormat.A4;
         section.PageSetup.TopMargin=Unit.FromCentimeter(2);section.PageSetup.BottomMargin=Unit.FromCentimeter(2);
@@ -86,18 +81,4 @@ public sealed class ContractPdfRenderer : IContractPdfRenderer
     }
     private static string Money(decimal n)=>n.ToString("N0",CultureInfo.GetCultureInfo("vi-VN"));
     private static string WrapTokens(string text)=>System.Text.RegularExpressions.Regex.Replace(text,@"\S{46,}",m=>string.Join("\n",m.Value.Chunk(45).Select(c=>new string(c))));
-}
-
-// Production deployments provide licensed TTF files via these process configuration
-// paths. On Windows, Segoe UI installed on the machine is used without redistribution.
-internal sealed class ContractFontResolver : IFontResolver
-{
-    public FontResolverInfo ResolveTypeface(string family,bool bold,bool italic)=>new(bold?"bold":"regular");
-    public byte[] GetFont(string face)
-    {
-        var path=Environment.GetEnvironmentVariable(face=="bold"?"LOGISTICS_CONTRACT_FONT_BOLD":"LOGISTICS_CONTRACT_FONT_REGULAR");
-        if(string.IsNullOrWhiteSpace(path) && OperatingSystem.IsWindows())path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts),face=="bold"?"segoeuib.ttf":"segoeui.ttf");
-        if(string.IsNullOrWhiteSpace(path)||!File.Exists(path))throw new ContractUnavailableException("Thiếu font TTF hỗ trợ tiếng Việt cho PDF hợp đồng.");
-        return File.ReadAllBytes(path);
-    }
 }
