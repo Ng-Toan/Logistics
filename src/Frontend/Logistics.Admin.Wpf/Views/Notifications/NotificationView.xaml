@@ -1,10 +1,13 @@
 <UserControl x:Class="Logistics.Admin.Wpf.Views.Notifications.NotificationView"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+ xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+ xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls" Background="#F5F7FB">
  <UserControl.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries>
+    <ui:ThemesDictionary Theme="Light"/>
+    <ui:ControlsDictionary/>
     <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
    </ResourceDictionary.MergedDictionaries>
    <!-- Preserve the trip ID in Tag, independently of the presentation icon. -->
@@ -42,27 +45,30 @@
    <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
   <StackPanel Margin="0,0,0,18">
-   <TextBlock Text="Thông báo" Style="{StaticResource PageTitleStyle}"/>
+   <TextBlock Text="Thông báo" Style="{StaticResource WorkspacePageTitle}"/>
    <TextBlock Text="Cảnh báo theo tình trạng chuyến hiện tại và lịch sử phân công tài xế."
-              TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,6,0,0"/>
+              TextWrapping="Wrap" Foreground="{StaticResource WorkspaceSecondaryBrush}" Margin="0,6,0,0"/>
   </StackPanel>
-  <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="16" Margin="0,0,0,12">
+  <Border Grid.Row="1" Style="{StaticResource WorkspaceCard}" Padding="16" Margin="0,0,0,12">
    <Grid>
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="*"/><ColumnDefinition Width="230"/>
      <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
     </Grid.ColumnDefinitions>
     <StackPanel Margin="0,0,12,0">
-     <TextBlock Text="Tìm theo mã chuyến hoặc tên tài xế" FontSize="12" Margin="0,0,0,5"/>
-     <TextBox Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" MaxLength="100"
-              Padding="10,8" MinHeight="38" KeyDown="Search_KeyDown" AutomationProperties.Name="Tìm thông báo"/>
+     <TextBlock Text="Tìm thông báo" FontSize="12" Margin="0,0,0,5"/>
+     <controls:FluentSearchBox x:Name="SearchBox" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" MaxLength="100"
+                               PlaceholderText="Mã chuyến hoặc tên tài xế" ClearButtonEnabled="True"
+                               Style="{DynamicResource {x:Type ui:TextBox}}"
+                               Padding="10,0" Height="36" KeyDown="Search_KeyDown" AutomationProperties.Name="Tìm thông báo"/>
     </StackPanel>
     <StackPanel Grid.Column="1" Margin="0,0,12,0">
      <TextBlock Text="Loại thông báo" FontSize="12" Margin="0,0,0,5"/>
-     <ComboBox ItemsSource="{Binding Filters}" DisplayMemberPath="Name" SelectedValuePath="Code"
-               SelectedValue="{Binding SelectedKind}" MinHeight="38" Padding="8"/>
+     <ComboBox x:Name="KindFilter" ItemsSource="{Binding Filters}" DisplayMemberPath="Name" SelectedValuePath="Code"
+               SelectedValue="{Binding SelectedKind}" Style="{StaticResource WorkspaceChoiceFilter}"
+               SelectionChanged="KindFilter_SelectionChanged"/>
     </StackPanel>
-    <Button Grid.Column="2" Content="Áp dụng bộ lọc" Tag="Filter24" Click="ApplyFilters_Click" IsEnabled="{Binding CanReload}"
+    <Button x:Name="ApplyFiltersButton" Grid.Column="2" Content="Áp dụng bộ lọc" Tag="Filter24" Click="ApplyFilters_Click" IsEnabled="{Binding CanReload}"
             Style="{StaticResource WorkspacePrimaryButton}" Height="38" Padding="16,0" BorderThickness="0" Cursor="Hand"
             VerticalAlignment="Bottom" Margin="0,0,10,0"/>
     <Button Grid.Column="3" Content="Làm mới" Tag="ArrowClockwise24" Click="Reload_Click" IsEnabled="{Binding CanReload}"
@@ -70,25 +76,25 @@
    </Grid>
   </Border>
   <StackPanel Grid.Row="2" Margin="0,0,0,12">
-   <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"/>
+   <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="{StaticResource WorkspaceSecondaryBrush}" FontSize="12"/>
    <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Margin="0,5,0,0" FontSize="12"/>
   </StackPanel>
-  <Border Grid.Row="3" Style="{StaticResource CardStyle}" Padding="16">
+  <Border Grid.Row="3" Style="{StaticResource WorkspaceCard}" Padding="16">
    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel>
-     <TextBlock Text="{Binding EmptyMessage}" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+     <TextBlock Text="{Binding EmptyMessage}" Foreground="{StaticResource WorkspaceSecondaryBrush}" TextWrapping="Wrap"/>
      <ItemsControl ItemsSource="{Binding Items}">
       <ItemsControl.ItemTemplate><DataTemplate>
        <Border Background="#F8FAFC" CornerRadius="8" Padding="16" Margin="0,0,0,12">
         <Grid>
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
          <StackPanel Margin="0,0,16,0">
-          <TextBlock Text="{Binding Category}" FontSize="11" Foreground="{StaticResource PrimaryBrush}"/>
+          <TextBlock Text="{Binding Category}" FontSize="11" Style="{StaticResource WorkspaceStatusPill}"/>
           <TextBlock Text="{Binding Source.Title}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
           <TextBlock Text="{Binding Context}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
-          <TextBlock Text="{Binding Source.Message}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,5,0,0"/>
-          <TextBlock Text="{Binding TimeDisplay}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,7,0,0"/>
-          <TextBlock Text="{Binding GpsSource}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+          <TextBlock Text="{Binding Source.Message}" TextWrapping="Wrap" Foreground="{StaticResource WorkspaceSecondaryBrush}" Margin="0,5,0,0"/>
+          <TextBlock Text="{Binding TimeDisplay}" FontSize="11" Foreground="{StaticResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+          <TextBlock Text="{Binding GpsSource}" FontSize="11" Foreground="{StaticResource WorkspaceSecondaryBrush}"/>
          </StackPanel>
          <Button Grid.Column="1" Tag="{Binding Source.TripId}" Click="OpenTrip_Click"
                  Style="{StaticResource NotificationTripButton}" VerticalAlignment="Center" AutomationProperties.Name="Mở chuyến">

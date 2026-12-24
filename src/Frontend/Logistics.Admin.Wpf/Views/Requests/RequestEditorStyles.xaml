@@ -27,33 +27,6 @@
     <Setter Property="Foreground" Value="#334155" />
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
-  <Style TargetType="TabItem">
-    <Setter Property="Padding" Value="20,13" />
-    <Setter Property="FontSize" Value="15" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="#475569" />
-    <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="TabItem">
-          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0,0,0,3" Padding="{TemplateBinding Padding}" Margin="0,0,4,0">
-            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsSelected" Value="True">
-              <Setter Property="Background" Value="Transparent" />
-              <Setter Property="Foreground" Value="#1D4ED8" />
-              <Setter Property="FontWeight" Value="SemiBold" />
-              <Setter Property="BorderBrush" Value="#2563EB" />
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter Property="BorderBrush" Value="#2563EB" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
   <Style x:Key="Hint" TargetType="TextBlock">
     <Setter Property="Margin" Value="0,6,0,12" />
     <Setter Property="Foreground" Value="#475569" />

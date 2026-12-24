@@ -15,6 +15,7 @@ public partial class RequestView : UserControl
     private CancellationTokenSource? _loadCancellation;
     private bool _editorOpen;
     private bool _draftWriteOutcomeUnknown;
+    private string _previousSearch = "";
 
     public RequestView() : this(App.Services.GetRequiredService<TransportRequestListViewModel>())
     {
@@ -79,6 +80,16 @@ public partial class RequestView : UserControl
         RequestSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         if (_viewModel.SearchCommand.CanExecute(null)) _viewModel.SearchCommand.Execute(null);
         e.Handled = true;
+    }
+
+    private async void RequestSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var text = RequestSearchBox.Text;
+        var cleared = !string.IsNullOrWhiteSpace(_previousSearch) && string.IsNullOrWhiteSpace(text);
+        _previousSearch = text;
+        if (!IsLoaded || !cleared) return;
+        RequestSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        await _viewModel.SearchAsync();
     }
 
     private void ViewDetail_Click(

@@ -50,12 +50,16 @@ public sealed class RegularCustomerViewModelTests
 
     private sealed class StubCustomerApi : ICustomerApiClient
     {
+        public List<string?> Searches { get; } = [];
         public Task<IReadOnlyList<CustomerLookupItem>> LookupAsync(string? search, CancellationToken token = default)
-            => Task.FromResult<IReadOnlyList<CustomerLookupItem>>(
+        {
+            Searches.Add(search);
+            return Task.FromResult<IReadOnlyList<CustomerLookupItem>>(
             [
                 new CustomerLookupItem(1, "CUS001", "Khách quen 1", true, "0901111111", "c1@example.invalid", true, 10, "FWA000010", DateTimeOffset.UtcNow.AddDays(5)),
                 new CustomerLookupItem(2, "CUS002", "Khách quen 2", true, "0902222222", "c2@example.invalid", true, null, null, null)
             ]);
+        }
         public Task<IReadOnlyList<CustomerResponse>> GetListAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<CreateCustomerResponse> CreateAsync(CreateCustomerRequest r, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<CustomerResponse> UpdateAsync(long id, UpdateCustomerRequest r, CancellationToken ct = default) => throw new NotSupportedException();
@@ -121,6 +125,33 @@ public sealed class RegularCustomerViewModelTests
     }
 
     [Fact]
+    public void ClearingCustomerSearchRestoresLookupWithoutRepeatedWhitespaceReads() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var api = new StubCustomerApi();
+        var vm = new RegularCustomerViewModel(new StubRegularApi(), api, new TestSession("Staff"));
+        var view = new RegularCustomerView(vm, new StubRegularApi(), new StubRequestApi(), new StubPicker());
+        var window = new Window { Content = view, Width = 1000, Height = 640, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            await RedeliveryWorkflowTests.Idle();
+            var search = (System.Windows.Controls.TextBox)view.FindName("CustomerSearchBox");
+            search.Text = "Khách quen 1";
+            await vm.LoadCustomersAsync();
+            var before = api.Searches.Count;
+            search.Clear();
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Equal(before + 1, api.Searches.Count);
+            Assert.Equal("", api.Searches[^1]);
+            Assert.Equal(2, vm.Customers.Count);
+            search.Text = " ";
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Equal(before + 1, api.Searches.Count);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void Staff_sees_read_only_workspace_and_can_create_order_from_template() => TripPlanningWorkflowTests.Sta(async () =>
     {
         var vm = new RegularCustomerViewModel(new StubRegularApi(), new StubCustomerApi(), new TestSession("Staff"));
@@ -140,9 +171,26 @@ public sealed class RegularCustomerViewModelTests
             win.Show();
             await RedeliveryWorkflowTests.Idle();
             WeightOnlyUiAssertions.NoVolumeFields(view);
+            var tabs = Assert.Single(RedeliveryWorkflowTests.All<System.Windows.Controls.TabControl>(view));
+            Assert.Same(view.FindResource("WorkspaceTabControl"), tabs.Style);
+            var picker = Assert.IsType<System.Windows.Controls.ComboBox>(view.FindName("CustomerPicker"));
+            Assert.Same(view.FindResource("WorkspaceChoiceFilter"), picker.Style);
         }
         finally { win.Close(); }
     });
+
+    [Theory]
+    [InlineData("ACTIVE", "Agreement", "Đang hiệu lực")]
+    [InlineData("SUSPENDED", "Agreement", "Tạm ngưng")]
+    [InlineData("EXPIRED", "Agreement", "Hết hạn")]
+    [InlineData("TERMINATED", "Agreement", "Đã chấm dứt")]
+    [InlineData("COMPANY", "Handling", "Thuê công ty bốc/dỡ")]
+    [InlineData("CUSTOMER", "Handling", "Khách tự bố trí bốc/dỡ")]
+    public void Customer_grid_displays_localized_labels_for_backend_codes(string code, string field, string label)
+    {
+        var converter = new RegularCustomerDisplayConverter();
+        Assert.Equal(label, converter.Convert(code, typeof(string), field, System.Globalization.CultureInfo.InvariantCulture));
+    }
 
     [Fact]
     public void Admin_can_mark_expired_locks_on_OutcomeUnknown_and_clears_lock_on_reload() => TripPlanningWorkflowTests.Sta(async () =>

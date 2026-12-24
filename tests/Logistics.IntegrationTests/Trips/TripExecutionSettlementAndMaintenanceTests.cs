@@ -231,7 +231,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     }
 
     [Log31Fact]
-    public async Task FinalManualAllowsPendingAfter403And99AndKeepsLateProviderCollectionSeparate()
+    public async Task FinalManualBlocksLiveCheckoutAndAllowsExpiredAttemptWithLateReconciliation()
     {
         await using var f = await ReturnSourceFixture.CreateAsync();
         var (root, ready) = await CompleteFinalPaymentFixture(f);
@@ -265,10 +265,20 @@ public sealed partial class TripExecutionPostgreSqlTests
         var csrf = System.Text.RegularExpressions.Regex.Match(originalPage, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"");
         Assert.True(csrf.Success);
 
-        f.Clock.Now = f.Clock.Now.AddHours(1);
         var detailUrl = $"/api/admin/final-payments/{root}";
+        var live = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>(detailUrl);
+        Assert.False(live.GetProperty("canRecordManual").GetBoolean());
+        Assert.True(live.GetProperty("canCheckVnPay").GetBoolean());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, live.GetProperty("outsidePaymentAttemptId").ValueKind);
+        var withoutAttempt = new { commandId = Guid.NewGuid(), contractId = grant.Contract, ready.RootRowVersion, ready.Basis };
+        using var blockedLive = await admin.PostAsJsonAsync(detailUrl + "/manual", withoutAttempt);
+        Assert.Equal(HttpStatusCode.Conflict, blockedLive.StatusCode);
+        Assert.Equal("COMPLETED", (await Progress(f, root)).RootStatus);
+
+        f.Clock.Now = f.Clock.Now.AddHours(1);
         var initial = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>(detailUrl);
         Assert.True(initial.GetProperty("canRecordManual").GetBoolean());
+        Assert.Equal(payment.Id, initial.GetProperty("outsidePaymentAttemptId").GetInt64());
         Assert.True(initial.GetProperty("canCheckVnPay").GetBoolean());
         Assert.False(initial.GetProperty("canSendEmail").GetBoolean());
         Assert.Contains("PDF chính thức", initial.GetProperty("emailBlockedReason").GetString());
@@ -291,7 +301,10 @@ public sealed partial class TripExecutionPostgreSqlTests
             () => gateway.Begin(grant, "127.0.0.1", default));
         Assert.Equal("COMPLETED", (await Progress(f, root)).RootStatus);
 
-        var command = new { commandId = Guid.NewGuid(), contractId = grant.Contract, ready.RootRowVersion, ready.Basis };
+        using var staleAttempt = await admin.PostAsJsonAsync(detailUrl + "/manual", withoutAttempt);
+        Assert.Equal(HttpStatusCode.Conflict, staleAttempt.StatusCode);
+        var command = new { commandId = Guid.NewGuid(), contractId = grant.Contract, ready.RootRowVersion, ready.Basis,
+            outsidePaymentAttemptId = payment.Id };
         using var manual = await admin.PostAsJsonAsync(detailUrl + "/manual", command);
         Assert.Equal(HttpStatusCode.NoContent, manual.StatusCode);
         using var replay = await admin.PostAsJsonAsync(detailUrl + "/manual", command);
@@ -355,6 +368,8 @@ public sealed partial class TripExecutionPostgreSqlTests
         Assert.Equal(PaymentStatus.Pending, attempt.Status);
         Assert.Null(attempt.PaidAmount);
         Assert.Equal(20_000m, ledger.Where(p => p.Status == PaymentStatus.Success).Sum(p => p.PaidAmount));
+        var contracts = await admin.GetFromJsonAsync<Logistics.Contracts.Contracts.ContractPage>("/api/contracts?page=1");
+        Assert.Equal(20_000m, Assert.Single(contracts!.Items, c => c.Id == grant.Contract).ValidPaidAmount);
         Assert.Equal(1, await f.Db.AuditLogs.CountAsync(a => a.EntityId == grant.Contract && a.Action == "FINAL_PAYMENT_MANUAL_CONFIRMED"));
         Assert.Equal(2, await f.Db.PaymentCallbackLogs.CountAsync(l => l.PaymentTransactionId == payment.Id && l.IsSignatureValid));
     }
@@ -432,7 +447,7 @@ public sealed partial class TripExecutionPostgreSqlTests
     }
 
     [Log31Fact]
-    public async Task FinalManualAndIpnRaceKeepsOneSettlementAndRecordsAdditionalProviderCapture()
+    public async Task FinalManualCannotWinRaceWithLiveVnPayCheckout()
     {
         await using var f = await ReturnSourceFixture.CreateAsync();
         var (root, ready) = await CompleteFinalPaymentFixture(f);
@@ -458,18 +473,9 @@ public sealed partial class TripExecutionPostgreSqlTests
         Assert.Equal("00", await ipnTask);
         var receipt = await f.Db.PaymentTransactions.AsNoTracking().SingleAsync(p => p.ContractId == contract &&
             p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Success);
-        var events = await gateway.ReadManualSettlementEvents(contract, default);
-        if (receipt.Provider == "MANUAL")
-        {
-            Assert.Equal(HttpStatusCode.NoContent, manual.StatusCode);
-            Assert.True(Assert.Single(events).ProviderCollected);
-        }
-        else
-        {
-            Assert.Equal("VNPAY_SANDBOX", receipt.Provider);
-            Assert.Equal(HttpStatusCode.Conflict, manual.StatusCode);
-            Assert.Empty(events);
-        }
+        Assert.Equal("VNPAY_SANDBOX", receipt.Provider);
+        Assert.Equal(HttpStatusCode.Conflict, manual.StatusCode);
+        Assert.Empty(await gateway.ReadManualSettlementEvents(contract, default));
         Assert.Equal(0, stub.Calls);
         Assert.Equal("CLOSED", (await Progress(f, root)).RootStatus);
         Assert.Equal(20_000m, await gateway.Paid(contract, default));

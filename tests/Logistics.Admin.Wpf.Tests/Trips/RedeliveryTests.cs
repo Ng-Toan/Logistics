@@ -56,6 +56,54 @@ public sealed class RedeliveryWorkflowTests
         }
         finally {window.Close();}
     });
+
+    [Fact]
+    public void SourceSearchTrimsWhitespaceAndDataErrorsHaveASelectableFilter() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var api = new RedeliveryFixtureApi();
+        var corrupt = api.Sources[0] with { ItemId = 99, ReservedQuantity = 20, ReservedWeightKg = 49 };
+        api.Sources.Add(corrupt);
+        var view = new RedeliveryView(api);
+        var window = new Window { Content = view, Width = 1080, Height = 720, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            await Idle();
+            var grid = All<DataGrid>(view).Single(g => g.Name == "SourceGrid");
+            var search = All<TextBox>(view).Single(t => t.Name == "SourceSearch");
+            search.Text = "  " + api.Sources[0].CargoCode + "  ";
+            Assert.Contains(grid.Items.Cast<RedeliverySourceRow>(), r => r.Source.ItemId == api.Sources[0].ItemId);
+            search.Text = "   ";
+            Assert.Equal(api.Sources.Count, grid.Items.Count);
+
+            var filter = All<ComboBox>(view).Single(c => c.Name == "SourceStateFilter");
+            filter.SelectedItem = "Cần kiểm tra dữ liệu";
+            Assert.Equal(99, Assert.IsType<RedeliverySourceRow>(Assert.Single(grid.Items.Cast<object>())).Source.ItemId);
+            filter.SelectedIndex = 0;
+            Assert.Equal(api.Sources.Count, grid.Items.Count);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void PageHeadingStaysVisibleWhenSwitchingToRedeliveryRecords() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var view = new RedeliveryView(new RedeliveryFixtureApi());
+        var window = new Window { Content = view, Width = 1080, Height = 720, ShowInTaskbar = false };
+        window.Show();
+        try
+        {
+            await Idle();
+            var heading = Assert.Single(All<TextBlock>(view), t => t.Text == "Quản lý giao bổ sung");
+            var tabs = Assert.Single(All<TabControl>(view));
+            Assert.Same(view.FindResource("WorkspaceTabControl"), tabs.Style);
+            tabs.SelectedIndex = 1;
+            await Idle();
+            Assert.Same(heading, Assert.Single(All<TextBlock>(view), t => t.Text == "Quản lý giao bổ sung"));
+            Assert.Contains(All<DataGrid>(view), grid => grid.Name == "RedeliveryRecordsGrid");
+        }
+        finally { window.Close(); }
+    });
     [Fact] public void WholePartialAndDoubleSubmitUseOriginalDecimals()=>TripPlanningWorkflowTests.Sta(async()=>
     {
         var api=new RedeliveryFixtureApi();var pending=new TaskCompletionSource<RedeliverySaved>();api.Create=()=>pending.Task;

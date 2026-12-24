@@ -31,9 +31,6 @@ public partial class QuotationEditorWindow : Window
         var workArea = SystemParameters.WorkArea;
         var maximumHeight = Math.Max(MinHeight, workArea.Height - 24);
         var chromeHeight = Math.Max(0, ActualHeight - EditorLayout.ActualHeight);
-        var heightOutsideTable = EditorLayout.NaturalHeight - LinesGrid.ActualHeight;
-        LinesGrid.MaxHeight = Math.Max(100, maximumHeight - chromeHeight - heightOutsideTable);
-        UpdateLayout();
         Height = Math.Clamp(EditorLayout.NaturalHeight + chromeHeight, MinHeight, maximumHeight);
         Top = Math.Clamp(Top, workArea.Top + 12, Math.Max(workArea.Top + 12, workArea.Bottom - Height - 12));
         UpdateLayout();
@@ -65,8 +62,7 @@ public partial class QuotationEditorWindow : Window
         await Dispatcher.InvokeAsync(() =>
         {
             FitToContent();
-            LinesGrid.ScrollIntoView(line);
-            LinesGrid.BringIntoView();
+            EditorScroll.ScrollToBottom();
         }, DispatcherPriority.Loaded);
     }
     private async void Remove_Click(object sender, RoutedEventArgs e)

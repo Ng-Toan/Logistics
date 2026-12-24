@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Geospatial;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace Logistics.Admin.Wpf.Views.Maps;
 
@@ -27,7 +28,30 @@ public partial class RequestMapWindow : Window
         MapStatus.Foreground = new System.Windows.Media.SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(failed ? "#B42318" : "#475569"));
     }
-    private async void Window_Loaded(object sender, RoutedEventArgs e) { _model.Start(); await _host.InitializeAsync(); }
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        _model.Start();
+        await InitializeMapAsync();
+    }
+
+    private async Task InitializeMapAsync()
+    {
+        var browser = Browser;
+        var host = _host;
+        try
+        {
+            browser.ApplyTemplate();
+            browser.Visibility = Visibility.Visible;
+            await host.InitializeAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (_closed || !ReferenceEquals(_host, host)) return;
+            BrowserContainer.Children.Remove(browser);
+            host.Dispose();
+            SetMapStatus("Không khởi tạo được bản đồ. Có thể khôi phục để thử lại.", true);
+        }
+    }
     private void Changed(object? sender, PropertyChangedEventArgs e)
     { if (!_closed && e.PropertyName == nameof(RequestMapViewModel.MapSnapshot)) _host.SetSnapshot(_model.MapSnapshot); }
     private void Message(string json)
@@ -53,8 +77,17 @@ public partial class RequestMapWindow : Window
     private async void Recover_Click(object sender, RoutedEventArgs e)
     {
         if (_closed) return; _host.Dispose(); BrowserContainer.Children.Clear();
-        Browser = new Microsoft.Web.WebView2.Wpf.WebView2(); BrowserContainer.Children.Add(Browser);
-        _host = CreateHost(); _host.SetSnapshot(_model.MapSnapshot); SetMapStatus("Đang khôi phục…", false); await _host.InitializeAsync();
+        UnregisterName("Browser");
+        Browser = new WebView2CompositionControl
+        {
+            Name = "Browser", MinWidth = 1, MinHeight = 1, Visibility = Visibility.Collapsed
+        };
+        RegisterName("Browser", Browser);
+        BrowserContainer.Children.Add(Browser);
+        _host = CreateHost();
+        _host.SetSnapshot(_model.MapSnapshot);
+        SetMapStatus("Đang khôi phục…", false);
+        await InitializeMapAsync();
     }
     private void Window_Closed(object? sender, EventArgs e)
     {

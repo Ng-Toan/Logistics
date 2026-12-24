@@ -69,6 +69,8 @@ internal sealed partial class FinalPaymentView : UserControl
     private bool changingRows;
     private bool working;
     private bool wide;
+    private bool clearingSearch;
+    private string previousSearch = "";
 
     public FinalPaymentView() : this(App.Services.GetRequiredService<IHttpClientFactory>().CreateClient("final-payments"),
         App.Services.GetRequiredService<IAuthenticationSession>()) { }
@@ -98,14 +100,13 @@ internal sealed partial class FinalPaymentView : UserControl
 
     private void View_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var useWide = e.NewSize.Width >= 1150;
-        ListRow.Height = useWide ? new GridLength(1, GridUnitType.Star)
-            : new GridLength(Math.Clamp(e.NewSize.Height - 445, 136, 192));
+        var useWide = e.NewSize.Width >= 960;
         if (wide == useWide) return;
         wide = useWide;
         ListColumn.Width = new GridLength(wide ? 1.08 : 1, GridUnitType.Star);
         DetailColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        DetailRow.Height = wide ? new GridLength(0) : new GridLength(3, GridUnitType.Star);
+        ListRow.MinHeight = wide ? 0 : 200;
+        DetailRow.Height = wide ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         Grid.SetRow(DetailPane, wide ? 0 : 1);
         Grid.SetColumn(DetailPane, wide ? 1 : 0);
         ListPane.Margin = wide ? new Thickness(0, 0, 12, 0) : new Thickness(0, 0, 0, 10);
@@ -115,9 +116,19 @@ internal sealed partial class FinalPaymentView : UserControl
     private async void Search_Click(object sender, RoutedEventArgs e) => await Reload();
     private async void Clear_Click(object sender, RoutedEventArgs e)
     {
-        SearchBox.Clear();
+        clearingSearch = true;
+        try { SearchBox.Clear(); }
+        finally { clearingSearch = false; }
         SearchBox.Focus();
         await Reload();
+    }
+
+    private async void Search_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var text = SearchBox.Text;
+        var cleared = !string.IsNullOrWhiteSpace(previousSearch) && string.IsNullOrWhiteSpace(text);
+        previousSearch = text;
+        if (loaded && cleared && !clearingSearch) await Reload();
     }
 
     private async void Search_KeyDown(object sender, KeyEventArgs e)
@@ -522,6 +533,8 @@ internal sealed partial class FinalPaymentView : UserControl
         if (paid) return "Hồ sơ đã quyết toán.";
         if (detail.CanRecordManual) return "Hồ sơ đủ điều kiện ghi nhận khoản cuối.";
         if (detail.Remaining is <= 0) return "Không còn số tiền phải thu.";
+        if (detail.CanCheckVnPay && evidence.CanAssessFinalCollection)
+            return "Đang có giao dịch VNPay chờ xác nhận. Hãy kiểm tra kết quả VNPay hoặc chờ liên kết hết hạn trước khi ghi nhận thủ công.";
         if (evidence.Issues is { Count: > 0 }) return "Cần kiểm tra lại tiến độ và dữ liệu hồ sơ.";
         if (evidence.RootStatus != "COMPLETED") return "Yêu cầu gốc chưa hoàn tất.";
         return "Chưa đủ điều kiện thu. Kiểm tra nghĩa vụ hàng hóa, vận hành chuyến và hợp đồng.";

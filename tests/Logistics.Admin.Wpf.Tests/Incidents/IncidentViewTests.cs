@@ -27,6 +27,7 @@ public sealed class IncidentViewTests
             foreach (var name in new[] { "TypeFilter", "StatusFilter" })
             {
                 var filter = (ComboBox)view.FindName(name);
+                await WorkspaceChoiceFilterAssertions.OpensFromFullSurface(filter);
                 var toggle = Descendants<ToggleButton>(filter).First();
                 var peer = new ToggleButtonAutomationPeer(toggle);
                 ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
@@ -38,10 +39,17 @@ public sealed class IncidentViewTests
                 filter.IsDropDownOpen = false;
             }
             var type = (ComboBox)view.FindName("TypeFilter");
+            var result = (TextBlock)view.FindName("ResultCount");
+            var empty = (TextBlock)view.FindName("EmptyState");
+            Assert.Equal("1 / 1 sự cố", result.Text);
             type.SelectedIndex = 1;
             Assert.Empty(grid.Items);
+            Assert.Equal(Visibility.Visible, empty.Visibility);
+            Assert.Equal("0 / 1 sự cố", result.Text);
+            ((ComboBoxItem)type.Items[2]).Content = "Nhãn đã đổi";
             type.SelectedIndex = 2;
             Assert.Single(grid.Items);
+            Assert.Equal(Visibility.Collapsed, empty.Visibility);
             var status = (ComboBox)view.FindName("StatusFilter");
             status.SelectedIndex = 2;
             Assert.Empty(grid.Items);

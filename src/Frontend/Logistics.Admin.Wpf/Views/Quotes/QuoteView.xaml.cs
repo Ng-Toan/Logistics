@@ -15,6 +15,17 @@ namespace Logistics.Admin.Wpf.Views.Quotes
             Loaded += async (_, _) => await model.LoadAsync();
         }
         private bool _openingDetail;
+        private string _previousSearch = "";
+
+        private async void Search_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            var text = QuoteSearchBox.Text;
+            var cleared = !string.IsNullOrWhiteSpace(_previousSearch) && string.IsNullOrWhiteSpace(text);
+            _previousSearch = text;
+            if (!IsLoaded || !cleared || DataContext is not Logistics.Admin.Wpf.ViewModels.QuotationListViewModel model) return;
+            QuoteSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            await model.ApplyStatusFilterAsync();
+        }
 
         private async void Open_Click(object sender, System.Windows.RoutedEventArgs e)
         {

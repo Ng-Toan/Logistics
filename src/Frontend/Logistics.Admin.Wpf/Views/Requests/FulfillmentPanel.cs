@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.TransportRequests;
@@ -90,7 +91,17 @@ public sealed class FulfillmentPanel:UserControl
         foreach(var issue in p.Issues)Text(FulfillmentPresentation.Issue(issue));
         if(p.NeedsStatusReconciliation)Text(FulfillmentPresentation.HistoryWarning(p));
         Text("Nghĩa vụ gốc và thực giao lũy kế",true);Text("Các lần giao bổ sung thực hiện cùng nghĩa vụ gốc; không cộng thêm vào lượng ban đầu.");
-        var grid=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,MinHeight=75,MaxHeight=270,Margin=new(0,0,0,12),ItemsSource=p.RootLines.Select(l=>new Line(l)).ToArray()};
+        var grid = new DataGrid
+        {
+            AutoGenerateColumns = false,
+            IsReadOnly = true,
+            CanUserAddRows = false,
+            MinHeight = 75,
+            MaxHeight = 320,
+            Margin = new Thickness(0, 0, 0, 12),
+            ItemsSource = p.RootLines.Select(l => new Line(l)).ToArray()
+        };
+        NestedScrollBehavior.SetForwardWheel(grid, true);
         if(TryFindResource("WorkspaceDataGrid") is Style gridStyle)grid.Style=gridStyle;
         var cell=new Style(typeof(TextBlock));cell.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));
         foreach(var (title,path,width) in new[]{("Lô hàng","Cargo",190d),("Nghĩa vụ gốc","Obligation",160d),("Đã giao lũy kế","Delivered",160d),("Còn lại","Remaining",160d),("Phần chưa giao","Breakdown",310d)})

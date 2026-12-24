@@ -138,7 +138,7 @@ public partial class PayrollView : UserControl
 
     private async void Month_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || sender is not Button { Tag: string step } || !int.TryParse(step, out var offset)) return;
+        if (_busy || sender is not Button { CommandParameter: string step } || !int.TryParse(step, out var offset)) return;
         _month = _month.AddMonths(offset);
         ShowDetail(null);
         await LoadAsync();
@@ -191,7 +191,7 @@ public partial class PayrollView : UserControl
 
     private async void Action_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _detail is not { } detail || sender is not Button { Tag: string action }) return;
+        if (_busy || _detail is not { } detail || sender is not Button { CommandParameter: string action }) return;
         var row = (AttendanceGrid.SelectedItem as AttendanceDisplay)?.Row;
         var input = ReadInput(action, detail, row);
         if (input is null) return;

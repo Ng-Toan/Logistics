@@ -20,10 +20,18 @@ public sealed class QuotationListInteractionTests
     {
         public List<QuotationListQuery> Queries { get; } = [];
         public Func<QuotationListQuery, Task<QuotationPageResponse>> Read = q => Task.FromResult(new QuotationPageResponse(Rows(), 6, q.Page, q.PageSize));
+        public Func<long, Task<QuotationDetailResponse>> ReadDetail = _ => throw new NotSupportedException();
+        public Func<Task<QuotationDispatchResponse>> Dispatch = () => throw new NotSupportedException();
+        public int DispatchCalls;
         public Task<QuotationPageResponse> GetPageAsync(QuotationListQuery q) { Queries.Add(q); return Read(q); }
         public Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input) => throw new NotSupportedException();
         public Task<QuotationDetailResponse> UpdateAsync(long id, UpdateQuotationDraftRequest input) => throw new NotSupportedException();
-        public Task<QuotationDetailResponse> GetByIdAsync(long id) => throw new NotSupportedException();
+        public Task<QuotationDetailResponse> GetByIdAsync(long id) => ReadDetail(id);
+        public Task<QuotationDispatchResponse> DispatchAsync(long id, QuotationDispatchRequest input, string key, bool resend)
+        {
+            DispatchCalls++;
+            return Dispatch();
+        }
         public Task<QuotationEligibleRequestPage> GetEligibleRequestsAsync(string? search, int page) => throw new NotSupportedException();
     }
     private static QuotationSummaryResponse[] Rows() => new[] { "Draft", "Sent", "Accepted", "Rejected", "RevisionRequested", "Superseded" }
@@ -64,8 +72,98 @@ public sealed class QuotationListInteractionTests
             before=api.Queries.Count;search.RaiseEvent(key);await Idle();
             Assert.True(key.Handled);Assert.Equal(before+1,api.Queries.Count);Assert.Equal("Khách mẫu",api.Queries[^1].Search);
             search.Text="  ";search.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();await Idle();Assert.False(button.IsEnabled);
+            Assert.Equal("  ", api.Queries[^1].Search);
+            Assert.Equal(1, api.Queries[^1].Page);
+            before = api.Queries.Count;
+            search.Text = "";
+            await Idle();
+            Assert.Equal(before, api.Queries.Count);
         }
         finally{window.Close();}
+    });
+
+    [Fact]
+    public void ClearingSearchSupersedesAnOlderListResponse() => Sta(async () =>
+    {
+        var api = new Client();
+        var vm = new QuotationListViewModel(api);
+        var view = new QuoteView(vm);
+        var window = Host(view);
+        try
+        {
+            window.Show();
+            await Idle();
+            var search = (FluentSearchBox)view.FindName("QuoteSearchBox");
+            search.Text = "slow-filter";
+            var old = new TaskCompletionSource<QuotationPageResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            api.Read = _ => old.Task;
+            var loading = vm.LoadAsync();
+            api.Read = q => Task.FromResult(new QuotationPageResponse(Rows(), 6, q.Page, q.PageSize));
+            search.Clear();
+            await Idle();
+            Assert.Equal("", api.Queries[^1].Search);
+            Assert.Equal(6, vm.Items.Count);
+            old.SetResult(new([], 0, 1, 25));
+            await loading;
+            Assert.Equal(6, vm.Items.Count);
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClearWaitsForDetailOrSendBeforeRefreshingTheLatestFilter(bool sending) => Sta(async () =>
+    {
+        var detail = new QuotationDetailResponse(Rows()[0], null, null, "fixture@example.invalid", "0901234567",
+            true, true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, [], null);
+        var pendingDetail = new TaskCompletionSource<QuotationDetailResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pendingSend = new TaskCompletionSource<QuotationDispatchResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new Client { ReadDetail = _ => Task.FromResult(detail), Dispatch = () => pendingSend.Task };
+        var vm = new QuotationListViewModel(api);
+        var view = new QuoteView(vm);
+        var window = Host(view);
+        try
+        {
+            window.Show();
+            await Idle();
+            var search = (FluentSearchBox)view.FindName("QuoteSearchBox");
+            search.Text = "QUO-000001";
+            vm.Selected = vm.Items[0];
+            Task operation;
+            if (sending)
+            {
+                await vm.LoadDetailAsync();
+                operation = vm.DispatchAsync(false);
+            }
+            else
+            {
+                api.ReadDetail = _ => pendingDetail.Task;
+                operation = vm.LoadDetailAsync();
+            }
+            Assert.True(vm.IsBusy);
+            var before = api.Queries.Count;
+            search.Clear();
+            await Idle();
+            Assert.Equal(before, api.Queries.Count);
+            Assert.True(vm.IsBusy);
+            if (sending)
+            {
+                await vm.DispatchAsync(false);
+                Assert.Equal(1, api.DispatchCalls);
+                pendingSend.SetResult(new(detail, new(1, "SENT", null, null, null, false)));
+            }
+            else
+                pendingDetail.SetResult(detail);
+
+            await operation;
+            await Idle();
+            Assert.Equal(before + 1, api.Queries.Count);
+            Assert.Equal("", api.Queries[^1].Search);
+            Assert.False(vm.IsBusy);
+            Assert.Null(vm.Detail);
+        }
+        finally { window.Close(); }
     });
 
     [Fact]

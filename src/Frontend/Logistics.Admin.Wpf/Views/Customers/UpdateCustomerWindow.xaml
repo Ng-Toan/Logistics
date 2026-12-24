@@ -5,19 +5,22 @@
         Width="480"
         Height="760"
         MinWidth="420" MinHeight="420"
+        FontFamily="Segoe UI" FontSize="14" Background="#F5F7FB"
         MaxWidth="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Width, Mode=OneWay}"
         MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height, Mode=OneWay}"
         ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterOwner"
         Closing="Window_Closing">
     <Window.Resources>
+      <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="/Wpf.Ui;component/Resources/Variables.xaml"/>
+            <ResourceDictionary Source="/Wpf.Ui;component/Resources/Fonts.xaml"/>
+            <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
         <Style TargetType="TextBox">
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="10,0"/>
-        </Style>
-        <Style TargetType="ComboBox">
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Padding" Value="8,0"/>
         </Style>
         <Style x:Key="FieldError" TargetType="TextBlock">
             <Setter Property="Foreground" Value="#B91C1C"/>
@@ -30,6 +33,7 @@
             <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}, Mode=OneWay}"/>
             <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Hidden"/></Trigger></Style.Triggers>
         </Style>
+      </ResourceDictionary>
     </Window.Resources>
 
     <Grid Margin="24">
@@ -40,7 +44,7 @@
         </Grid.RowDefinitions>
 
         <TextBlock x:Name="HeadingText"
-                   FontSize="22"
+                   FontSize="24"
                    FontWeight="SemiBold"
                    Margin="0,0,0,18"/>
 
@@ -55,7 +59,7 @@
 
             <TextBlock Text="Loại khách hàng"/>
             <ComboBox x:Name="CustomerTypeBox"
-                      Height="30"
+                      Style="{StaticResource WorkspaceChoiceFilter}"
                       Margin="0,5,0,12"
                       SelectionChanged="CustomerType_Changed">
                 <ComboBoxItem Content="Cá nhân" Tag="INDIVIDUAL"/>
@@ -85,8 +89,8 @@
             <TextBlock Text="Trạng thái hoạt động"/>
 
             <ComboBox x:Name="ActivityStatusBox"
-          Height="30"
-          Margin="0,5,0,12">
+                      Style="{StaticResource WorkspaceChoiceFilter}"
+                      Margin="0,5,0,12">
                 <ComboBoxItem Content="Đang hoạt động"/>
                 <ComboBoxItem Content="Ngừng sử dụng"/>
             </ComboBox>
@@ -105,17 +109,15 @@
                     Margin="0,18,0,0">
             <Button x:Name="CancelButton"
                     Content="Hủy"
-                    Width="90"
-                    Height="36"
+                    Tag="Dismiss24" Style="{StaticResource WorkspaceToolbarButton}"
+                    MinWidth="90" Height="38" Padding="16,0"
                     Margin="0,0,10,0"
                     Click="Cancel_Click"/>
 
             <Button x:Name="SaveButton"
                     Content="Lưu cập nhật"
-                    Width="125"
-                    Height="36"
-                    Background="#2563EB"
-                    Foreground="White"
+                    Tag="Save24" Style="{StaticResource WorkspacePrimaryButton}"
+                    MinWidth="125" Height="38" Padding="16,0"
                     Click="Save_Click"/>
         </StackPanel>
     </Grid>

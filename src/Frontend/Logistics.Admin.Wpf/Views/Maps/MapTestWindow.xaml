@@ -158,7 +158,9 @@
      <Button x:Name="RecoverButton" DockPanel.Dock="Right" Content="Khôi phục bản đồ" Style="{StaticResource QuietButton}" Visibility="Collapsed" Margin="8,0,0,8" Click="RecoverMap_Click"/>
      <TextBlock x:Name="MapFailure" Visibility="Collapsed" TextWrapping="Wrap" Background="#FFF1F0" Foreground="#A61B1B" Padding="8" Margin="0,0,0,8"/>
     </DockPanel>
-    <Grid x:Name="BrowserHost" Grid.Row="1"><wv2:WebView2 x:Name="Browser"/></Grid>
+    <Grid x:Name="BrowserHost" Grid.Row="1">
+     <wv2:WebView2CompositionControl x:Name="Browser" MinWidth="1" MinHeight="1" Visibility="Collapsed"/>
+    </Grid>
    </Grid>
   </Grid>
   <Popup x:Name="DiagnosticPopup" PlacementTarget="{Binding ElementName=DiagnosticsButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">

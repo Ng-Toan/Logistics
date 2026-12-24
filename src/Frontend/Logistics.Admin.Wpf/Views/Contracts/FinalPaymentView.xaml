@@ -94,7 +94,7 @@
             <WrapPanel>
                 <controls:FluentSearchBox x:Name="SearchBox" Width="250" MinHeight="34" MaxLength="250"
                        PlaceholderText="Yêu cầu, hợp đồng, khách hàng"
-                       Style="{DynamicResource {x:Type ui:TextBox}}" PreviewKeyDown="Search_KeyDown"
+                       Style="{DynamicResource {x:Type ui:TextBox}}" PreviewKeyDown="Search_KeyDown" TextChanged="Search_TextChanged"
                        AutomationProperties.Name="Tìm theo mã yêu cầu, hợp đồng hoặc khách hàng" Margin="0,0,6,4" />
                 <Button x:Name="SearchButton" Content="Tìm kiếm" Style="{StaticResource WorkspaceToolbarButton}"
                         Click="Search_Click" Margin="0,0,6,4" />
@@ -120,8 +120,8 @@
                 <ColumnDefinition x:Name="DetailColumn" Width="0" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
-                <RowDefinition x:Name="ListRow" Height="136" />
-                <RowDefinition x:Name="DetailRow" Height="3*" />
+                <RowDefinition x:Name="ListRow" Height="*" MinHeight="200" />
+                <RowDefinition x:Name="DetailRow" Height="2*" />
             </Grid.RowDefinitions>
             <Border x:Name="ListPane" Style="{StaticResource PaymentCard}" Margin="0,0,0,10">
                 <Grid>
@@ -175,6 +175,7 @@
                         <TextBlock Text="Chi tiết khoản cuối" Style="{StaticResource PaymentSection}" Margin="0" />
                     </DockPanel>
                     <TabControl x:Name="DetailTabs" Grid.Row="1" Margin="10,0,10,0" Visibility="Hidden"
+                                Style="{StaticResource WorkspaceTabControl}"
                                 AutomationProperties.Name="Chi tiết thanh toán">
                         <TabItem Header="Tổng quan">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

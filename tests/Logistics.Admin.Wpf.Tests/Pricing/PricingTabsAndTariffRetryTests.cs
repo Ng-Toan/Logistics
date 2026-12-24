@@ -1,3 +1,4 @@
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.Views.Pricing;
 using Logistics.Contracts.Quotations;
@@ -61,7 +62,7 @@ public sealed class PricingTabsLayoutTests
     }
     private static async Task Handling(PricingView view)
     {
-        Find<RadioButton>(view,"HandlingTab").IsChecked=true;
+        Find<TabItem>(view,"HandlingTab").IsSelected=true;
         var until=DateTime.UtcNow.AddSeconds(5);
         while(!Find<Button>(view,"ReloadButton").IsEnabled&&DateTime.UtcNow<until)await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Assert.True(Find<Button>(view,"ReloadButton").IsEnabled);
@@ -70,13 +71,17 @@ public sealed class PricingTabsLayoutTests
     {
         var f=Create();using var http=f.Http;await f.View.RefreshAsync();
         var route=Find<DataGrid>(f.View,"TariffGrid");Assert.Single(route.Items);Assert.Equal(30000m,Value(route.Items[0],"ExtraStopVnd"));
+        var tabs=Find<TabControl>(f.View,"PriceTabs");
+        Assert.Same(f.View.FindResource("WorkspaceTabControl"),tabs.Style);
+        Assert.Same(f.View.FindResource("WorkspaceChoiceFilter"),Find<ComboBox>(f.View,"VehicleFilter").Style);
         await Handling(f.View);Layout(f.View,1280,760);
-        Assert.Equal(Visibility.Collapsed,Find<Grid>(f.View,"RouteContent").Visibility);
+        Assert.Same(Find<ScrollViewer>(f.View,"HandlingContent"),tabs.SelectedContent);
         var grid=Find<DataGrid>(f.View,"HandlingBandGrid");Assert.Equal(5,grid.Items.Count);Assert.Equal(150000m,Value(grid.Items[0],"FareVnd"));
+        Assert.True(NestedScrollBehavior.GetForwardWheel(grid));
         Assert.Equal("Trên 500 đến 1.000 kg",Value(grid.Items[1],"Range"));
         var future=Find<Expander>(f.View,"FuturePanel");Assert.Equal("Sắp áp dụng (1)",future.Header);Assert.False(future.IsExpanded);
-        var reads=f.Handler.Reads;Find<RadioButton>(f.View,"RouteTab").IsChecked=true;
-        Assert.Equal(Visibility.Visible,Find<Grid>(f.View,"RouteContent").Visibility);Assert.Equal(reads,f.Handler.Reads);Assert.Single(route.Items);
+        var reads=f.Handler.Reads;Find<TabItem>(f.View,"RouteTab").IsSelected=true;
+        Assert.Same(Find<Grid>(f.View,"RouteContent"),tabs.SelectedContent);Assert.Equal(reads,f.Handler.Reads);Assert.Single(route.Items);
     });
     [Theory][InlineData(1280,false)][InlineData(720,true)]
     public void HandlingCardsRemainReadableAtWideAndNarrowWidths(double width,bool stacked)=>TripPlanningWorkflowTests.Sta(async()=>
@@ -132,7 +137,7 @@ public sealed class PricingTabsLayoutTests
     [Fact] public void SwitchingTabsDuringAnInFlightReadLoadsTheSelectedTab()=>TripPlanningWorkflowTests.Sta(async()=>
     {
         var f=Create();using var http=f.Http;f.Handler.VehiclesGate=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var loading=f.View.RefreshAsync();Find<RadioButton>(f.View,"HandlingTab").IsChecked=true;f.Handler.VehiclesGate.SetResult();await loading;
+        var loading=f.View.RefreshAsync();Find<TabItem>(f.View,"HandlingTab").IsSelected=true;f.Handler.VehiclesGate.SetResult();await loading;
         Assert.Equal(5,Find<DataGrid>(f.View,"HandlingBandGrid").Items.Count);Assert.True(Find<Button>(f.View,"UpdatePriceButton").IsEnabled);
     });
 }

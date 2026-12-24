@@ -77,6 +77,8 @@ public sealed class StaffWorkspaceLifecycleTests
             Assert.True(grid.Columns[5].ActualWidth >= 220);
             Assert.Equal(ScrollBarVisibility.Auto, ScrollViewer.GetHorizontalScrollBarVisibility(grid));
             Assert.Equal(Visibility.Visible, ((TextBlock)view.FindName("EmptyState")).Visibility);
+            Assert.Equal("0 / 0 tài khoản nhân viên", ((TextBlock)view.FindName("ResultCount")).Text);
+            await WorkspaceChoiceFilterAssertions.OpensFromFullSurface((ComboBox)view.FindName("StatusFilter"));
         }
         finally { window.Close(); }
     });

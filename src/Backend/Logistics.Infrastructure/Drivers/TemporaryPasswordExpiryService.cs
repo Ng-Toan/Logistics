@@ -12,7 +12,12 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
         var now = timeProvider.GetUtcNow();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var expiredAccounts = await db.Accounts
-            .FromSqlInterpolated($"SELECT * FROM accounts WHERE role = 'DRIVER' AND must_change_password = true AND temporary_password_expires_at <= {now} AND status = 'ACTIVE' FOR UPDATE SKIP LOCKED")
+            .FromSqlInterpolated($"""
+                SELECT * FROM accounts
+                WHERE role IN ('DRIVER', 'STAFF') AND must_change_password = true
+                    AND temporary_password_expires_at <= {now} AND status = 'ACTIVE'
+                FOR UPDATE SKIP LOCKED
+                """)
             .ToListAsync(cancellationToken);
         var expiredAccountIds = expiredAccounts.Select(account => account.Id).ToArray();
         var driversByAccountId = await db.Drivers
@@ -22,6 +27,7 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
         {
             account.Status = AccountStatus.Locked;
             account.UpdatedAt = now;
+            var isStaff = account.Role == AccountRole.Staff;
             if (driversByAccountId.TryGetValue(account.Id, out var driver))
             {
                 driver.UpdatedAt = now;
@@ -36,10 +42,12 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
             db.AuditLogs.Add(new AuditLog
             {
                 ActorType = AuditActorType.System,
-                Action = "DRIVER_TEMP_PASSWORD_EXPIRED",
-                EntityType = "DRIVER",
-                EntityId = driversByAccountId.TryGetValue(account.Id, out var associatedDriver) ? associatedDriver.Id : null,
-                Description = "Account bị khóa vì Driver chưa đổi mật khẩu tạm trước thời hạn.",
+                Action = isStaff ? "STAFF_TEMP_PASSWORD_EXPIRED" : "DRIVER_TEMP_PASSWORD_EXPIRED",
+                EntityType = isStaff ? "ACCOUNT" : "DRIVER",
+                EntityId = isStaff ? account.Id : driver?.Id,
+                Description = isStaff
+                    ? "Tài khoản nhân viên bị khóa vì chưa đổi mật khẩu tạm trước thời hạn."
+                    : "Account bị khóa vì Driver chưa đổi mật khẩu tạm trước thời hạn.",
                 CreatedAt = now
             });
         }

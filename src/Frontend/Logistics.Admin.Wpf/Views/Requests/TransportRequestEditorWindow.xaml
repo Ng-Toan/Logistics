@@ -36,7 +36,8 @@
         <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Foreground="#1E3A5F" />
       </DockPanel>
     </Border>
-    <TabControl x:Name="EditorTabs" Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" IsEnabled="{Binding CanEdit}" Margin="24,14,24,0" Background="#F5F7FB" BorderThickness="0">
+    <TabControl x:Name="EditorTabs" Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" IsEnabled="{Binding CanEdit}"
+                Margin="24,14,24,0" Style="{StaticResource WorkspaceTabControl}">
       <TabItem Header="1 · Thông tin chung">
         <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="GeneralScroll" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" TextElement.FontWeight="Normal">
           <StackPanel MaxWidth="1600" VerticalAlignment="Top">

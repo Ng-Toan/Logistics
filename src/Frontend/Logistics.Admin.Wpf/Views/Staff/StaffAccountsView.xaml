@@ -61,7 +61,7 @@
             <TextBlock Text="Tìm kiếm nhân viên" Foreground="#64748B" FontSize="12.5" Margin="0,0,0,6" />
             <controls:FluentSearchBox x:Name="Search" Height="36" Padding="10,0"
                                       VerticalContentAlignment="Center"
-                                      PlaceholderText="Tìm theo mã NV, họ tên, username hoặc SĐT..."
+                                      PlaceholderText="Tìm theo mã NV, họ tên, tên đăng nhập hoặc SĐT..."
                                       ClearButtonEnabled="True"
                                       Style="{DynamicResource {x:Type ui:TextBox}}"
                                       TextChanged="Search_Changed" />
@@ -78,7 +78,10 @@
         </Grid>
       </Border>
 
-      <TextBlock x:Name="Feedback" Grid.Row="2" Style="{StaticResource ListFeedback}" Margin="0,0,0,8" />
+      <StackPanel Grid.Row="2" Margin="0,0,0,8">
+        <TextBlock x:Name="ResultCount" Style="{StaticResource ListFeedback}" Visibility="Collapsed"/>
+        <TextBlock x:Name="Feedback" Style="{StaticResource ListFeedback}"/>
+      </StackPanel>
 
       <!-- DataGrid Card -->
       <Border Grid.Row="3" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8">
@@ -94,15 +97,15 @@
               <DataGridTextColumn Header="Họ tên" Binding="{Binding FullName, TargetNullValue=Chưa cập nhật}"
                                   Width="140" MinWidth="130" ElementStyle="{StaticResource StaffCellText}" />
               <DataGridTextColumn Header="Bộ phận" Binding="{Binding Department}"
-                                  Width="100" MinWidth="92" ElementStyle="{StaticResource StaffCellText}" />
+                                  Width="136" MinWidth="118" ElementStyle="{StaticResource StaffCellText}" />
               <DataGridTextColumn Header="Chức danh" Binding="{Binding JobTitle}"
                                   Width="108" MinWidth="96" ElementStyle="{StaticResource StaffCellText}" />
               <DataGridTextColumn Header="SĐT" Binding="{Binding Phone}"
-                                  Width="98" MinWidth="96" ElementStyle="{StaticResource StaffCellText}" />
+                                  Width="128" MinWidth="120" ElementStyle="{StaticResource StaffCellText}" />
               <DataGridTextColumn Header="Email" Binding="{Binding Email}"
                                   Width="220" MinWidth="220" ElementStyle="{StaticResource StaffCellText}" />
-              <DataGridTextColumn Header="Tài khoản" Binding="{Binding Username}"
-                                  Width="98" MinWidth="92" ElementStyle="{StaticResource StaffCellText}" />
+              <DataGridTextColumn Header="Tên đăng nhập" Binding="{Binding Username}"
+                                  Width="128" MinWidth="120" ElementStyle="{StaticResource StaffCellText}" />
               <DataGridTemplateColumn Header="Trạng thái" Width="138" MinWidth="138">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>

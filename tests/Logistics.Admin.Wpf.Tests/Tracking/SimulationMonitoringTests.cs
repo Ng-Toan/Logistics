@@ -28,6 +28,16 @@ public sealed class SimulationMonitoringTests
         Assert.All(buttons.Values,b=>{var stack=Assert.IsType<StackPanel>(b.Content);var icon=Assert.IsType<global::Wpf.Ui.Controls.SymbolIcon>(stack.Children[0]);Assert.NotEqual(global::Wpf.Ui.Controls.SymbolRegular.Location24,icon.Symbol);Assert.IsType<Border>(stack.Children[2]);});
         buttons["Stale"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Assert.Equal("Stale",view.State.Filter);
         Assert.Equal(new Thickness(2),buttons["Stale"].BorderThickness);
+        var listColumn = Field<ColumnDefinition>(view, "leftColumn");
+        foreach (var filter in new[] { "Moving", "Processing", "Handover", "Stale" })
+        {
+            buttons["All"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            buttons["All"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(0, listColumn.Width.Value);
+            buttons[filter].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(290, listColumn.Width.Value);
+            Assert.Equal(filter, view.State.Filter);
+        }
         var root=(Grid)view.Content;var top=(StackPanel)root.Children[0];Assert.DoesNotContain(top.Children.OfType<Button>(),b=>b.Content is string s&&s.Contains("Tổng quan"));
         await view.StopAsync();
     });
@@ -81,7 +91,8 @@ public sealed class SimulationMonitoringTests
         var view=new SimulationMonitoringView(api,session,Tiles);
         typeof(SimulationMonitoringView).GetField("lifetime",BindingFlags.NonPublic|BindingFlags.Instance)!.SetValue(view,new CancellationTokenSource());
         // Exercise actual RefreshAsync without initializing a map/browser network in lifecycle fixtures.
-        typeof(SimulationMonitoringView).GetField("browser",BindingFlags.NonPublic|BindingFlags.Instance)!.SetValue(view,new WebView2());
+        typeof(SimulationMonitoringView).GetField("browser",BindingFlags.NonPublic|BindingFlags.Instance)!
+            .SetValue(view, new WebView2CompositionControl { MinWidth = 1, MinHeight = 1 });
         view.State.Snapshot(await api.SnapshotAsync(default));await view.SelectAsync(1);return view;
     }
     [Fact]public void EvidenceSurvivesRepeatedDetailRefreshAndKeepsExactBytes()=>TripPlanningWorkflowTests.Sta(async()=>{
@@ -118,11 +129,11 @@ public sealed class SimulationMonitoringTests
     [Fact]public void EvidenceFailureCanRetryWithoutClearingListOrRoute()=>TripPlanningWorkflowTests.Sta(async()=>{
         var api=new Fixture();var view=await EvidenceView(api,Session());
         try{
-            var selected=Field<SimulationDetail>(view,"selectedDetail");var browser=Field<WebView2>(view,"browser");
+            var selected=Field<SimulationDetail>(view,"selectedDetail");var browser=Field<WebView2CompositionControl>(view,"browser");
             await ReadImage(view,view.State.Selected!,_=>Assert.Fail("Failed evidence must not be consumed"));
             Assert.Contains(Field<StackPanel>(view,"detail").Children.OfType<TextBlock>(),t=>t.Text.Contains("Bấm Xem / tải để thử lại"));
             api.Image=new(TaskCreationOptions.RunContinuationsAsynchronously);var applied=false;var retry=ReadImage(view,view.State.Selected!,_=>applied=true);api.Image.SetResult([4]);await retry;
-            Assert.True(applied);Assert.Same(selected,Field<SimulationDetail>(view,"selectedDetail"));Assert.Same(browser,Field<WebView2>(view,"browser"));Assert.Equal(3,view.State.Drivers.Count);
+            Assert.True(applied);Assert.Same(selected,Field<SimulationDetail>(view,"selectedDetail"));Assert.Same(browser,Field<WebView2CompositionControl>(view,"browser"));Assert.Equal(3,view.State.Drivers.Count);
         }finally{await view.StopAsync();}
     });
     [Fact]public void OlderDetailCannotReplaceNewTripForSameDriver()=>TripPlanningWorkflowTests.Sta(async()=>{

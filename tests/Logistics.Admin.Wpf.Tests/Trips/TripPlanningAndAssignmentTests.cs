@@ -147,6 +147,24 @@ public sealed class TripPlanningWorkflowTests
 
 public sealed class TripPlanningLayoutTests
 {
+    [Fact]
+    public void TripFiltersOpenAcrossTheirSurfaceAndOfferCancelledStatus() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var view = new TripView(new TripWorkflowFixtureApi(), true);
+        var window = new Window { Content = view, Width = 1100, Height = 700, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var status = (ComboBox)view.FindName("StatusFilter");
+            await WorkspaceChoiceFilterAssertions.OpensFromFullSurface(status);
+            await WorkspaceChoiceFilterAssertions.OpensFromFullSurface((ComboBox)view.FindName("OutcomeFilter"));
+            status.SelectedValue = "Cancelled";
+            Assert.Equal("Cancelled", view.Model.Status);
+        }
+        finally { window.Close(); }
+    });
+
     [Theory][InlineData(1000,700)][InlineData(820,560)][InlineData(1280,800)]
     public void AssignmentFooterAndContentRemainReachableAcrossSizes(int width,int height)
         =>TripPlanningWorkflowTests.Sta(async()=>
@@ -157,6 +175,9 @@ public sealed class TripPlanningLayoutTests
             var rect=button.TransformToAncestor(panel).TransformBounds(new Rect(button.RenderSize));
             Assert.True(rect.Left>=0 && rect.Top>=0 && rect.Right<=width+1 && rect.Bottom<=height+1,$"Footer outside viewport: {rect}");
             Assert.True(button.IsEnabled);
+            var candidates = (DataGrid)panel.FindName("CandidateGrid");
+            Assert.True(candidates.ActualHeight >= 240);
+            Assert.True(Logistics.Admin.Wpf.Controls.NestedScrollBehavior.GetForwardWheel(candidates));
             var scroll=(ScrollViewer)panel.FindName("WorkspaceScroll");Assert.True(scroll.ViewportHeight>100);Assert.True(scroll.ExtentHeight>scroll.ViewportHeight);
         });
 

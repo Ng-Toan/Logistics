@@ -14,6 +14,7 @@ public sealed class QuotationListViewModel : BaseViewModel
     private long _total;
     private bool _busy;
     private bool _listLoading, _listFailed, _loaded;
+    private bool _pendingFilter;
     private long _listReadRevision;
     private QuotationSummaryResponse? _selected;
     private QuotationDetailResponse? _detail;
@@ -187,7 +188,11 @@ public sealed class QuotationListViewModel : BaseViewModel
 
     private async Task LoadPageAsync(int page, bool supersedeListRead)
     {
-        if (IsBusy && !(supersedeListRead && _listLoading)) return;
+        if (IsBusy && !(supersedeListRead && _listLoading))
+        {
+            if (supersedeListRead) _pendingFilter = true;
+            return;
+        }
         var revision = ++_listReadRevision;
         var search = Search;
         var status = Status;
@@ -228,7 +233,7 @@ public sealed class QuotationListViewModel : BaseViewModel
         }
         catch (Exception e) when (e is AuthenticationApiException or HttpRequestException or TaskCanceledException or JsonException)
         { Message = e is AuthenticationApiException ? e.Message : "Không tải được chi tiết. Vui lòng thử lại."; }
-        finally { IsBusy = false; NotifyCommands(); }
+        finally { await FinishOperationAsync(); }
     }
     public async Task DispatchAsync(bool resend, bool confirmPossibleDuplicate = false)
     {
@@ -247,7 +252,7 @@ public sealed class QuotationListViewModel : BaseViewModel
         }
         catch (Exception e) when (e is AuthenticationApiException or HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
         { Message = e is AuthenticationApiException or NotSupportedException ? e.Message : "Chưa xác định kết quả. Giữ nội dung và cùng command key khi thử lại; kiểm tra trạng thái trước."; }
-        finally { IsBusy = false; NotifyCommands(); }
+        finally { await FinishOperationAsync(); }
     }
     public async Task ReviewAsync(string action)
     {
@@ -279,7 +284,7 @@ public sealed class QuotationListViewModel : BaseViewModel
         { Message = "Hồ sơ vừa thay đổi. Đóng rồi mở lại chi tiết để tải lại dữ liệu."; }
         catch (Exception e) when (e is AuthenticationApiException or HttpRequestException or TaskCanceledException or JsonException)
         { Message = e.Message; }
-        finally { IsBusy = false; NotifyCommands(); }
+        finally { await FinishOperationAsync(); }
     }
 
     private async Task LoadDeliveryAsync()
@@ -294,8 +299,18 @@ public sealed class QuotationListViewModel : BaseViewModel
         }
         catch (Exception e) when (e is AuthenticationApiException or HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
         { Message = e is AuthenticationApiException or NotSupportedException ? e.Message : "Chưa tải được kết quả email. Chi tiết báo giá được giữ nguyên."; }
-        finally { IsBusy = false; NotifyCommands(); }
+        finally { await FinishOperationAsync(); }
     }
+
+    private async Task FinishOperationAsync()
+    {
+        IsBusy = false;
+        NotifyCommands();
+        if (!_pendingFilter) return;
+        _pendingFilter = false;
+        await LoadPageAsync(1, true);
+    }
+
     private void ApplyDetail(QuotationDetailResponse response)
     {
         var summary = response.Quotation;

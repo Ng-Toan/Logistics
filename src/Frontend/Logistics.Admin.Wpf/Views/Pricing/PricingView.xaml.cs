@@ -29,7 +29,7 @@ public partial class PricingView : UserControl
     private IReadOnlyList<RouteTariffResponse> _tariffs = [];
     private IReadOnlyList<HandlingTariffResponse> _handling = [];
     private bool _busy, _routeLoaded, _handlingLoaded, _initialized;
-    private bool IsHandling => HandlingTab.IsChecked == true;
+    private bool IsHandling => HandlingTab.IsSelected;
 
     public PricingView() : this(null) { }
     internal PricingView(Log37ApiClient? api, TimeProvider? clock = null, bool readOnly = false)
@@ -38,7 +38,6 @@ public partial class PricingView : UserControl
         InitializeComponent();
         if (readOnly || (api is null && Application.Current is App && WorkspaceAccess.IsStaff(App.Services.GetRequiredService<IAuthenticationSession>())))
             UpdatePriceButton.Visibility = Visibility.Collapsed;
-        RouteTab.GroupName = HandlingTab.GroupName = "Pricing-" + Guid.NewGuid().ToString("N");
         _initialized = true;
         Loaded += async (_, _) => await LoadAsync();
     }
@@ -96,8 +95,7 @@ public partial class PricingView : UserControl
         var current = _handling.Where(t => t.EffectiveFrom <= _clock.GetUtcNow()).OrderByDescending(t => t.EffectiveFrom).ThenByDescending(t => t.Id).FirstOrDefault();
         HandlingStatusBanner.Background = new SolidColorBrush(current is null ? Color.FromRgb(241,245,249) : Color.FromRgb(240,253,244));
         HandlingStatusBanner.BorderBrush = new SolidColorBrush(current is null ? Color.FromRgb(220,229,241) : Color.FromRgb(187,230,196));
-        HandlingStateText.Foreground = new SolidColorBrush(current is null ? Color.FromRgb(100,116,139) : Color.FromRgb(22,128,60));
-        HandlingStateText.Text = current is null ? "Chưa có bảng đang áp dụng" : "●  Đang áp dụng";
+        HandlingStateText.Text = current is null ? "Chưa có bảng đang áp dụng" : "Đang áp dụng";
         HandlingEffectiveText.Text = current is null ? "" : $"Hiệu lực từ {current.EffectiveFrom.ToOffset(Vietnam):dd/MM/yyyy HH:mm} (UTC+7)";
         HandlingEmptyText.Visibility = current is null ? Visibility.Visible : Visibility.Collapsed;
         HandlingBandGrid.ItemsSource = current?.Bands.Select((b, i) => new DisplayBand($"Trên {Kg(i == 0 ? 0 : current.Bands[i - 1].ThroughKg)} đến {Kg(b.ThroughKg)} kg", b.PriceVnd)).ToArray();
@@ -116,11 +114,9 @@ public partial class PricingView : UserControl
         FuturePanel.Header = $"Sắp áp dụng ({rows.Length})";
         FutureItems.ItemsSource = rows; FuturePanel.Visibility = rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
-    private async void Tab_Changed(object sender, RoutedEventArgs e)
+    private async void Tab_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!_initialized) return;
-        RouteContent.Visibility = IsHandling ? Visibility.Collapsed : Visibility.Visible;
-        HandlingContent.Visibility = IsHandling ? Visibility.Visible : Visibility.Collapsed;
+        if (!_initialized || !ReferenceEquals(e.OriginalSource, PriceTabs)) return;
         FuturePanel.IsExpanded = false; StatusText.Text = "";
         if (IsHandling) ShowHandling(); else ApplyFilter();
         ShowFuture();

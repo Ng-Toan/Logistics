@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Trips;
 
@@ -13,8 +14,17 @@ public sealed class RedeliveryView : UserControl
     private CancellationTokenSource? lifetime;
     private int revision;
     private readonly DataGrid grid = new() { Name="SourceGrid", AutoGenerateColumns=false, CanUserAddRows=false, IsReadOnly=true, SelectionMode=DataGridSelectionMode.Extended, SelectionUnit=DataGridSelectionUnit.FullRow, BorderThickness=new(0) };
-    private readonly TextBox search = new() { Name="SourceSearch", MinWidth=240, MinHeight=36 };
-    private readonly ComboBox filter = new() { MinWidth=200, ItemsSource=new[]{"Tất cả nguồn", "Chờ xác nhận Kho", "Thiếu thông tin kg", "Có thể lập yêu cầu", "Đã đưa hết vào hồ sơ"}, SelectedIndex=0 };
+    private readonly FluentSearchBox search = new()
+    {
+        Name = "SourceSearch", MinWidth = 240, MinHeight = 36,
+        PlaceholderText = "Tìm khách hàng, chuyến, yêu cầu hoặc lô hàng", ClearButtonEnabled = true
+    };
+    private readonly ComboBox filter = new()
+    {
+        Name = "SourceStateFilter", MinWidth = 200,
+        ItemsSource = new[] { "Tất cả nguồn", "Chờ xác nhận Kho", "Thiếu thông tin kg", "Có thể lập yêu cầu", "Đã đưa hết vào hồ sơ", "Cần kiểm tra dữ liệu" },
+        SelectedIndex = 0
+    };
     private readonly TextBlock feedback = RedeliveryUi.Text("");
     private readonly TextBlock selection = RedeliveryUi.Text("");
     private readonly TextBlock empty = RedeliveryUi.Text("");
@@ -26,14 +36,21 @@ public sealed class RedeliveryView : UserControl
     public RedeliveryView(ITripApiClient api)
     {
         this.api=api;
+        Resources.MergedDictionaries.Add(new global::Wpf.Ui.Markup.ThemesDictionary { Theme = global::Wpf.Ui.Appearance.ApplicationTheme.Light });
+        Resources.MergedDictionaries.Add(new global::Wpf.Ui.Markup.ControlsDictionary());
         RedeliveryUi.Resources(Resources);
         Background=RedeliveryUi.Background;
-        var root=new Grid { Margin=new(26,18,26,18) }; Content=root;
+        search.SetResourceReference(StyleProperty, typeof(global::Wpf.Ui.Controls.TextBox));
+        var page = new DockPanel { Margin = new Thickness(26, 18, 26, 18) };
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        DockPanel.SetDock(heading, Dock.Top);
+        heading.Children.Add(RedeliveryUi.Text("Quản lý giao bổ sung", 26, true));
+        heading.Children.Add(RedeliveryUi.Text("Tổ chức giao bổ sung từ kho hoặc hàng chưa lấy tại nguồn gốc."));
+        page.Children.Add(heading);
+        var root = new Grid { Margin = new Thickness(0, 12, 0, 0) };
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)}) root.RowDefinitions.Add(new(){Height=height});
-        var header=new StackPanel { Margin=new(0,0,0,10) }; root.Children.Add(header);
-        header.Children.Add(RedeliveryUi.Text("Quản lý giao bổ sung",26,true));
-        header.Children.Add(RedeliveryUi.Text("Tổ chức giao bổ sung từ Kho hoặc hàng chưa lấy tại nguồn gốc; theo dõi toàn bộ hồ sơ đã tạo."));
-        var tools=new WrapPanel { Margin=new(0,12,0,0) }; header.Children.Add(tools);
+        var tools = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        root.Children.Add(tools);
         create=RedeliveryUi.Button("Tạo yêu cầu giao bổ sung",()=>OpenCreate(Selected()),true,"Add24");
         detail=RedeliveryUi.Button("Xem chi tiết",OpenDetail,false,"Eye24");
         reload=RedeliveryUi.Button("Làm mới",async()=>await ReloadAsync(),false,"ArrowClockwise24");
@@ -50,9 +67,12 @@ public sealed class RedeliveryView : UserControl
         Column("Có thể giao bổ sung",nameof(RedeliverySourceRow.Available),1.15,true);
         Column("Đã vào hồ sơ",nameof(RedeliverySourceRow.Reserved),.9,true);
         Column("Điểm giao",nameof(RedeliverySourceRow.Address),1.15);
-        var badge=new FrameworkElementFactory(typeof(Border)); badge.SetValue(Border.CornerRadiusProperty,new CornerRadius(5)); badge.SetValue(Border.PaddingProperty,new Thickness(7,5,7,5)); badge.SetValue(Border.MarginProperty,new Thickness(0,8,0,8)); badge.SetBinding(Border.BackgroundProperty,new Binding(nameof(RedeliverySourceRow.BadgeBrush)));
-        var label=new FrameworkElementFactory(typeof(TextBlock)); label.SetBinding(TextBlock.TextProperty,new Binding(nameof(RedeliverySourceRow.State))); label.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap); label.SetValue(TextBlock.FontSizeProperty,12d); badge.AppendChild(label);
-        grid.Columns.Add(new DataGridTemplateColumn { Header="Tình trạng nguồn", Width=new(1.2,DataGridLengthUnitType.Star), CellTemplate=new DataTemplate{VisualTree=badge} });
+        grid.Columns.Add(new DataGridTextColumn
+        {
+            Header = "Tình trạng nguồn", Width = new(1.2, DataGridLengthUnitType.Star),
+            Binding = new Binding(nameof(RedeliverySourceRow.State)),
+            ElementStyle = SourceStatusStyle()
+        });
         var table=new Grid(); table.Children.Add(grid); empty.HorizontalAlignment=HorizontalAlignment.Center; empty.VerticalAlignment=VerticalAlignment.Center; empty.Margin=new(24); table.Children.Add(empty);
         var tableCard=RedeliveryUi.Card(table); tableCard.Padding=new(0); Grid.SetRow(tableCard,3); root.Children.Add(tableCard);
         grid.SelectionChanged+=(_,_)=>UpdateSelection();
@@ -61,9 +81,28 @@ public sealed class RedeliveryView : UserControl
         Loaded+=async(_,_)=>{if(lifetime!=null)return; lifetime=new(); await ReloadAsync();};
         Unloaded+=(_,_)=>{revision++;var stopped=lifetime;lifetime=null;if(stopped!=null)try{stopped.Cancel();}finally{stopped.Dispose();}};
         UpdateSelection();
-        Content=null;var tabs=new TabControl();tabs.Items.Add(new TabItem{Header="Nguồn hàng",Content=root});
+        var tabs = new TabControl();
+        tabs.SetResourceReference(StyleProperty, "WorkspaceTabControl");
+        tabs.Items.Add(new TabItem { Header = "Nguồn hàng", Content = root });
         records=new RedeliveryRecordsPanel(api,(saved,context)=>new RedeliveryRecordWindow(api,saved,RecordsChanged,context:context){Owner=Window.GetWindow(this)}.Show());
-        tabs.Items.Add(new TabItem{Header="Hồ sơ giao bổ sung",Content=records});Content=tabs;
+        tabs.Items.Add(new TabItem { Header = "Hồ sơ giao bổ sung", Content = records });
+        page.Children.Add(tabs);
+        Content = page;
+    }
+
+    private Style SourceStatusStyle()
+    {
+        var style = new Style(typeof(TextBlock), (Style)FindResource("WorkspaceStatusPill"));
+        style.Setters.Add(new Setter(TextBlock.ForegroundProperty, FindResource("StatusWarningText")));
+        style.Setters.Add(new Setter(TextBlock.BackgroundProperty, FindResource("StatusWarningFill")));
+        foreach (var (key, category) in new[] { (0, "Danger"), (3, "Positive"), (4, "Info") })
+        {
+            var trigger = new DataTrigger { Binding = new Binding(nameof(RedeliverySourceRow.StateKey)), Value = key };
+            trigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, FindResource($"Status{category}Text")));
+            trigger.Setters.Add(new Setter(TextBlock.BackgroundProperty, FindResource($"Status{category}Fill")));
+            style.Triggers.Add(trigger);
+        }
+        return style;
     }
     private static DataGridRow? FindRow(DependencyObject? d) { while(d!=null && d is not DataGridRow)d=VisualTreeHelper.GetParent(d); return d as DataGridRow; }
     private void Column(string title,string path,double width,bool numeric=false)
@@ -96,8 +135,10 @@ public sealed class RedeliveryView : UserControl
     private void Filter()
     {
         var ids=Selected().Select(s=>(s.SourceKind,s.ItemId)).ToHashSet();
-        var visible=rows.Where(s=>$"{s.TripCode} {s.RequestCode} {s.Customer} {s.CargoCode} {s.CargoName}".Contains(search.Text,StringComparison.OrdinalIgnoreCase))
-            .Where(s=>filter.SelectedIndex==0||RedeliveryPresentation.StateKey(s)==filter.SelectedIndex).Select(s=>new RedeliverySourceRow(s)).ToArray();
+        var text = search.Text.Trim();
+        var selectedState = filter.SelectedIndex == 5 ? 0 : filter.SelectedIndex;
+        var visible=rows.Where(s=>$"{s.TripCode} {s.RequestCode} {s.Customer} {s.CargoCode} {s.CargoName}".Contains(text,StringComparison.OrdinalIgnoreCase))
+            .Where(s=>filter.SelectedIndex==0||RedeliveryPresentation.StateKey(s)==selectedState).Select(s=>new RedeliverySourceRow(s)).ToArray();
         grid.ItemsSource=visible;
         foreach(var row in visible.Where(r=>ids.Contains((r.Source.SourceKind,r.Source.ItemId))))grid.SelectedItems.Add(row);
         count.Text=$"{visible.Length} / {rows.Count} nguồn hàng";

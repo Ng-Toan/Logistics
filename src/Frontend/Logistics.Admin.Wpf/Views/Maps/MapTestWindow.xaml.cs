@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Navigation;
 using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
+using Microsoft.Web.WebView2.Wpf;
 namespace Logistics.Admin.Wpf.Views.Maps;
 public partial class MapTestWindow : Window
 {
@@ -21,7 +22,26 @@ public partial class MapTestWindow : Window
     private MapBrowserHost CreateHost() => new(Browser, _options, s => Status.Text = s,
         s => Diagnostics.Text = s, ShowMapFailure, HandleMessage);
     private async void Window_Loaded(object sender, RoutedEventArgs e) =>
-        await Task.WhenAll(_host.InitializeAsync(), _viewModel.LoadCompanyDepotAsync());
+        await Task.WhenAll(InitializeMapAsync(), _viewModel.LoadCompanyDepotAsync());
+
+    private async Task InitializeMapAsync()
+    {
+        var browser = Browser;
+        var host = _host;
+        try
+        {
+            browser.ApplyTemplate();
+            browser.Visibility = Visibility.Visible;
+            await host.InitializeAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (_closed || !ReferenceEquals(_host, host)) return;
+            BrowserHost.Children.Remove(browser);
+            host.Dispose();
+            ShowMapFailure("Không khởi tạo được bản đồ. Có thể khôi phục để thử lại.");
+        }
+    }
     private async void HandleMessage(string json)
     {
         if (_closed) return;
@@ -75,10 +95,15 @@ public partial class MapTestWindow : Window
     private async void RecoverMap_Click(object sender, RoutedEventArgs e)
     {
         if (_closed) return; _host.Dispose(); BrowserHost.Children.Clear(); UnregisterName("Browser");
-        Browser = new Microsoft.Web.WebView2.Wpf.WebView2 { Name = "Browser" }; RegisterName("Browser", Browser); BrowserHost.Children.Add(Browser);
+        Browser = new WebView2CompositionControl
+        {
+            Name = "Browser", MinWidth = 1, MinHeight = 1, Visibility = Visibility.Collapsed
+        };
+        RegisterName("Browser", Browser);
+        BrowserHost.Children.Add(Browser);
         _host = CreateHost(); _host.SetSnapshot(_viewModel.MapSnapshot);
         RecoverButton.Visibility = Visibility.Collapsed; MapFailure.Visibility = Visibility.Collapsed;
-        await _host.InitializeAsync();
+        await InitializeMapAsync();
     }
     private void ReportIssue_Click(object sender, RequestNavigateEventArgs e) { OpenLink(e.Uri.AbsoluteUri); e.Handled = true; }
     private void Window_Closed(object? sender, EventArgs e)

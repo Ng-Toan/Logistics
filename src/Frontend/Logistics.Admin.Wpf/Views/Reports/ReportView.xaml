@@ -148,7 +148,7 @@
                                     <ColumnDefinition Width="70"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="Driver hoạt động"
+                                <TextBlock Text="Tài xế hoạt động"
                                            VerticalAlignment="Center"/>
 
                                 <ProgressBar Grid.Column="1"

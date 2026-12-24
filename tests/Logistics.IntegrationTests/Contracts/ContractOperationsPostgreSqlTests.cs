@@ -148,6 +148,58 @@ public sealed class ContractOperationsPostgreSqlTests
         }, key);
 
     [DbUpFact]
+    public async Task EligibleQuotationRequestsMatchVietnameseNameAndRequestCodeCaseInsensitively()
+    {
+        using var owned = new DatabaseMigrationTests.OwnedDatabase("test_log25_");
+        owned.Run(new MigrationCatalog(), MigrationOperation.Bootstrap);
+        var fixture = await QuotationPostgreSqlFixture.Create(owned.ConnectionString);
+        await using var db = await fixture.Db();
+        var request = await db.TransportRequests.Include(r => r.Customer).SingleAsync(r => r.Id == fixture.RequestId);
+        request.Customer.CustomerName = "Khách Hàng Kiểm Thử";
+        await db.SaveChangesAsync();
+        var read = new QuotationReadService(db);
+
+        foreach (var term in new[] { request.RequestCode, request.Customer.CustomerName })
+        {
+            var lower = await read.GetEligibleRequestsAsync(" " + term.ToLowerInvariant() + " ", 1);
+            var upper = await read.GetEligibleRequestsAsync(term.ToUpperInvariant(), 1);
+            Assert.Contains(lower.Items, item => item.Id == request.Id);
+            Assert.Equal(lower.Items.Select(item => item.Id), upper.Items.Select(item => item.Id));
+        }
+        Assert.Empty((await read.GetEligibleRequestsAsync("%_", 1)).Items);
+    }
+
+    [DbUpFact]
+    public async Task ContractAndQuotationListsMatchVietnameseCaseInsensitivelyAndTreatWildcardsLiterally()
+    {
+        using var f = await Fixture.Create(false);
+        await using var db = await f.Data.Db();
+        var contract = await db.Contracts.Include(c => c.Request).ThenInclude(r => r.Customer)
+            .Include(c => c.Quotation).SingleAsync(c => c.Id == f.Pending.Contract.Id);
+        contract.Request.Customer.CustomerName = "Khách Hàng Kiểm Thử";
+        await db.SaveChangesAsync();
+        var contracts = f.Service(db);
+        var quotations = new QuotationReadService(db);
+
+        foreach (var term in new[] { contract.ContractNumber, contract.Request.RequestCode, contract.Request.Customer.CustomerName })
+        {
+            var lower = await contracts.ListAsync(" " + term.ToLowerInvariant() + " ", 1, default);
+            var upper = await contracts.ListAsync(term.ToUpperInvariant(), 1, default);
+            Assert.Contains(lower.Items, item => item.Id == contract.Id);
+            Assert.Equal(lower.Items.Select(item => item.Id), upper.Items.Select(item => item.Id));
+        }
+        foreach (var term in new[] { contract.Quotation.QuotationNumber, contract.Request.RequestCode, contract.Request.Customer.CustomerName })
+        {
+            var lower = await quotations.GetPageAsync(new() { Search = " " + term.ToLowerInvariant() + " " });
+            var upper = await quotations.GetPageAsync(new() { Search = term.ToUpperInvariant() });
+            Assert.Contains(lower.Items, item => item.Id == contract.QuotationId);
+            Assert.Equal(lower.Items.Select(item => item.Id), upper.Items.Select(item => item.Id));
+        }
+        Assert.Empty((await contracts.ListAsync("%_", 1, default)).Items);
+        Assert.Empty((await quotations.GetPageAsync(new() { Search = "%_" })).Items);
+    }
+
+    [DbUpFact]
     public async Task CustomerCompanyEmailSurvivesNameEditAndDuplicateEmailAndStaleVersionStayBlocked()
     {
         using var f = await Fixture.Create(false);

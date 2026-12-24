@@ -181,37 +181,6 @@ public partial class ScheduleView : UserControl
 
     private void EntryGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateButtons();
 
-    private void WeekScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => ScrollPage(e);
-
-    private void EntryGrid_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        var inner = FindScrollViewer(EntryGrid);
-        if (inner is not null && (e.Delta > 0 && inner.VerticalOffset > 0
-            || e.Delta < 0 && inner.VerticalOffset < inner.ScrollableHeight))
-            return;
-
-        ScrollPage(e);
-    }
-
-    private void ScrollPage(MouseWheelEventArgs e)
-    {
-        PageScroll.ScrollToVerticalOffset(Math.Clamp(
-            PageScroll.VerticalOffset - e.Delta / 3.0, 0, PageScroll.ScrollableHeight));
-        e.Handled = true;
-    }
-
-    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is ScrollViewer scrollViewer) return scrollViewer;
-            var nested = FindScrollViewer(child);
-            if (nested is not null) return nested;
-        }
-        return null;
-    }
-
     private string? AskReasonIfPublished(WorkScheduleHeaderResponse schedule, string title)
     {
         if (schedule.Status != "PUBLISHED") return null;

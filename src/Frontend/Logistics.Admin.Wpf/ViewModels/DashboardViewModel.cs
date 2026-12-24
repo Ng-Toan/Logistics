@@ -92,7 +92,7 @@ public sealed class DashboardViewModel : BaseViewModel
             ChartMaximum = max.ToString("N0", Vi) + " đ";
             ChartStatus = insight == null ? "Chưa có dữ liệu giá trị hoàn tất."
                 : insight.FinanceExcluded > 0 ? $"{insight.FinanceExcluded} hồ sơ thiếu căn cứ; biểu đồ chỉ tính hồ sơ đủ căn cứ."
-                : "7 ngày gần nhất · hợp đồng gốc hoàn tất, không phải tiền thực thu.";
+                : "7 ngày gần nhất · giá trị đơn đã hoàn tất theo hợp đồng và hợp đồng nguyên tắc.";
             var old = LiveTrips.ToDictionary(t => t.Source.TripId, t => t.Source);
             LiveTrips.Clear();
             foreach (var item in insight?.LiveTrips ?? [])
@@ -155,8 +155,8 @@ public sealed class DashboardViewModel : BaseViewModel
             SubValue = "Theo giờ bắt đầu dự kiến · UTC+7", Icon = "▣" });
         Stats.Add(new() { Title = "Giá trị dịch vụ hoàn tất", Value = completedValue is decimal amount ? amount.ToString("N0", Vi) + " đ" : "—",
             SubValue = insight == null ? "Chưa tải căn cứ hoàn tất" : insight.FinanceExcluded > 0 ? $"{insight.FinanceExcluded} hồ sơ chưa đủ căn cứ"
-                : "Hợp đồng gốc hoàn tất hôm nay", Icon = "▤" });
-        Stats.Add(new() { Title = "Driver đang làm việc",
+                : "Đơn hoàn tất hôm nay · hợp đồng và HĐNT", Icon = "▤" });
+        Stats.Add(new() { Title = "Tài xế đang làm việc",
             Value = result == null ? "—" : result.WorkingDrivers.ToString("N0", Vi) + " / " + result.ActiveDrivers.ToString("N0", Vi),
             SubValue = "Đang thực hiện / đang hoạt động", Icon = "♙" });
         Stats.Add(new() { Title = "Yêu cầu hoàn tất đúng giờ khách",

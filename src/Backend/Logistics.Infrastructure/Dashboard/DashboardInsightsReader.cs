@@ -60,15 +60,17 @@ public sealed class DashboardInsightsReader(LogisticsDbContext db, IDashboardCom
         var roots = await db.TransportRequests.AsNoTracking().Where(r => r.DeletedAt == null &&
             r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null &&
             (r.Status == TransportRequestStatus.Completed || r.Status == TransportRequestStatus.Closed))
-            .Select(r => r.Id).ToArrayAsync(ct);
+            .Select(r => new { r.Id, r.FrameworkAgreementId, r.AgreedTotalAmount }).ToArrayAsync(ct);
         if (roots.Length == 0) return (Days(), []);
+        var rootIds = roots.Select(r => r.Id).ToArray();
+        var standardIds = roots.Where(r => r.FrameworkAgreementId == null).Select(r => r.Id).ToArray();
         var contracts = await (from current in db.CurrentContractRecords.AsNoTracking()
             join contract in db.Contracts.AsNoTracking() on current.ContractId equals contract.Id
-            where roots.Contains(current.RequestId) && contract.RequestId == current.RequestId &&
+            where standardIds.Contains(current.RequestId) && contract.RequestId == current.RequestId &&
                 contract.Status == ContractStatus.Active && contract.AcceptedAt != null
             select new { Root = current.RequestId, contract.Id, contract.TotalAmount }).ToDictionaryAsync(c => c.Root, ct);
         var evidence = new Dictionary<long, RequestFulfillment>();
-        foreach (var batch in roots.Chunk(100))
+        foreach (var batch in rootIds.Chunk(100))
         {
             var part = completion == null ? await RequestFulfillmentService.LoadAsync(db, batch, null, ct)
                 : await completion.ReadAsync(batch, ct);
@@ -77,19 +79,38 @@ public sealed class DashboardInsightsReader(LogisticsDbContext db, IDashboardCom
         var exclusions = new List<DashboardFinanceExclusion>();
         foreach (var root in roots)
         {
-            contracts.TryGetValue(root, out var contract);
-            evidence.TryGetValue(root, out var progress);
-            var issue = contract == null ? "MissingCurrentActiveContract"
-                : progress == null ? "MissingFulfillmentEvidence"
+            contracts.TryGetValue(root.Id, out var contract);
+            evidence.TryGetValue(root.Id, out var progress);
+            var issue = progress == null ? "MissingFulfillmentEvidence"
                 : !progress.TransportCompleted ? string.Join(", ", progress.CompletionBlockers)
                 : progress.NeedsStatusReconciliation ? "FulfillmentStatusNeedsReconciliation"
-                : !progress.CurrentContractActive ? "CurrentContractNeedsReview"
-                : progress.RootRequestId != root || progress.CurrentContractId != contract.Id ? "CurrentContractMismatch" : null;
-            if (issue != null) { exclusions.Add(new(root, issue)); continue; }
+                : progress.RootRequestId != root.Id ? "FulfillmentRootMismatch" : null;
+            decimal amount = 0;
+            if (issue == null && progress is not null)
+            {
+                if (root.FrameworkAgreementId is long agreementId)
+                {
+                    if (!progress.FrameworkSettlementReady || progress.FrameworkAgreementId != agreementId
+                        || progress.CurrentContractId != null || root.AgreedTotalAmount is not > 0
+                        || progress.AgreedTotalAmount != root.AgreedTotalAmount)
+                        issue = "FrameworkAgreementNeedsReview";
+                    else
+                        amount = root.AgreedTotalAmount.Value;
+                }
+                else if (contract == null)
+                    issue = "MissingCurrentActiveContract";
+                else if (!progress.CurrentContractActive)
+                    issue = "CurrentContractNeedsReview";
+                else if (progress.CurrentContractId != contract.Id || progress.FrameworkAgreementId != null)
+                    issue = "CurrentContractMismatch";
+                else
+                    amount = contract.TotalAmount;
+            }
+            if (issue != null) { exclusions.Add(new(root.Id, issue)); continue; }
             var dates = await FulfillmentCompletionEvidence.ReadAsync(db, progress!, now, ct);
-            if (dates.OperationsFinishedAt is not { } finished) { exclusions.Add(new(root, dates.Issue ?? "MissingOperationalCompletionTime")); continue; }
+            if (dates.OperationsFinishedAt is not { } finished) { exclusions.Add(new(root.Id, dates.Issue ?? "MissingOperationalCompletionTime")); continue; }
             var day = DateOnly.FromDateTime(finished.ToOffset(TimeSpan.FromHours(7)).DateTime);
-            if (amounts.ContainsKey(day)) amounts[day] += contract!.TotalAmount;
+            if (amounts.ContainsKey(day)) amounts[day] += amount;
         }
         return (Days(), exclusions.ToArray());
         DashboardDailyValue[] Days() => amounts.OrderBy(p => p.Key).Select(p => new DashboardDailyValue(p.Key, p.Value)).ToArray();

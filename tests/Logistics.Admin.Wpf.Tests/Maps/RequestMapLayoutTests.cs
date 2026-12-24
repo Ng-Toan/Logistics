@@ -1,3 +1,4 @@
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Admin.Wpf.Views.Maps;
@@ -61,10 +62,14 @@ public sealed partial class RequestMapLayoutTests
         try
         {
             var root=(FrameworkElement)window.Content;Layout(root,width,height);CheckBounds(window);
+            var browser = Assert.IsType<WebView2CompositionControl>(window.FindName("Browser"));
+            Assert.Equal(1d, browser.MinWidth);
+            Assert.Equal(1d, browser.MinHeight);
             Assert.False(model.CanApply);Assert.True(model.Points[0].IsConfirmed);Assert.True(model.Points[2].AreaCheckFailed);
             Snapshot(root,$"map-offscreen-{width}x{height}");
             model.SelectedPoint=model.Points[1];Layout(root,width,height);
             var results=(ListBox)window.FindName("AddressCandidates");Assert.Equal(7,results.Items.Count);Assert.InRange(results.ActualHeight,1,180);
+            Assert.True(NestedScrollBehavior.GetForwardWheel(results));
         }
         finally{window.Close();}
     });
@@ -120,7 +125,7 @@ public sealed partial class RequestMapLayoutTests
         while(!ready()&&DateTime.UtcNow<limit){Pump();Thread.Sleep(20);}
         Assert.True(ready(),"Native WebView2/Leaflet fixture did not become ready.");
     }
-    private static string NativeScript(WebView2 browser,string script)
+    private static string NativeScript(WebView2CompositionControl browser,string script)
     {
         var task=browser.CoreWebView2.ExecuteScriptAsync(script);WaitNative(()=>task.IsCompleted);return task.GetAwaiter().GetResult();
     }
@@ -137,7 +142,7 @@ public sealed partial class RequestMapLayoutTests
             dc.DrawText(new FormattedText("TILE FIXTURE",CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),14,Brushes.SlateGray,1),new Point(65,115));
         }
         tile.Render(visual);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(tile));using var tileBytes=new System.IO.MemoryStream();png.Save(tileBytes);var bytes=tileBytes.ToArray();
-        void Attach(WebView2 browser)
+        void Attach(WebView2CompositionControl browser)
         {
             void CoreReady()
             {
@@ -146,7 +151,8 @@ public sealed partial class RequestMapLayoutTests
             }
             if(browser.CoreWebView2 is not null)CoreReady();else browser.CoreWebView2InitializationCompleted+=(_,e)=>{if(e.IsSuccess)CoreReady();};
         }
-        WebView2 Current()=>((System.Windows.Controls.Grid)window.FindName("BrowserContainer")).Children.OfType<WebView2>().Single();
+        WebView2CompositionControl Current() =>
+            ((Grid)window.FindName("BrowserContainer")).Children.OfType<WebView2CompositionControl>().Single();
         void Ready()
         {
             WaitNative(()=>Current().CoreWebView2 is not null);

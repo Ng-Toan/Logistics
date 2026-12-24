@@ -12,7 +12,10 @@
         Loaded="Window_Loaded"
         Closed="Window_Closed">
 
-    <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RequestStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+    <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
+        <ResourceDictionary Source="RequestStyles.xaml"/>
+    </ResourceDictionary.MergedDictionaries>
         <local:RequestDetailTimeConverter x:Key="TimeConverter"/>
         <local:RequestStopReferenceConverter x:Key="StopReferenceConverter"/>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -74,7 +77,7 @@
                    TextWrapping="Wrap"
                    Margin="0,0,0,12"/>
 
-        <TabControl Grid.Row="2">
+        <TabControl Grid.Row="2" Style="{StaticResource WorkspaceTabControl}">
             <TabItem Header="Thông tin chung">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="16">
@@ -104,13 +107,13 @@
                                     <TextBlock Text="THÔNG TIN YÊU CẦU" Foreground="#2563EB" FontWeight="SemiBold" Margin="0,0,0,20"/>
                                     <TextBlock Text="Mã yêu cầu" Style="{StaticResource InfoLabel}"/>
                                     <TextBlock Text="{Binding Summary.RequestCode}" Style="{StaticResource InfoValue}"/>
-                                    <TextBlock Text="Customer" Style="{StaticResource InfoLabel}"/>
+                                    <TextBlock Text="Khách hàng" Style="{StaticResource InfoLabel}"/>
                                     <TextBlock Text="{Binding Summary.CustomerName}" Style="{StaticResource InfoValue}"/>
                                     <TextBlock Text="Email" Style="{StaticResource InfoLabel}"/>
                                     <TextBlock Text="{Binding Detail.CustomerEmail}" Style="{StaticResource InfoValue}"/>
                                     <TextBlock Text="Trạng thái" Style="{StaticResource InfoLabel}"/>
                                     <Border Background="#EFF4FF" CornerRadius="6" Padding="10,6" HorizontalAlignment="Left">
-                                        <TextBlock Text="{Binding Summary.StatusText}" Style="{StaticResource StatusBadge}"/>
+                                        <TextBlock Text="{Binding Summary.StatusText}" Style="{StaticResource WorkspaceStatusPill}"/>
                                     </Border>
                                 </StackPanel>
                             </Border>
@@ -162,7 +165,7 @@
                                         <DataTrigger Binding="{Binding Detail.GeographicStatus}"
                                                      Value="Overridden">
                                             <Setter Property="Text"
-                                                    Value="Vùng phục vụ: đã được Admin override"/>
+                                                    Value="Vùng phục vụ: quản trị viên đã duyệt ngoại lệ"/>
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>

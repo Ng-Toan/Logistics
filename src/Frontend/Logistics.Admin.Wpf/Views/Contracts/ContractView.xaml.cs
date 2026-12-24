@@ -11,6 +11,7 @@ public partial class ContractView : UserControl
 {
     private readonly ContractListViewModel _model;
     private bool _opening;
+    private string _previousSearch = "";
 
     public ContractView():this(App.Services.GetRequiredService<ContractListViewModel>()){}
     public ContractView(ContractListViewModel model)
@@ -39,7 +40,10 @@ public partial class ContractView : UserControl
     }
     private async void Search_TextChanged(object sender,TextChangedEventArgs e)
     {
-        if(!IsLoaded||!string.IsNullOrWhiteSpace(ContractSearchBox.Text))return;
+        var text = ContractSearchBox.Text;
+        var cleared = !string.IsNullOrWhiteSpace(_previousSearch) && string.IsNullOrWhiteSpace(text);
+        _previousSearch = text;
+        if (!IsLoaded || !cleared) return;
         ContractSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         await _model.LoadAsync();
     }

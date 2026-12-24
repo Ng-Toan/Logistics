@@ -44,14 +44,24 @@ public partial class SettingsView
         Grid.SetRow(error,1);Grid.SetColumnSpan(error,3);row.Children.Add(error);
         parent.Children.Add(new Border {BorderBrush=Brush("#E8EDF5"),BorderThickness=new(0,0,0,1),Child=row,Margin=new(0,0,0,8)});
     }
-    private Button ActionButton(string name,string text,RoutedEventHandler click) {
-        var button=new Button {Name=name,Content=text,MinHeight=42,Margin=new(8,0,0,0)};RegisterName(name,button);button.Click+=click;return button;
+    private Button ActionButton(string name, string text, string icon, RoutedEventHandler click)
+    {
+        var button = new Button
+        {
+            Name = name, Content = text, Tag = icon, MinHeight = 42, Margin = new(8, 0, 0, 0),
+            Style = (Style)FindResource("WorkspaceToolbarButton")
+        };
+        RegisterName(name, button);
+        button.Click += click;
+        return button;
     }
     private void BuildFields() {
         var toolbar=new Grid {Margin=new(0,0,0,14)};
         toolbar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});toolbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         var note=Hint("Áp dụng cho chứng từ mới; chứng từ cũ giữ nguyên.");note.VerticalAlignment=VerticalAlignment.Center;note.Margin=new(0,0,12,0);toolbar.Children.Add(note);
-        var actions=new WrapPanel();_quotePreview=ActionButton("PreviewQuotationButton","Xem báo giá",PreviewQuotation_Click);_contractPreview=ActionButton("PreviewContractButton","Xem hợp đồng",PreviewContract_Click);
+        var actions=new WrapPanel();
+        _quotePreview=ActionButton("PreviewQuotationButton","Xem báo giá","Eye24",PreviewQuotation_Click);
+        _contractPreview=ActionButton("PreviewContractButton","Xem hợp đồng","Eye24",PreviewContract_Click);
         actions.Children.Add(_quotePreview);actions.Children.Add(_contractPreview);Grid.SetColumn(actions,1);toolbar.Children.Add(actions);CompanyFields.Children.Add(toolbar);
         var company=Card(CompanyFields,"Thông tin công ty");
         var layout=new Grid();layout.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});layout.ColumnDefinitions.Add(new(){Width=new GridLength(188)});company.Children.Add(layout);
@@ -68,8 +78,8 @@ public partial class SettingsView
         var logo=new StackPanel {Margin=new(16,0,0,0)};logo.Children.Add(new TextBlock {Text="Logo công ty"});logo.Children.Add(Hint("PNG/JPG · tối đa 512 KB"));
         logo.Children.Add(new Border {Child=_preview,BorderBrush=Brush("#D9E3F0"),BorderThickness=new(1),CornerRadius=new(4),Padding=new(12),Margin=new(0,10,0,0)});
         logo.Children.Add(_logoInfo);
-        var upload=ActionButton("ChooseLogoButton","Chọn logo",Logo_Click);upload.Margin=new(0,0,0,8);logo.Children.Add(upload);
-        var clear=ActionButton("DefaultLogoButton","Dùng mặc định",(_,_)=>{_logo=null;_logoType=null;_logoValid=true;ShowLogo();DraftChanged();});clear.Margin=new(0);logo.Children.Add(clear);
+        var upload=ActionButton("ChooseLogoButton","Chọn logo","Image24",Logo_Click);upload.Margin=new(0,0,0,8);logo.Children.Add(upload);
+        var clear=ActionButton("DefaultLogoButton","Dùng mặc định","ArrowUndo24",(_,_)=>{_logo=null;_logoType=null;_logoValid=true;ShowLogo();DraftChanged();});clear.Margin=new(0);logo.Children.Add(clear);
         Grid.SetColumn(logo,1);layout.Children.Add(new Border {BorderBrush=Brush("#E8EDF5"),BorderThickness=new(1,0,0,0),Child=logo});Grid.SetColumn((UIElement)layout.Children[^1],1);
         var quote=Card(CompanyFields,"Mặc định báo giá");NumericRow(quote,"DefaultQuotationValidityDays","Hiệu lực","Từ 1 đến 90 ngày","ngày",0);
         quote.Children.Add(TextField("DefaultQuotationNote","Ghi chú","Hiển thị trên báo giá mới. Có thể để trống, tối đa 1.000 ký tự.",1000,multiline:true));
@@ -97,9 +107,10 @@ public partial class SettingsView
             foreach(var item in items) {
                 var row=new Grid {Margin=new(0,0,0,12)};row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
                 row.Children.Add(new TextBlock {Text=item.Name,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,12,0)});
-                var value=new TextBlock {Text=item.Value,TextWrapping=TextWrapping.Wrap};FrameworkElement surface=value;
-                if(badges) {var ready=item.Value=="Đã cấu hình";value.FontSize=12;value.Foreground=Brush(ready?"#166534":"#64748B");surface=new Border {Child=value,Background=Brush(ready?"#DCFCE7":"#F1F5F9"),CornerRadius=new(4),Padding=new(8,4,8,4),HorizontalAlignment=HorizontalAlignment.Left};}
-                Grid.SetColumn(surface,1);row.Children.Add(surface);card.Children.Add(new Border {Child=row,BorderBrush=Brush("#E8EDF5"),BorderThickness=new(0,0,0,1),Margin=new(0,0,0,10)});
+                var value = new TextBlock { Text = item.Value, TextWrapping = TextWrapping.Wrap };
+                if (badges)
+                    value.Style = (Style)FindResource("SettingsIntegrationPill");
+                Grid.SetColumn(value,1);row.Children.Add(value);card.Children.Add(new Border {Child=row,BorderBrush=Brush("#E8EDF5"),BorderThickness=new(0,0,0,1),Margin=new(0,0,0,10)});
             }
         }
         Rows(left,"Kho & quy tắc cố định",data.Information,false);Rows(right,"Trạng thái cấu hình dịch vụ",data.Integrations,true);

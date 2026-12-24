@@ -78,7 +78,6 @@ namespace Logistics.Admin.Wpf
                 () => new DashboardRealtimeClient(new RealtimeTrackingClient(
                     provider.GetRequiredService<IAuthenticationSession>(),
                     provider.GetRequiredService<AuthenticationRefreshCoordinator>(), configuration))));
-            services.AddSingleton<RealtimeTrackingClient>();
             services.AddHttpClient<ISimulationMonitoringClient, SimulationMonitoringClient>(client => {client.BaseAddress=baseAddress;client.Timeout=TimeSpan.FromSeconds(30);})
                 .AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddTransient<SimulationMonitoringView>(sp=>new(sp.GetRequiredService<ISimulationMonitoringClient>(),sp.GetRequiredService<IAuthenticationSession>(),
@@ -178,7 +177,6 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<ChangeTemporaryPasswordWindow>();
             services.AddTransient<ChangePasswordWindow>();
             services.AddTransient<MainWindow>();
-            services.AddTransient<TrackingView>();
 
             _serviceProvider = services.BuildServiceProvider();
             var loginWindow = _serviceProvider.GetRequiredService<LoginWindow>();

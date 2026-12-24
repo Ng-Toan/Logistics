@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Logistics.Admin.Wpf.Views.Maps.RequestMapWindow" Title="Xác định vị trí yêu cầu vận chuyển" Width="1320" Height="800" MinWidth="1000" MinHeight="620" WindowStartupLocation="CenterOwner" Background="#F5F7FB" Loaded="Window_Loaded" Closed="Window_Closed" FontFamily="Segoe UI" FontSize="14">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls" x:Class="Logistics.Admin.Wpf.Views.Maps.RequestMapWindow" Title="Xác định vị trí yêu cầu vận chuyển" Width="1320" Height="800" MinWidth="1000" MinHeight="620" WindowStartupLocation="CenterOwner" Background="#F5F7FB" Loaded="Window_Loaded" Closed="Window_Closed" FontFamily="Segoe UI" FontSize="14">
   <Window.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
@@ -53,7 +53,8 @@
       <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Margin="0" IsEnabled="{Binding CanEdit}" Grid.Row="1" x:Name="PointDetailScroll" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
           <TextBlock Text="Địa chỉ đang nhập *" Style="{StaticResource FieldLabel}" />
-          <TextBox Text="{Binding SelectedPoint.Address, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="70" MaxHeight="130" VerticalScrollBarVisibility="Auto" Margin="0,6,0,8" />
+          <TextBox Text="{Binding SelectedPoint.Address, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="70" MaxHeight="130" VerticalScrollBarVisibility="Auto" Margin="0,6,0,8"
+                   controls:NestedScrollBehavior.ForwardWheel="True" />
           <TextBlock Text="Ghim không tự đổi địa chỉ." Style="{StaticResource Hint}" ToolTip="Đặt lại ghim không tự đổi địa chỉ. Nếu chọn nơi khác, hãy sửa địa chỉ cho phù hợp. Kết quả tìm kiếm chỉ là gợi ý." Margin="0,0,0,10" />
           <Border x:Name="PinAddressDecision" Background="#EFF6FF" CornerRadius="6" Padding="10" Margin="0,0,0,10">
             <Border.Style>
@@ -74,7 +75,8 @@
           </Border>
           <Button Content="Tìm địa chỉ" Command="{Binding SearchCommand}" Padding="14,7" Margin="0,0,0,8" HorizontalAlignment="Left" x:Name="SearchAddressButton" />
           <TextBlock Text="{Binding SelectedPoint.Message}" Style="{StaticResource MapPointMessage}" />
-          <ListBox ItemsSource="{Binding SelectedPoint.Candidates}" SelectionChanged="Candidate_Selected" MaxHeight="180" ScrollViewer.HorizontalScrollBarVisibility="Disabled" x:Name="AddressCandidates" ScrollViewer.VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
+          <ListBox ItemsSource="{Binding SelectedPoint.Candidates}" SelectionChanged="Candidate_Selected" MaxHeight="180" ScrollViewer.HorizontalScrollBarVisibility="Disabled" x:Name="AddressCandidates" ScrollViewer.VerticalScrollBarVisibility="Auto" Margin="0,0,0,8"
+                   controls:NestedScrollBehavior.ForwardWheel="True">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap" Margin="4" />
@@ -116,7 +118,7 @@
       </ScrollViewer>
       <Grid Grid.Column="4" Grid.Row="1" x:Name="MapPane">
         <Grid x:Name="BrowserContainer">
-          <wv:WebView2 x:Name="Browser" />
+          <wv:WebView2CompositionControl x:Name="Browser" MinWidth="1" MinHeight="1" Visibility="Collapsed"/>
         </Grid>
       </Grid>
       <TextBlock Text="Điểm lấy/giao" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center" Margin="0,0,0,8" />

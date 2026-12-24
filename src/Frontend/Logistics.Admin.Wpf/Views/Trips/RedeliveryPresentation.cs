@@ -45,7 +45,7 @@ public sealed record RedeliverySourceRow(WarehouseSource Source)
     public string Available=>Source.Status!="Confirmed"?"Chờ xác nhận":$"{RedeliveryPresentation.Number(Source.AvailableQuantity)} {Source.Unit} / {(Source.AvailableWeightKg is {} kg?RedeliveryPresentation.Number(kg)+" kg":"Chưa có kg")}";
     public string Reserved=>$"{RedeliveryPresentation.Number(Source.ReservedQuantity)} {Source.Unit}";
     public string State=>RedeliveryPresentation.State(Source);
-    public Brush BadgeBrush=>RedeliveryPresentation.StateKey(Source) switch {3=>Brushes.Honeydew,4=>Brushes.AliceBlue,_=>Brushes.Cornsilk};
+    public int StateKey => RedeliveryPresentation.StateKey(Source);
 }
 
 internal static class RedeliveryUi

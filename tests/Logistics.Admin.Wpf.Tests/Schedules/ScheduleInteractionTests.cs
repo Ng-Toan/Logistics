@@ -62,6 +62,9 @@ public sealed class ScheduleInteractionTests
         {
             window.Show();await Idle();
             var grid=(DataGrid)view.FindName("EntryGrid");var search=(FluentSearchBox)view.FindName("SearchBox");var find=(Button)view.FindName("SearchScheduleButton");
+            Assert.Equal(36, find.ActualHeight);
+            Assert.Equal(search.ActualHeight, find.ActualHeight);
+            Assert.Equal(36, ((Button)view.FindName("SearchDetailButton")).Height);
             Assert.Equal(2,grid.Items.Count);Assert.False(find.IsEnabled);
             search.Text="DRV000002";Assert.True(find.IsEnabled);Assert.Equal(2,grid.Items.Count);Click(find);Assert.Single(grid.Items.Cast<object>());
             // A locked driver's existing entry remains searchable.
@@ -75,6 +78,50 @@ public sealed class ScheduleInteractionTests
         }
         finally{window.Close();}
     });
+
+    [Fact]
+    public void Schedule_forwards_wheel_to_page_and_keeps_horizontal_week_navigation() =>
+        TripPlanningWorkflowTests.Sta(async () =>
+        {
+            var view = new ScheduleView(new ScheduleClient(), new DriverClient());
+            var window = new Window
+            {
+                Content = view, Width = 950, Height = 540,
+                Opacity = 0, ShowInTaskbar = false, ShowActivated = false
+            };
+            try
+            {
+                window.Show();
+                await Idle();
+                var page = (ScrollViewer)view.FindName("PageScroll");
+                var week = (ScrollViewer)view.FindName("WeekScroll");
+                var grid = (DataGrid)view.FindName("EntryGrid");
+                Assert.True(page.ScrollableHeight > 0);
+                Assert.True(week.ScrollableWidth > 0);
+                Assert.Equal(260, grid.Height);
+                Assert.True(NestedScrollBehavior.GetForwardWheel(grid));
+                week.ScrollToHorizontalOffset(60);
+                await Idle();
+                var horizontalOffset = week.HorizontalOffset;
+                Assert.True(horizontalOffset > 0);
+
+                foreach (var inner in new UIElement[] { week, grid })
+                {
+                    page.ScrollToTop();
+                    await Idle();
+                    var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                    {
+                        RoutedEvent = Mouse.PreviewMouseWheelEvent
+                    };
+                    inner.RaiseEvent(wheel);
+                    await Idle();
+                    Assert.True(wheel.Handled);
+                    Assert.True(page.VerticalOffset > 0);
+                    Assert.Equal(horizontalOffset, week.HorizontalOffset);
+                }
+            }
+            finally { window.Close(); }
+        });
 
     [Fact]public void Shift_picker_excludes_locked_accounts_but_leave_preserves_them()=>TripPlanningWorkflowTests.Sta(async()=>
     {

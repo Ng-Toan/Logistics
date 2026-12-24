@@ -17,7 +17,6 @@ using Logistics.Admin.Wpf.Views.Quotes;
 using Logistics.Admin.Wpf.Views.Contracts;
 
 using Logistics.Admin.Wpf.Views.Trips;
-using Logistics.Admin.Wpf.Views.Routes;
 using Logistics.Admin.Wpf.Views.Drivers;
 using Logistics.Admin.Wpf.Views.Schedules;
 using Logistics.Admin.Wpf.Views.Incidents;
@@ -294,16 +293,6 @@ namespace Logistics.Admin.Wpf
             ShowDashboard();
         }
 
-        private void Tracking_Click(
-            object sender,
-            RoutedEventArgs e)
-        {
-            ShowPage(
-                () => App.Services.GetRequiredService<TrackingView>(),
-                "Theo dõi trực tiếp",
-                TrackingButton);
-        }
-
         private void Notification_Click(
             object sender,
             RoutedEventArgs e)
@@ -393,16 +382,6 @@ namespace Logistics.Admin.Wpf
                 () => new TripView(),
                 "Quản lý chuyến",
                 TripButton);
-        }
-
-        private void Route_Click(
-            object sender,
-            RoutedEventArgs e)
-        {
-            ShowPage(
-                () => new RouteView(),
-                "Tuyến đường",
-                RouteButton);
         }
 
         private void Driver_Click(
