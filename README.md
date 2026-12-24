@@ -25,7 +25,7 @@ sau đó xem [cấu hình local chi tiết](docs/development/local-development.m
 
 ## Nghiệp vụ chính
 
-- Quản lý khách hàng, nhà cung cấp và xác minh email.
+- Quản lý khách hàng và xác minh email.
 - Tiếp nhận yêu cầu vận chuyển.
 - Tạo báo giá và hợp đồng.
 - Thanh toán đặt cọc và phần còn lại.
@@ -34,7 +34,7 @@ sau đó xem [cấu hình local chi tiết](docs/development/local-development.m
 - Theo dõi vị trí GPS và tiến độ lấy/giao hàng.
 - Xử lý sự cố, hàng chưa lấy được và hàng giao không thành công.
 - Tạo yêu cầu/chuyến bổ sung không thu phí theo nghiệp vụ đã thống nhất.
-- Tính lương tài xế theo quãng đường.
+- Tính lương tài xế theo giờ ca làm việc và phụ cấp ca đêm.
 - Dashboard và báo cáo doanh thu, chi phí, lợi nhuận.
 
 > Một yêu cầu vận chuyển được gắn với tối đa một chuyến. Một yêu cầu có thể có nhiều lô hàng, nhiều điểm lấy và nhiều điểm giao. Chi tiết nghiệp vụ được quản lý trong tài liệu nghiệp vụ của nhóm; README cung cấp thông tin tổng quan và hướng dẫn làm việc.
@@ -155,7 +155,7 @@ thường bên dưới; không cần script trong workspace chat. API mặc đ�
 `https`; không chọn profile `http` khi chạy cùng WPF/Driver Web mặc định vì chuyển
 hướng HTTP sang HTTPS làm mất Authorization của HttpClient.
 
-**LOG-18 Map Test:** bắt đầu tại [hướng dẫn geospatial](docs/development/geospatial.md) để cấu hình OSRM, Photon, CARTO, boundary và chạy Admin → Tuyến đường → Map Test. Màn hình thử nghiệm hỗ trợ nhiều điểm lấy/giao, tuyến, từng chặng và đề xuất thứ tự; chưa lưu yêu cầu/chuyến hay triển khai GPS. [Báo cáo trước PR](docs/reviews/LOG-18_PRE_PR_REVIEW.md) ghi kết quả rà soát và phạm vi refresh phiên WPF dùng chung.
+**LOG-18 Map Test:** xem [hướng dẫn geospatial](docs/development/geospatial.md) để cấu hình bản đồ. Đăng nhập Admin và mở **Cấu hình hệ thống → GPS & theo dõi → Mở công cụ tính tuyến** để thử nhiều điểm lấy/giao, tính tuyến, xem từng chặng và đề xuất thứ tự. Các thao tác ở cửa sổ thử nghiệm không tạo yêu cầu hay chuyến.
 
 Khởi động database trước, sau đó chạy Backend:
 

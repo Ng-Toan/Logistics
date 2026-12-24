@@ -132,12 +132,6 @@
                                 <Button x:Name="TripButton" Content="Quản lý chuyến" Tag="VehicleTruck24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Trip_Click"/>
-                                <Button x:Name="RouteButton" Content="Tuyến đường" Tag="Location24"
-                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
-                                        Click="Route_Click"/>
-                                <Button x:Name="TrackingButton" Content="Theo dõi trực tiếp" Tag="Location24"
-                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
-                                        Click="Tracking_Click"/>
                                 <Button x:Name="RedeliveryButton" Content="Quản lý giao bổ sung" Tag="Box24" Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2" Click="Redelivery_Click"/>
                                 <Button x:Name="SimulationButton" Content="Giám sát mô phỏng" Tag="Location24" Visibility="Collapsed"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2" Click="Simulation_Click"/>
@@ -251,13 +245,10 @@
                                 Grid.Column="1"
                                 Width="42"
                                 Height="42"
-                                Content="×"
-                                FontSize="24"
-                                Background="White"
-                                Foreground="#667085"
-                                BorderBrush="#CBD5E1"
-                                BorderThickness="1"
-                                Cursor="Hand"
+                                Tag="Dismiss24"
+                                Style="{StaticResource WorkspaceToolbarButton}"
+                                AutomationProperties.Name="Đóng hồ sơ"
+                                ToolTip="Đóng hồ sơ"
                                 Click="CloseProfile_Click"/>
 
                         </Grid>
@@ -338,7 +329,7 @@
 
                                 <TextBlock
                                     x:Name="ProfileRoleDetail"
-                                    Text="Admin / Điều phối viên"
+                                    Text="Quản trị viên / Điều phối viên"
                                     Margin="0,12,0,0"
                                     FontSize="15"
                                     Foreground="#344054"/>
@@ -358,7 +349,7 @@
                                     FontSize="12"/>
 
                                 <TextBlock
-                                    x:Name="StaffProfileText" TextWrapping="Wrap" Text="Đã xác thực bằng JWT"
+                                    x:Name="StaffProfileText" TextWrapping="Wrap" Text="Phiên đăng nhập đã được xác thực"
                                     Margin="0,12,0,0"
                                     FontSize="15"
                                     Foreground="#344054"/>
@@ -419,35 +410,29 @@
 
                             <Button
                                 Content="Đăng xuất"
+                                Tag="SignOut24"
+                                Style="{StaticResource WorkspaceToolbarButton}"
                                 Height="38"
                                 Padding="16,0"
                                 Margin="0,0,8,0"
-                                Background="White"
-                                BorderBrush="#D8E0EB"
-                                BorderThickness="1"
-                                Foreground="#344054"
                                 Cursor="Hand"
                                 Click="Logout_Click"/>
 
                             <Button
                                 Content="Đổi mật khẩu"
+                                Tag="Key24"
+                                Style="{StaticResource WorkspaceToolbarButton}"
                                 Height="38"
                                 Padding="16,0"
                                 Margin="0,0,8,0"
-                                Background="White"
-                                BorderBrush="#D8E0EB"
-                                BorderThickness="1"
-                                Foreground="#344054"
                                 Cursor="Hand"
                                 Click="ChangePassword_Click"/>
 
                             <Button
                                 Content="Đóng"
+                                Style="{StaticResource WorkspacePrimaryButton}"
                                 Height="38"
                                 Padding="18,0"
-                                Background="#2563EB"
-                                Foreground="White"
-                                BorderThickness="0"
                                 Cursor="Hand"
                                 Click="CloseProfile_Click"/>
 

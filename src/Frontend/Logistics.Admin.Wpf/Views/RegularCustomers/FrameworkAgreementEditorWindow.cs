@@ -19,7 +19,7 @@ internal sealed class FrameworkAgreementEditorWindow : Window
     private readonly ComboBox _vehicleCombo = new() { Height = 34, DisplayMemberPath = "Name", SelectedValuePath = "Id" };
     private readonly TextBox _termsBox = new() { Height = 96, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly TextBlock _errorText = new() { Foreground = System.Windows.Media.Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly Button _saveButton = new() { Content = "Lưu", Width = 110, Height = 36, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)), Foreground = System.Windows.Media.Brushes.White, BorderThickness = new Thickness(0) };
+    private readonly Button _saveButton = new() { Content = "Lưu", Width = 110, Height = 36 };
     private bool _saving;
 
     public bool OutcomeUnknown { get; private set; }
@@ -40,7 +40,8 @@ internal sealed class FrameworkAgreementEditorWindow : Window
         MinWidth = 440;
         MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0xF7, 0xFB));
+        RegularCustomerDialogStyle.Apply(this, _vehicleCombo);
+        RegularCustomerDialogStyle.Button(_saveButton, "Checkmark24", primary: true);
 
         var startLocal = (existing?.EffectiveFrom ?? DateTimeOffset.UtcNow).ToLocalTime();
         var endLocal = (existing?.EffectiveTo ?? DateTimeOffset.UtcNow.AddMonths(6)).ToLocalTime();
@@ -57,7 +58,7 @@ internal sealed class FrameworkAgreementEditorWindow : Window
         form.Children.Add(new TextBlock { Text = Title, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
         form.Children.Add(new TextBlock { Text = "Hiệu lực từ (giờ địa phương)", Margin = new Thickness(0, 0, 0, 4) });
         form.Children.Add(DateTimeRow(_fromDate, _fromTime));
-        form.Children.Add(new TextBlock { Text = "Hiệu lực đến (giờ địa phương, độc quyền nửa mở)", Margin = new Thickness(0, 10, 0, 4) });
+        form.Children.Add(new TextBlock { Text = "Hết hiệu lực tại (giờ địa phương)", Margin = new Thickness(0, 10, 0, 4) });
         form.Children.Add(DateTimeRow(_toDate, _toTime));
         form.Children.Add(new TextBlock { Text = "Loại xe mặc định", Margin = new Thickness(0, 10, 0, 4) });
         form.Children.Add(_vehicleCombo);
@@ -67,6 +68,7 @@ internal sealed class FrameworkAgreementEditorWindow : Window
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
         var cancelButton = new Button { Content = "Hủy", Width = 86, Height = 36, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        RegularCustomerDialogStyle.Button(cancelButton, "Dismiss24");
         Closing += (_, args) => { if (_saving) args.Cancel = true; };
         _saveButton.Click += Save_Click;
         buttons.Children.Add(cancelButton);

@@ -50,8 +50,10 @@ public sealed class SystemSettingsUiTests
         try {
             window.Show();await Idle();window.UpdateLayout();
             var tabs=(TabControl)view.FindName("Tabs");Assert.Equal(4,tabs.Items.Count);
+            Assert.Same(view.FindResource("WorkspaceTabControl"),tabs.Style);
             var name=(TextBox)view.FindName("CompanyName");Assert.Equal("Công ty mẫu",name.Text);
             var save=(Button)view.FindName("SaveButton");Assert.False(save.IsEnabled);
+            Assert.Same(view.FindResource("WorkspacePrimaryButton"),save.Style);
             name.Text="123123";Assert.False(save.IsEnabled);Click(save);await Idle();Assert.Equal(0,api.Writes);
             name.Text="Công ty đã sửa";
             ((TextBox)view.FindName("GpsUpdateIntervalSeconds")).Text="60";Click(save);await Idle();Assert.Equal(0,api.Writes);

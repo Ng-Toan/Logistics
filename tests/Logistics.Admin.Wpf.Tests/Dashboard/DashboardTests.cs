@@ -321,6 +321,8 @@ public sealed class DashboardTests
         {
             window.Show(); await RedeliveryWorkflowTests.Idle();
             var host = (ContentControl)view.FindName("LiveMapHost");
+            var liveTrips = (ScrollViewer)view.FindName("LiveTripsScroll");
+            Assert.True(Logistics.Admin.Wpf.Controls.NestedScrollBehavior.GetForwardWheel(liveTrips));
             Assert.True(((DashboardViewModel)view.DataContext).HasSnapshot);
             Assert.Null(host.Content); Assert.Equal(0, optionsRead);
             Assert.Contains("Chưa có vị trí GPS", ((TextBlock)view.FindName("MapStatus")).Text);
@@ -341,6 +343,7 @@ public sealed class DashboardTests
                 assistantColumn.Width = new GridLength(Math.Min(480, width * 0.42)); window.UpdateLayout(); await RedeliveryWorkflowTests.Idle();
                 Assert.True(browser.ActualWidth >= 1 && browser.ActualHeight >= 160,
                     $"AI open leaves map at {browser.ActualWidth} x {browser.ActualHeight}.");
+                Assert.InRange(liveTrips.ActualHeight, 125, 171);
                 assistantColumn.Width = new GridLength(0); window.UpdateLayout(); await RedeliveryWorkflowTests.Idle();
             }
             window.Content = null; await RedeliveryWorkflowTests.Idle(); Assert.Null(host.Content);

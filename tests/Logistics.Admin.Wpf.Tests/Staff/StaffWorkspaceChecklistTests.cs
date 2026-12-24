@@ -78,7 +78,10 @@ public sealed class StaffWorkspaceChecklistTests
             foreach (var allowed in new[] { "DashboardButton", "NotificationButton", "CustomerButton", "RequestButton", "PricingButton", "QuoteButton", "ContractButton", "TripButton", "IncidentButton" })
                 Assert.Equal(Visibility.Visible, ((Button)window.FindName(allowed)).Visibility);
 
-            foreach (var blocked in new[] { "TrackingButton", "RouteButton", "DriverButton", "ScheduleButton", "PayrollButton", "ReportButton", "SettingsButton", "StaffAccountsButton", "AiAssistantButton", "FinalPaymentButton", "RedeliveryButton" })
+            Assert.Null(window.FindName("TrackingButton"));
+            Assert.Null(window.FindName("RouteButton"));
+
+            foreach (var blocked in new[] { "DriverButton", "ScheduleButton", "PayrollButton", "ReportButton", "SettingsButton", "StaffAccountsButton", "AiAssistantButton", "FinalPaymentButton", "RedeliveryButton" })
                 Assert.Equal(Visibility.Collapsed, ((Button)window.FindName(blocked)).Visibility);
 
             window.Show();

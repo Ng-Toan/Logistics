@@ -1,24 +1,48 @@
 <UserControl x:Class="Logistics.Admin.Wpf.Views.Payroll.PayrollView"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:controls="clr-namespace:Logistics.Admin.Wpf.Controls" xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
  Background="#F5F7FB" Language="vi-VN" FontFamily="Segoe UI">
  <UserControl.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries>
+    <ui:ThemesDictionary Theme="Light"/>
+    <ui:ControlsDictionary/>
     <ResourceDictionary Source="../Quotes/QuoteStyles.xaml"/>
+    <ResourceDictionary Source="../../Resources/FluentWorkspace.xaml"/>
    </ResourceDictionary.MergedDictionaries>
-   <Style x:Key="PayrollHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+   <Style x:Key="PayrollHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource WorkspaceGridHeader}">
     <Setter Property="ContentTemplate">
      <Setter.Value>
       <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>
      </Setter.Value>
     </Setter>
    </Style>
-   <Style x:Key="PayrollTable" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+   <Style x:Key="PayrollCell" TargetType="DataGridCell" BasedOn="{StaticResource WorkspaceGridCell}">
+    <Setter Property="Padding" Value="0"/>
+   </Style>
+   <Style x:Key="PayrollTable" TargetType="DataGrid" BasedOn="{StaticResource WorkspaceDataGrid}">
     <Setter Property="IsReadOnly" Value="True"/>
+    <Setter Property="AutoGenerateColumns" Value="False"/>
+    <Setter Property="CanUserAddRows" Value="False"/>
+    <Setter Property="SelectionMode" Value="Single"/>
+    <Setter Property="MinRowHeight" Value="44"/>
     <Setter Property="ColumnHeaderStyle" Value="{StaticResource PayrollHeader}"/>
+    <Setter Property="CellStyle" Value="{StaticResource PayrollCell}"/>
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
     <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
     <EventSetter Event="PreviewMouseWheel" Handler="Table_PreviewMouseWheel"/>
+   </Style>
+   <Style x:Key="PayrollStatePill" TargetType="TextBlock" BasedOn="{StaticResource WorkspaceStatusPill}">
+    <Style.Triggers>
+     <Trigger Property="Text" Value="Đã chốt">
+      <Setter Property="Background" Value="{StaticResource StatusInfoFill}"/>
+      <Setter Property="Foreground" Value="{StaticResource StatusInfoText}"/>
+     </Trigger>
+     <Trigger Property="Text" Value="Đã trả">
+      <Setter Property="Background" Value="{StaticResource StatusPositiveFill}"/>
+      <Setter Property="Foreground" Value="{StaticResource StatusPositiveText}"/>
+     </Trigger>
+    </Style.Triggers>
    </Style>
   </ResourceDictionary>
  </UserControl.Resources>
@@ -37,26 +61,29 @@
               AutomationProperties.LiveSetting="Polite" Style="{StaticResource Hint}"/>
   </Border>
   <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
-   <Grid Margin="24">
+   <Grid Margin="28">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Margin="0,0,0,16">
-     <TextBlock Text="Bảng lương tài xế" FontSize="27" FontWeight="SemiBold"/>
+     <TextBlock Text="Bảng lương tài xế" FontSize="26" FontWeight="SemiBold"/>
      <TextBlock Text="Xác nhận công, kiểm tra tiền làm đêm và chốt lương theo tháng." Style="{StaticResource Hint}" Margin="0,4,0,12"/>
      <WrapPanel>
-      <Button x:Name="DraftButton" Content="Lập nháp" Tag="draft" Style="{StaticResource Primary}" Click="Action_Click" Margin="0,0,8,4"/>
-      <Button x:Name="ApproveButton" Content="Chốt lương" Tag="approve" Click="Action_Click" Margin="0,0,8,4"/>
-      <Button x:Name="ReopenButton" Content="Mở lại" Tag="reopen" Click="Action_Click" Margin="0,0,8,4"/>
-      <Button x:Name="PaidButton" Content="Ghi nhận đã trả" Tag="paid" Click="Action_Click" Margin="0,0,8,4"/>
-      <Button x:Name="SupplementButton" Content="Trả bổ sung" Tag="supplements" Click="Action_Click" Margin="0,0,8,4"/>
-      <Button Content="Làm mới" Click="Reload_Click" Margin="0,0,8,4"/>
+      <Button x:Name="DraftButton" Content="Lập nháp" CommandParameter="draft" Tag="Edit24" Style="{StaticResource WorkspacePrimaryButton}" Click="Action_Click" Margin="0,0,8,4"/>
+      <Button x:Name="ApproveButton" Content="Chốt lương" CommandParameter="approve" Tag="Checkmark24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
+      <Button x:Name="ReopenButton" Content="Mở lại" CommandParameter="reopen" Tag="ArrowUndo24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
+      <Button x:Name="PaidButton" Content="Ghi nhận đã trả" CommandParameter="paid" Tag="Money24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
+      <Button x:Name="SupplementButton" Content="Trả bổ sung" CommandParameter="supplements" Tag="Add24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
+      <Button Content="Làm mới" Tag="ArrowClockwise24" Style="{StaticResource RequestListToolbarButton}" Click="Reload_Click"/>
      </WrapPanel>
     </StackPanel>
     <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12">
      <WrapPanel>
-      <Button Content="‹ Tháng trước" Tag="-1" Click="Month_Click" Margin="0,0,8,0"/>
+      <Button Content="Tháng trước" CommandParameter="-1" Tag="ChevronLeft24" Style="{StaticResource WorkspaceToolbarButton}" Click="Month_Click" Margin="0,0,8,0"/>
       <TextBlock x:Name="MonthLabel" FontWeight="SemiBold" Margin="3,0,12,0" VerticalAlignment="Center"/>
-      <Button Content="Tháng sau ›" Tag="1" Click="Month_Click" Margin="0,0,16,0"/>
-      <TextBox x:Name="Search" Width="250" AutomationProperties.Name="Tìm theo tên hoặc mã tài xế" ToolTip="Tìm theo tên hoặc mã tài xế" TextChanged="Filter_Changed"/>
+      <Button Content="Tháng sau" CommandParameter="1" Tag="ChevronRight24" Style="{StaticResource WorkspaceToolbarButton}" Click="Month_Click" Margin="0,0,16,0"/>
+      <controls:FluentSearchBox x:Name="Search" Width="250" Height="38" ClearButtonEnabled="True"
+                                Style="{DynamicResource {x:Type ui:TextBox}}"
+                                PlaceholderText="Tìm theo tên hoặc mã tài xế"
+                                AutomationProperties.Name="Tìm theo tên hoặc mã tài xế" TextChanged="Filter_Changed"/>
      </WrapPanel>
     </Border>
     <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,10">
@@ -67,7 +94,7 @@
        <DataGridTextColumn Header="Lương theo công" Binding="{Binding Row.BaseVnd, StringFormat=N0}" Width="*" MinWidth="96" ElementStyle="{StaticResource Money}"/>
        <DataGridTextColumn Header="Tiền làm đêm" Binding="{Binding Row.NightVnd, StringFormat=N0}" Width="*" MinWidth="94" ElementStyle="{StaticResource Money}"/>
        <DataGridTextColumn Header="Tổng trước khấu trừ" Binding="{Binding Row.GrossVnd, StringFormat=N0}" Width="1.25*" MinWidth="110" ElementStyle="{StaticResource Money}"/>
-       <DataGridTextColumn Header="Trạng thái" Binding="{Binding State}" Width="*" MinWidth="91" ElementStyle="{StaticResource CellText}"/>
+       <DataGridTextColumn Header="Trạng thái" Binding="{Binding State}" Width="*" MinWidth="91" ElementStyle="{StaticResource PayrollStatePill}"/>
       </DataGrid.Columns>
      </DataGrid>
     </Border>
@@ -77,12 +104,12 @@
        <TextBlock x:Name="DetailTitle" TextWrapping="Wrap" Text="Chọn tài xế để xem công và lương" Style="{StaticResource Heading}"/>
        <TextBlock x:Name="DetailSummary" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,4,0,8"/>
        <WrapPanel>
-        <Button x:Name="SalaryButton" Content="Thiết lập lương" Tag="salary-rates" Click="Action_Click" Margin="0,0,8,4"/>
-        <Button x:Name="AttendanceButton" Content="Xác nhận ca đã chọn" Tag="attendance" Click="Action_Click" Margin="0,0,8,4"/>
-        <Button x:Name="WeekButton" Content="Xác nhận ca đúng lịch trong tuần đã chọn" Tag="confirm-week" Click="Action_Click" Margin="0,0,8,4"/>
+        <Button x:Name="SalaryButton" Content="Thiết lập lương" CommandParameter="salary-rates" Tag="Settings24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
+        <Button x:Name="AttendanceButton" Content="Xác nhận ca đã chọn" CommandParameter="attendance" Tag="Checkmark24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
+        <Button x:Name="WeekButton" Content="Xác nhận ca đúng lịch trong tuần đã chọn" CommandParameter="confirm-week" Tag="Calendar24" Style="{StaticResource RequestListToolbarButton}" Click="Action_Click"/>
        </WrapPanel>
       </StackPanel>
-      <TabControl>
+      <TabControl x:Name="PayrollTabs" Style="{StaticResource WorkspaceTabControl}">
        <TabItem Header="Công theo tuần">
         <DataGrid x:Name="AttendanceGrid" Style="{StaticResource PayrollTable}" MinHeight="180" MaxHeight="380" SelectionChanged="Attendance_Changed">
          <DataGrid.Columns>

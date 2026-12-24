@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Customers;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,14 @@ public partial class CustomerView : UserControl
     private readonly ICustomerApiClient _customerApiClient;
     private bool _isLoading;
     private readonly bool _isStaff;
+    private bool _loaded;
+    private bool _hasSnapshot;
+    private string _requestedSearch = "";
+    private string _appliedSearch = "";
+    private string _previousSearch = "";
+    private CancellationTokenSource? _loadCancellation;
+    private int _loadRevision;
+    private IReadOnlyList<CustomerResponse> _allCustomers = [];
 
     public ObservableCollection<CustomerResponse> Customers { get; } = new();
 
@@ -33,7 +42,7 @@ public partial class CustomerView : UserControl
         if (_isStaff)
         {
             UpdateCustomerButton.Visibility = SendVerificationButton.Visibility = Visibility.Collapsed;
-            LookupPanel.Visibility = Visibility.Visible;
+            AdminFilters.Visibility = Visibility.Collapsed;
             foreach (var column in CustomersGrid.Columns)
                 column.Visibility = Visibility.Collapsed;
 
@@ -47,7 +56,57 @@ public partial class CustomerView : UserControl
         object sender,
         RoutedEventArgs e)
     {
+        _loaded = true;
         await LoadCustomersAsync();
+    }
+
+    private void CustomerView_Unloaded(object sender, RoutedEventArgs e)
+    {
+        _loaded = false;
+        _loadRevision++;
+        _loadCancellation?.Cancel();
+        _loadCancellation = null;
+        _isLoading = false;
+    }
+
+    private async void LookupSearch_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        await LoadCustomersAsync();
+    }
+
+    private async void LookupSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var text = LookupSearch.Text;
+        var cleared = !string.IsNullOrWhiteSpace(_previousSearch) && string.IsNullOrWhiteSpace(text);
+        _previousSearch = text;
+        if (_loaded && cleared
+            && (_requestedSearch.Length > 0 || _appliedSearch.Length > 0))
+            await LoadCustomersAsync();
+    }
+
+    private void AdminFilter_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loaded && !_isStaff && _hasSnapshot) ApplyAdminFilters();
+    }
+
+    private void ApplyAdminFilters()
+    {
+        var selected = (CustomersGrid.SelectedItem as CustomerResponse)?.Id;
+        bool Matches(ComboBox filter, bool value) => filter.SelectedValue is not string wanted
+            || wanted.Length == 0 || value == (wanted == "true");
+        var filtered = _allCustomers.Where(customer =>
+            (_appliedSearch.Length == 0
+                || $"{customer.CustomerCode} {customer.CustomerName} {customer.Phone} {customer.Email}"
+                    .Contains(_appliedSearch, StringComparison.CurrentCultureIgnoreCase))
+            && Matches(ActiveFilter, customer.IsActive)
+            && Matches(VerifiedFilter, customer.IsEmailVerified)
+            && Matches(RegularFilter, customer.IsRegular)).ToArray();
+        Customers.Clear();
+        foreach (var customer in filtered) Customers.Add(customer);
+        CustomersGrid.SelectedItem = filtered.FirstOrDefault(customer => customer.Id == selected);
+        ShowResult(filtered.Length, $"Hiển thị {filtered.Length} / {_allCustomers.Count} khách hàng.");
     }
 
     private async void AddCustomer_Click(
@@ -204,11 +263,18 @@ public partial class CustomerView : UserControl
 
     private async Task LoadCustomersAsync()
     {
-        if (_isLoading)
+        if (_isLoading && _loadCancellation is null)
         {
             return;
         }
 
+        _loadCancellation?.Cancel();
+        using var cancellation = new CancellationTokenSource();
+        _loadCancellation = cancellation;
+        var revision = ++_loadRevision;
+        var search = LookupSearch.Text.Trim();
+        _requestedSearch = search;
+        bool Current() => _loaded && revision == _loadRevision;
         _isLoading = true;
         UpdateAvailableActions();
         StatusText.Text = "Đang tải danh sách khách hàng…";
@@ -218,48 +284,52 @@ public partial class CustomerView : UserControl
         {
             if (_isStaff)
             {
-                CustomersGrid.ItemsSource = await _customerApiClient.LookupAsync(LookupSearch.Text);
+                var lookup = await _customerApiClient.LookupAsync(search, cancellation.Token);
+                if (!Current()) return;
+                CustomersGrid.ItemsSource = lookup;
+                _appliedSearch = search;
+                _hasSnapshot = true;
                 ShowResult(CustomersGrid.Items.Count, $"Tìm thấy {CustomersGrid.Items.Count} khách hàng (tối đa 50 kết quả).");
                 return;
             }
-            var customers = await _customerApiClient.GetListAsync();
-
-            Customers.Clear();
-
-            foreach (var customer in customers)
-            {
-                Customers.Add(customer);
-            }
-
-            ShowResult(Customers.Count, $"Đã tải {Customers.Count} khách hàng.");
+            var customers = await _customerApiClient.GetListAsync(cancellation.Token);
+            if (!Current()) return;
+            _allCustomers = customers;
+            _appliedSearch = search;
+            _hasSnapshot = true;
+            ApplyAdminFilters();
         }
         catch (InvalidOperationException exception)
         {
-            ShowLoadError(exception.Message);
+            if (Current()) ShowLoadError(exception.Message);
         }
         catch (HttpRequestException)
         {
-            ShowLoadError(
+            if (Current()) ShowLoadError(
                 "Không thể kết nối tới backend. "
                 + "Hãy kiểm tra backend đang chạy.");
         }
         catch (OperationCanceledException)
         {
-            ShowLoadError(
+            if (Current() && !cancellation.IsCancellationRequested) ShowLoadError(
                 "Tải danh sách quá thời gian chờ. Vui lòng thử lại.");
         }
         catch (System.Text.Json.JsonException)
         {
-            ShowLoadError("Dữ liệu khách hàng từ API không hợp lệ.");
+            if (Current()) ShowLoadError("Dữ liệu khách hàng từ API không hợp lệ.");
         }
         catch (Exception)
         {
-            ShowLoadError("Không thể tải danh sách khách hàng.");
+            if (Current()) ShowLoadError("Không thể tải danh sách khách hàng.");
         }
         finally
         {
-            _isLoading = false;
-            UpdateAvailableActions();
+            if (Current())
+            {
+                _loadCancellation = null;
+                _isLoading = false;
+                UpdateAvailableActions();
+            }
         }
     }
 
@@ -277,7 +347,8 @@ public partial class CustomerView : UserControl
     private void ShowResult(int count, string summary)
     {
         StatusText.Text = count == 0 ? "" : summary;
-        EmptyState.Text = _isStaff ? "Không tìm thấy khách hàng phù hợp." : "Chưa có khách hàng.";
+        EmptyState.Text = _isStaff || _allCustomers.Count > 0
+            ? "Không tìm thấy khách hàng phù hợp." : "Chưa có khách hàng.";
         EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

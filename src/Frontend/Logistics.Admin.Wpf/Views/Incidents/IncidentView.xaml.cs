@@ -13,6 +13,7 @@ public partial class IncidentView : UserControl
     private readonly IIncidentApiClient incidents;
     private readonly ITripApiClient trips;
     private IReadOnlyList<IncidentRow> rows = [];
+    private bool loaded;
     private readonly long? initialIncidentId;
     private readonly bool readOnly;
 
@@ -36,6 +37,7 @@ public partial class IncidentView : UserControl
         try
         {
             rows = (await incidents.ListAsync()).Select(item => new IncidentRow(item)).ToArray();
+            loaded = true;
             ApplyFilter();
             if(initialIncidentId is {} selected)IncidentGrid.SelectedItem=rows.FirstOrDefault(r=>r.Item.Id==selected);
         }
@@ -44,14 +46,18 @@ public partial class IncidentView : UserControl
 
     private void ApplyFilter()
     {
-        if (IncidentGrid is null || SearchBox is null || StatusFilter is null || TypeFilter is null) return;
+        if (!loaded || IncidentGrid is null || SearchBox is null || StatusFilter is null || TypeFilter is null) return;
         var search = SearchBox.Text.Trim();
-        var status = (StatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();
-        var type = (TypeFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();
-        IncidentGrid.ItemsSource = rows.Where(row =>
+        var status = StatusFilter.SelectedValue as string;
+        var type = TypeFilter.SelectedValue as string;
+        var filtered = rows.Where(row =>
             (string.IsNullOrEmpty(search) || $"{row.TripCode} {row.DriverName} {row.Description}".Contains(search, StringComparison.CurrentCultureIgnoreCase))
-            && (status == "Tất cả trạng thái" || row.StatusLabel == status)
-            && (type == "Tất cả loại" || row.TypeLabel == type)).ToArray();
+            && (string.IsNullOrEmpty(status) || row.Item.Status == status)
+            && (string.IsNullOrEmpty(type) || row.Item.Type == type)).ToArray();
+        IncidentGrid.ItemsSource = filtered;
+        ResultCount.Text = $"{filtered.Length} / {rows.Count} sự cố";
+        EmptyState.Text = rows.Count == 0 ? "Chưa có sự cố." : "Không tìm thấy sự cố phù hợp.";
+        EmptyState.Visibility = filtered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Search_Changed(object sender, TextChangedEventArgs e) => ApplyFilter();

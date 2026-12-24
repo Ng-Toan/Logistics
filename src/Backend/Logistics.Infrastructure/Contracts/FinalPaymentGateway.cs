@@ -63,17 +63,21 @@ public sealed class FinalPaymentGateway(LogisticsDbContext db,IRequestFulfillmen
         try{var value=protector.Unprotect(token);return value.StartsWith("LOG34:",StringComparison.Ordinal)?JsonSerializer.Deserialize<Grant>(value[6..]):null;}
         catch(Exception ex) when(ex is System.Security.Cryptography.CryptographicException or FormatException or JsonException or ContractUnavailableException){return null;}
     }
-    public Task<decimal?> Paid(long contract,CancellationToken ct,PaymentPurpose? purpose=null)=>db.PaymentTransactions.Where(p=>p.ContractId==contract&&
-        (purpose==null||p.Purpose==purpose)&&p.Status==PaymentStatus.Success&&
-        p.AmountComparisonStatus==AmountComparisonStatus.Exact&&p.PaidAmount==p.ExpectedAmount&&p.PaidAt!=null&&p.PaidAmount>0&&
-        (p.Provider=="MANUAL"&&p.ConfirmedByAccountId!=null||p.ProviderReference!=null&&p.ProviderReference.Trim()!="")).SumAsync(p=>p.PaidAmount,ct);
+    internal static IQueryable<PaymentTransaction> ValidReceipts(IQueryable<PaymentTransaction> payments) =>
+        payments.Where(p => p.Status == PaymentStatus.Success && p.AmountComparisonStatus == AmountComparisonStatus.Exact
+            && p.PaidAmount == p.ExpectedAmount && p.PaidAt != null && p.PaidAmount > 0
+            && (p.Provider == "MANUAL" && p.ConfirmedByAccountId != null
+                || p.ProviderReference != null && p.ProviderReference.Trim() != ""));
+
+    public Task<decimal?> Paid(long contract, CancellationToken ct, PaymentPurpose? purpose = null) =>
+        ValidReceipts(db.PaymentTransactions)
+            .Where(p => p.ContractId == contract && (purpose == null || p.Purpose == purpose))
+            .SumAsync(p => p.PaidAmount, ct);
 
     public Task<decimal?> PaidForRequest(long requestId, CancellationToken ct) =>
-        db.PaymentTransactions.Where(p => p.RequestId == requestId && p.ContractId == null &&
-            p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Success &&
-            p.AmountComparisonStatus == AmountComparisonStatus.Exact && p.PaidAmount == p.ExpectedAmount && p.PaidAt != null && p.PaidAmount > 0 &&
-            (p.Provider == "MANUAL" && p.ConfirmedByAccountId != null || p.ProviderReference != null && p.ProviderReference.Trim() != ""))
-        .SumAsync(p => p.PaidAmount, ct);
+        ValidReceipts(db.PaymentTransactions)
+            .Where(p => p.RequestId == requestId && p.ContractId == null && p.Purpose == PaymentPurpose.FinalPayment)
+            .SumAsync(p => p.PaidAmount, ct);
 
     private static bool IsConcurrencySqlError(Exception error)
     {

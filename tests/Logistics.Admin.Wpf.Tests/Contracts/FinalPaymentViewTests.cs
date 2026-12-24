@@ -80,6 +80,35 @@ public sealed class FinalPaymentViewTests
     }
 
     [Fact]
+    public void PaymentPanesSwitchAt960AndKeepTheListUsableWhenStacked() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        await WithView((request, _) => List(request) ? Json(new[] { First, Second }) : Json(Detail()), async (view, window) =>
+        {
+            window.Width = 1200;
+            window.Height = 670;
+            await WaitFor(() => Named<TabControl>(view, "DetailTabs").Visibility == Visibility.Visible);
+
+            var pane = Named<Border>(view, "DetailPane");
+            var list = Named<Border>(view, "ListPane");
+            var grid = Named<DataGrid>(view, "PaymentsGrid");
+            var actions = Named<Border>(view, "ActionPane");
+            foreach (var width in new[] { 959, 960, 1050, 850 })
+            {
+                view.Width = width;
+                window.UpdateLayout();
+                await Idle();
+
+                var wide = width >= 960;
+                Assert.Equal(wide ? 0 : 1, Grid.GetRow(pane));
+                Assert.Equal(wide ? 1 : 0, Grid.GetColumn(pane));
+                Assert.True(list.ActualHeight >= 190);
+                Assert.True(grid.ActualHeight >= 150);
+                Assert.InRange(actions.TranslatePoint(new Point(0, actions.ActualHeight), view).Y, 0, view.ActualHeight + 1);
+            }
+        });
+    });
+
+    [Fact]
     public void SearchEnterClearAndFilterUseLatestResponseAndKeepSelectionOnReload() => TripPlanningWorkflowTests.Sta(async () =>
     {
         var old = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -114,10 +143,17 @@ public sealed class FinalPaymentViewTests
             Assert.Single(grid.Items);
             Assert.Contains("REQ-42", Label(view, "IdentityTitle"));
 
+            search.Text = "second";
+            Click(view, "SearchButton");
+            await WaitFor(() => grid.Items.Count == 1);
+            search.Clear();
+            await WaitFor(() => grid.Items.Count == 2);
+
             Click(view, "ClearButton");
             await WaitFor(() => grid.Items.Count == 2 && Label(view, "IdentityTitle").Contains("REQ-42"));
             Assert.Equal("", search.Text);
             var filter = Named<ComboBox>(view, "StatusFilter");
+            await WorkspaceChoiceFilterAssertions.OpensFromFullSurface(filter);
             filter.SelectedValue = "waiting";
             await WaitFor(() => grid.Items.Count == 1 && Label(view, "IdentityTitle").Contains("REQ-42"));
             Click(view, "ReloadButton");

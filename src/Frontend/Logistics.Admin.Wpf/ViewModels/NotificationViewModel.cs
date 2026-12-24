@@ -48,6 +48,17 @@ public sealed class NotificationViewModel(INotificationApiClient? api = null) : 
     public string EmptyMessage { get => _empty; private set => SetProperty(ref _empty, value); }
 
     public Task RefreshAsync(CancellationToken ct = default) => IsLoading ? Task.CompletedTask : LoadAsync(_query, ct);
+    public Task RefreshCurrentAsync(CancellationToken ct = default)
+    {
+        var search = Search.Trim();
+        var sameFilter = SelectedKind == _query.Kind && search == _query.Search;
+        return LoadAsync(new()
+        {
+            Kind = SelectedKind,
+            Search = search,
+            Page = sameFilter ? _page : 1
+        }, ct);
+    }
     public Task ApplyFiltersAsync(CancellationToken ct = default) => LoadAsync(new() { Kind = SelectedKind, Search = Search }, ct);
     public Task PreviousAsync(CancellationToken ct = default) => CanPrevious ? LoadAsync(_query with { Page = _page - 1 }, ct) : Task.CompletedTask;
     public Task NextAsync(CancellationToken ct = default) => CanNext ? LoadAsync(_query with { Page = _page + 1 }, ct) : Task.CompletedTask;

@@ -60,7 +60,7 @@ internal sealed class CreateFromTemplateWindow : Window
     private readonly CheckBox _useFrameworkCheck = new() { Content = "Áp dụng Hợp đồng nguyên tắc (nếu đang hiệu lực)", Margin = new Thickness(0, 10, 0, 4) };
     private readonly TextBox _noteBox = new() { Height = 64, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _errorText = new() { Foreground = System.Windows.Media.Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly Button _createButton = new() { Content = "Tạo đơn nháp", Width = 128, Height = 36, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)), Foreground = System.Windows.Media.Brushes.White, BorderThickness = new Thickness(0) };
+    private readonly Button _createButton = new() { Content = "Tạo đơn nháp", Width = 148, Height = 36 };
     private readonly Button _cancelButton = new() { Content = "Hủy", Width = 86, Height = 36, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
     private bool _saving;
 
@@ -88,7 +88,9 @@ internal sealed class CreateFromTemplateWindow : Window
         Width = 480;
         Height = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0xF7, 0xFB));
+        RegularCustomerDialogStyle.Apply(this, _templateCombo);
+        RegularCustomerDialogStyle.Button(_cancelButton, "Dismiss24");
+        RegularCustomerDialogStyle.Button(_createButton, "Add24", primary: true);
 
         if (customerId.HasValue)
         {

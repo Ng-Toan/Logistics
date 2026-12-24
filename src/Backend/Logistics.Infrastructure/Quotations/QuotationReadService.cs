@@ -22,8 +22,12 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
             && !db.Contracts.Any(c => c.RequestId == r.Id
                 && (c.Status == ContractStatus.Active || c.AcceptedAt != null
                     || db.ContractSigningRecordRecords.Any(s => s.ContractId == c.Id))));
-        var text = search?.Trim();
-        if (!string.IsNullOrEmpty(text)) source = source.Where(r => r.RequestCode.Contains(text) || r.Customer.CustomerName.Contains(text));
+        var text = search?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(text))
+            source = db.Database.IsNpgsql()
+                ? source.Where(r => EF.Functions.Collate(r.RequestCode, "pg_c_utf8").ToLower().Contains(text)
+                    || EF.Functions.Collate(r.Customer.CustomerName, "pg_c_utf8").ToLower().Contains(text))
+                : source.Where(r => r.RequestCode.ToLower().Contains(text) || r.Customer.CustomerName.ToLower().Contains(text));
         var total = await source.LongCountAsync(ct);
         var skip = (long)(page - 1) * 25;
         if (skip > int.MaxValue) return new([], total, page);
@@ -50,9 +54,14 @@ public sealed class QuotationReadService(LogisticsDbContext db, IStaffWorkflowAc
             source = source.Where(q => q.Status == status);
         }
         if (query.RequestId.HasValue) source = source.Where(q => q.RequestId == query.RequestId.Value);
-        var search = query.Search?.Trim();
-        if (!string.IsNullOrEmpty(search)) source = source.Where(q => q.QuotationNumber.Contains(search)
-            || q.Request.RequestCode.Contains(search) || q.Request.Customer.CustomerName.Contains(search));
+        var search = query.Search?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(search))
+            source = db.Database.IsNpgsql()
+                ? source.Where(q => EF.Functions.Collate(q.QuotationNumber, "pg_c_utf8").ToLower().Contains(search)
+                    || EF.Functions.Collate(q.Request.RequestCode, "pg_c_utf8").ToLower().Contains(search)
+                    || EF.Functions.Collate(q.Request.Customer.CustomerName, "pg_c_utf8").ToLower().Contains(search))
+                : source.Where(q => q.QuotationNumber.ToLower().Contains(search)
+                    || q.Request.RequestCode.ToLower().Contains(search) || q.Request.Customer.CustomerName.ToLower().Contains(search));
         var count = await source.LongCountAsync(cancellationToken);
         var skip = (long)(query.Page - 1) * query.PageSize;
         if (skip > int.MaxValue) return new([], count, query.Page, query.PageSize);

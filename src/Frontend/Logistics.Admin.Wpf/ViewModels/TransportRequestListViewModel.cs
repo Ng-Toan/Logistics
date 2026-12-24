@@ -243,31 +243,6 @@ public sealed partial class TransportRequestListViewModel : BaseViewModel
             if(loadRevision==_loadRevision){_requestedPage = _page;IsBusy = false;NotifyReviewState();}
         }
     }
-
-    private bool FilterRequest(object value)
-    {
-        if (value is not TransportRequestListItem item)
-        {
-            return false;
-        }
-
-        var keyword = SearchText?.Trim() ?? string.Empty;
-
-        var matchesKeyword =
-            keyword.Length == 0
-            || item.RequestCode.Contains(
-                keyword, StringComparison.OrdinalIgnoreCase)
-            || item.CustomerName.Contains(
-                keyword, StringComparison.OrdinalIgnoreCase);
-
-        var statusCode = SelectedStatus?.Code;
-
-        var matchesStatus =
-            string.IsNullOrEmpty(statusCode)
-            || item.Status == statusCode;
-
-        return matchesKeyword && matchesStatus;
-    }
 }
 
 public sealed record RequestStatusOption(

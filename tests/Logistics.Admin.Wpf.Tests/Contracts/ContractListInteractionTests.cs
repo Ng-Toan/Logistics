@@ -57,6 +57,10 @@ public sealed class ContractListInteractionTests
    var key=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(window)!,0,Key.Enter){RoutedEvent=Keyboard.KeyDownEvent};
    before=api.Queries.Count;input.RaiseEvent(key);await Idle();Assert.True(key.Handled);Assert.Equal(before+1,api.Queries.Count);Assert.Equal("Khách mẫu",api.Queries[^1].Search);
    input.Text="";input.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();await Idle();Assert.False(button.IsEnabled);Assert.Equal("",api.Queries[^1].Search);
+   before = api.Queries.Count;
+   input.Text = " ";
+   await Idle();
+   Assert.Equal(before, api.Queries.Count);
   }
   finally{window.Close();}
  });

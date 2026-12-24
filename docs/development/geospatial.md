@@ -68,7 +68,7 @@ Local settings overlay common settings at WPF startup. The ignored local file is
 
 Provider changes remain configurable through an HTTPS z/x/y template and matching attribution; keep any key in the local `ApiKey` field. WebView2 sees a placeholder and the host attaches the key only to matching tile requests. The stable internal origin is `https://logistics-map.test`, with a Logistics user agent, default HTTP cache and linked OpenStreetMap/CARTO attribution. There is no prefetch, offline tile download, automatic provider fallback or continuous retry. Missing keys or tile failures produce an explicit error; use recovery after resolving the cause. A tile loading in a browser is not proof that it loads in WebView2.
 
-7. Run WPF, log in as Admin, then open **Tuyến đường → Map Test**:
+7. Run WPF, log in as Admin, then open **Cấu hình hệ thống → GPS & theo dõi → Mở công cụ tính tuyến**:
 
 ```powershell
 dotnet run --project src/Frontend/Logistics.Admin.Wpf/Logistics.Admin.Wpf.csproj

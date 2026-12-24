@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
-
-
+using System.Windows.Input;
 using System.Windows.Media;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
@@ -16,9 +15,10 @@ public sealed class QuotationFeeDescriptionTests
     private sealed class Client:IQuotationApiClient
     {
         public Func<QuotationDraftInput,Task<QuotationDetailResponse>>? Write;
+        public QuotationRouteBasis Route = FixtureRoute;
         public int Writes;
         public Task<IReadOnlyList<RoutePricingVehicle>> GetPricingVehiclesAsync()=>Task.FromResult<IReadOnlyList<RoutePricingVehicle>>([new(1,"Fixture van",900)]);
-        public Task<QuotationRoutePreview> PreviewRoutePriceAsync(long requestId,long vehicleTypeId)=>Task.FromResult(new QuotationRoutePreview(FixtureRoute,"fixture-receipt"));
+        public Task<QuotationRoutePreview> PreviewRoutePriceAsync(long requestId,long vehicleTypeId)=>Task.FromResult(new QuotationRoutePreview(Route,"fixture-receipt"));
         public Task<QuotationPageResponse> GetPageAsync(QuotationListQuery q)=>throw new NotSupportedException();
         public Task<QuotationDetailResponse> GetByIdAsync(long id)=>throw new NotSupportedException();
         public Task<QuotationDetailResponse> CreateAsync(CreateQuotationDraftRequest input){Writes++;return Write?.Invoke(input)??throw new NotSupportedException();}
@@ -58,6 +58,41 @@ public sealed class QuotationFeeDescriptionTests
             AssertFooterAtWindowBottom(window);
         }
         finally{window.Close();}
+    });
+
+    [Fact]
+    public void CalculatingRouteKeepsAllGeneratedFeesInTheOuterScroll() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var api = new Client
+        {
+            Route = FixtureRoute with
+            {
+                ExtraStops = 1,
+                ExtraStopVnd = 30,
+                Handling = new(1, null,
+                    [new(4, 1, "Pickup", "Địa chỉ lấy hàng kiểm thử", "COMPANY", 100, 0, 500, 40)])
+            }
+        };
+        var vm = new QuotationEditorViewModel(api)
+        {
+            SelectedRequest = new(7, "REQ-TEST", "Khách mẫu", "test@example.invalid", "0901234567")
+        };
+        var window = new QuotationEditorWindow(vm) { Width = 760, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            await Idle();
+            vm.SelectedVehicle = Assert.Single(vm.PricingVehicles);
+            var calculate = Visuals<Button>(window).Single(button => Equals(button.Content, "Tính cước"));
+            calculate.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            await Idle();
+            window.UpdateLayout();
+
+            Assert.Equal(3, vm.Lines.Count);
+            AssertCompactFeeTable(window, 3);
+            AssertFooterAtWindowBottom(window);
+        }
+        finally { window.Close(); }
     });
     [Theory][InlineData(760,540)][InlineData(1000,700)][InlineData(1280,800)][InlineData(1920,1080)]
     public void SavingShortDraftKeepsFooterNextToChargesWithoutAStretchedGap(int width,int height)=>TripPlanningWorkflowTests.Sta(async()=>
@@ -116,8 +151,8 @@ public sealed class QuotationFeeDescriptionTests
         }
         finally{window.Close();}
     });
-    [Theory][InlineData(false,1)][InlineData(false,18)][InlineData(true,1)][InlineData(true,18)]
-    public void SavingPreservesWindowSizeAndStateAndKeepsFeeTableScrollable(bool maximized,int lineCount)=>TripPlanningWorkflowTests.Sta(async()=>
+    [Theory][InlineData(false,1)][InlineData(false,20)][InlineData(true,1)][InlineData(true,20)]
+    public void SavingPreservesWindowSizeAndStateAndKeepsAllRowsInTheOuterScroll(bool maximized,int lineCount)=>TripPlanningWorkflowTests.Sta(async()=>
     {
         var api=new Client{Write=input=>Task.FromResult(SavedDraft(input))};
         var legacy=new CreateQuotationDraftRequest { RequestId=7, Items=Enumerable.Range(1,lineCount).Select(i=>new QuotationChargeInput
@@ -148,13 +183,23 @@ public sealed class QuotationFeeDescriptionTests
             AssertFooterAtWindowBottom(window);
             AssertCompactFeeTable(window,lineCount);
             var table=(DataGrid)window.FindName("LinesGrid");
-            var tableScroll=Visuals<ScrollViewer>(table).First();
             if(lineCount>1)
             {
-                Assert.True(tableScroll.ScrollableHeight>0,"Long quotations must scroll inside the fee table.");
-                table.ScrollIntoView(vm.Lines.Last());await Idle();window.UpdateLayout();
-                Assert.NotNull(table.ItemContainerGenerator.ContainerFromItem(vm.Lines.Last()));
-                Assert.True(tableScroll.VerticalOffset>0);
+                Assert.True(scroll.ScrollableHeight > 0);
+                var lastRow = Assert.IsType<DataGridRow>(table.ItemContainerGenerator.ContainerFromIndex(lineCount - 1));
+                Assert.InRange(lastRow.TranslatePoint(new Point(0, lastRow.ActualHeight), root).Y, 0,
+                    footer.TranslatePoint(new Point(), root).Y);
+                scroll.ScrollToTop();
+                await Idle();
+                var feeInput = Visuals<TextBox>(table).First();
+                var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                {
+                    RoutedEvent = Mouse.PreviewMouseWheelEvent
+                };
+                feeInput.RaiseEvent(wheel);
+                await Idle();
+                Assert.True(wheel.Handled);
+                Assert.True(scroll.VerticalOffset > 0);
             }
             Assert.Equal(lineCount,vm.Lines.Count);
             Assert.True(save.TranslatePoint(new Point(0,save.ActualHeight),root).Y<=root.ActualHeight+1);
@@ -177,14 +222,21 @@ public sealed class QuotationFeeDescriptionTests
         var card=(FrameworkElement)window.FindName("ChargesCard");
         var table=(DataGrid)window.FindName("LinesGrid");
         Assert.InRange(card.ActualHeight-table.TranslatePoint(new Point(0,table.ActualHeight),card).Y,0,2);
-        Assert.InRange(table.ActualHeight,1,table.MaxHeight+0.01);
-        if(lineCount==1)
+        Assert.True(double.IsPositiveInfinity(table.MaxHeight));
+        var innerScroll = Visuals<ScrollViewer>(table).First();
+        Assert.Equal(ScrollBarVisibility.Disabled, innerScroll.VerticalScrollBarVisibility);
+        Assert.Equal(0, innerScroll.VerticalOffset);
+        Assert.InRange(innerScroll.ScrollableHeight, 0, 1);
+        var lastRow = Assert.IsType<DataGridRow>(table.ItemContainerGenerator.ContainerFromIndex(lineCount - 1));
+        if (lineCount > 1)
         {
-            var row=(DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(0);
-            Assert.NotNull(row);
-            // Only the horizontal scrollbar may follow the last row, never a stretched empty body.
-            Assert.InRange(table.ActualHeight-row.TranslatePoint(new Point(0,row.ActualHeight),table).Y,-0.01,24);
+            var firstRow = Assert.IsType<DataGridRow>(table.ItemContainerGenerator.ContainerFromIndex(0));
+            var rowsHeight = lastRow.TranslatePoint(new Point(0, lastRow.ActualHeight), table).Y
+                - firstRow.TranslatePoint(new Point(), table).Y;
+            Assert.True(rowsHeight >= lineCount * table.MinRowHeight - 1);
         }
+        // Only the horizontal scrollbar may follow the last row.
+        Assert.InRange(table.ActualHeight - lastRow.TranslatePoint(new Point(0, lastRow.ActualHeight), table).Y, -0.01, 24);
     }
     private static void AssertFooterAtWindowBottom(QuotationEditorWindow window)
     {
@@ -235,9 +287,10 @@ public sealed class QuotationFeeDescriptionTests
                 if(hasVerticalHeadroom)Assert.True(window.ActualHeight>originalSize.Height);
                 else Assert.InRange(Math.Abs(window.ActualHeight-originalSize.Height),0,1);
                 Assert.InRange(window.ActualHeight,maximumHeight-1,maximumHeight+1);
-                Assert.True(Visuals<ScrollViewer>(table).First().ScrollableHeight>0);
+                Assert.True(scroll.ScrollableHeight > 0);
                 AssertFooterAtWindowBottom(window);
             }
+            AssertCompactFeeTable(window, vm.Lines.Count);
             var beforeSave=window.RenderSize;
             var save=(Button)window.FindName("SaveButton");
             save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));

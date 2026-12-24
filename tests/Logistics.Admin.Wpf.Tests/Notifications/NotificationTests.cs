@@ -1,8 +1,12 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Windows;
+using System.Windows.Controls;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.ViewModels;
+using Logistics.Admin.Wpf.Views.Notifications;
 using Logistics.Contracts.Authentication;
 using Logistics.Contracts.Notifications;
 
@@ -134,6 +138,79 @@ public sealed class NotificationTests
         pending.SetResult(Data); await old;
         Assert.Empty(vm.Items); Assert.Contains("Chưa có GPS", vm.Summary);
     }
+
+    [Fact]
+    public async Task ExplicitRefreshUsesCurrentFiltersResetsChangedFiltersAndCancelsOlderReads()
+    {
+        var api = new Api
+        {
+            Read = (query, _) => Task.FromResult(Data with
+            {
+                Total = 40, PageSize = 20, Page = query.Page, Kind = query.Kind ?? NotificationKinds.All,
+                Search = query.Search ?? ""
+            })
+        };
+        var vm = new NotificationViewModel(api);
+        await vm.RefreshAsync();
+        await vm.NextAsync();
+        await vm.RefreshCurrentAsync();
+        Assert.Equal(2, api.Queries[^1].Page);
+
+        var old = new TaskCompletionSource<NotificationFeedResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken oldToken = default;
+        api.Read = (_, token) => { oldToken = token; return old.Task; };
+        var first = vm.RefreshCurrentAsync();
+        vm.Search = "  TRIP-42  ";
+        vm.SelectedKind = NotificationKinds.MissingGps;
+        api.Read = (query, _) => Task.FromResult(Data with
+        {
+            Kind = query.Kind!, Search = query.Search!, Total = 0, Items = []
+        });
+        await vm.RefreshCurrentAsync();
+        Assert.True(oldToken.IsCancellationRequested);
+        Assert.Equal(1, api.Queries[^1].Page);
+        Assert.Equal("TRIP-42", api.Queries[^1].Search);
+        Assert.Equal(NotificationKinds.MissingGps, api.Queries[^1].Kind);
+        old.SetResult(Data);
+        await first;
+        Assert.Empty(vm.Items);
+        Assert.Contains("Chưa có GPS", vm.Summary);
+    }
+
+    [Fact]
+    public void SharedFilterShowsLocalizedLabelsAndStillAppliesTheSelectedApiCode() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var api = new Api { Read = (query, _) => Task.FromResult(Data with { Kind = query.Kind ?? NotificationKinds.All, Search = query.Search ?? "" }) };
+        var view = new NotificationView(api);
+        var window = new Window { Content = view, Width = 1100, Height = 700, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            await RedeliveryWorkflowTests.Idle();
+            var search = Assert.IsType<FluentSearchBox>(view.FindName("SearchBox"));
+            var filter = Assert.IsType<ComboBox>(view.FindName("KindFilter"));
+            Assert.Equal("Mã chuyến hoặc tên tài xế", search.PlaceholderText);
+            await WorkspaceChoiceFilterAssertions.OpensFromFullSurface(filter);
+
+            search.Text = "TRIP-42";
+            filter.SelectedValue = NotificationKinds.MissingGps;
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Equal(2, api.Queries.Count);
+            Assert.Equal(NotificationKinds.MissingGps, api.Queries[^1].Kind);
+            Assert.Equal("TRIP-42", api.Queries[^1].Search);
+            Assert.Equal("Chưa có GPS", filter.Text);
+            search.Text = "TRIP-43";
+            RedeliveryWorkflowTests.Click(view, "Làm mới");
+            await RedeliveryWorkflowTests.Idle();
+
+            Assert.Equal(NotificationKinds.MissingGps, api.Queries[^1].Kind);
+            Assert.Equal("TRIP-43", api.Queries[^1].Search);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
 
     [Fact]
     public void RowsLabelGpsEvidenceWithoutClaimingConnectivityOrNotificationCreationTime()

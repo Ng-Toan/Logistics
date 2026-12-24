@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
@@ -27,7 +28,7 @@ internal sealed class OrderTemplateEditorWindow : Window
         public string ContactName { get; set; } = "";
         public string ContactPhone { get; set; } = "";
         public string HandlingProvider { get; set; } = "CUSTOMER";
-        public string DisplayLabel => $"#{SequenceNumber} [{StopType}] {Address}";
+        public string DisplayLabel => $"#{SequenceNumber} · {RegularCustomerDialogStyle.StopLabel(StopType)} · {Address}";
     }
 
     private sealed class LotRow
@@ -36,6 +37,14 @@ internal sealed class OrderTemplateEditorWindow : Window
         public Guid DeliveryStopKey { get; set; }
         public string CargoName { get; set; } = "";
         public string Unit { get; set; } = "BOX";
+        public string UnitLabel
+        {
+            get => Unit == "BOX" ? "Thùng" : Unit;
+            set
+            {
+                if (value != UnitLabel) Unit = value;
+            }
+        }
         public decimal Quantity { get; set; } = 1m;
         public decimal WeightKg { get; set; } = 10m;
         public string? Note { get; set; }
@@ -52,10 +61,10 @@ internal sealed class OrderTemplateEditorWindow : Window
     private readonly ComboBox _vehicleCombo = new() { Height = 34, DisplayMemberPath = "Name", SelectedValuePath = "Id" };
     private readonly CheckBox _useFrameworkCheck = new() { Content = "Mặc định áp dụng Hợp đồng nguyên tắc", IsChecked = true, Margin = new Thickness(0, 8, 0, 8) };
     private readonly TextBox _noteBox = new() { Height = 48, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
-    private readonly DataGrid _stopsGrid = new() { AutoGenerateColumns = false, Height = 150, CanUserAddRows = false };
-    private readonly DataGrid _lotsGrid = new() { AutoGenerateColumns = false, Height = 140, CanUserAddRows = false };
+    private readonly DataGrid _stopsGrid = new() { AutoGenerateColumns = false, MinHeight = 200, MaxHeight = 320, CanUserAddRows = false };
+    private readonly DataGrid _lotsGrid = new() { AutoGenerateColumns = false, MinHeight = 200, MaxHeight = 320, CanUserAddRows = false };
     private readonly TextBlock _errorText = new() { Foreground = System.Windows.Media.Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly Button _saveButton = new() { Content = "Lưu mẫu", Width = 110, Height = 36, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)), Foreground = System.Windows.Media.Brushes.White, BorderThickness = new Thickness(0) };
+    private readonly Button _saveButton = new() { Content = "Lưu mẫu", Width = 126, Height = 36 };
     private IReadOnlyList<SavedAddressResponse> _addresses = [];
     private bool _saving;
 
@@ -79,7 +88,8 @@ internal sealed class OrderTemplateEditorWindow : Window
         Width = 760;
         Height = 680;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0xF7, 0xFB));
+        RegularCustomerDialogStyle.Apply(this, _vehicleCombo);
+        RegularCustomerDialogStyle.Button(_saveButton, "Checkmark24", primary: true);
 
         _nameBox.Text = existing?.Summary.TemplateName ?? "";
         _useFrameworkCheck.IsChecked = existing?.Summary.UseFrameworkAgreementByDefault ?? true;
@@ -121,16 +131,34 @@ internal sealed class OrderTemplateEditorWindow : Window
             }
         }
 
+        NestedScrollBehavior.SetForwardWheel(_stopsGrid, true);
+        NestedScrollBehavior.SetForwardWheel(_lotsGrid, true);
+        _stopsGrid.SetResourceReference(StyleProperty, "WorkspaceDataGrid");
+        _lotsGrid.SetResourceReference(StyleProperty, "WorkspaceDataGrid");
+        var choiceStyle = (Style)FindResource("WorkspaceChoiceFilter");
         _stopsGrid.ItemsSource = _stops;
         _stopsGrid.Columns.Add(new DataGridTextColumn { Header = "STT", Binding = new System.Windows.Data.Binding(nameof(StopRow.SequenceNumber)), Width = 50 });
-        _stopsGrid.Columns.Add(new DataGridTextColumn { Header = "Loại", Binding = new System.Windows.Data.Binding(nameof(StopRow.StopType)), Width = 85 });
+        _stopsGrid.Columns.Add(new DataGridComboBoxColumn
+        {
+            Header = "Loại", Width = 130, ItemsSource = RegularCustomerDialogStyle.StopTypes,
+            DisplayMemberPath = nameof(RegularCustomerDialogStyle.StopChoice.Label),
+            SelectedValuePath = nameof(RegularCustomerDialogStyle.StopChoice.Code),
+            SelectedValueBinding = new System.Windows.Data.Binding(nameof(StopRow.StopType)),
+            EditingElementStyle = choiceStyle
+        });
         _stopsGrid.Columns.Add(new DataGridTextColumn { Header = "Địa chỉ", Binding = new System.Windows.Data.Binding(nameof(StopRow.Address)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-        _stopsGrid.Columns.Add(new DataGridTextColumn { Header = "Bốc/dỡ", Binding = new System.Windows.Data.Binding(nameof(StopRow.HandlingProvider)), Width = 95 });
+        _stopsGrid.Columns.Add(new DataGridComboBoxColumn
+        {
+            Header = "Bốc/dỡ", Width = 180, ItemsSource = HandlingProviderLabels.Choices,
+            DisplayMemberPath = nameof(HandlingProviderChoice.Label), SelectedValuePath = nameof(HandlingProviderChoice.Code),
+            SelectedValueBinding = new System.Windows.Data.Binding(nameof(StopRow.HandlingProvider)),
+            EditingElementStyle = choiceStyle
+        });
         _stopsGrid.Columns.Add(new DataGridTextColumn { Header = "Liên hệ", Binding = new System.Windows.Data.Binding(nameof(StopRow.ContactName)), Width = 120 });
 
         _lotsGrid.ItemsSource = _lots;
         _lotsGrid.Columns.Add(new DataGridTextColumn { Header = "Tên hàng", Binding = new System.Windows.Data.Binding(nameof(LotRow.CargoName)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-        _lotsGrid.Columns.Add(new DataGridTextColumn { Header = "Đơn vị", Binding = new System.Windows.Data.Binding(nameof(LotRow.Unit)), Width = 80 });
+        _lotsGrid.Columns.Add(new DataGridTextColumn { Header = "Đơn vị", Binding = new System.Windows.Data.Binding(nameof(LotRow.UnitLabel)), Width = 80 });
         _lotsGrid.Columns.Add(new DataGridTextColumn { Header = "SL", Binding = new System.Windows.Data.Binding(nameof(LotRow.Quantity)), Width = 75 });
         _lotsGrid.Columns.Add(new DataGridTextColumn { Header = "Khối lượng (kg)", Binding = new System.Windows.Data.Binding(nameof(LotRow.WeightKg)), Width = 120 });
 
@@ -145,6 +173,10 @@ internal sealed class OrderTemplateEditorWindow : Window
 
         var addLot = new Button { Content = "+ Thêm lô hàng (kg)", Height = 32, Margin = new Thickness(0, 0, 6, 4), Padding = new Thickness(10, 0, 10, 0) };
         var removeLot = new Button { Content = "Xóa lô", Height = 32, Margin = new Thickness(0, 0, 6, 4), Padding = new Thickness(10, 0, 10, 0) };
+        foreach (var button in new[] { addPickupFromSaved, addDeliveryFromSaved, addStopMap, addLot })
+            RegularCustomerDialogStyle.Button(button, "Add24");
+        foreach (var button in new[] { removeStop, removeLot })
+            RegularCustomerDialogStyle.Button(button, "Delete24");
         addLot.Click += AddLot_Click;
         removeLot.Click += (_, _) => { if (_lotsGrid.SelectedItem is LotRow r) _lots.Remove(r); };
 
@@ -167,7 +199,7 @@ internal sealed class OrderTemplateEditorWindow : Window
         form.Children.Add(_useFrameworkCheck);
         form.Children.Add(new TextBlock { Text = "Ghi chú mẫu" });
         form.Children.Add(_noteBox);
-        form.Children.Add(new TextBlock { Text = "Điểm dừng (tất cả PICKUP phải đứng trước DELIVERY)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
+        form.Children.Add(new TextBlock { Text = "Điểm dừng (xếp điểm lấy trước điểm giao)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
         form.Children.Add(stopBar);
         form.Children.Add(_stopsGrid);
         form.Children.Add(new TextBlock { Text = "Lô hàng (chỉ tính theo khối lượng kg)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
@@ -176,7 +208,9 @@ internal sealed class OrderTemplateEditorWindow : Window
         form.Children.Add(_errorText);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        buttons.Children.Add(new Button { Content = "Hủy", Width = 86, Height = 36, Margin = new Thickness(0, 0, 8, 0), IsCancel = true });
+        var cancelButton = new Button { Content = "Hủy", Width = 86, Height = 36, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        RegularCustomerDialogStyle.Button(cancelButton, "Dismiss24");
+        buttons.Children.Add(cancelButton);
         Closing += (_, args) => { if (_saving) args.Cancel = true; };
         _saveButton.Click += Save_Click;
         buttons.Children.Add(_saveButton);
@@ -214,7 +248,9 @@ internal sealed class OrderTemplateEditorWindow : Window
 
         var combo = new ComboBox { ItemsSource = _addresses, DisplayMemberPath = "Label", SelectedIndex = 0, Height = 34, Margin = new Thickness(0, 8, 0, 12) };
         var ok = new Button { Content = "Chọn", Width = 84, Height = 34, IsDefault = true };
-        var dlg = new Window { Title = $"Chọn địa chỉ {stopType}", Width = 380, Height = 170, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this };
+        var dlg = new Window { Title = $"Chọn địa chỉ · {RegularCustomerDialogStyle.StopLabel(stopType)}", Width = 380, Height = 170, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this };
+        RegularCustomerDialogStyle.Apply(dlg, combo);
+        RegularCustomerDialogStyle.Button(ok, "Checkmark24", primary: true);
         ok.Click += (_, _) => dlg.DialogResult = true;
         var sp = new StackPanel { Margin = new Thickness(16) };
         sp.Children.Add(new TextBlock { Text = "Chọn từ sổ địa chỉ đã xác nhận bản đồ:" });
@@ -275,19 +311,31 @@ internal sealed class OrderTemplateEditorWindow : Window
 
     private bool PromptStopDetails(StopRow row)
     {
-        var typeCombo = new ComboBox { ItemsSource = new[] { "PICKUP", "DELIVERY" }, SelectedItem = row.StopType, Height = 34 };
+        var typeCombo = new ComboBox
+        {
+            ItemsSource = RegularCustomerDialogStyle.StopTypes, Height = 34,
+            DisplayMemberPath = nameof(RegularCustomerDialogStyle.StopChoice.Label),
+            SelectedValuePath = nameof(RegularCustomerDialogStyle.StopChoice.Code), SelectedValue = row.StopType
+        };
         var nameBox = new TextBox { Height = 34, Text = row.ContactName, VerticalContentAlignment = VerticalAlignment.Center };
         var phoneBox = new TextBox { Height = 34, Text = row.ContactPhone, VerticalContentAlignment = VerticalAlignment.Center };
-        var handlingCombo = new ComboBox { ItemsSource = new[] { "CUSTOMER", "COMPANY" }, SelectedIndex = -1, Height = 34 };
+        var handlingCombo = new ComboBox
+        {
+            ItemsSource = HandlingProviderLabels.Choices, SelectedIndex = -1, Height = 34,
+            DisplayMemberPath = nameof(HandlingProviderChoice.Label), SelectedValuePath = nameof(HandlingProviderChoice.Code)
+        };
         var err = new TextBlock { Foreground = System.Windows.Media.Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         var ok = new Button { Content = "Xác nhận", Width = 92, Height = 34, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
         var cancel = new Button { Content = "Hủy", Width = 78, Height = 34, IsCancel = true };
         var dlg = new Window { Title = "Thông tin điểm dừng từ bản đồ", Width = 420, Height = 360, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this };
+        RegularCustomerDialogStyle.Apply(dlg, typeCombo, handlingCombo);
+        RegularCustomerDialogStyle.Button(ok, "Checkmark24", primary: true);
+        RegularCustomerDialogStyle.Button(cancel, "Dismiss24");
         ok.Click += (_, _) =>
         {
             if (nameBox.Text.Trim().Length < 2) { err.Text = "Vui lòng nhập tên người liên hệ hợp lệ (tối thiểu 2 ký tự)."; return; }
             if (phoneBox.Text.Trim().Length < 8) { err.Text = "Vui lòng nhập số điện thoại liên hệ thực tế."; return; }
-            if (handlingCombo.SelectedItem is not string) { err.Text = "Vui lòng chọn rõ bên bốc/dỡ (CUSTOMER hoặc COMPANY)."; return; }
+            if (handlingCombo.SelectedValue is not string) { err.Text = "Vui lòng chọn bên bốc/dỡ."; return; }
             dlg.DialogResult = true;
         };
         var sp = new StackPanel { Margin = new Thickness(16) };
@@ -307,10 +355,10 @@ internal sealed class OrderTemplateEditorWindow : Window
         sp.Children.Add(btns);
         dlg.Content = sp;
         if (dlg.ShowDialog() != true) return false;
-        row.StopType = (typeCombo.SelectedItem as string) ?? "PICKUP";
+        row.StopType = (typeCombo.SelectedValue as string) ?? "PICKUP";
         row.ContactName = nameBox.Text.Trim();
         row.ContactPhone = phoneBox.Text.Trim();
-        row.HandlingProvider = (handlingCombo.SelectedItem as string)!;
+        row.HandlingProvider = (handlingCombo.SelectedValue as string)!;
         return true;
     }
 
@@ -320,20 +368,24 @@ internal sealed class OrderTemplateEditorWindow : Window
         var deliveries = _stops.Where(s => s.StopType == "DELIVERY").ToList();
         if (pickups.Count == 0 || deliveries.Count == 0)
         {
-            _errorText.Text = "Hãy thêm ít nhất 1 điểm PICKUP và 1 điểm DELIVERY trước khi thêm lô hàng.";
+            _errorText.Text = "Hãy thêm ít nhất một điểm lấy hàng và một điểm giao hàng trước khi thêm lô.";
             return;
         }
 
         var pCombo = new ComboBox { ItemsSource = pickups, DisplayMemberPath = nameof(StopRow.DisplayLabel), SelectedIndex = 0, Height = 34 };
         var dCombo = new ComboBox { ItemsSource = deliveries, DisplayMemberPath = nameof(StopRow.DisplayLabel), SelectedIndex = 0, Height = 34 };
         var nameBox = new TextBox { Height = 34, Text = "Hàng hóa mẫu", VerticalContentAlignment = VerticalAlignment.Center };
-        var unitBox = new TextBox { Height = 34, Text = "BOX", VerticalContentAlignment = VerticalAlignment.Center };
+        var lot = new LotRow();
+        var unitBox = new TextBox { Height = 34, Text = lot.UnitLabel, VerticalContentAlignment = VerticalAlignment.Center };
         var qtyBox = new TextBox { Height = 34, Text = "1", VerticalContentAlignment = VerticalAlignment.Center };
         var weightBox = new TextBox { Height = 34, Text = "10", VerticalContentAlignment = VerticalAlignment.Center };
         var err = new TextBlock { Foreground = System.Windows.Media.Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         var ok = new Button { Content = "Thêm lô", Width = 92, Height = 34, IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
         var cancel = new Button { Content = "Hủy", Width = 78, Height = 34, IsCancel = true };
         var dlg = new Window { Title = "Thêm lô hàng (chỉ tính kg)", Width = 440, Height = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this };
+        RegularCustomerDialogStyle.Apply(dlg, pCombo, dCombo);
+        RegularCustomerDialogStyle.Button(ok, "Add24", primary: true);
+        RegularCustomerDialogStyle.Button(cancel, "Dismiss24");
         decimal qty = 1m, weight = 10m;
         ok.Click += (_, _) =>
         {
@@ -364,15 +416,13 @@ internal sealed class OrderTemplateEditorWindow : Window
         dlg.Content = new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         if (dlg.ShowDialog() != true) return;
 
-        _lots.Add(new LotRow
-        {
-            PickupStopKey = ((StopRow)pCombo.SelectedItem).ClientKey,
-            DeliveryStopKey = ((StopRow)dCombo.SelectedItem).ClientKey,
-            CargoName = nameBox.Text.Trim(),
-            Unit = unitBox.Text.Trim(),
-            Quantity = qty,
-            WeightKg = weight
-        });
+        lot.PickupStopKey = ((StopRow)pCombo.SelectedItem).ClientKey;
+        lot.DeliveryStopKey = ((StopRow)dCombo.SelectedItem).ClientKey;
+        lot.CargoName = nameBox.Text.Trim();
+        lot.UnitLabel = unitBox.Text.Trim();
+        lot.Quantity = qty;
+        lot.WeightKg = weight;
+        _lots.Add(lot);
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -382,7 +432,7 @@ internal sealed class OrderTemplateEditorWindow : Window
 
         if (_stops.Count < 2 || _lots.Count < 1)
         {
-            _errorText.Text = "Mẫu cần ít nhất 2 điểm dừng (PICKUP/DELIVERY) và 1 lô hàng.";
+            _errorText.Text = "Mẫu cần ít nhất hai điểm dừng lấy/giao và một lô hàng.";
             return;
         }
 
@@ -390,7 +440,7 @@ internal sealed class OrderTemplateEditorWindow : Window
         var deliveries = _stops.Where(s => s.StopType == "DELIVERY").ToList();
         if (pickups.Count == 0 || deliveries.Count == 0 || pickups.Max(s => s.SequenceNumber) >= deliveries.Min(s => s.SequenceNumber))
         {
-            _errorText.Text = "Tất cả điểm lấy hàng (PICKUP) phải có thứ tự trước điểm giao hàng (DELIVERY).";
+            _errorText.Text = "Tất cả điểm lấy hàng phải có thứ tự trước điểm giao hàng.";
             return;
         }
 

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
+using Logistics.Contracts.Quotations;
 using Logistics.Contracts.RegularCustomers;
 using Logistics.Contracts.TransportRequests;
 
@@ -32,7 +33,7 @@ internal sealed class SavedAddressEditorWindow : Window
     private readonly ComboBox _stopTypeCombo = new() { Height = 34 };
     private readonly TextBox _noteBox = new() { Height = 64, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _errorText = new() { Foreground = System.Windows.Media.Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly Button _saveButton = new() { Content = "Lưu", Width = 110, Height = 36, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB)), Foreground = System.Windows.Media.Brushes.White, BorderThickness = new Thickness(0) };
+    private readonly Button _saveButton = new() { Content = "Lưu", Width = 110, Height = 36 };
 
     public bool OutcomeUnknown { get; private set; }
     public SavedAddressResponse? SavedAddress { get; private set; }
@@ -54,10 +55,16 @@ internal sealed class SavedAddressEditorWindow : Window
         Width = 540;
         Height = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0xF7, 0xFB));
+        RegularCustomerDialogStyle.Apply(this, _handlingCombo, _stopTypeCombo);
+        RegularCustomerDialogStyle.Button(_saveButton, "Checkmark24", primary: true);
 
-        _handlingCombo.ItemsSource = new[] { "CUSTOMER", "COMPANY" };
-        _stopTypeCombo.ItemsSource = new[] { "", "PICKUP", "DELIVERY" };
+        _handlingCombo.ItemsSource = HandlingProviderLabels.Choices;
+        _handlingCombo.DisplayMemberPath = nameof(HandlingProviderChoice.Label);
+        _handlingCombo.SelectedValuePath = nameof(HandlingProviderChoice.Code);
+        RegularCustomerDialogStyle.StopChoice[] stopChoices = [new("", "Không đặt mặc định"), .. RegularCustomerDialogStyle.StopTypes];
+        _stopTypeCombo.ItemsSource = stopChoices;
+        _stopTypeCombo.DisplayMemberPath = nameof(RegularCustomerDialogStyle.StopChoice.Label);
+        _stopTypeCombo.SelectedValuePath = nameof(RegularCustomerDialogStyle.StopChoice.Code);
 
         if (existing is not null)
         {
@@ -68,8 +75,8 @@ internal sealed class SavedAddressEditorWindow : Window
             _longitude = existing.Longitude;
             _contactNameBox.Text = existing.ContactName;
             _contactPhoneBox.Text = existing.ContactPhone;
-            _handlingCombo.SelectedItem = existing.DefaultHandlingProvider;
-            _stopTypeCombo.SelectedItem = existing.DefaultStopType ?? "";
+            _handlingCombo.SelectedValue = existing.DefaultHandlingProvider;
+            _stopTypeCombo.SelectedValue = existing.DefaultStopType ?? "";
             _noteBox.Text = existing.Note ?? "";
             _coordText.Text = $"Tọa độ hiện tại: {existing.Latitude:0.######}, {existing.Longitude:0.######} (cần xác nhận lại bản đồ trước khi lưu sửa đổi).";
             _suppressAddressClear = false;
@@ -89,6 +96,7 @@ internal sealed class SavedAddressEditorWindow : Window
         };
 
         var mapButton = new Button { Content = "Chọn trên bản đồ", Height = 34, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(8, 0, 0, 0) };
+        RegularCustomerDialogStyle.Button(mapButton, "Location24");
         mapButton.Click += PickMap_Click;
 
         var addrRow = new DockPanel();
@@ -116,7 +124,9 @@ internal sealed class SavedAddressEditorWindow : Window
         form.Children.Add(_errorText);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        buttons.Children.Add(new Button { Content = "Hủy", Width = 86, Height = 36, Margin = new Thickness(0, 0, 8, 0), IsCancel = true });
+        var cancelButton = new Button { Content = "Hủy", Width = 86, Height = 36, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        RegularCustomerDialogStyle.Button(cancelButton, "Dismiss24");
+        buttons.Children.Add(cancelButton);
         Closing += (_, args) => { if (_saving) args.Cancel = true; };
         _saveButton.Click += Save_Click;
         buttons.Children.Add(_saveButton);
@@ -181,7 +191,7 @@ internal sealed class SavedAddressEditorWindow : Window
         _saveButton.IsEnabled = false;
         try
         {
-            var stopType = _stopTypeCombo.SelectedItem as string;
+            var stopType = _stopTypeCombo.SelectedValue as string;
             var request = new UpsertSavedAddressRequest
             {
                 ClientKey = _clientKey,
@@ -192,7 +202,7 @@ internal sealed class SavedAddressEditorWindow : Window
                 LocationConfirmationToken = _locationToken,
                 DefaultContactName = _contactNameBox.Text.Trim(),
                 DefaultContactPhone = _contactPhoneBox.Text.Trim(),
-                DefaultHandlingProvider = (_handlingCombo.SelectedItem as string) ?? "CUSTOMER",
+                DefaultHandlingProvider = (_handlingCombo.SelectedValue as string) ?? "CUSTOMER",
                 DefaultStopType = string.IsNullOrWhiteSpace(stopType) ? null : stopType,
                 Note = string.IsNullOrWhiteSpace(_noteBox.Text) ? null : _noteBox.Text.Trim(),
                 RowVersion = _existing?.RowVersion

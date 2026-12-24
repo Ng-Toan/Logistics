@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services;
 using Logistics.Contracts.Trips;
 
@@ -11,9 +12,13 @@ internal sealed class RedeliveryRecordsPanel:UserControl
     private readonly ITripApiClient api;
     private readonly Action<RedeliverySaved,RedeliveryRecord> open;
     private readonly DataGrid grid=new(){Name="RedeliveryRecordsGrid",AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
-    private readonly TextBox search=new(){Name="RedeliveryRecordsSearch",MinWidth=240};
+    private readonly FluentSearchBox search = new()
+    {
+        Name = "RedeliveryRecordsSearch", MinWidth = 240, MinHeight = 36, ClearButtonEnabled = true,
+        PlaceholderText = "Tìm hồ sơ, yêu cầu, khách hàng hoặc chuyến"
+    };
     private sealed record StatusChoice(string Code,string Label);
-    private readonly ComboBox status=new(){DisplayMemberPath="Label",SelectedValuePath="Code",ItemsSource=new[]{"","Draft","ReadyForDispatch","Dispatched","InProgress","Completed","Closed","Cancelled"}.Select(code=>new StatusChoice(code,code==""?"Tất cả":RedeliveryPresentation.RequestStatus(code))).ToArray(),SelectedIndex=0};
+    private readonly ComboBox status=new(){MinWidth=170,DisplayMemberPath="Label",SelectedValuePath="Code",ItemsSource=new[]{"","Draft","ReadyForDispatch","Dispatched","InProgress","Completed","Closed","Cancelled"}.Select(code=>new StatusChoice(code,code==""?"Tất cả trạng thái":RedeliveryPresentation.RequestStatus(code))).ToArray(),SelectedIndex=0};
     private sealed class StatusText(bool trip):IValueConverter
     {
         public object Convert(object value,Type targetType,object parameter,System.Globalization.CultureInfo culture)=>trip?Logistics.Admin.Wpf.ViewModels.TripPresentation.Status(value?.ToString()??""):RedeliveryPresentation.RequestStatus(value?.ToString()??"");
@@ -26,10 +31,20 @@ internal sealed class RedeliveryRecordsPanel:UserControl
     public RedeliveryRecordsPanel(ITripApiClient api,Action<RedeliverySaved,RedeliveryRecord> open)
     {
         this.api=api;this.open=open;
-        var body=new DockPanel{Margin=new Thickness(20)};Content=body;
+        RedeliveryUi.Resources(Resources);
+        grid.SetResourceReference(StyleProperty, "WorkspaceDataGrid");
+        status.SetResourceReference(StyleProperty, "WorkspaceChoiceFilter");
+        search.SetResourceReference(StyleProperty, typeof(global::Wpf.Ui.Controls.TextBox));
+        var body=new DockPanel{Margin=new Thickness(0,12,0,0)};Content=body;
         var tools=new StackPanel();DockPanel.SetDock(tools,Dock.Top);body.Children.Add(tools);
-        tools.Children.Add(RedeliveryUi.Text("Hồ sơ giao bổ sung — gồm cả hồ sơ đã hoàn thành/hủy hoặc đã dùng hết nguồn",18,true));
-        tools.Children.Add(RedeliveryUi.Text("Tìm mã hồ sơ, yêu cầu gốc/cha, khách hàng hoặc chuyến"));tools.Children.Add(search);tools.Children.Add(status);
+        var filters = new Grid();
+        filters.ColumnDefinitions.Add(new ColumnDefinition());
+        filters.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        search.Margin = new Thickness(0, 0, 12, 0);
+        Grid.SetColumn(status, 1);
+        filters.Children.Add(search);
+        filters.Children.Add(status);
+        tools.Children.Add(RedeliveryUi.Card(filters));
         var actions=new WrapPanel();tools.Children.Add(actions);
         actions.Children.Add(RedeliveryUi.Button("Làm mới hồ sơ",async()=>await Reload()));
         actions.Children.Add(RedeliveryUi.Button("Mở hồ sơ giao bổ sung",async()=>await Open()));
@@ -37,8 +52,19 @@ internal sealed class RedeliveryRecordsPanel:UserControl
         actions.Children.Add(RedeliveryUi.Button("Mở chuyến nguồn",()=>{if(grid.SelectedItem is RedeliveryRecord{SourceTripId:{} id})new TripDetailWindow(api,id,true){Owner=Window.GetWindow(this)}.Show();}));
         actions.Children.Add(RedeliveryUi.Button("Mở chuyến bổ sung",()=>{if(grid.SelectedItem is RedeliveryRecord{TripId:{} id})new TripDetailWindow(api,id,true){Owner=Window.GetWindow(this)}.Show();}));
         tools.Children.Add(message);
-        foreach(var (title,path) in new[]{("Hồ sơ",nameof(RedeliveryRecord.RequestCode)),("Giao bổ sung cho yêu cầu gốc",nameof(RedeliveryRecord.RootRequestCode)),("Khách hàng",nameof(RedeliveryRecord.Customer)),("Cha trực tiếp",nameof(RedeliveryRecord.ParentRequestCode)),("Chuyến nguồn",nameof(RedeliveryRecord.SourceTripCode)),("Trạng thái hồ sơ",nameof(RedeliveryRecord.Status)),("Chuyến bổ sung",nameof(RedeliveryRecord.TripCode)),("Trạng thái chuyến",nameof(RedeliveryRecord.TripStatus))})
-            grid.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(path){Converter=path==nameof(RedeliveryRecord.Status)?new StatusText(false):path==nameof(RedeliveryRecord.TripStatus)?new StatusText(true):null},Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
+        var statusStyle = (Style)FindResource("WorkspaceStatusPill");
+        foreach (var (title, path) in new[] { ("Hồ sơ", nameof(RedeliveryRecord.RequestCode)), ("Giao bổ sung cho yêu cầu gốc", nameof(RedeliveryRecord.RootRequestCode)), ("Khách hàng", nameof(RedeliveryRecord.Customer)), ("Cha trực tiếp", nameof(RedeliveryRecord.ParentRequestCode)), ("Chuyến nguồn", nameof(RedeliveryRecord.SourceTripCode)), ("Trạng thái hồ sơ", nameof(RedeliveryRecord.Status)), ("Chuyến bổ sung", nameof(RedeliveryRecord.TripCode)), ("Trạng thái chuyến", nameof(RedeliveryRecord.TripStatus)) })
+        {
+            var hasStatus = path is nameof(RedeliveryRecord.Status) or nameof(RedeliveryRecord.TripStatus);
+            var column = new DataGridTextColumn
+            {
+                Header = title,
+                Binding = new Binding(path) { Converter = hasStatus ? new StatusText(path == nameof(RedeliveryRecord.TripStatus)) : null },
+                Width = new DataGridLength(1, DataGridLengthUnitType.Star)
+            };
+            if (hasStatus) column.ElementStyle = statusStyle;
+            grid.Columns.Add(column);
+        }
         body.Children.Add(grid);grid.MouseDoubleClick+=async(_,_)=>await Open();
         search.TextChanged+=(_,_)=>Filter();status.SelectionChanged+=(_,_)=>Filter();
         Loaded+=async(_,_)=>{if(lifetime!=null)return;lifetime=new();await Reload();};

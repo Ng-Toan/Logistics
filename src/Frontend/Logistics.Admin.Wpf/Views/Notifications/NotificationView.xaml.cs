@@ -39,7 +39,14 @@ public partial class NotificationView : UserControl
         await SettingsRefreshInterval.ApplyAsync(_timer,token);
     }
     private async void ApplyFilters_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.ApplyFiltersAsync);
-    private async void Reload_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.RefreshAsync);
+    private async void Reload_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.RefreshCurrentAsync);
+    private async void KindFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_lifetime == null || !ReferenceEquals(e.OriginalSource, KindFilter)) return;
+        if (KindFilter.SelectedValue is not string kind) return;
+        _viewModel.SelectedKind = kind;
+        await WithLifetime(_viewModel.ApplyFiltersAsync);
+    }
     private async void Previous_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.PreviousAsync);
     private async void Next_Click(object sender, RoutedEventArgs e) => await WithLifetime(_viewModel.NextAsync);
     private async void Search_KeyDown(object sender, KeyEventArgs e)

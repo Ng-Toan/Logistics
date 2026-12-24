@@ -9,3 +9,7 @@ public class FluentShellWindow : global::Wpf.Ui.Controls.FluentWindow
 public class FluentSearchBox : global::Wpf.Ui.Controls.TextBox
 {
 }
+
+public class FluentPasswordBox : global::Wpf.Ui.Controls.PasswordBox
+{
+}

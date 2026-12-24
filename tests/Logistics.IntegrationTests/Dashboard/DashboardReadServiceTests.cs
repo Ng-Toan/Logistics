@@ -211,6 +211,47 @@ public sealed class DashboardInsightsTests
     }
 
     [Theory]
+    [InlineData(true, 285000)]
+    [InlineData(false, null)]
+    public async Task CompletedValueUsesFrozenFrameworkAmountOnlyWithMatchingFulfillment(bool matchingAgreement, int? expected)
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var standard = SeedTrip(db, 1, Now.AddHours(-2), TripStatus.Completed);
+        standard.CompletedAt = Now.AddMinutes(-30);
+        ContractFor(db, standard, 1, 200000);
+        var regular = SeedTrip(db, 2, Now.AddHours(-1), TripStatus.Completed);
+        regular.CompletedAt = Now.AddMinutes(-10);
+        var root = db.TransportRequests.Local.Single(r => r.Id == regular.RequestId);
+        root.Status = TransportRequestStatus.Closed;
+        root.FrameworkAgreementId = 27;
+        root.AgreedTotalAmount = 85000m;
+        var evidence = new Evidence
+        {
+            Items =
+            {
+                [standard.RequestId] = Fulfilled(standard.RequestId, 1, standard.Id),
+                [regular.RequestId] = Fulfilled(regular.RequestId, 0, regular.Id) with
+                {
+                    RootStatus = "CLOSED", RootExpectedStatus = "CLOSED",
+                    CurrentContractId = null, CurrentContractActive = false,
+                    FrameworkAgreementId = matchingAgreement ? 27 : 28,
+                    FrameworkSettlementReady = true, AgreedTotalAmount = 85000m
+                }
+            }
+        };
+        await db.SaveChangesAsync();
+
+        var result = await new DashboardInsightsReader(db, evidence).ReadAsync(Now, Today, [], default);
+
+        Assert.Equal((decimal?)expected, result.CompletedValueToday);
+        Assert.Equal(matchingAgreement ? 285000m : 200000m, result.DailyValues[^1].Amount);
+        if (matchingAgreement)
+            Assert.Empty(result.FinanceExclusions);
+        else
+            Assert.Equal("FrameworkAgreementNeedsReview", Assert.Single(result.FinanceExclusions).Reason);
+    }
+
+    [Theory]
     [InlineData("missing-evidence")]
     [InlineData("pending-reconciliation")]
     [InlineData("missing-date")]

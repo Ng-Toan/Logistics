@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Services.Maps;
 using Logistics.Admin.Wpf.ViewModels;
 using Logistics.Contracts.Realtime;
@@ -27,7 +28,11 @@ public sealed class SimulationMonitoringView : UserControl
     private readonly StackPanel detail=new(){Margin=new(16)},toolbar=new(){Orientation=Orientation.Horizontal};
     private readonly TextBlock status=new(){Text="Đang lấy capability…",Margin=new(12,4,12,4),TextWrapping=TextWrapping.Wrap};
     private readonly TextBlock mapStatus=new(){TextWrapping=TextWrapping.Wrap,Margin=new(12,4,12,4)};
-    private readonly TextBox search=new(){Width=260,MinHeight=38,VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Tìm tên/mã tài xế, mã chuyến"};
+    private readonly FluentSearchBox search = new()
+    {
+        Width = 260, Height = 36, VerticalContentAlignment = VerticalAlignment.Center,
+        PlaceholderText = "Tên hoặc mã tài xế, mã chuyến", ClearButtonEnabled = true
+    };
     private readonly Dictionary<string,Button> filters=[];
     private readonly Dictionary<string,TextBlock> filterCounts=[];
     private readonly Button follow=new(){Content="Bám theo tài xế"};
@@ -40,7 +45,8 @@ public sealed class SimulationMonitoringView : UserControl
         public static EvidenceContext From(SimulationDriver row)=>new(row.DriverId,row.TripId,row.Context,row.ContextStartedAt);
     }
     private RealtimeTrackingClient? realtime;
-    private WebView2? browser;private MapBrowserHost? map;
+    private WebView2CompositionControl? browser;
+    private MapBrowserHost? map;
     private SimulationDetail? selectedDetail;
     private TextBlock? detailGps;
     private bool loading,listRendering,following,enabled,initialFit;
@@ -53,7 +59,10 @@ public sealed class SimulationMonitoringView : UserControl
         Func<RealtimeTrackingClient>? realtimeFactory=null,TimeProvider? clock=null)
     {
         this.api=api;this.session=session;this.tiles=tiles;this.realtimeFactory=realtimeFactory;state=new(clock??TimeProvider.System);
+        Resources.MergedDictionaries.Add(new global::Wpf.Ui.Markup.ThemesDictionary { Theme = global::Wpf.Ui.Appearance.ApplicationTheme.Light });
+        Resources.MergedDictionaries.Add(new global::Wpf.Ui.Markup.ControlsDictionary());
         Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/Logistics.Admin.Wpf;component/Resources/FluentWorkspace.xaml")});
+        search.SetResourceReference(StyleProperty, typeof(global::Wpf.Ui.Controls.TextBox));
         follow.SetResourceReference(StyleProperty,"WorkspaceToolbarButton");
         follow.Tag=global::Wpf.Ui.Controls.SymbolRegular.MyLocation24;
         follow.MinHeight=38;follow.Padding=new(12,0,12,0);follow.Margin=new(0,0,8,6);
@@ -71,7 +80,13 @@ public sealed class SimulationMonitoringView : UserControl
             ("Stale","GPS quá cũ","WifiWarning24","#BF3038","#FFF0F1")})
         {
             var b=StatusChip(key,label,icon,accent,tint);
-            b.Click+=(_,_)=>{if(key=="All"){if(state.Filter=="All")leftColumn.Width=leftColumn.Width.Value==0?new(290):new(0);else leftColumn.Width=new(290);}state.Filter=key;RenderRows();};
+            b.Click += (_, _) =>
+            {
+                leftColumn.Width = key == "All" && state.Filter == "All" && leftColumn.Width.Value > 0
+                    ? new GridLength(0) : new GridLength(290);
+                state.Filter = key;
+                RenderRows();
+            };
             filters[key]=b;statusFilters.Children.Add(b);
         }
         var controls=new WrapPanel{VerticalAlignment=VerticalAlignment.Bottom};top.Children.Add(controls);
@@ -119,7 +134,37 @@ public sealed class SimulationMonitoringView : UserControl
         lifetime?.Cancel();selection?.Cancel();lifetime?.Dispose();lifetime=null;selection?.Dispose();selection=null;selectionRevision++;
         SetEvidenceContext(null);
         if(realtime!=null){realtime.LocationReceived-=OnLocation;realtime.ConnectionChanged-=OnConnection;await realtime.DisposeAsync();realtime=null;}
-        map?.Dispose();map=null;if(browser!=null)canvas.Children.Remove(browser);browser=null;loading=false;
+        DisposeMap();
+        loading = false;
+    }
+    private void DisposeMap()
+    {
+        if (browser != null) canvas.Children.Remove(browser);
+        if (map != null) map.Dispose();
+        else browser?.Dispose();
+        map = null;
+        browser = null;
+    }
+
+    private async Task InitializeMapAsync(CancellationToken token)
+    {
+        try
+        {
+            // Composition lets WPF render the profile overlay over the map. The capture surface must stay nonzero.
+            browser = new WebView2CompositionControl { MinWidth = 1, MinHeight = 1 };
+            Grid.SetColumn(browser, 1);
+            canvas.Children.Add(browser);
+            map = new MapBrowserHost(browser, tiles, text => mapStatus.Text = text, _ => { },
+                text => mapStatus.Text = text, OnMapMessage);
+            browser.ApplyTemplate();
+            await map.InitializeAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (token.IsCancellationRequested) return;
+            DisposeMap();
+            mapStatus.Text = "Không khởi tạo được bản đồ. Bấm Làm mới để thử lại.";
+        }
     }
     private async Task DisableAsync(string reason)
     {await StopAsync();state.Clear();drivers.Items.Clear();detail.Children.Clear();status.Text=reason;}
@@ -135,10 +180,11 @@ public sealed class SimulationMonitoringView : UserControl
             SetEvidenceContext(state.Selected);
             if(state.SelectedId==null){selectedDetail=null;routeFingerprint=null;detail.Children.Clear();routeRevision++;}
             RenderRows();
-            if(browser==null){
-                browser=new WebView2();Grid.SetColumn(browser,1);canvas.Children.Add(browser);
-                map=new MapBrowserHost(browser,tiles,s=>mapStatus.Text=s,_=>{},s=>mapStatus.Text=s,OnMapMessage);await map.InitializeAsync();
-                if(token.IsCancellationRequested)return;RenderMap();
+            if (browser == null)
+            {
+                await InitializeMapAsync(token);
+                if (token.IsCancellationRequested) return;
+                RenderMap();
             }
             if(poll==null){poll=new DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};poll.Tick+=async(_,_)=>await RefreshAsync();poll.Start();}
             if(realtime==null&&realtimeFactory!=null){realtime=realtimeFactory();realtime.LocationReceived+=OnLocation;realtime.ConnectionChanged+=OnConnection;}

@@ -1,6 +1,5 @@
 @Logistics.Api_HostAddress = https://localhost:7202
 
-GET {{Logistics.Api_HostAddress}}/weatherforecast/
-Accept: application/json
+GET {{Logistics.Api_HostAddress}}/health
 
 ###

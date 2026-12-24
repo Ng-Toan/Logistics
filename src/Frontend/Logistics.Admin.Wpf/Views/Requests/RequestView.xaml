@@ -292,6 +292,7 @@
                                     Command="{Binding SearchCommand}"/>
 						<controls:FluentSearchBox x:Name="RequestSearchBox" PlaceholderText="Nhập mã yêu cầu hoặc tên khách hàng" Height="36"
                                  PreviewKeyDown="RequestSearch_PreviewKeyDown"
+                                 TextChanged="RequestSearch_TextChanged"
                                  Style="{DynamicResource {x:Type ui:TextBox}}"
                                  AutomationProperties.Name="Tìm mã yêu cầu hoặc tên khách hàng" ClearButtonEnabled="True"
                                  Padding="10,0"

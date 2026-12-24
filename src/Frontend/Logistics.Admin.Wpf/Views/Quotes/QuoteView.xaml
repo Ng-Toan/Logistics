@@ -42,7 +42,7 @@
                     <DockPanel>
                         <Button x:Name="SearchQuotesButton" DockPanel.Dock="Right" Content="Tìm" Tag="Search24" Style="{StaticResource WorkspaceToolbarButton}"
                                 Height="36" Margin="8,0,0,0" Command="{Binding SearchCommand}"/>
-                        <controls:FluentSearchBox x:Name="QuoteSearchBox" Height="36" Padding="10,0" VerticalContentAlignment="Center" Style="{DynamicResource {x:Type ui:TextBox}}" ClearButtonEnabled="True" AutomationProperties.Name="Tìm báo giá, yêu cầu hoặc khách hàng" PlaceholderText="Nhập mã báo giá, mã yêu cầu hoặc tên khách hàng" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" KeyDown="Search_KeyDown" />
+                        <controls:FluentSearchBox x:Name="QuoteSearchBox" Height="36" Padding="10,0" VerticalContentAlignment="Center" Style="{DynamicResource {x:Type ui:TextBox}}" ClearButtonEnabled="True" AutomationProperties.Name="Tìm báo giá, yêu cầu hoặc khách hàng" PlaceholderText="Nhập mã báo giá, mã yêu cầu hoặc tên khách hàng" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" KeyDown="Search_KeyDown" TextChanged="Search_TextChanged" />
                     </DockPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="1">

@@ -34,15 +34,8 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
         if(contracts.Length==0)return [];
         var ids=contracts.Select(c=>c.Id).ToArray();
         var labels=await db.Contracts.AsNoTracking().Where(c=>ids.Contains(c.Id)).Select(c=>new{c.Id,RequestCode=c.Request.RequestCode,Customer=c.Request.Customer.CustomerName,Quotation=c.Quotation.QuotationNumber,Selected=db.CurrentContractRecords.Any(x=>x.ContractId==c.Id)}).ToDictionaryAsync(c=>c.Id,ct);
-        var paid = await db.PaymentTransactions.AsNoTracking()
-            .Where(p => p.ContractId != null
-                && ids.Contains(p.ContractId.Value)
-                && p.Status == PaymentStatus.Success
-                && p.AmountComparisonStatus == AmountComparisonStatus.Exact
-                && p.ExpectedAmount == p.PaidAmount
-                && p.PaidAt != null
-                && p.ProviderReference != null
-                && p.ProviderReference != "")
+        var paid = await FinalPaymentGateway.ValidReceipts(db.PaymentTransactions.AsNoTracking())
+            .Where(p => p.ContractId != null && ids.Contains(p.ContractId.Value))
             .GroupBy(p => p.ContractId!.Value)
             .Select(g => new { Id = g.Key, Amount = g.Sum(p => p.PaidAmount ?? 0) })
             .ToDictionaryAsync(p => p.Id, p => p.Amount, ct);
@@ -57,8 +50,15 @@ public sealed class ContractService(LogisticsDbContext db, ICurrentContractReade
     {
         if(page<1 || page>1_000_000 || search?.Length>250)throw new BadRequestException("Phân trang/từ khóa không hợp lệ.");
         await using var snapshot=await RequestFulfillmentService.ReadSnapshotAsync(db,ct);
-        var query=ScopedContracts();var text=search?.Trim();
-        if(!string.IsNullOrEmpty(text))query=query.Where(c=>c.ContractNumber.Contains(text)||c.Request.RequestCode.Contains(text)||c.Request.Customer.CustomerName.Contains(text));
+        var query = ScopedContracts();
+        var text = search?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(text))
+            query = db.Database.IsNpgsql()
+                ? query.Where(c => EF.Functions.Collate(c.ContractNumber, "pg_c_utf8").ToLower().Contains(text)
+                    || EF.Functions.Collate(c.Request.RequestCode, "pg_c_utf8").ToLower().Contains(text)
+                    || EF.Functions.Collate(c.Request.Customer.CustomerName, "pg_c_utf8").ToLower().Contains(text))
+                : query.Where(c => c.ContractNumber.ToLower().Contains(text)
+                    || c.Request.RequestCode.ToLower().Contains(text) || c.Request.Customer.CustomerName.ToLower().Contains(text));
         if (status?.StartsWith("REVIEW_", StringComparison.Ordinal) == true)
         {
             if (!Enum.TryParse<InternalReviewStatus>(status[7..], out var review) || !Enum.IsDefined(review))

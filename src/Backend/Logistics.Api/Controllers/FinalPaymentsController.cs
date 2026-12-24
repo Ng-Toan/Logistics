@@ -163,7 +163,7 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
             }).SingleAsync(ct);
             var history = await db.PaymentTransactions.Where(p => p.ContractId == id).OrderByDescending(p => p.Id)
                 .Select(p => new { p.Id, p.Purpose, p.Provider, p.Status, p.PaidAmount, p.ExpectedAmount, p.CreatedAt,
-                    p.PaidAt, p.ConfirmedByAccountId }).ToListAsync(ct);
+                    p.PaidAt, p.ConfirmedByAccountId, p.GatewayExpiresAt }).ToListAsync(ct);
             var providerEvents = await gateway.ReadManualSettlementEvents(id, ct);
             var emails = await db.Database.SqlQuery<MailHistory>($"""
                 SELECT recipient AS "Recipient",
@@ -175,7 +175,11 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                 """).ToListAsync(ct);
             var remaining = contract.TotalAmount - (await gateway.Paid(id, ct) ?? 0);
             var depositPaid = await gateway.Paid(id, ct, PaymentPurpose.Deposit) ?? 0;
+            var contractPending = history.FirstOrDefault(p => p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Pending);
+            var contractCheckoutExpired = contractPending != null
+                && gateway.IsExpiredCheckout(contractPending.Provider, contractPending.GatewayExpiresAt);
             var canRecordManual = evidence.CanAssessFinalCollection && remaining > 0 &&
+                (contractPending == null || contractCheckoutExpired) &&
                 !history.Any(p => p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Success);
             string? emailBlockedReason = null;
             if (evidence.CanAssessFinalCollection && remaining > 0)
@@ -212,6 +216,7 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                 remaining,
                 depositPaid,
                 canRecordManual,
+                outsidePaymentAttemptId = contractCheckoutExpired ? contractPending?.Id : null,
                 canSendEmail,
                 canCheckVnPay,
                 emailBlockedReason
@@ -455,6 +460,10 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                 var total = await db.Contracts.Where(c => c.Id == id).Select(c => c.TotalAmount).SingleAsync(ct);
                 var amount = total - (await gateway.Paid(id, ct) ?? 0);
                 if (amount <= 0) throw new ConflictException("Không còn số tiền phải thu.");
+                var pending = await db.PaymentTransactions.SingleOrDefaultAsync(p => p.ContractId == id
+                    && p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Pending, ct);
+                ValidateOutsidePaymentAttempt(pending, input.OutsidePaymentAttemptId);
+                // Keep the expired link's attempt queryable for LOG-34 reconciliation after manual settlement.
                 var confirmedAt = DateTimeOffset.UtcNow;
                 db.PaymentTransactions.Add(new()
                 {
@@ -478,7 +487,7 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                     EntityId = id,
                     CreatedAt = confirmedAt,
                     Description = "Admin xác nhận đã thực thu phần còn lại",
-                    Metadata = System.Text.Json.JsonSerializer.SerializeToDocument(new { root, contractId = id, input.CommandId, amount })
+                    Metadata = System.Text.Json.JsonSerializer.SerializeToDocument(new { root, contractId = id, input.CommandId, input.OutsidePaymentAttemptId, amount })
                 });
             }
             else
@@ -497,9 +506,7 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                 if (amount <= 0) throw new ConflictException("Không còn số tiền phải thu.");
                 var pending = await db.PaymentTransactions.SingleOrDefaultAsync(p => p.RequestId == root &&
                     p.ContractId == null && p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Pending, ct);
-                if (pending?.Id != input.OutsidePaymentAttemptId ||
-                    pending != null && !gateway.IsExpiredCheckout(pending.Provider, pending.GatewayExpiresAt))
-                    throw new ConflictException("Giao dịch VNPay đang chờ hoặc đã thay đổi. Hãy tải lại trước khi xác nhận thực thu ngoài kênh.");
+                ValidateOutsidePaymentAttempt(pending, input.OutsidePaymentAttemptId);
                 if (pending != null)
                 {
                     // Expiry describes the checkout URL only. A late IPN is still recorded by the gateway.
@@ -550,6 +557,13 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
             db.ChangeTracker.Clear();
             throw new ConflictException("Hồ sơ hoặc giao dịch thanh toán đang thay đổi đồng thời. Hãy tải lại trước khi xác nhận lại.", ex);
         }
+    }
+
+    private void ValidateOutsidePaymentAttempt(PaymentTransaction? pending, long? expectedAttemptId)
+    {
+        if (pending?.Id != expectedAttemptId ||
+            pending != null && !gateway.IsExpiredCheckout(pending.Provider, pending.GatewayExpiresAt))
+            throw new ConflictException("Giao dịch VNPay đang chờ hoặc đã thay đổi. Hãy tải lại trước khi xác nhận thực thu ngoài kênh.");
     }
 }
 

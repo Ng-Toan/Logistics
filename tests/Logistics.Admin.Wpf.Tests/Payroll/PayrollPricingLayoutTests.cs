@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Logistics.Admin.Wpf.Controls;
 using Logistics.Admin.Wpf.Views.Payroll;
 using Logistics.Admin.Wpf.Views.Pricing;
 using Logistics.Admin.Wpf.Views.Requests;
@@ -13,6 +14,36 @@ namespace Logistics.Admin.Wpf.Tests;
 
 public sealed class PayrollPricingLayoutTests
 {
+    [Fact]
+    public void SharedWheelBehaviorForwardsOnlyWhenTheNestedViewerReachesAnEdge() =>
+        TripPlanningWorkflowTests.Sta(() =>
+        {
+            var inner = new ScrollViewer { Height = 100, Content = new Border { Height = 300 } };
+            var content = new StackPanel();
+            content.Children.Add(inner);
+            content.Children.Add(new Border { Height = 400 });
+            var page = new ScrollViewer { Content = content };
+            NestedScrollBehavior.SetForwardWheel(inner, true);
+            Layout(page, 400, 200);
+
+            Wheel(inner, -120, page);
+            Assert.True(inner.VerticalOffset > 0);
+            Assert.Equal(0, page.VerticalOffset);
+
+            inner.ScrollToBottom();
+            Refresh(page);
+            var innerBottom = inner.VerticalOffset;
+            Wheel(inner, -120, page);
+            Assert.Equal(innerBottom, inner.VerticalOffset);
+            Assert.True(page.VerticalOffset > 0);
+
+            NestedScrollBehavior.SetForwardWheel(inner, false);
+            var pageOffset = page.VerticalOffset;
+            Wheel(inner, -120, page);
+            Assert.Equal(pageOffset, page.VerticalOffset);
+            return Task.CompletedTask;
+        });
+
     [Theory]
     [InlineData(1050, 410)]
     [InlineData(600, 350)]
@@ -27,6 +58,14 @@ public sealed class PayrollPricingLayoutTests
             var status = Assert.IsType<TextBlock>(view.FindName("StatusText"));
             status.Text = "Đã xác nhận ngày 03/11/2026 · Nghỉ không lương.";
             Layout(view, width, height);
+            var search = Assert.IsType<FluentSearchBox>(view.FindName("Search"));
+            Assert.Equal("Tìm theo tên hoặc mã tài xế", search.PlaceholderText);
+            Assert.True(search.ClearButtonEnabled);
+            var tabs = Assert.IsType<TabControl>(view.FindName("PayrollTabs"));
+            Assert.Same(view.FindResource("WorkspaceTabControl"), tabs.Style);
+            var draft = Assert.IsType<Button>(view.FindName("DraftButton"));
+            Assert.Equal("draft", draft.CommandParameter);
+            Assert.Same(view.FindResource("WorkspacePrimaryButton"), draft.Style);
             var statusBeforeScroll = status.TransformToAncestor(view).TransformBounds(new Rect(status.RenderSize));
 
             var page = Assert.IsType<ScrollViewer>(view.FindName("PageScroll"));

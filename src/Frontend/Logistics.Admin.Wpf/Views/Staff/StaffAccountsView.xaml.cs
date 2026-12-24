@@ -73,6 +73,8 @@ public partial class StaffAccountsView : UserControl
             && $"{a.StaffCode} {a.FullName} {a.Username} {a.Phone} {a.Email}".Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
         Rows.ItemsSource = filtered;
         Rows.SelectedItem = filtered.FirstOrDefault(a => a.AccountId == selected);
+        if (ResultCount is { Visibility: Visibility.Visible })
+            ResultCount.Text = $"{filtered.Length} / {_accounts.Length} tài khoản nhân viên";
         if (EmptyState is not null)
         {
             EmptyState.Text = _accounts.Length == 0 ? "Chưa có tài khoản nhân viên" : "Không tìm thấy nhân viên phù hợp";
@@ -108,8 +110,9 @@ public partial class StaffAccountsView : UserControl
             var selectedId = (Rows.SelectedItem as StaffAccountResponse)?.AccountId;
             var accounts = await _api.ListAsync();
             _accounts = accounts;
+            ResultCount.Visibility = Visibility.Visible;
             ApplyFilter();
-            Feedback.Text = accounts.Length == 0 ? "" : $"Đã tải {accounts.Length} tài khoản nhân viên.";
+            Feedback.Text = "";
         }
         catch (AuthenticationApiException error) { Feedback.Text = error.Message; }
         catch (Exception) { Feedback.Text = change is null

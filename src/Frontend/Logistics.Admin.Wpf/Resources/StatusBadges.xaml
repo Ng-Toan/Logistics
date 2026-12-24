@@ -54,6 +54,10 @@
                 <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
             </Trigger>
+            <Trigger Property="Text" Value="Mới báo">
+                <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
+                <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
+            </Trigger>
             <Trigger Property="Text" Value="Chờ xác nhận">
                 <Setter Property="Foreground" Value="{StaticResource StatusWarningText}"/>
                 <Setter Property="Background" Value="{StaticResource StatusWarningFill}"/>
@@ -380,6 +384,7 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+    <Style x:Key="WorkspaceStatusPill" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
     <Style x:Key="ListStatusBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
     <Style x:Key="ListPositiveBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>
     <Style x:Key="ListWarningBadge" TargetType="TextBlock" BasedOn="{StaticResource StatusBadge}"/>

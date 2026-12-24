@@ -513,6 +513,16 @@ public sealed partial class RequestReviewUiTests
             Assert.Equal("  req-mẫu-71  ", queries[^1].Search);
             Assert.Equal("Approved", queries[^1].Status); Assert.Equal(1, queries[^1].Page);
             Assert.False(vm.ShowEmptyState);
+            var beforeClear = queries.Count;
+            search.Clear();
+            await FilterFinished(vm);
+            Assert.Equal(beforeClear + 1, queries.Count);
+            Assert.Equal("", queries[^1].Search);
+            Assert.Equal("Approved", queries[^1].Status);
+            Assert.Equal(1, queries[^1].Page);
+            search.Text = " ";
+            await FilterFinished(vm);
+            Assert.Equal(beforeClear + 1, queries.Count);
         }
         finally { window.Close(); }
     });

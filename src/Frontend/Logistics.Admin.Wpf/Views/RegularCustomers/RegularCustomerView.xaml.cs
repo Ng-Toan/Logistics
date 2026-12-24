@@ -14,6 +14,7 @@ public partial class RegularCustomerView : UserControl
     private readonly IRegularCustomerApiClient _regularApi;
     private readonly ITransportRequestApiClient _requestApi;
     private readonly IRequestStopLocationPicker _locationPicker;
+    private string _previousSearch = "";
 
     public RegularCustomerView() : this(
         App.Services.GetRequiredService<RegularCustomerViewModel>(),
@@ -50,6 +51,16 @@ public partial class RegularCustomerView : UserControl
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
+        CustomerSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        await _vm.LoadCustomersAsync();
+    }
+
+    private async void CustomerSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var text = CustomerSearchBox.Text;
+        var cleared = !string.IsNullOrWhiteSpace(_previousSearch) && string.IsNullOrWhiteSpace(text);
+        _previousSearch = text;
+        if (!IsLoaded || !cleared) return;
         CustomerSearchBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         await _vm.LoadCustomersAsync();
     }

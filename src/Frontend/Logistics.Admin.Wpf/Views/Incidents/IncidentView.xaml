@@ -60,41 +60,52 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Margin="0,0,12,0">
                     <TextBlock Text="Loại sự cố" Foreground="#64748B" Margin="0,0,0,6"/>
-                    <ComboBox x:Name="TypeFilter" Style="{x:Null}" Height="36" Padding="10,0" VerticalContentAlignment="Center" SelectionChanged="Filter_SelectionChanged">
-                        <ComboBoxItem Content="Tất cả loại" IsSelected="True"/>
-                        <ComboBoxItem Content="Giao thông"/>
-                        <ComboBoxItem Content="Sự cố phương tiện"/>
-                        <ComboBoxItem Content="Tai nạn/va chạm"/>
-                        <ComboBoxItem Content="Vướng mắc tại điểm"/>
-                        <ComboBoxItem Content="Giao thất bại (cũ)"/>
-                        <ComboBoxItem Content="Khác"/>
+                    <ComboBox x:Name="TypeFilter" Style="{StaticResource WorkspaceChoiceFilter}"
+                              SelectedValuePath="Tag" SelectionChanged="Filter_SelectionChanged">
+                        <ComboBoxItem Content="Tất cả loại" Tag="" IsSelected="True"/>
+                        <ComboBoxItem Content="Giao thông" Tag="TRAFFIC"/>
+                        <ComboBoxItem Content="Sự cố phương tiện" Tag="VEHICLE_BREAKDOWN"/>
+                        <ComboBoxItem Content="Tai nạn/va chạm" Tag="ACCIDENT"/>
+                        <ComboBoxItem Content="Vướng mắc tại điểm" Tag="STOP_ISSUE"/>
+                        <ComboBoxItem Content="Giao thất bại (cũ)" Tag="DELIVERY_FAILED"/>
+                        <ComboBoxItem Content="Khác" Tag="OTHER"/>
                     </ComboBox>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Text="Trạng thái" Foreground="#64748B" Margin="0,0,0,6"/>
-                    <ComboBox x:Name="StatusFilter" Style="{x:Null}" Height="36" Padding="10,0" VerticalContentAlignment="Center" SelectionChanged="Filter_SelectionChanged">
-                        <ComboBoxItem Content="Tất cả trạng thái" IsSelected="True"/>
-                        <ComboBoxItem Content="Mới báo"/>
-                        <ComboBoxItem Content="Đang xử lý"/>
-                        <ComboBoxItem Content="Đã xử lý"/>
+                    <ComboBox x:Name="StatusFilter" Style="{StaticResource WorkspaceChoiceFilter}"
+                              SelectedValuePath="Tag" SelectionChanged="Filter_SelectionChanged">
+                        <ComboBoxItem Content="Tất cả trạng thái" Tag="" IsSelected="True"/>
+                        <ComboBoxItem Content="Mới báo" Tag="Open"/>
+                        <ComboBoxItem Content="Đang xử lý" Tag="InProgress"/>
+                        <ComboBoxItem Content="Đã xử lý" Tag="Resolved"/>
                     </ComboBox>
                 </StackPanel>
             </Grid>
         </Border>
 
         <Border Grid.Row="2" Background="White" BorderBrush="#E4E8F0" BorderThickness="1" CornerRadius="8">
+          <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="ResultCount" Foreground="#64748B" Margin="14,10"/>
             <DataGrid x:Name="IncidentGrid" Style="{StaticResource WorkspaceDataGrid}" AutoGenerateColumns="False"
                       IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow"
-                      BorderThickness="0" SelectionChanged="Selection_Changed">
+                      Grid.Row="1" BorderThickness="0" SelectionChanged="Selection_Changed">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Chuyến" Binding="{Binding TripCode}" Width="150" MinWidth="120" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Tài xế" Binding="{Binding DriverName}" Width="150" MinWidth="120" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Loại sự cố" Binding="{Binding TypeLabel}" Width="180" MinWidth="150" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Mô tả" Binding="{Binding Description}" Width="*" MinWidth="180" ElementStyle="{StaticResource CellText}"/>
-                    <DataGridTextColumn Header="Trạng thái" Binding="{Binding StatusLabel}" Width="130" MinWidth="120" ElementStyle="{StaticResource StatusBadge}"/>
+                    <DataGridTextColumn Header="Trạng thái" Binding="{Binding StatusLabel}" Width="130" MinWidth="120" ElementStyle="{StaticResource WorkspaceStatusPill}"/>
                     <DataGridTextColumn Header="Thời gian" Binding="{Binding ReportedLocal}" Width="145" MinWidth="130" ElementStyle="{StaticResource CellText}"/>
                 </DataGrid.Columns>
             </DataGrid>
+            <TextBlock x:Name="EmptyState" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="#64748B" Visibility="Collapsed"/>
+          </Grid>
         </Border>
 
         <Border Grid.Row="3" Background="White" BorderBrush="#E4E8F0" BorderThickness="1"

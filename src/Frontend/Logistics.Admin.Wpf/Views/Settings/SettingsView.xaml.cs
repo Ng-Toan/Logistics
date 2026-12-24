@@ -5,7 +5,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Logistics.Admin.Wpf.Services;
+using Logistics.Admin.Wpf.Views.Maps;
 using Logistics.Contracts.Settings;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace Logistics.Admin.Wpf.Views.Settings;
@@ -125,6 +127,21 @@ public partial class SettingsView : UserControl
         catch(SystemSettingsApiException e) {if(Current(ct))Feedback.Text=e.Message;}
         finally {if(Current(ct)){_busy=false;UpdateActions();}}
     }
+    private void MapTest_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var window = App.Services.GetRequiredService<MapTestWindow>();
+            window.Owner = Window.GetWindow(this);
+            window.Show();
+        }
+        catch (InvalidOperationException)
+        {
+            MessageBox.Show(Window.GetWindow(this), "Không mở được Map Test. Kiểm tra cấu hình bản đồ.",
+                "Map Test", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private async void Reload_Click(object sender,RoutedEventArgs e)
     {
         if(_dirty&&!_confirm("Tải lại sẽ bỏ các thay đổi chưa lưu ở cả ba tab. Tiếp tục?"))return;
