@@ -14,6 +14,8 @@ public class HomeController : Controller
 
     public IActionResult Schedule() => View();
 
+    public IActionResult Notifications() => View();
+
     public IActionResult Index() => View(nameof(Overview));
 
     public IActionResult Privacy()

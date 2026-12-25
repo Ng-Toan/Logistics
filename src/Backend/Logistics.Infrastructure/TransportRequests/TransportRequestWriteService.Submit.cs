@@ -96,6 +96,14 @@ public sealed partial class TransportRequestWriteService
             await dbContext.SaveChangesAsync(cancellationToken);
             var result = await readService.GetByIdAsync(id, cancellationToken);
             WriteAudit(result, "REQUEST_SUBMITTED", beforeVersion, "Draft");
+            var writer = notifications ?? new Logistics.Infrastructure.Notifications.NotificationWriter(dbContext, timeProvider);
+            await writer.AddForActiveAdminsAsync(
+                NotificationType.System,
+                $"Yêu cầu mới chờ duyệt: {entity.RequestCode}",
+                $"Yêu cầu vận chuyển {entity.RequestCode} vừa được gửi và đang chờ quản trị viên duyệt.",
+                "TRANSPORT_REQUEST",
+                entity.Id,
+                cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return result;

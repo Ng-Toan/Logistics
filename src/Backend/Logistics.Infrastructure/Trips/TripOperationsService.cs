@@ -2,11 +2,13 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Notifications;
 using Logistics.Application.Trips;
 using Logistics.Contracts.Trips;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Contracts;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -14,7 +16,11 @@ using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmen
 
 namespace Logistics.Infrastructure.Trips;
 
-public sealed partial class TripOperationsService(LogisticsDbContext db,TimeProvider clock,IOptions<CompanyHandoverOptions> depot):ITripOperationsService
+public sealed partial class TripOperationsService(
+    LogisticsDbContext db,
+    TimeProvider clock,
+    IOptions<CompanyHandoverOptions> depot,
+    INotificationWriter? notifications = null) : ITripOperationsService
 {
     public async Task<IReadOnlyList<RedeliveryRecord>> RecordsAsync(CancellationToken ct)
     {

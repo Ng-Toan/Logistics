@@ -1,20 +1,28 @@
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Contracts;
+using Logistics.Application.Notifications;
 using Logistics.Application.Quotations;
 using Logistics.Application.Staff;
 using Logistics.Contracts.Contracts;
 using Logistics.Contracts.Quotations;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Staff;
 
-internal sealed class InternalReviewService(LogisticsDbContext db, IStaffWorkflowActor actor,
-    IOptions<StaffWorkflowOptions> workflow, TimeProvider clock, IQuotationReadService quotes,
-    IContractService contracts, ICurrentContractReader current) : IInternalReviewService
+internal sealed class InternalReviewService(
+    LogisticsDbContext db,
+    IStaffWorkflowActor actor,
+    IOptions<StaffWorkflowOptions> workflow,
+    TimeProvider clock,
+    IQuotationReadService quotes,
+    IContractService contracts,
+    ICurrentContractReader current,
+    INotificationWriter? notifications = null) : IInternalReviewService
 {
     public async Task<QuotationDetailResponse> ReviewQuotationAsync(long id, long version,
         InternalReviewAction action, string? reason, CancellationToken ct)
@@ -123,6 +131,26 @@ internal sealed class InternalReviewService(LogisticsDbContext db, IStaffWorkflo
             new { document.VersionNumber, beforeVersion = version, afterVersion = document.RowVersion,
                 beforeStatus = InternalReviewRules.Code(before), afterStatus = InternalReviewRules.Code(document.InternalReviewStatus) },
             reason);
+
+        if (action == InternalReviewAction.Submit)
+        {
+            var documentCode = document switch
+            {
+                Quotation q => q.QuotationNumber,
+                Contract c => c.ContractNumber,
+                _ => $"#{document.Id}"
+            };
+            var documentLabel = entity == "QUOTATION" ? "Báo giá" : "Hợp đồng";
+            var writer = notifications ?? new NotificationWriter(db, clock);
+            await writer.AddForActiveAdminsAsync(
+                NotificationType.System,
+                $"{documentLabel} chờ duyệt nội bộ: {documentCode}",
+                $"{documentLabel} {documentCode} vừa được gửi và đang chờ quản trị viên duyệt nội bộ.",
+                entity,
+                document.Id,
+                ct);
+        }
+
         await db.SaveChangesAsync(ct);
     }
 }

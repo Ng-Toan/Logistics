@@ -62,6 +62,10 @@ public sealed class DashboardHttpTests
         Assert.Equal("TRIP-31", Assert.Single(result.Trips).TripCode);
         Assert.NotNull(result.Insights);
         Assert.Equal(7, result.Insights.DailyValues.Count);
+        Assert.Equal(7, result.Insights.DailyTripCounts.Count);
+        Assert.Equal(8, result.Insights.TodayTripStatuses.Count);
+        Assert.NotNull(result.Insights.PendingWork);
+        Assert.True(result.Insights.PendingWork!.InternalReviewEnabled);
         Assert.Equal(0m, result.Insights.CompletedValueToday);
         Assert.Equal(31, Assert.Single(result.Insights.LiveTrips).TripId);
         Assert.Null(result.Insights.LiveTrips[0].Position);
@@ -71,5 +75,28 @@ public sealed class DashboardHttpTests
         Assert.Equal(7, persisted.Trips.Single().RowVersion);
         Assert.Single(persisted.TripAssignments);
         Assert.Empty(persisted.AuditLogs);
+    }
+
+    [Theory]
+    [InlineData(14, HttpStatusCode.OK)]
+    [InlineData(30, HttpStatusCode.OK)]
+    [InlineData(10, HttpStatusCode.BadRequest)]
+    public async Task OperationsSupportsAllowedTrendDaysAndRejectsInvalidValues(int days, HttpStatusCode expected)
+    {
+        using var factory = DashboardReadServiceTests.Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Token(factory.Admin));
+
+        using var response = await client.GetAsync($"/api/dashboard/operations?days={days}");
+        Assert.Equal(expected, response.StatusCode);
+
+        if (expected == HttpStatusCode.OK)
+        {
+            var result = (await response.Content.ReadFromJsonAsync<DashboardOperationsResponse>())!;
+            Assert.NotNull(result.Insights);
+            Assert.Equal(days, result.Insights!.TrendDays);
+            Assert.Equal(days, result.Insights.DailyValues.Count);
+            Assert.Equal(days, result.Insights.DailyTripCounts.Count);
+        }
     }
 }

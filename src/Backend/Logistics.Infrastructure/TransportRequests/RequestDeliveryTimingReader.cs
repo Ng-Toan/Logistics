@@ -25,16 +25,39 @@ public sealed class RequestDeliveryTimingReader(LogisticsDbContext db, IDashboar
         foreach (var batch in roots.Chunk(100))
         {
             var ids = batch.Select(r => r.Id).ToArray();
-            var evidence = completion == null ? await RequestFulfillmentService.LoadAsync(db, ids, null, ct)
+            var evidence = completion == null
+                ? await RequestFulfillmentService.LoadAsync(db, ids, null, ct)
                 : await completion.ReadAsync(ids, ct);
+
+            var batchProgresses = batch
+                .Select(r => evidence.TryGetValue(r.Id, out var p) ? p : null)
+                .Where(p => p != null)
+                .Cast<RequestFulfillment>()
+                .ToArray();
+
+            var datesByRequestId = batchProgresses.Length == 0
+                ? new Dictionary<long, FulfillmentCompletionEvidence>()
+                : await FulfillmentCompletionEvidence.ReadManyAsync(db, batchProgresses, now, ct);
+
             foreach (var root in batch)
             {
                 evidence.TryGetValue(root.Id, out var progress);
-                var dates = progress == null ? null : await FulfillmentCompletionEvidence.ReadAsync(db, progress, now, ct);
+                FulfillmentCompletionEvidence? dates = null;
+                if (progress != null)
+                {
+                    datesByRequestId.TryGetValue(progress.RequestId, out dates);
+                }
+
                 var trip = progress?.Executions.LastOrDefault(e => e.TripId != null);
                 var rootTrip = rootTrips.FirstOrDefault(t => t.RequestId == root.Id);
-                result.Add(new(root.Id, root.RequestCode, trip?.TripId ?? rootTrip?.Id, trip?.TripCode ?? rootTrip?.TripCode ?? root.RequestCode,
-                    root.RequestedDeliveryAt, dates?.CustomerFinishedAt, progress?.RootStarted == true || rootTrip?.ActualStartAt != null));
+                result.Add(new(
+                    root.Id,
+                    root.RequestCode,
+                    trip?.TripId ?? rootTrip?.Id,
+                    trip?.TripCode ?? rootTrip?.TripCode ?? root.RequestCode,
+                    root.RequestedDeliveryAt,
+                    dates?.CustomerFinishedAt,
+                    progress?.RootStarted == true || rootTrip?.ActualStartAt != null));
             }
         }
         return result;

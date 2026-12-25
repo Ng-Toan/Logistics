@@ -1,3 +1,4 @@
+using Logistics.Contracts.Dashboard;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
@@ -160,11 +161,26 @@ public sealed class DashboardInsightsTests
     }
     private static RequestFulfillment Fulfilled(long root, long contract, params long[] trips) => new()
     {
-        RootRequestId = root, RootStatus = "COMPLETED", RootExpectedStatus = "COMPLETED",
-        CurrentContractId = contract, CurrentContractActive = true, RootStarted = true,
-        RootObligationsComplete = true, RootTripsCompleted = true,
-        Executions = trips.Select((id, i) => new FulfillmentExecution(root + i, $"REQ-{i}", "COMPLETED", i > 0,
-            id, $"TRIP-{id}", "Completed", "Full", true, true)).ToArray()
+        RequestId = root,
+        RootRequestId = root,
+        RootStatus = "COMPLETED",
+        RootExpectedStatus = "COMPLETED",
+        CurrentContractId = contract,
+        CurrentContractActive = true,
+        RootStarted = true,
+        RootObligationsComplete = true,
+        RootTripsCompleted = true,
+        Executions = trips.Select((id, i) => new FulfillmentExecution(
+            root + i,
+            $"REQ-{i}",
+            "COMPLETED",
+            i > 0,
+            id,
+            $"TRIP-{id}",
+            "Completed",
+            "Full",
+            true,
+            true)).ToArray()
     };
     private static void ContractFor(LogisticsDbContext db, Trip trip, long id, decimal total)
     {
@@ -409,5 +425,362 @@ public sealed class DashboardInsightsTests
             .ReadAsync(Now, Today, [], default);
         Assert.Equal(0m, result.CompletedValueToday); Assert.Equal(7, result.DailyValues.Count);
         Assert.Empty(result.Alerts); Assert.Empty(result.LiveTrips); Assert.Equal(0, result.EvaluatedDeliveries);
+    }
+
+    private sealed class CountingEvidence : IDashboardCompletionReader
+    {
+        public Dictionary<long, RequestFulfillment> Items { get; } = [];
+        public int Calls { get; private set; }
+        public List<int> BatchSizes { get; } = [];
+
+        public Task<IReadOnlyDictionary<long, RequestFulfillment>> ReadAsync(long[] ids, CancellationToken ct)
+        {
+            Calls++;
+            BatchSizes.Add(ids.Length);
+            IReadOnlyDictionary<long, RequestFulfillment> result = Items
+                .Where(p => ids.Contains(p.Key))
+                .ToDictionary();
+            return Task.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task PreloadedEmptyTimingAvoidsDuplicateReadsAndDashboardReadsTimingOnce()
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var trip = SeedTrip(db, 1, Now.AddHours(-2), TripStatus.Completed);
+        trip.WorkCompletedAt = Now.AddMinutes(-30);
+        var root = db.TransportRequests.Local.Single();
+        root.Status = TransportRequestStatus.Completed;
+        root.RequestedDeliveryAt = Now;
+        ContractFor(db, trip, 1, 150000m);
+        Stop(db, trip, 1, TripStopStatus.Completed, Now.AddMinutes(-10), null);
+        await db.SaveChangesAsync();
+
+        var evidenceForAlert = new CountingEvidence();
+        var alerts = await new Logistics.Infrastructure.Notifications.OperationalAlertReader(db, evidenceForAlert)
+            .ReadAsync(Now, Today, default, preloadedTiming: []);
+        Assert.Equal(0, evidenceForAlert.Calls);
+        Assert.DoesNotContain(alerts.Items, a => a.Kind == "OverdueDelivery");
+
+        var evidenceForDashboard = new CountingEvidence
+        {
+            Items = { [trip.RequestId] = Fulfilled(trip.RequestId, 1, trip.Id) }
+        };
+        var result = await new DashboardInsightsReader(db, evidenceForDashboard)
+            .ReadAsync(Now, Today, [], default);
+        // Exactly 2 calls: once in FinanceAsync, once in RequestDeliveryTimingReader (reused by OperationalAlertReader).
+        Assert.Equal(2, evidenceForDashboard.Calls);
+        Assert.Equal(150000m, result.CompletedValueToday);
+        Assert.Equal(100m, result.CustomerOnTimePercentage);
+    }
+
+    [Fact]
+    public async Task BatchedEvidenceHandlesOver100RootsDistinctDatesAndLookupByRequestId()
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var evidence = new CountingEvidence();
+
+        for (var i = 1; i <= 105; i++)
+        {
+            var trip = SeedTrip(db, i, Now.AddDays(-10), TripStatus.Completed);
+            var daysAgo = i % 7;
+            trip.WorkCompletedAt = Now.AddDays(-daysAgo);
+            ContractFor(db, trip, i, i * 1000m);
+            evidence.Items[trip.RequestId] = Fulfilled(trip.RequestId, i, trip.Id);
+        }
+
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var result = await new DashboardInsightsReader(db, evidence)
+            .ReadAsync(Now, Today, [], default);
+
+        // 105 roots chunk into [100, 5] for FinanceAsync and [100, 5] for RequestDeliveryTimingReader = 4 calls total.
+        Assert.Equal(4, evidence.Calls);
+        Assert.Equal([100, 5, 100, 5], evidence.BatchSizes);
+        Assert.Empty(result.FinanceExclusions);
+
+        var expectedTotal = Enumerable.Range(1, 105).Sum(i => i * 1000m);
+        var expectedToday = Enumerable.Range(1, 105).Where(i => i % 7 == 0).Sum(i => i * 1000m);
+        Assert.Equal(expectedToday, result.CompletedValueToday);
+        Assert.Equal(expectedTotal, result.DailyValues.Sum(v => v.Amount));
+    }
+
+    [Fact]
+    public async Task FinanceAndTimingRespectWorkCompletedHandoverMidnightAndLaterClosedPayment()
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var vietnamMidnight = DateTimeOffset.Parse("2026-12-10T17:00:00Z"); // 2026-12-11 00:00 UTC+7
+        var evidence = new CountingEvidence();
+
+        // Root 1: WorkCompletedAt yesterday 23:50 UTC+7, CompletedAt today 00:10 UTC+7 -> Finance uses WorkCompletedAt (yesterday)
+        var t1 = SeedTrip(db, 1, vietnamMidnight.AddHours(-5), TripStatus.Completed);
+        t1.WorkCompletedAt = vietnamMidnight.AddMinutes(-10);
+        t1.CompletedAt = vietnamMidnight.AddMinutes(10);
+        ContractFor(db, t1, 1, 100000m);
+        var r1 = db.TransportRequests.Local.Single(r => r.Id == t1.RequestId);
+        r1.Status = TransportRequestStatus.Closed;
+        r1.RequestedDeliveryAt = vietnamMidnight.AddMinutes(-5);
+        Stop(db, t1, 1, TripStopStatus.Completed, vietnamMidnight.AddMinutes(-15), null);
+        evidence.Items[r1.Id] = Fulfilled(r1.Id, 1, t1.Id) with { RootStatus = "CLOSED", RootExpectedStatus = "CLOSED" };
+
+        // Root 2: WorkCompletedAt yesterday, delayed handover confirmation crosses midnight into today -> Finance moves to today
+        var t2 = SeedTrip(db, 2, vietnamMidnight.AddHours(-5), TripStatus.Completed);
+        t2.WorkCompletedAt = vietnamMidnight.AddMinutes(-30);
+        ContractFor(db, t2, 2, 250000m);
+        db.ReturnHandovers.Add(new ReturnHandover
+        {
+            Id = 1,
+            TripId = t2.Id,
+            HandedOverAt = vietnamMidnight.AddMinutes(-5),
+            ConfirmedAt = vietnamMidnight.AddMinutes(5),
+            Status = ReturnHandoverStatus.Confirmed
+        });
+        var r2 = db.TransportRequests.Local.Single(r => r.Id == t2.RequestId);
+        r2.RequestedDeliveryAt = vietnamMidnight.AddMinutes(-20);
+        Stop(db, t2, 2, TripStopStatus.Completed, vietnamMidnight.AddMinutes(-35), null);
+        evidence.Items[r2.Id] = Fulfilled(r2.Id, 2, t2.Id);
+
+        // Root 3: Expired framework agreement after assignment still counts when fulfillment is ready
+        var t3 = SeedTrip(db, 3, Now.AddHours(-2), TripStatus.Completed);
+        t3.WorkCompletedAt = Now.AddMinutes(-30);
+        var r3 = db.TransportRequests.Local.Single(r => r.Id == t3.RequestId);
+        r3.Status = TransportRequestStatus.Closed;
+        r3.FrameworkAgreementId = 55;
+        r3.AgreedTotalAmount = 90000m;
+        db.CustomerFrameworkAgreements.Add(new CustomerFrameworkAgreement
+        {
+            Id = 55,
+            CustomerId = 100,
+            AgreementNumber = "FA-EXPIRED",
+            Status = FrameworkAgreementStatus.Expired,
+            EffectiveFrom = Now.AddDays(-60),
+            EffectiveTo = Now.AddDays(-1)
+        });
+        evidence.Items[r3.Id] = Fulfilled(r3.Id, 0, t3.Id) with
+        {
+            RootStatus = "CLOSED",
+            RootExpectedStatus = "CLOSED",
+            CurrentContractId = null,
+            CurrentContractActive = false,
+            FrameworkAgreementId = 55,
+            FrameworkSettlementReady = true,
+            AgreedTotalAmount = 90000m
+        };
+
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var result = await new DashboardInsightsReader(db, evidence)
+            .ReadAsync(Now, Today, [], default);
+
+        Assert.Empty(result.FinanceExclusions);
+        // Yesterday: r1 (100k); Today: r2 (250k) + r3 (90k) = 340k
+        Assert.Equal(100000m, result.DailyValues[^2].Amount);
+        Assert.Equal(340000m, result.DailyValues[^1].Amount);
+        Assert.Equal(340000m, result.CompletedValueToday);
+        // Customer on-time uses CustomerFinishedAt (stops): r1 & r2 finished before requested time (2/2 today? r1 & r2 finished yesterday so 0 today, none overdue).
+        Assert.DoesNotContain(result.Alerts, a => a.Kind == "OverdueDelivery");
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(14)]
+    [InlineData(30)]
+    public async Task TrendPeriodsReturnExactZeroFilledBucketsAndKeepFinanceIndependent(int days)
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var vietnamMidnight = DateTimeOffset.Parse("2026-12-10T17:00:00Z"); // 2026-12-11 00:00 UTC+7
+
+        // Today trip with completed work + excluded historical completed request (missing evidence)
+        var tToday = SeedTrip(db, 1, vietnamMidnight, TripStatus.Completed);
+        tToday.WorkCompletedAt = Now.AddMinutes(-30);
+        ContractFor(db, tToday, 1, 200000m);
+
+        var tExcluded = SeedTrip(db, 2, vietnamMidnight.AddDays(-20), TripStatus.Completed);
+        tExcluded.WorkCompletedAt = vietnamMidnight.AddDays(-20);
+        ContractFor(db, tExcluded, 2, 50000m); // No evidence entry -> excluded for ALL trend windows!
+
+        var evidence = new CountingEvidence
+        {
+            Items = { [tToday.RequestId] = Fulfilled(tToday.RequestId, 1, tToday.Id) }
+        };
+
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var service = new DashboardReadService(
+            db,
+            new Clock(),
+            new DashboardInsightsReader(db, evidence));
+
+        var result = await service.ReadAsync(days);
+        var insight = Assert.IsType<DashboardInsightsResponse>(result.Insights);
+
+        Assert.Equal(days, insight.TrendDays);
+        Assert.Equal(days, insight.DailyValues.Count);
+        Assert.Equal(days, insight.DailyTripCounts.Count);
+        Assert.Equal(Today.AddDays(-(days - 1)), insight.DailyValues[0].Date);
+        Assert.Equal(Today, insight.DailyValues[^1].Date);
+        Assert.Equal(Today.AddDays(-(days - 1)), insight.DailyTripCounts[0].Date);
+        Assert.Equal(Today, insight.DailyTripCounts[^1].Date);
+
+        // Excluded historical record stays excluded regardless of 7 vs 14 vs 30 day window.
+        Assert.Null(insight.CompletedValueToday);
+        Assert.Equal(1, insight.FinanceExcluded);
+        Assert.Equal(200000m, insight.DailyValues[^1].Amount);
+        Assert.Equal(result.TripsToday, insight.TodayTripStatuses.Sum(s => s.Count));
+        Assert.Equal(result.TripsToday, insight.DailyTripCounts[^1].TripCount);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-7)]
+    [InlineData(10)]
+    [InlineData(90)]
+    public async Task InvalidTrendPeriodThrowsBadRequest(int days)
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var service = new DashboardReadService(db, new Clock());
+        await Assert.ThrowsAsync<Logistics.Application.Common.Exceptions.BadRequestException>(
+            () => service.ReadAsync(days));
+    }
+
+    [Fact]
+    public async Task TodayTripStatusesCoverAllEightStatusesRespectBoundariesAndMatchTripsToday()
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var start = DateTimeOffset.Parse("2026-12-10T17:00:00Z"); // 2026-12-11 00:00 UTC+7
+        var allStatuses = new[]
+        {
+            TripStatus.WaitingAssignment,
+            TripStatus.Assigned,
+            TripStatus.InProgress,
+            TripStatus.Paused,
+            TripStatus.AwaitingReconciliation,
+            TripStatus.Completed,
+            TripStatus.Failed,
+            TripStatus.Cancelled
+        };
+
+        for (var i = 0; i < allStatuses.Length; i++)
+        {
+            SeedTrip(db, i + 1, start.AddHours(i), allStatuses[i]);
+        }
+
+        // ExecutionStartAt moves a yesterday-planned trip into today.
+        SeedTrip(db, 20, start.AddDays(-2), TripStatus.Assigned).ExecutionStartAt = start.AddMinutes(5);
+        // Right before midnight (yesterday) & exact end midnight (tomorrow) -> excluded from today.
+        SeedTrip(db, 21, start.AddTicks(-1), TripStatus.Completed);
+        SeedTrip(db, 22, start.AddDays(1), TripStatus.WaitingAssignment);
+        // Deleted request -> excluded completely.
+        var deleted = SeedTrip(db, 23, start.AddHours(1), TripStatus.InProgress);
+        db.TransportRequests.Local.Single(r => r.Id == deleted.RequestId).DeletedAt = Now;
+
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var result = await new DashboardReadService(db, new Clock()).ReadAsync(7);
+        var insight = Assert.IsType<DashboardInsightsResponse>(result.Insights);
+
+        Assert.Equal(9, result.TripsToday);
+        Assert.Equal(8, insight.TodayTripStatuses.Count);
+        Assert.Equal(result.TripsToday, insight.TodayTripStatuses.Sum(s => s.Count));
+        Assert.Equal(result.TripsToday, insight.DailyTripCounts[^1].TripCount);
+        Assert.Equal(2, insight.TodayTripStatuses.Single(s => s.Status == nameof(TripStatus.Assigned)).Count);
+        Assert.Equal(1, insight.TodayTripStatuses.Single(s => s.Status == nameof(TripStatus.Failed)).Count);
+        Assert.Equal(1, insight.TodayTripStatuses.Single(s => s.Status == nameof(TripStatus.Cancelled)).Count);
+        // Yesterday has trip 21; trip 20 moved to today; trip 23 deleted.
+        Assert.Equal(1, insight.DailyTripCounts[^2].TripCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingWorkEnforcesActionablePrerequisitesCurrentContractResolutionAndWorkflowFlag(bool enabled)
+    {
+        await using var db = InMemoryDbFactory.Create();
+        db.Customers.Add(new Customer { Id = 100, CustomerName = "Khách kiểm thử" });
+
+        var reqPending = new TransportRequest { Id = 1, CustomerId = 100, RequestCode = "REQ-P", Status = TransportRequestStatus.PendingReview };
+        var reqPendingDeleted = new TransportRequest { Id = 2, CustomerId = 100, RequestCode = "REQ-PD", Status = TransportRequestStatus.PendingReview, DeletedAt = Now };
+        var reqApproved1 = new TransportRequest { Id = 3, CustomerId = 100, RequestCode = "REQ-A1", Status = TransportRequestStatus.Approved };
+        var reqApproved2 = new TransportRequest { Id = 4, CustomerId = 100, RequestCode = "REQ-A2", Status = TransportRequestStatus.Approved };
+        var reqInProgress = new TransportRequest { Id = 5, CustomerId = 100, RequestCode = "REQ-IP", Status = TransportRequestStatus.InProgress };
+        var reqDeletedApproved = new TransportRequest { Id = 6, CustomerId = 100, RequestCode = "REQ-DA", Status = TransportRequestStatus.Approved, DeletedAt = Now };
+        db.TransportRequests.AddRange(reqPending, reqPendingDeleted, reqApproved1, reqApproved2, reqInProgress, reqDeletedApproved);
+
+        // Actionable quote on Approved reqApproved1 vs non-actionable on InProgress / deleted / Sent
+        db.Quotations.AddRange(
+            new Quotation { Id = 1, RequestId = 3, QuotationNumber = "Q-OK", Status = QuotationStatus.Draft, InternalReviewStatus = InternalReviewStatus.PendingReview },
+            new Quotation { Id = 2, RequestId = 5, QuotationNumber = "Q-IP", Status = QuotationStatus.Draft, InternalReviewStatus = InternalReviewStatus.PendingReview },
+            new Quotation { Id = 3, RequestId = 6, QuotationNumber = "Q-DEL", Status = QuotationStatus.Draft, InternalReviewStatus = InternalReviewStatus.PendingReview },
+            new Quotation { Id = 4, RequestId = 3, QuotationNumber = "Q-SENT", Status = QuotationStatus.Sent, InternalReviewStatus = InternalReviewStatus.PendingReview });
+
+        // Actionable contract: reqApproved1 has valid resolved pointer -> contract 10
+        db.Contracts.Add(new Contract
+        {
+            Id = 10, RequestId = 3, ContractNumber = "C-OK", Status = ContractStatus.Draft,
+            InternalReviewStatus = InternalReviewStatus.PendingReview,
+            CustomerSnapshot = System.Text.Json.JsonDocument.Parse("{}")
+        });
+        db.CurrentContractRecords.Add(new CurrentContract { RequestId = 3, ContractId = 10 });
+
+        // Non-actionable contract: reqApproved2 has Draft PendingReview contract 11, but another Active contract 12 makes resolution NeedsReview!
+        db.Contracts.AddRange(
+            new Contract
+            {
+                Id = 11, RequestId = 4, ContractNumber = "C-BAD-PTR", Status = ContractStatus.Draft,
+                InternalReviewStatus = InternalReviewStatus.PendingReview,
+                CustomerSnapshot = System.Text.Json.JsonDocument.Parse("{}")
+            },
+            new Contract
+            {
+                Id = 12, RequestId = 4, ContractNumber = "C-OTHER-ACTIVE", Status = ContractStatus.Active,
+                AcceptedAt = Now.AddDays(-1),
+                CustomerSnapshot = System.Text.Json.JsonDocument.Parse("{}")
+            });
+        db.CurrentContractRecords.Add(new CurrentContract { RequestId = 4, ContractId = 11 });
+
+        // Non-actionable contract on non-Approved request
+        db.Contracts.Add(new Contract
+        {
+            Id = 13, RequestId = 5, ContractNumber = "C-IP", Status = ContractStatus.Draft,
+            InternalReviewStatus = InternalReviewStatus.PendingReview,
+            CustomerSnapshot = System.Text.Json.JsonDocument.Parse("{}")
+        });
+        db.CurrentContractRecords.Add(new CurrentContract { RequestId = 5, ContractId = 13 });
+
+        // Trips: reconciliation trip (even with WorkCompletedAt != null) counts; deleted request trip excluded.
+        var tripRecon = new Trip { Id = 1, RequestId = 5, TripCode = "T-RECON", Status = TripStatus.AwaitingReconciliation, WorkCompletedAt = Now, PlannedStartAt = Now };
+        var tripDeleted = new Trip { Id = 2, RequestId = 6, TripCode = "T-DEL", Status = TripStatus.AwaitingReconciliation, PlannedStartAt = Now };
+        db.Trips.AddRange(tripRecon, tripDeleted);
+
+        // Multiple incidents on one trip; resolved CANNOT_CONTINUE excluded; deleted request incident excluded.
+        db.Incidents.AddRange(
+            new Incident { Id = 1, TripId = 1, Status = IncidentStatus.Open, ContinuationStatus = "CANNOT_CONTINUE", Description = "A" },
+            new Incident { Id = 2, TripId = 1, Status = IncidentStatus.InProgress, ContinuationStatus = "CANNOT_CONTINUE", Description = "B" },
+            new Incident { Id = 3, TripId = 1, Status = IncidentStatus.Open, ContinuationStatus = "CAN_CONTINUE", Description = "C" },
+            new Incident { Id = 4, TripId = 1, Status = IncidentStatus.Resolved, ContinuationStatus = "CANNOT_CONTINUE", Description = "D" },
+            new Incident { Id = 5, TripId = 2, Status = IncidentStatus.Open, ContinuationStatus = "CANNOT_CONTINUE", Description = "DEL" });
+
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var options = Microsoft.Extensions.Options.Options.Create(
+            new Logistics.Application.Staff.StaffWorkflowOptions { Enabled = enabled });
+
+        var result = await new DashboardInsightsReader(db, staffWorkflow: options)
+            .ReadAsync(Now, Today, [], default, 7);
+
+        var pending = Assert.IsType<DashboardPendingWorkSummary>(result.PendingWork);
+        Assert.Equal(enabled, pending.InternalReviewEnabled);
+        Assert.Equal(1, pending.PendingReviewRequests);
+        Assert.Equal(enabled ? 1 : null, pending.PendingReviewQuotations);
+        Assert.Equal(enabled ? 1 : null, pending.PendingReviewContracts);
+        Assert.Equal(3, pending.OpenIncidents);
+        Assert.Equal(2, pending.CannotContinueIncidents);
+        Assert.Equal(1, pending.AwaitingReconciliationTrips);
     }
 }

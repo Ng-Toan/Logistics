@@ -221,4 +221,295 @@ public sealed class NotificationTests
         var missing = new NotificationRow(gps.Source with { Kind = NotificationKinds.MissingGps });
         Assert.Empty(missing.GpsSource); Assert.Contains("Bắt đầu công việc", missing.TimeDisplay);
     }
+
+    private sealed class FakeInboxApi : INotificationInboxApiClient
+    {
+        public Func<NotificationInboxQuery, CancellationToken, Task<NotificationInboxResponse>> ReadInbox =
+            (q, _) => Task.FromResult(new NotificationInboxResponse(
+                Now,
+                1,
+                q.Page,
+                q.PageSize,
+                1,
+                q.Type ?? NotificationInboxTypes.All,
+                q.UnreadOnly,
+                q.Search ?? string.Empty,
+                [
+                    new NotificationInboxItem(10, NotificationInboxTypes.Incident, "Sự cố mới", "Chi tiết", "TRIP", 77, false, null, Now)
+                ]));
+
+        public Func<CancellationToken, Task<NotificationUnreadCountResponse>> GetCount =
+            _ => Task.FromResult(new NotificationUnreadCountResponse(1, Now));
+
+        public Func<long, CancellationToken, Task<NotificationMarkReadResponse>> MarkRead =
+            (id, _) => Task.FromResult(new NotificationMarkReadResponse(id, true, Now, 0));
+
+        public Func<CancellationToken, Task<NotificationMarkAllReadResponse>> MarkAll =
+            _ => Task.FromResult(new NotificationMarkAllReadResponse(1, 0));
+
+        public Task<NotificationInboxResponse> ReadInboxAsync(NotificationInboxQuery query, CancellationToken ct = default) =>
+            ReadInbox(query, ct);
+
+        public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken ct = default) =>
+            GetCount(ct);
+
+        public Task<NotificationMarkReadResponse> MarkReadAsync(long notificationId, CancellationToken ct = default) =>
+            MarkRead(notificationId, ct);
+
+        public Task<NotificationMarkAllReadResponse> MarkAllReadAsync(CancellationToken ct = default) =>
+            MarkAll(ct);
+    }
+
+    [Fact]
+    public async Task InboxClientSetsNoReplayOnPostsAndDistinguishesTimeout()
+    {
+        var seenNoReplay = new List<(HttpMethod Method, bool NoReplay)>();
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            var hasNoReplay = request.Options.TryGetValue(AuthenticatedHttpHandler.NoReplay, out var val) && val;
+            seenNoReplay.Add((request.Method, hasNoReplay));
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/read-all", StringComparison.Ordinal))
+            {
+                throw new TaskCanceledException();
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new NotificationMarkReadResponse(10, true, Now, 0))
+            });
+        })) { BaseAddress = new("https://fixture.invalid/base/") };
+
+        var client = new NotificationInboxApiClient(http, Session());
+        await client.MarkReadAsync(10);
+        var ex = await Assert.ThrowsAsync<AuthenticationApiException>(() => client.MarkAllReadAsync());
+
+        Assert.True(ex.IsTimeout);
+        Assert.Equal([(HttpMethod.Post, true), (HttpMethod.Post, true)], seenNoReplay);
+    }
+
+    [Fact]
+    public async Task BadgeCoordinatorDiscardsReversedPollsMutationSpanningPollsAndStopRestartStalePolls()
+    {
+        var calls = new List<TaskCompletionSource<NotificationUnreadCountResponse>>();
+        var api = new FakeInboxApi
+        {
+            GetCount = _ =>
+            {
+                var tcs = new TaskCompletionSource<NotificationUnreadCountResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+                calls.Add(tcs);
+                return tcs.Task;
+            }
+        };
+
+        var coordinator = new AdminNotificationBadgeCoordinator(api, Session(), enableTimer: false);
+        coordinator.Start(); // call[0]
+        var poll2 = coordinator.PollOnceAsync(); // call[1]
+
+        // Reversed completion: call[1] wins, call[0] discarded.
+        calls[1].SetResult(new NotificationUnreadCountResponse(5, Now));
+        await poll2;
+        Assert.Equal(5, coordinator.UnreadCount);
+
+        calls[0].SetResult(new NotificationUnreadCountResponse(99, Now));
+        await Task.Yield();
+        Assert.Equal(5, coordinator.UnreadCount);
+
+        // Poll spanning mutation is discarded.
+        var poll3 = coordinator.PollOnceAsync(); // call[2]
+        coordinator.NotifyMutationCompleted(2);
+        calls[2].SetResult(new NotificationUnreadCountResponse(50, Now));
+        await poll3;
+        Assert.Equal(2, coordinator.UnreadCount);
+
+        // Stop + Start invalidates outstanding poll from previous lifecycle epoch.
+        var poll4 = coordinator.PollOnceAsync(); // call[3]
+        coordinator.Stop();
+        coordinator.Start(); // call[4]
+        calls[3].SetResult(new NotificationUnreadCountResponse(77, Now));
+        await poll4;
+        Assert.Equal(2, coordinator.UnreadCount);
+
+        calls[4].SetResult(new NotificationUnreadCountResponse(3, Now));
+        await Task.Delay(10);
+        Assert.Equal(3, coordinator.UnreadCount);
+        coordinator.Stop();
+    }
+
+    [Fact]
+    public async Task PreMutationInboxGetCannotClearLaterOutcomeUnknownLockUntilRecoveryGetSucceeds()
+    {
+        var preMutationGetGate = new TaskCompletionSource<NotificationInboxResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var getCalls = 0;
+        var api = new FakeInboxApi
+        {
+            ReadInbox = (q, _) =>
+            {
+                getCalls++;
+                if (getCalls == 1)
+                {
+                    return preMutationGetGate.Task;
+                }
+
+                return Task.FromResult(new NotificationInboxResponse(
+                    Now, 0, 1, 20, 1, NotificationInboxTypes.All, false, "",
+                    [new NotificationInboxItem(10, NotificationInboxTypes.Incident, "Sự cố", "Chi tiết", "TRIP", 77, true, Now, Now)]));
+            },
+            MarkRead = (_, _) => throw new AuthenticationApiException("timeout", isTimeout: true)
+        };
+
+        var vm = new NotificationViewModel(new Api(), api);
+
+        // 1. Pre-mutation GET starts.
+        var getBefore = vm.RefreshInboxAsync();
+
+        // 2. POST starts and fails ambiguously (timeout -> OutcomeUnknown).
+        await vm.MarkInboxReadAsync(10);
+        Assert.False(vm.InboxIsLoading);
+        Assert.True(vm.CanInboxReload);
+        Assert.True(vm.InboxWriteLocked);
+
+        // 3. Even if pre-mutation GET resolves AFTER timeout, lock MUST remain active and reload stays usable!
+        preMutationGetGate.SetResult(new NotificationInboxResponse(
+            Now, 1, 1, 20, 1, NotificationInboxTypes.All, false, "",
+            [new NotificationInboxItem(10, NotificationInboxTypes.Incident, "Old", "Old", "TRIP", 77, false, null, Now)]));
+        await getBefore;
+        Assert.False(vm.InboxIsLoading);
+        Assert.True(vm.CanInboxReload);
+        Assert.True(vm.InboxWriteLocked);
+
+        // 4. Deactivate preserves OutcomeUnknown lock across navigation.
+        vm.Deactivate();
+        Assert.True(vm.InboxWriteLocked);
+
+        // 5. Recovery GET started strictly AFTER OutcomeUnknown unlocks writes.
+        await vm.RefreshInboxAsync();
+        Assert.False(vm.InboxWriteLocked);
+        Assert.Equal(0, vm.InboxUnreadCount);
+    }
+
+    [Fact]
+    public void TwoTabNotificationViewSupportsLazyInboxLoadAllowlistedNavAndNoRefreshButtonCollision() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var liveApi = new Api();
+        var inboxLoads = 0;
+        var inboxApi = new FakeInboxApi
+        {
+            ReadInbox = (q, _) =>
+            {
+                inboxLoads++;
+                return Task.FromResult(new NotificationInboxResponse(
+                    Now, 3, 1, 20, 6, NotificationInboxTypes.All, false, "",
+                    [
+                        new NotificationInboxItem(1, NotificationInboxTypes.Incident, "Sự cố", "Nội dung", "TRIP", 77, false, null, Now),
+                        new NotificationInboxItem(2, NotificationInboxTypes.System, "Đơn mới", "Nội dung", "TRANSPORT_REQUEST", 5, false, null, Now),
+                        new NotificationInboxItem(3, NotificationInboxTypes.System, "Báo giá", "Nội dung", "QUOTATION", 6, true, Now, Now),
+                        new NotificationInboxItem(4, NotificationInboxTypes.Payment, "Hợp đồng", "Nội dung", "CONTRACT", 7, true, Now, Now),
+                        new NotificationInboxItem(5, NotificationInboxTypes.Schedule, "Lịch", "Nội dung", "WORK_SCHEDULE", 8, true, Now, Now),
+                        new NotificationInboxItem(6, NotificationInboxTypes.Account, "Tài khoản", "Nội dung", "ACCOUNT", 9, true, Now, Now)
+                    ]));
+            }
+        };
+
+        var view = new NotificationView(liveApi, inboxApi);
+        var window = new Window { Content = view, Width = 1280, Height = 820, Left = -30000, Top = -30000, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            await RedeliveryWorkflowTests.Idle();
+
+            // Tab 1 selected initially; Tab 2 inbox not loaded yet (lazy load).
+            Assert.Equal(0, inboxLoads);
+            RedeliveryWorkflowTests.Click(view, "Làm mới");
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Equal(2, liveApi.Queries.Count);
+
+            // Switch to Tab 2 -> lazy-loads inbox once.
+            var tabs = Assert.IsType<TabControl>(view.FindName("NotificationTabControl"));
+            tabs.SelectedIndex = 1;
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Equal(1, inboxLoads);
+
+            var vm = (NotificationViewModel)view.DataContext;
+            Assert.Equal(3, vm.InboxUnreadCount);
+            Assert.Equal(Visibility.Visible, ((Border)view.FindName("UnreadBadgePill")).Visibility);
+            Assert.Equal("Mở chuyến", vm.InboxItems[0].ActionLabel);
+            Assert.Equal("Mở yêu cầu", vm.InboxItems[1].ActionLabel);
+            Assert.Equal("Mở báo giá", vm.InboxItems[2].ActionLabel);
+            Assert.Equal("Mở hợp đồng", vm.InboxItems[3].ActionLabel);
+            Assert.Equal("Mở lịch làm việc", vm.InboxItems[4].ActionLabel);
+            Assert.False(vm.InboxItems[5].CanNavigate);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public async Task InboxBlocksReadsDuringMutationAndReloadsFilteredUnreadViewAfterSuccess()
+    {
+        var markReadGate = new TaskCompletionSource<NotificationMarkReadResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readCalls = 0;
+        var api = new FakeInboxApi
+        {
+            ReadInbox = (q, _) =>
+            {
+                readCalls++;
+                return readCalls switch
+                {
+                    // Initial load on page 1 with Total=3 (PageSize=1 -> 3 pages) so Prev/Next are eligible.
+                    1 => Task.FromResult(new NotificationInboxResponse(
+                        Now, 3, 2, 1, 3, NotificationInboxTypes.All, true, "",
+                        [new NotificationInboxItem(20, NotificationInboxTypes.Incident, "Chưa đọc 2", "Chi tiết", "TRIP", 1, false, null, Now)])),
+                    // Reload after MarkRead: remaining 1 unread item, server clamps page to 1.
+                    2 => Task.FromResult(new NotificationInboxResponse(
+                        Now, 1, 1, 1, 1, NotificationInboxTypes.All, true, "",
+                        [new NotificationInboxItem(21, NotificationInboxTypes.Trip, "Chưa đọc còn lại", "Chi tiết", "TRIP", 2, false, null, Now)])),
+                    // Reload after MarkAllRead: filtered unread inbox is now empty.
+                    _ => Task.FromResult(new NotificationInboxResponse(
+                        Now, 0, 1, 1, 0, NotificationInboxTypes.All, true, "", []))
+                };
+            },
+            MarkRead = (_, _) => markReadGate.Task,
+            MarkAll = _ => Task.FromResult(new NotificationMarkAllReadResponse(1, 0))
+        };
+
+        var vm = new NotificationViewModel(new Api(), api);
+        vm.InboxUnreadOnly = true;
+        await vm.ApplyInboxFiltersAsync();
+        Assert.Equal(1, readCalls);
+        Assert.True(vm.CanInboxPrevious);
+        Assert.True(vm.CanInboxNext);
+
+        // Start MarkRead and verify all inbox read paths are blocked while IsInboxMutating is true.
+        var markTask = vm.MarkInboxReadAsync(20);
+        Assert.True(vm.IsInboxMutating);
+        Assert.False(vm.CanInboxReload);
+        Assert.False(vm.CanInboxPrevious);
+        Assert.False(vm.CanInboxNext);
+
+        await vm.RefreshInboxAsync();
+        await vm.ApplyInboxFiltersAsync();
+        await vm.PreviousInboxAsync();
+        await vm.NextInboxAsync();
+        Assert.Equal(1, readCalls);
+
+        // Complete MarkRead -> filtered unread view automatically reloads and reflects server-clamped page.
+        markReadGate.SetResult(new NotificationMarkReadResponse(20, true, Now, 1));
+        await markTask;
+        Assert.Equal(2, readCalls);
+        Assert.Equal(1, vm.InboxUnreadCount);
+        Assert.Equal(21, Assert.Single(vm.InboxItems).Source.Id);
+        Assert.Contains("Trang 1/1", vm.InboxSummary);
+        Assert.Contains("1 thông báo", vm.InboxSummary);
+
+        // Complete MarkAllRead -> filtered unread view reloads to empty state cleanly.
+        await vm.MarkAllInboxReadAsync();
+        Assert.Equal(3, readCalls);
+        Assert.Equal(0, vm.InboxUnreadCount);
+        Assert.Empty(vm.InboxItems);
+        Assert.Contains("Trang 1/1", vm.InboxSummary);
+        Assert.Contains("0 thông báo", vm.InboxSummary);
+        Assert.NotEmpty(vm.InboxEmptyMessage);
+    }
 }

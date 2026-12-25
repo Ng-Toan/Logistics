@@ -36,6 +36,7 @@ namespace Logistics.Admin.Wpf
         private readonly DashboardLiveServices? _dashboardLiveServices;
         private readonly INotificationApiClient? _notificationApiClient;
         private readonly StaffWorkspaceApiClient? _staffWorkspaceApiClient;
+        private readonly AdminNotificationBadgeCoordinator? _adminBadgeCoordinator;
         private Button? _activeMenu;
         private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
         private bool _simulationEnabled;
@@ -76,9 +77,27 @@ namespace Logistics.Admin.Wpf
             }
             ApplyNavigationFilter();
             if (WorkspaceAccess.IsStaff(authenticationSession))
-                { InitializeStaffWorkspace(); ShowStaffDashboard(); }
+            {
+                InitializeStaffWorkspace();
+                ShowStaffDashboard();
+            }
             else
+            {
+                var inboxClient = App.Services?.GetService<INotificationInboxApiClient>();
+                if (inboxClient is not null)
+                {
+                    _adminBadgeCoordinator = new AdminNotificationBadgeCoordinator(inboxClient, _authenticationSession);
+                    _adminBadgeCoordinator.UnreadCountChanged += OnAdminUnreadCountChanged;
+                    Loaded += (_, _) => _adminBadgeCoordinator.Start();
+                    Closed += (_, _) =>
+                    {
+                        _adminBadgeCoordinator.UnreadCountChanged -= OnAdminUnreadCountChanged;
+                        _adminBadgeCoordinator.Stop();
+                    };
+                }
+
                 ShowDashboard();
+            }
             Loaded+=async(_,_)=>{await RefreshSimulationCapability();_simulationCapabilityTimer.Start();};
             _simulationCapabilityTimer.Tick+=async(_,_)=>await RefreshSimulationCapability();
             Closed+=(_,_)=>{_simulationCapabilityTimer.Stop();_simulationLifetime.Cancel();};
@@ -280,6 +299,12 @@ namespace Logistics.Admin.Wpf
                     view.OpenTrips += () => Trip_Click(this, new RoutedEventArgs());
                     view.OpenTrip += id => new TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(), id, true) { Owner = this }.Show();
                     view.CreateRequest += () => new TransportRequestEditorWindow { Owner = this }.ShowDialog();
+                    view.OpenRequests += () => { if (CanOpen(RequestButton)) Request_Click(this, new RoutedEventArgs()); };
+                    view.OpenQuotes += () => { if (CanOpen(QuoteButton)) Quote_Click(this, new RoutedEventArgs()); };
+                    view.OpenContracts += () => { if (CanOpen(ContractButton)) Contract_Click(this, new RoutedEventArgs()); };
+                    view.OpenIncidents += () => { if (CanOpen(IncidentButton)) Incident_Click(this, new RoutedEventArgs()); };
+                    view.OpenReports += () => { if (CanOpen(ReportButton)) Report_Click(this, new RoutedEventArgs()); };
+                    view.OpenNotifications += () => { if (CanOpen(NotificationButton)) Notification_Click(this, new RoutedEventArgs()); };
                     return view;
                 },
                 "Tổng quan",
@@ -293,6 +318,22 @@ namespace Logistics.Admin.Wpf
             ShowDashboard();
         }
 
+        private void OnAdminUnreadCountChanged(int count)
+        {
+            if (Dispatcher.HasShutdownStarted)
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!WorkspaceAccess.IsStaff(_authenticationSession))
+                {
+                    NotificationButton.Content = count == 0 ? "Thông báo" : $"Thông báo ({count})";
+                }
+            });
+        }
+
         private void Notification_Click(
             object sender,
             RoutedEventArgs e)
@@ -301,8 +342,13 @@ namespace Logistics.Admin.Wpf
             ShowPage(
                 () =>
                 {
-                    var view = new NotificationView(_notificationApiClient);
+                    var inboxClient = App.Services.GetService<INotificationInboxApiClient>();
+                    var view = new NotificationView(_notificationApiClient, inboxClient, _adminBadgeCoordinator);
                     view.OpenTrip += id => new TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(), id, true) { Owner = this }.Show();
+                    view.OpenRequests += () => { if (CanOpen(RequestButton)) Request_Click(this, new RoutedEventArgs()); };
+                    view.OpenQuotes += () => { if (CanOpen(QuoteButton)) Quote_Click(this, new RoutedEventArgs()); };
+                    view.OpenContracts += () => { if (CanOpen(ContractButton)) Contract_Click(this, new RoutedEventArgs()); };
+                    view.OpenSchedules += () => { if (CanOpen(ScheduleButton)) Schedule_Click(this, new RoutedEventArgs()); };
                     return view;
                 },
                 "Thông báo",

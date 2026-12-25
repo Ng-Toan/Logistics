@@ -2,17 +2,25 @@ using System.Globalization;
 using System.Text.Json;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Contracts;
+using Logistics.Application.Notifications;
 using Logistics.Application.TransportRequests;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Contracts;
 
-public sealed class FinalPaymentGateway(LogisticsDbContext db,IRequestFulfillmentService fulfillment,
-    IOptions<VnPayOptions> config,VnPayQueryClient query,IContractEmailProtector protector,TimeProvider clock)
+public sealed class FinalPaymentGateway(
+    LogisticsDbContext db,
+    IRequestFulfillmentService fulfillment,
+    IOptions<VnPayOptions> config,
+    VnPayQueryClient query,
+    IContractEmailProtector protector,
+    TimeProvider clock,
+    INotificationWriter? notifications = null)
 {
     public bool IsExpiredCheckout(string provider, DateTimeOffset? expiresAt)
         => provider == "VNPAY_SANDBOX" && expiresAt <= clock.GetUtcNow();
@@ -339,6 +347,18 @@ public sealed class FinalPaymentGateway(LogisticsDbContext db,IRequestFulfillmen
             p.PaidAt = paidAt;
             p.ProviderReference = providerNo;
             p.AmountComparisonStatus = AmountComparisonStatus.Exact;
+
+            var writer = notifications ?? new NotificationWriter(db, clock);
+            var targetType = isFramework ? "TRANSPORT_REQUEST" : "CONTRACT";
+            var targetId = isFramework ? p.RequestId!.Value : p.ContractId!.Value;
+            var amountText = (p.PaidAmount ?? p.ExpectedAmount).ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
+            await writer.AddForActiveAdminsAsync(
+                NotificationType.Payment,
+                isFramework ? "Đã hoàn tất thanh toán cuối (Khách quen)" : "Đã hoàn tất thanh toán cuối (VNPay)",
+                $"Đã ghi nhận thanh toán cuối {amountText} đ qua VNPay.",
+                targetType,
+                targetId,
+                ct);
         }
         // A failed attempt can still have a live checkout URL. Require a signed terminal query after expiry.
         else if (queried && response == "00" && status == "02" && p.GatewayExpiresAt <= clock.GetUtcNow())

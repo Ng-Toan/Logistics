@@ -1,6 +1,7 @@
 using System.Security.Claims;
-using Logistics.Driver.Web.Services;
+using Logistics.Contracts.Notifications;
 using Logistics.Contracts.Realtime;
+using Logistics.Driver.Web.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
@@ -27,6 +28,114 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         try { return Json(await api.GetMyScheduleWeekAsync(session!.AccessToken, date, cancellationToken)); }
         catch (DriverApiException error) { return StatusCode((int)error.StatusCode, new { message = error.SafeMessage }); }
         catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." }); }
+    }
+
+    [HttpGet("notifications")]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> Notifications(
+        [FromQuery] string? type,
+        [FromQuery] bool unreadOnly = false,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TrySession(out var session))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            var query = new NotificationInboxQuery
+            {
+                Type = type,
+                UnreadOnly = unreadOnly,
+                Search = search,
+                Page = page,
+                PageSize = pageSize
+            };
+            return Json(await api.GetMyNotificationsAsync(session!.AccessToken, query, cancellationToken));
+        }
+        catch (DriverApiException error)
+        {
+            return StatusCode((int)error.StatusCode, new { message = error.SafeMessage });
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." });
+        }
+    }
+
+    [HttpGet("notifications/unread-count")]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> NotificationUnreadCount(CancellationToken cancellationToken)
+    {
+        if (!TrySession(out var session))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            return Json(await api.GetMyNotificationUnreadCountAsync(session!.AccessToken, cancellationToken));
+        }
+        catch (DriverApiException error)
+        {
+            return StatusCode((int)error.StatusCode, new { message = error.SafeMessage });
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." });
+        }
+    }
+
+    [HttpPost("notifications/{id:long:min(1)}/read")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> MarkNotificationRead(long id, CancellationToken cancellationToken)
+    {
+        if (!TrySession(out var session))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            return Json(await api.MarkMyNotificationReadAsync(session!.AccessToken, id, cancellationToken));
+        }
+        catch (DriverApiException error)
+        {
+            return StatusCode((int)error.StatusCode, new { message = error.SafeMessage });
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(503, new { message = "Mất kết nối với Backend. Chưa rõ kết quả đánh dấu đã đọc." });
+        }
+    }
+
+    [HttpPost("notifications/read-all")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> MarkAllNotificationsRead(CancellationToken cancellationToken)
+    {
+        if (!TrySession(out var session))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            return Json(await api.MarkAllMyNotificationsReadAsync(session!.AccessToken, cancellationToken));
+        }
+        catch (DriverApiException error)
+        {
+            return StatusCode((int)error.StatusCode, new { message = error.SafeMessage });
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(503, new { message = "Mất kết nối với Backend. Chưa rõ kết quả đánh dấu đọc tất cả." });
+        }
     }
 
     [HttpGet("gps/session")]

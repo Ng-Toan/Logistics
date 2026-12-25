@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Logistics.Contracts.Authentication;
 using Logistics.Contracts.Drivers;
+using Logistics.Contracts.Notifications;
 using Logistics.Contracts.Schedules;
 using System.Globalization;
 
@@ -68,6 +69,34 @@ public sealed class DriverAuthApiClient(HttpClient http)
             path += "?date=" + date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return SendAsync<WorkScheduleWeekResponse>(HttpMethod.Get, path, null, accessToken, cancellationToken);
     }
+
+    public Task<NotificationInboxResponse> GetMyNotificationsAsync(
+        string accessToken,
+        NotificationInboxQuery query,
+        CancellationToken cancellationToken)
+    {
+        var type = Uri.EscapeDataString(query.Type ?? NotificationInboxTypes.All);
+        var search = Uri.EscapeDataString(query.Search ?? string.Empty);
+        var unreadOnly = query.UnreadOnly ? "true" : "false";
+        var path = $"api/notifications/inbox?type={type}&unreadOnly={unreadOnly}&search={search}&page={query.Page}&pageSize={query.PageSize}";
+        return SendAsync<NotificationInboxResponse>(HttpMethod.Get, path, null, accessToken, cancellationToken);
+    }
+
+    public Task<NotificationUnreadCountResponse> GetMyNotificationUnreadCountAsync(
+        string accessToken,
+        CancellationToken cancellationToken) =>
+        SendAsync<NotificationUnreadCountResponse>(HttpMethod.Get, "api/notifications/inbox/unread-count", null, accessToken, cancellationToken);
+
+    public Task<NotificationMarkReadResponse> MarkMyNotificationReadAsync(
+        string accessToken,
+        long notificationId,
+        CancellationToken cancellationToken) =>
+        SendAsync<NotificationMarkReadResponse>(HttpMethod.Post, $"api/notifications/inbox/{notificationId}/read", null, accessToken, cancellationToken);
+
+    public Task<NotificationMarkAllReadResponse> MarkAllMyNotificationsReadAsync(
+        string accessToken,
+        CancellationToken cancellationToken) =>
+        SendAsync<NotificationMarkAllReadResponse>(HttpMethod.Post, "api/notifications/inbox/read-all", null, accessToken, cancellationToken);
 
 
     private async Task<T> SendAsync<T>(string path, object body, string? token, CancellationToken cancellationToken)

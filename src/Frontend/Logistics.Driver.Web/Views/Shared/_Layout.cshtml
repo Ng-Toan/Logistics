@@ -3,6 +3,7 @@
     var controller = ViewContext.RouteData.Values["controller"]?.ToString();
     var action = ViewContext.RouteData.Values["action"]?.ToString();
     var overviewActive = controller == "Home" && action is "Index" or "Overview";
+    var notificationsActive = controller == "Home" && action == "Notifications";
     var profileActive = controller == "Home" && action == "Profile";
     var scheduleActive = controller == "Home" && action == "Schedule";
 }
@@ -37,6 +38,10 @@
                         <span class="driver-nav-label">KHÔNG GIAN LÀM VIỆC</span>
                         <a class="driver-nav-link @(overviewActive ? "is-active" : "")" asp-controller="Home" asp-action="Overview" data-driver-nav="overview" aria-current="@(overviewActive ? "page" : null)">
                             <span class="driver-nav-symbol" aria-hidden="true">▦</span><span>Tổng quan</span>
+                        </a>
+                        <a class="driver-nav-link @(notificationsActive ? "is-active" : "")" asp-controller="Home" asp-action="Notifications" data-driver-nav="notifications" aria-current="@(notificationsActive ? "page" : null)">
+                            <span class="driver-nav-symbol" aria-hidden="true">🔔</span><span>Thông báo</span>
+                            <span id="driverNotificationBadge" class="badge rounded-pill bg-primary ms-auto d-none" aria-label="Thông báo chưa đọc">0</span>
                         </a>
                         <a class="driver-nav-link" asp-controller="Home" asp-action="Overview" asp-fragment="bao-cao-su-co" data-driver-nav="incidents">
                             <span class="driver-nav-symbol" aria-hidden="true">⚠</span><span>Báo cáo sự cố</span>
@@ -79,6 +84,10 @@
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     <script src="~/js/driver-auth.js" asp-append-version="true"></script>
+    @if (fullSession)
+    {
+        <script src="~/js/driver-notifications-badge.js" asp-append-version="true"></script>
+    }
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

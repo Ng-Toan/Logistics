@@ -5,11 +5,13 @@ using Logistics.Application.Staff;
 using Logistics.Infrastructure.Staff;
 using Logistics.Application.Customers;
 using Logistics.Application.Geospatial;
+using Logistics.Application.Notifications;
 using Logistics.Application.TransportRequests;
 using Logistics.Contracts.TransportRequests;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Domain.ValueObjects;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -23,7 +25,8 @@ public sealed partial class TransportRequestWriteService(
     IServiceAreaValidator serviceAreaValidator,
     TimeProvider timeProvider,
     IRequestLocationConfirmationService locationConfirmation,
-    IStaffWorkflowActor? actor = null)
+    IStaffWorkflowActor? actor = null,
+    INotificationWriter? notifications = null)
     : ITransportRequestWriteService, ICoordinatedDraftWriter
 {
     private void WriteAudit(TransportRequestDetailResponse result, string action,

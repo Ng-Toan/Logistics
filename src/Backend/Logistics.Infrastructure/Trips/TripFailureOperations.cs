@@ -56,11 +56,32 @@ public sealed partial class TripOperationsService
                 throw new ConflictException("Chuyến hoặc căn cứ sự cố đã thay đổi. "+string.Join(" ",check.Issues)+" Tải lại trước khi xác nhận.");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT d.driver_id FROM drivers d JOIN trip_assignments a USING(driver_id) WHERE a.trip_id={id} AND a.is_current FOR UPDATE OF d",ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM incidents WHERE incident_id={input.IncidentId} FOR SHARE",ct);
+            // Capture current assignment recipient BEFORE UPDATE trips fires triggers or mutates assignment rows.
+            var recipient = await db.TripAssignments
+                .AsNoTracking()
+                .Where(a => a.TripId == id && a.IsCurrent)
+                .Select(a => new { a.Driver.AccountId, a.Trip.TripCode })
+                .SingleOrDefaultAsync(ct);
+
             // SQL guard independently checks the incident, live Admin, transition and assignment.
-            var now=clock.GetUtcNow();
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE trips SET status='FAILED',failed_at={now},failed_by_account_id={actor},failure_incident_id={input.IncidentId} WHERE trip_id={id}",ct);
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE trip_assignments SET is_current=false,ended_at={now} WHERE trip_id={id} AND is_current",ct);
-            SaveCommand(actor,path,input.CommandId,input,id,"TRIP_FAILED_AFTER_INCIDENT");
+            var now = clock.GetUtcNow();
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE trips SET status='FAILED',failed_at={now},failed_by_account_id={actor},failure_incident_id={input.IncidentId} WHERE trip_id={id}", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE trip_assignments SET is_current=false,ended_at={now} WHERE trip_id={id} AND is_current", ct);
+            SaveCommand(actor, path, input.CommandId, input, id, "TRIP_FAILED_AFTER_INCIDENT");
+
+            if (recipient is not null)
+            {
+                var writer = notifications ?? new Logistics.Infrastructure.Notifications.NotificationWriter(db, clock);
+                await writer.AddForAccountAsync(
+                    recipient.AccountId,
+                    NotificationType.Trip,
+                    $"Chuyến đã đóng thất bại: {recipient.TripCode}",
+                    $"Quản trị viên đã kết thúc thất bại chuyến {recipient.TripCode} do sự cố không thể tiếp tục.",
+                    "TRIP",
+                    id,
+                    ct);
+            }
+
             await db.SaveChangesAsync(ct);
             await Fulfillment.SyncTripAsync(db,id,actor,"Admin kết thúc chuyến do sự cố không thể tiếp tục",ct);
         }

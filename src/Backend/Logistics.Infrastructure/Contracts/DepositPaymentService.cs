@@ -2,16 +2,23 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Logistics.Application.Contracts;
+using Logistics.Application.Notifications;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Contracts;
 
-public sealed class DepositPaymentService(LogisticsDbContext db, ContractDepositGateway links,
-    VnPayQueryClient query, IOptions<VnPayOptions> settings, TimeProvider clock) : IDepositPaymentService
+public sealed class DepositPaymentService(
+    LogisticsDbContext db,
+    ContractDepositGateway links,
+    VnPayQueryClient query,
+    IOptions<VnPayOptions> settings,
+    TimeProvider clock,
+    INotificationWriter? notifications = null) : IDepositPaymentService
 {
     private VnPayOptions Ready()
     {
@@ -191,6 +198,16 @@ public sealed class DepositPaymentService(LogisticsDbContext db, ContractDeposit
             payment.PaidAt = paidAt;
             payment.ProviderReference = providerNo;
             request.Status = TransportRequestStatus.ReadyForDispatch;
+
+            var writer = notifications ?? new NotificationWriter(db, clock);
+            var amountText = (payment.PaidAmount ?? payment.ExpectedAmount).ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
+            await writer.AddForActiveAdminsAsync(
+                NotificationType.Payment,
+                $"Đã thanh toán tiền cọc: {contract.ContractNumber}",
+                $"Hợp đồng {contract.ContractNumber} đã hoàn tất thanh toán tiền cọc {amountText} đ.",
+                "CONTRACT",
+                contract.Id,
+                ct);
         }
         else if ((status is "02" or "04" or "06")
             && response is not null
