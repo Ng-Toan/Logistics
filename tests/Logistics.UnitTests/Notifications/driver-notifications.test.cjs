@@ -150,13 +150,20 @@ test("renderListSafely uses textContent only and restricts navigation links to T
         onMarkRead(id) { markedIds.push(id); }
     });
 
-    assert.equal(resolveEntityLink("TRIP", 42)?.href, "/Home/Overview");
+    assert.equal(resolveEntityLink("TRIP", 42)?.href, "/Home/Overview?tripId=42");
+    assert.equal(resolveEntityLink("INCIDENT", 15)?.href, "/Home/Overview#bao-cao-su-co");
     assert.equal(resolveEntityLink("WORK_SCHEDULE", 7)?.href, "/Home/Schedule");
     assert.equal(resolveEntityLink("CONTRACT", 99), null);
     assert.equal(resolveEntityLink("TRANSPORT_REQUEST", 55), null);
     assert.equal(resolveEntityLink("TRIP", 0), null);
     assert.equal(resolveEntityLink("TRIP", -1), null);
+    assert.equal(resolveEntityLink("TRIP", 1.5), null);
+    assert.equal(resolveEntityLink("TRIP", Number.NaN), null);
+    assert.equal(resolveEntityLink("TRIP", Number.POSITIVE_INFINITY), null);
     assert.equal(resolveEntityLink("TRIP", "42"), null);
+    assert.equal(resolveEntityLink("INCIDENT", 0), null);
+    assert.equal(resolveEntityLink("INCIDENT", -5), null);
+    assert.equal(resolveEntityLink("INCIDENT", "15"), null);
 
     const titles = collectByTag(container, "h2");
     const bodies = collectByTag(container, "p");
@@ -165,7 +172,7 @@ test("renderListSafely uses textContent only and restricts navigation links to T
 
     assert.equal(titles[0].textContent, xssTitle);
     assert.equal(bodies[0].textContent, xssMessage);
-    assert.deepEqual(links.map((a) => a.href), ["/Home/Overview", "/Home/Schedule"]);
+    assert.deepEqual(links.map((a) => a.href), ["/Home/Overview?tripId=42", "/Home/Schedule"]);
     assert.equal(buttons.length, 3);
     buttons[0].click();
     assert.deepEqual(markedIds, [1]);

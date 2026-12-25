@@ -4,6 +4,9 @@
     if (!document.querySelector('[data-execution]')) return;
 
     const ui = window.LogisticsDriverUi || null;
+    const pageRoot = document.querySelector?.('[data-driver-page="overview"]');
+    const currentAccountId = () => pageRoot?.dataset?.currentAccountId || '';
+    const draftStore = ui?.createScopedDraftStore ? ui.createScopedDraftStore(currentAccountId) : null;
     const select = document.getElementById('executionTrip');
     const detail = document.getElementById('executionDetail');
     const message = document.getElementById('executionMessage');
@@ -17,6 +20,9 @@
 
     let progress = null;
     let activeProgress = null;
+    let gpsBoundTripId = null;
+    let viewingHistorical = false;
+    let deepLinkHandled = false;
     let allTrips = [];
     let busy = false;
     let uncertain = false;
@@ -26,6 +32,12 @@
     let activeUploaders = [];
     let uploadBlocking = false;
     let currentPrimarySubmit = null;
+    let proximityAlert = null;
+    let dismissedProximityKey = null;
+    let proximityPopup = null;
+    let proximityTitle = null;
+    let proximitySubtitle = null;
+    let proximityJumpBtn = null;
 
     const drafts = new Map();
     const handoverDrafts = new Map();
@@ -74,6 +86,135 @@
     const sanitizePhone = raw => ui ? ui.sanitizePhone(raw) : { display: raw || '', href: null };
     const truncateFileName = (name, max = 28) => ui ? ui.truncateFileName(name, max) : String(name || '');
     const formatBytes = b => ui ? ui.formatBytes(b) : '';
+
+    function buildMapUrl(lat, lng) {
+        if (ui?.buildMapUrl) return ui.buildMapUrl(lat, lng);
+        const bridgeBuilder = window.LogisticsDriverBridge?.navigation?.buildMapUrl;
+        if (typeof bridgeBuilder === 'function') return bridgeBuilder(lat, lng);
+        if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+        if (lat === 0 && lng === 0) return null;
+        return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(String(lat))},${encodeURIComponent(String(lng))}`;
+    }
+
+    function appendMapLink(parent, lat, lng, label) {
+        const url = buildMapUrl(lat, lng);
+        if (!url) return null;
+        const a = node('a', label || 'Chỉ đường (Google Maps)', 'driver-map-link');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        setAttr(a, 'aria-label', label || 'Chỉ đường bằng Google Maps');
+        parent.append(a);
+        return a;
+    }
+
+    function findCargoInfo(p, cargoLotId) {
+        for (const s of p?.stops || []) {
+            for (const c of s.cargo || []) {
+                if (c.id === cargoLotId) return c;
+            }
+        }
+        return null;
+    }
+
+    function readDeepLinkTripId() {
+        try {
+            const raw = (typeof location !== 'undefined' && typeof location.search === 'string' && location.search)
+                ? new URLSearchParams(location.search).get('tripId')
+                : (typeof location !== 'undefined' && typeof location.href === 'string')
+                    ? new URL(location.href).searchParams.get('tripId')
+                    : null;
+            if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
+            const parsed = Number(raw);
+            return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function readStopDraft(tripId, stopId, cargoLotId) {
+        const key = `${tripId}:${stopId}:${cargoLotId}`;
+        if (drafts.has(key)) return drafts.get(key);
+        const rec = draftStore?.get(tripId, 'stop', `${stopId}:${cargoLotId}`);
+        if (rec?.data) {
+            const value = {
+                quantity: typeof rec.data.quantity === 'string' ? rec.data.quantity : '',
+                weightKg: typeof rec.data.weightKg === 'string' ? rec.data.weightKg : '',
+                reason: typeof rec.data.reason === 'string' ? rec.data.reason : ''
+            };
+            drafts.set(key, value);
+            return value;
+        }
+        return {};
+    }
+
+    function saveStopDraft(tripId, stopId, cargoLotId, value) {
+        const key = `${tripId}:${stopId}:${cargoLotId}`;
+        const clean = {
+            quantity: String(value.quantity ?? ''),
+            weightKg: String(value.weightKg ?? ''),
+            reason: String(value.reason ?? '')
+        };
+        drafts.set(key, clean);
+        draftStore?.set(tripId, 'stop', `${stopId}:${cargoLotId}`, clean);
+    }
+
+    function clearStopDrafts(tripId, stopId) {
+        const prefix = `${tripId}:${stopId}:`;
+        for (const key of [...drafts.keys()]) {
+            if (key.startsWith(prefix)) {
+                const cargoLotId = key.slice(prefix.length);
+                drafts.delete(key);
+                draftStore?.remove(tripId, 'stop', `${stopId}:${cargoLotId}`);
+            }
+        }
+    }
+
+    function readHandoverDraft(tripId, handoverId, cargoLotId) {
+        const key = `${tripId}:${handoverId}:${cargoLotId}`;
+        if (handoverDrafts.has(key)) return handoverDrafts.get(key);
+        const rec = draftStore?.get(tripId, 'handover', `${handoverId}:${cargoLotId}`);
+        if (rec?.data) {
+            const value = {
+                basis: typeof rec.data.basis === 'string' ? rec.data.basis : '',
+                quantity: typeof rec.data.quantity === 'string' ? rec.data.quantity : '',
+                reason: typeof rec.data.reason === 'string' ? rec.data.reason : ''
+            };
+            handoverDrafts.set(key, value);
+            return value;
+        }
+        return null;
+    }
+
+    function saveHandoverDraft(tripId, handoverId, cargoLotId, value) {
+        const key = `${tripId}:${handoverId}:${cargoLotId}`;
+        const clean = {
+            basis: String(value.basis ?? ''),
+            quantity: String(value.quantity ?? ''),
+            reason: String(value.reason ?? '')
+        };
+        handoverDrafts.set(key, clean);
+        draftStore?.set(tripId, 'handover', `${handoverId}:${cargoLotId}`, clean);
+    }
+
+    function clearHandoverDrafts(tripId) {
+        const prefix = `${tripId}:`;
+        for (const key of [...handoverDrafts.keys()]) {
+            if (key.startsWith(prefix)) {
+                const rest = key.slice(prefix.length);
+                handoverDrafts.delete(key);
+                draftStore?.remove(tripId, 'handover', rest);
+            }
+        }
+    }
+
+    window.LogisticsDriverBridge?.auth?.onLogout?.(() => {
+        drafts.clear();
+        handoverDrafts.clear();
+        draftStore?.clearMemory?.();
+    });
 
     // Initialize client-side navigation between Overview and Incidents without new server routes
     const nav = ui?.initNavigation
@@ -189,8 +330,11 @@
             if (!progress.workCompletedAt) {
                 try { sessionStorage.removeItem('log32-pending-completion'); } catch { }
             }
+            const resultMatch = path.match(/^stops\/(\d+)\/result$/);
+            if (resultMatch) clearStopDrafts(progress.tripId, resultMatch[1]);
+            if (path === 'handover' || progress.workCompletedAt) clearHandoverDrafts(progress.tripId);
             updateSelectOptionLabel(progress);
-            message.textContent = 'Đã lưu trên backend.';
+            message.textContent = 'Đã lưu trên hệ thống.';
             render();
             syncGps();
             publishProgress('mutate:' + path);
@@ -342,6 +486,7 @@
             img.loading = 'lazy';
             img.onerror = () => thumb.replaceChildren(node('span', 'IMG', 'photo-thumb-fallback'));
             thumb.append(img);
+            ui?.bindLightboxTrigger?.(thumb, url, f.name);
 
             const meta = node('div', undefined, 'photo-card-meta');
             const a = node('a', truncateFileName(f.name), 'photo-card-name execution-file');
@@ -349,6 +494,16 @@
             a.target = '_blank';
             a.rel = 'noopener';
             a.title = f.name;
+            if (url && ui?.openLightbox) {
+                const onLinkClick = evt => {
+                    if (window.LogisticsDriverBridge?.media?.openViewer) {
+                        evt?.preventDefault?.();
+                        ui.openLightbox(url, f.name, a);
+                    }
+                };
+                if (typeof a.addEventListener === 'function') a.addEventListener('click', onLinkClick);
+                else a.onclick = onLinkClick;
+            }
             const sub = node('div', undefined, 'photo-card-sub');
             sub.append(node('span', 'Đã lưu', 'photo-badge photo-badge-saved'));
             if (f.size) sub.append(node('span', formatBytes(f.size), 'photo-size'));
@@ -669,6 +824,7 @@
 
         card.append(node('h3', s.address, 'exec-stop-address'));
         renderContactRow(card, s);
+        appendMapLink(card, s.latitude, s.longitude, 'Chỉ đường (Google Maps)');
 
         // Concise cargo summary strip (always visible without clutter)
         const cargoSummary = node('ul', undefined, 'exec-cargo-summary');
@@ -685,7 +841,12 @@
             if (!s.arrivedAt && !noCargoShortcut) {
                 // Stage 1: En route -> ONLY "Đã đến" button, NO actuals form!
                 const actionBox = node('div', undefined, 'exec-primary-actions');
-                button(actionBox, 'Đã đến', () => mutate(`stops/${s.id}/arrive`), 'btn btn-driver-primary exec-main-btn');
+                const badge = node('p', '', 'exec-arrival-near-badge');
+                badge.hidden = true;
+                badge.dataset.arrivalBadge = `stop:${s.id}`;
+                actionBox.append(badge);
+                const arriveBtn = button(actionBox, 'Đã đến', () => mutate(`stops/${s.id}/arrive`), 'btn btn-driver-primary exec-main-btn');
+                arriveBtn.dataset.arrivalTarget = `stop:${s.id}`;
                 card.append(actionBox);
             } else if (s.arrivedAt && !s.serviceStartedAt) {
                 // Stage 2: Arrived -> ONLY "Bắt đầu bốc/dỡ" button, NO actuals form!
@@ -705,7 +866,7 @@
                 const rows = [];
                 for (const c of s.cargo || []) {
                     const key = `${p.tripId}:${s.id}:${c.id}`;
-                    const saved = drafts.get(key) || {};
+                    const saved = readStopDraft(p.tripId, s.id, c.id);
                     const lotCard = node('div', undefined, 'exec-lot-form');
                     lotCard.append(node('h4', `${c.name} (${c.code})`, 'exec-lot-title'));
                     const lotGrid = node('div', undefined, 'exec-lot-inputs');
@@ -741,7 +902,7 @@
                         }
                     };
                     const save = () => {
-                        drafts.set(key, { quantity: q.value, weightKg: w.value, reason: r.value });
+                        saveStopDraft(p.tripId, s.id, c.id, { quantity: q.value, weightKg: w.value, reason: r.value });
                         updateHint();
                     };
                     q.oninput = w.oninput = r.oninput = save;
@@ -952,6 +1113,11 @@
                 node('h3', p.status === 'Failed' ? 'Bàn giao hàng sau khi chuyến đã kết thúc thất bại' : 'Kết thúc công việc', 'exec-stop-address'),
                 node('p', p.companyAddress, 'exec-contact-text')
             );
+            appendMapLink(
+                company,
+                p.handover ? p.handover.latitude : p.companyLatitude,
+                p.handover ? p.handover.longitude : p.companyLongitude,
+                'Chỉ đường về Kho công ty');
 
             if (remaining.length && ((p.handover ? p.handover.latitude : p.companyLatitude) == null || (p.handover ? p.handover.longitude : p.companyLongitude) == null)) {
                 company.append(node('p', 'Chưa có tọa độ công ty đã xác minh. Có thể ghi nhận bàn giao, nhưng chưa đủ căn cứ kiểm di chuyển nối tiếp; liên hệ Admin để kiểm tra cấu hình địa điểm.', 'exec-inline-alert exec-alert-warning'));
@@ -967,14 +1133,24 @@
                 company.append(node('p', 'Không có hàng đã lấy cần bàn giao Kho. Hàng chưa lấy vẫn tại nguồn gốc.', 'exec-step-hint'));
             } else if (!p.handover) {
                 const actionBox = node('div', undefined, 'exec-primary-actions');
-                button(actionBox, 'Đã đến nơi bàn giao công ty', () => mutate('company-arrive'), 'btn btn-driver-primary exec-main-btn');
+                const badge = node('p', '', 'exec-arrival-near-badge');
+                badge.hidden = true;
+                badge.dataset.arrivalBadge = 'company';
+                actionBox.append(badge);
+                const arriveCompanyBtn = button(actionBox, 'Đã đến nơi bàn giao công ty', () => mutate('company-arrive'), 'btn btn-driver-primary exec-main-btn');
+                arriveCompanyBtn.dataset.arrivalTarget = 'company';
                 company.append(actionBox);
             } else if (p.handover.isLegacy) {
                 company.append(node('p', 'Bàn giao lịch sử thiếu căn cứ địa điểm. Cần đối soát với Admin trước khi tiếp tục.', 'exec-inline-alert exec-alert-warning'));
             } else if (p.handover.status === 'Pending' && p.handover.recordedSource === 'ADMIN') {
                 company.append(node('p', 'Admin đang chuẩn bị hồ sơ nhận hàng. Điều này không xác nhận bạn đã đến Kho. Chỉ tự bàn giao khi bạn thực tế đã tới.', 'exec-inline-alert exec-alert-warning'));
                 const actionBox = node('div', undefined, 'exec-primary-actions');
-                button(actionBox, 'Tôi đã thực tế đến Kho để tự bàn giao', () => mutate('company-arrive'), 'btn btn-driver-primary exec-main-btn');
+                const badge = node('p', '', 'exec-arrival-near-badge');
+                badge.hidden = true;
+                badge.dataset.arrivalBadge = 'company';
+                actionBox.append(badge);
+                const selfArriveBtn = button(actionBox, 'Tôi đã thực tế đến Kho để tự bàn giao', () => mutate('company-arrive'), 'btn btn-driver-primary exec-main-btn');
+                selfArriveBtn.dataset.arrivalTarget = 'company';
                 company.append(actionBox);
             } else if (p.handover.status === 'Pending') {
                 const rows = [];
@@ -985,7 +1161,7 @@
                         c.expectedWeightKg, c.collectedWeightKg, c.deliveredWeightKg,
                         p.handover.arrivedAt, p.handover.address, p.handover.latitude, p.handover.longitude
                     ]);
-                    const saved = handoverDrafts.get(key);
+                    const saved = readHandoverDraft(p.tripId, p.handover.id, c.id);
                     const matches = !saved || saved.basis === basis;
                     const lotCard = node('div', undefined, 'exec-lot-form');
                     if (!matches) {
@@ -996,7 +1172,7 @@
                     const r = field(lotCard, 'Lý do/ghi chú bàn giao', key, matches ? saved?.reason : '', 'textarea');
                     q.min = '0';
                     q.step = '0.001';
-                    const save = () => handoverDrafts.set(key, { basis, quantity: q.value, reason: r.value });
+                    const save = () => saveHandoverDraft(p.tripId, p.handover.id, c.id, { basis, quantity: q.value, reason: r.value });
                     q.oninput = r.oninput = save;
                     rows.push({ c, q, r, save });
                     company.append(lotCard);
@@ -1049,14 +1225,15 @@
             summaryCard.append(node('p', `Bàn giao: ${handoverStatuses[p.handover.status] || p.handover.status} · ${time(p.handover.handedOverAt)} · Kho xác nhận: ${time(p.handover.confirmedAt)}`, 'exec-detail-line'));
             if (p.handover.status !== 'Pending' || !p.canWrite || p.workCompletedAt) {
                 for (const item of p.handover.items || []) {
-                    summaryCard.append(node('p', `Lô ${item.cargoLotId}: đã bàn giao ${item.quantity}${item.reason ? ' · ' + item.reason : ''}`, 'exec-detail-actual'));
+                    const cargoInfo = findCargoInfo(p, item.cargoLotId);
+                    const cargoLabel = cargoInfo ? `${cargoInfo.name} (${cargoInfo.code})` : `Lô hàng #${item.cargoLotId}`;
+                    const unitSuffix = cargoInfo?.unit ? ` ${cargoInfo.unit}` : '';
+                    summaryCard.append(node('p', `${cargoLabel}: đã bàn giao ${item.quantity}${unitSuffix}${item.reason ? ' · ' + item.reason : ''}`, 'exec-detail-actual'));
                 }
                 if (p.handover.evidence?.length && p.handover.status !== 'Pending') {
                     renderReadOnlyEvidence(summaryCard, p.tripId, p.handover.evidence);
                 }
-                for (const key of handoverDrafts.keys()) {
-                    if (key.startsWith(`${p.tripId}:`)) handoverDrafts.delete(key);
-                }
+                clearHandoverDrafts(p.tripId);
             }
             detail.append(summaryCard);
         }
@@ -1072,6 +1249,7 @@
                 node('p', r.address, 'exec-contact-text'),
                 node('p', `Bắt đầu về: ${time(r.startedAt)} · Dự kiến tới: ${time(r.estimatedAt)} · Xác nhận đã về: ${time(r.returnedAt)}`, 'exec-detail-meta')
             );
+            appendMapLink(card, r.latitude, r.longitude, 'Chỉ đường về Kho');
             if (r.startedAt && !r.returnedAt) {
                 card.append(node('p', 'Giờ tới Kho vẫn là dự kiến. Chỉ xác nhận Đã về Kho khi thực tế đã tới.', 'exec-step-hint'));
             }
@@ -1080,7 +1258,14 @@
             }
             const actionBox = node('div', undefined, 'exec-primary-actions');
             if (r.canStart) button(actionBox, 'Bắt đầu về Kho', () => mutate('depot-return-start'), 'btn btn-driver-primary exec-main-btn');
-            if (r.canConfirm) button(actionBox, 'Đã về Kho', () => mutate('depot-return-confirm'), 'btn btn-driver-primary exec-main-btn');
+            if (r.canConfirm) {
+                const badge = node('p', '', 'exec-arrival-near-badge');
+                badge.hidden = true;
+                badge.dataset.arrivalBadge = 'depot';
+                actionBox.append(badge);
+                const depotBtn = button(actionBox, 'Đã về Kho', () => mutate('depot-return-confirm'), 'btn btn-driver-primary exec-main-btn');
+                depotBtn.dataset.arrivalTarget = 'depot';
+            }
             if (actionBox.children.length) card.append(actionBox);
             if (r.unavailableReason) card.append(node('p', r.unavailableReason, 'exec-detail-meta'));
             detail.append(card);
@@ -1109,12 +1294,247 @@
         detail.append(summaryFooter);
 
         actionsDisabled(uncertain);
+        syncProximityUi();
     }
 
-    async function reload() {
+    function addClass(el, cls) {
+        if (!el) return;
+        if (el.classList?.add) {
+            el.classList.add(cls);
+            return;
+        }
+        const parts = String(el.className || '').split(/\s+/).filter(Boolean);
+        if (!parts.includes(cls)) {
+            parts.push(cls);
+            el.className = parts.join(' ');
+        }
+    }
+
+    function removeClass(el, cls) {
+        if (!el) return;
+        if (el.classList?.remove) {
+            el.classList.remove(cls);
+            return;
+        }
+        const parts = String(el.className || '').split(/\s+/).filter(Boolean).filter(c => c !== cls);
+        el.className = parts.join(' ');
+    }
+
+    function ensureProximityPopup() {
+        if (proximityPopup) return proximityPopup;
+        const host = document.body || overviewWorkspace || detail;
+        if (!host || typeof host.append !== 'function') return null;
+
+        const popup = node('div', undefined, 'exec-proximity-popup');
+        setAttr(popup, 'role', 'status');
+        setAttr(popup, 'aria-live', 'polite');
+        popup.hidden = true;
+
+        const copy = node('div', undefined, 'exec-proximity-copy');
+        const title = node('p', '', 'exec-proximity-title');
+        const subtitle = node('p', '', 'exec-proximity-subtitle');
+        copy.append(title, subtitle);
+
+        const actions = node('div', undefined, 'exec-proximity-actions');
+        const jumpBtn = node('button', 'Tới nút xác nhận', 'btn btn-sm btn-driver-primary');
+        jumpBtn.type = 'button';
+        jumpBtn.onclick = () => {
+            if (!proximityAlert) return;
+            const targetBtn = findArrivalButton(proximityAlert.targetKey);
+            if (!targetBtn) return;
+            targetBtn.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            targetBtn.focus?.();
+        };
+
+        const closeBtn = node('button', 'Đóng', 'btn btn-sm btn-outline-secondary');
+        closeBtn.type = 'button';
+        closeBtn.onclick = () => {
+            if (proximityAlert) {
+                dismissedProximityKey = `${proximityAlert.targetKey}:${proximityAlert.arrivedZone ? 'arrived' : 'near'}`;
+            }
+            popup.hidden = true;
+        };
+
+        actions.append(jumpBtn, closeBtn);
+        popup.append(copy, actions);
+        host.append(popup);
+
+        proximityPopup = popup;
+        proximityTitle = title;
+        proximitySubtitle = subtitle;
+        proximityJumpBtn = jumpBtn;
+        return popup;
+    }
+
+    function findArrivalButton(targetKey) {
+        if (!targetKey || !detail?.querySelectorAll) return null;
+        const buttons = Array.from(detail.querySelectorAll('button') || []);
+        return buttons.find(b => b.dataset?.arrivalTarget === targetKey) || null;
+    }
+
+    function syncProximityUi() {
+        const buttons = detail?.querySelectorAll ? Array.from(detail.querySelectorAll('button') || []) : [];
+        for (const btn of buttons) {
+            removeClass(btn, 'exec-arrival-glow');
+            removeClass(btn, 'exec-arrival-ready');
+        }
+        const badges = detail?.querySelectorAll ? Array.from(detail.querySelectorAll('p') || []) : [];
+        for (const badge of badges) {
+            if (badge.dataset?.arrivalBadge) {
+                badge.hidden = true;
+                badge.textContent = '';
+            }
+        }
+
+        const active = proximityAlert && !viewingHistorical && progress && proximityAlert.tripId === progress.tripId
+            ? proximityAlert
+            : null;
+        if (!active) {
+            if (proximityPopup) proximityPopup.hidden = true;
+            return;
+        }
+
+        const targetBtn = findArrivalButton(active.targetKey);
+        if (targetBtn) {
+            addClass(targetBtn, 'exec-arrival-glow');
+            if (active.arrivedZone) {
+                addClass(targetBtn, 'exec-arrival-ready');
+            }
+        }
+
+        const matchingBadge = badges.find(b => b.dataset?.arrivalBadge === active.targetKey);
+        if (matchingBadge) {
+            matchingBadge.hidden = false;
+            matchingBadge.textContent = active.arrivedZone
+                ? 'Đã tới nơi — Bấm để xác nhận'
+                : `Gần điểm (~${active.distanceMeters} m) — Bấm khi tới nơi`;
+        }
+
+        const phaseKey = `${active.targetKey}:${active.arrivedZone ? 'arrived' : 'near'}`;
+        if (dismissedProximityKey === phaseKey) {
+            if (proximityPopup) proximityPopup.hidden = true;
+            return;
+        }
+
+        const popup = ensureProximityPopup();
+        if (!popup) return;
+        removeClass(popup, 'exec-proximity-popup-arrived');
+        if (active.arrivedZone) {
+            addClass(popup, 'exec-proximity-popup-arrived');
+            proximityTitle.textContent = `Bạn đã tới nơi — Bấm ${active.actionLabel}`;
+        } else {
+            proximityTitle.textContent = active.distanceMeters === 0
+                ? `Bạn đã tới nơi — Bấm ${active.actionLabel}`
+                : `Còn khoảng ${active.distanceMeters} m nữa tới nơi`;
+        }
+        const detailPlace = [active.label, active.address].filter(Boolean).join(' · ');
+        proximitySubtitle.textContent = detailPlace || 'Hãy tự xác nhận khi thực tế tới nơi.';
+        proximityJumpBtn.textContent = `Tới nút ${active.actionLabel}`;
+        popup.hidden = false;
+    }
+
+    function clearProximityUi() {
+        proximityAlert = null;
+        dismissedProximityKey = null;
+        syncProximityUi();
+    }
+
+    function renderHistoricalView(p) {
+        disposeUploaders();
+        clearProximityUi();
+        detail.replaceChildren();
+        const notice = node('div', undefined, 'exec-inline-alert exec-alert-warning');
+        notice.append(node('p', `Đang xem chuyến ${p.tripCode} ở chế độ chỉ đọc. Tác nghiệp và GPS hiện tại không bị thay đổi.`));
+        if (activeProgress && activeProgress.tripId !== p.tripId) {
+            button(notice, `Về chuyến đang chạy (${activeProgress.tripCode})`, () => {
+                viewingHistorical = false;
+                select.value = String(activeProgress.tripId);
+                progress = activeProgress;
+                uploadContextGen++;
+                render();
+                syncGps();
+                publishProgress('return-active');
+            }, 'btn btn-outline-secondary btn-sm');
+        }
+        detail.append(notice);
+        if (ui?.renderTripReadOnly) {
+            detail.append(ui.renderTripReadOnly(p));
+        } else {
+            detail.append(node('p', `Chuyến ${p.tripCode} · ${statuses[p.status] || p.status}`, 'execution-card'));
+        }
+        select.disabled = busy;
+        if (refreshButton) refreshButton.disabled = busy;
+    }
+
+    function renderDeepLinkError(tripId, errMessage) {
+        disposeUploaders();
+        detail.replaceChildren();
+        const card = node('div', undefined, 'execution-card exec-empty-state');
+        card.append(node('h2', `Không thể mở chuyến #${tripId}`, 'exec-trip-code'));
+        card.append(node('p', errMessage || 'Chuyến không tồn tại hoặc bạn không có quyền xem chuyến này.'));
+        if (activeProgress || allTrips.length) {
+            button(card, 'Quay về chuyến hiện hành', () => {
+                viewingHistorical = false;
+                const fallback = activeProgress || allTrips[0];
+                if (fallback) {
+                    select.value = String(fallback.tripId);
+                    progress = fallback;
+                    uploadContextGen++;
+                    render();
+                    syncGps();
+                    publishProgress('deeplink-fallback');
+                }
+            }, 'btn btn-driver-primary');
+        }
+        detail.append(card);
+        message.textContent = errMessage || 'Không mở được chuyến theo liên kết.';
+    }
+
+    function isBackgroundGpsSupported() {
+        return !!window.LogisticsDriverBridge?.location?.isBackgroundSupported?.();
+    }
+
+    function isActionableTrip(target) {
+        return Boolean(
+            target
+            && (target.canWrite
+                || target.canStart
+                || target.canHandover
+                || target.depotReturn?.canStart
+                || target.depotReturn?.canConfirm));
+    }
+
+    function applyDeepLinkTarget(target, reason) {
+        select.value = String(target.tripId);
+        const isReadOnlyTrip = !isActionableTrip(target);
+        viewingHistorical = isReadOnlyTrip;
+        progress = target;
+        uploadContextGen++;
+        uncertain = false;
+        if (isReadOnlyTrip) {
+            message.textContent = `Đang xem chuyến ${target.tripCode} (chỉ đọc).`;
+            renderHistoricalView(target);
+            if (activeProgress && gpsBoundTripId !== activeProgress.tripId) {
+                void gpsPanel?.setProgress(activeProgress);
+                gpsBoundTripId = activeProgress.tripId;
+            }
+        } else {
+            message.textContent = 'Đã mở chuyến từ liên kết.';
+            render();
+            syncGps();
+            announceNext();
+        }
+        publishProgress(reason);
+    }
+
+    async function reload({ preserveNativeGps = false } = {}) {
         if (busy) return;
         const gen = ++revision;
-        stopGps();
+        const deepLinkTripId = !deepLinkHandled ? readDeepLinkTripId() : null;
+        const preservedHistoricalId = !deepLinkTripId && viewingHistorical && progress ? progress.tripId : null;
+        if (!deepLinkTripId && !preservedHistoricalId && !(preserveNativeGps && isBackgroundGpsSupported())) {
+            stopGps();
+        }
         try {
             limits = await request('execution/limits');
             const all = await request('execution');
@@ -1126,10 +1546,46 @@
             for (const p of all) {
                 const o = node('option', `${p.tripCode} · ${statuses[p.status] || p.status}`);
                 o.value = p.tripId;
+                if (!isActionableTrip(p)) {
+                    o.dataset.historical = '1';
+                }
                 select.append(o);
             }
             const active = all.filter(p => p.canWrite && p.status === 'InProgress');
             activeProgress = active.length === 1 ? active[0] : null;
+
+            const targetId = deepLinkTripId || preservedHistoricalId;
+            if (targetId) {
+                if (deepLinkTripId) deepLinkHandled = true;
+                const reasonPrefix = deepLinkTripId ? 'deeplink' : 'reload-historical';
+                const existing = all.find(p => p.tripId === targetId);
+                if (existing) {
+                    applyDeepLinkTarget(existing, `${reasonPrefix}-list`);
+                    return;
+                }
+                try {
+                    const target = await request(`execution/${targetId}`);
+                    if (gen !== revision) return;
+                    const o = node('option', `${target.tripCode} · ${statuses[target.status] || target.status} (lịch sử)`);
+                    o.value = target.tripId;
+                    o.dataset.historical = '1';
+                    select.append(o);
+                    applyDeepLinkTarget(target, `${reasonPrefix}-fetched`);
+                    return;
+                } catch (e) {
+                    if (gen !== revision) return;
+                    viewingHistorical = true;
+                    progress = null;
+                    renderDeepLinkError(targetId, e.message);
+                    if (activeProgress && gpsBoundTripId !== activeProgress.tripId) {
+                        void gpsPanel?.setProgress(activeProgress);
+                        gpsBoundTripId = activeProgress.tripId;
+                    }
+                    return;
+                }
+            }
+
+            viewingHistorical = false;
             if (all.some(p => String(p.tripId) === id)) select.value = id;
             else if (activeProgress) select.value = String(activeProgress.tripId);
             const previousTripId = progress?.tripId;
@@ -1140,7 +1596,9 @@
                 ? 'Có nhiều công việc đang thực hiện; cần đối chiếu phân công trước khi gửi GPS.'
                 : all.length ? 'Tiến trình đã đồng bộ.' : 'Chưa có công việc được giao.';
             render();
-            syncGps();
+            if (!(preserveNativeGps && isBackgroundGpsSupported() && activeProgress && gpsBoundTripId === activeProgress.tripId)) {
+                syncGps();
+            }
             publishProgress('reload');
             announceNext();
         } catch (e) {
@@ -1152,11 +1610,25 @@
 
     const gpsRoot = document.getElementById('executionGpsPanel');
     const gpsPanel = gpsRoot && typeof window.LogisticsGpsPanel === 'function'
-        ? new window.LogisticsGpsPanel(gpsRoot, { request, csrf, notice: text => { message.textContent = text; } })
+        ? new window.LogisticsGpsPanel(gpsRoot, {
+            request,
+            csrf,
+            notice: text => { message.textContent = text; },
+            onProximityChange: payload => {
+                proximityAlert = payload || null;
+                if (!payload) dismissedProximityKey = null;
+                syncProximityUi();
+            }
+        })
         : null;
-    function stopGps() { gpsPanel?.dispose(); }
+    function stopGps() {
+        gpsPanel?.dispose();
+        gpsBoundTripId = null;
+        clearProximityUi();
+    }
     function syncGps() {
         void gpsPanel?.setProgress(progress);
+        gpsBoundTripId = progress?.tripId ?? null;
         gpsLabel.textContent = progress?.status === 'Failed'
             ? 'Chuyến Giao thất bại; GPS của chuyến đã dừng.'
             : progress?.workCompletedAt
@@ -1166,13 +1638,24 @@
 
     select.onchange = async () => {
         if (busy) return;
-        stopGps();
+        const selectedOption = select.options ? [...select.options].find(o => o.value === String(select.value)) : null;
+        const targetIsHistorical = selectedOption?.dataset?.historical === '1';
+        if (!targetIsHistorical) stopGps();
+        else clearProximityUi();
         uploadContextGen++;
         const gen = ++revision;
         try {
             const p = await request(`execution/${select.value}`);
             if (gen !== revision) return;
             progress = p;
+            if (targetIsHistorical && !isActionableTrip(p)) {
+                viewingHistorical = true;
+                uncertain = false;
+                renderHistoricalView(p);
+                publishProgress('select-historical');
+                return;
+            }
+            viewingHistorical = false;
             if (activeProgress?.tripId === p.tripId) activeProgress = p;
             uncertain = false;
             render();
@@ -1184,13 +1667,17 @@
         }
     };
 
-    if (refreshButton) refreshButton.onclick = reload;
+    if (refreshButton) refreshButton.onclick = () => reload();
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
-            stopGps();
-            gpsLabel.textContent = 'Trang đang ẩn; GPS có thể dừng.';
+            if (!isBackgroundGpsSupported()) {
+                stopGps();
+                gpsLabel.textContent = 'Trang đang ẩn; GPS có thể dừng.';
+            } else {
+                gpsLabel.textContent = 'Ứng dụng đang chạy nền; GPS tiếp tục gửi theo phiên hiện hành.';
+            }
         } else {
-            reload();
+            void reload({ preserveNativeGps: true });
         }
     });
 

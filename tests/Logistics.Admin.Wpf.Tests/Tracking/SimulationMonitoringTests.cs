@@ -169,4 +169,81 @@ public sealed class SimulationMonitoringTests
         api.FailDetail=false;await view.SelectAsync(1);var selected=(SimulationDetail)typeof(SimulationMonitoringView).GetField("selectedDetail",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(view)!;
         Assert.NotNull(selected.Segment);Assert.Equal(1,view.State.SelectedId);await view.StopAsync();
     });
+
+    [Fact]
+    public void CompactListCardAndJourneyTimelineReplaceRawMonitoringDumps() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var api = new Fixture();
+        var view = new SimulationMonitoringView(api, Session(), Tiles, null, api.Clock);
+        try
+        {
+            typeof(SimulationMonitoringView).GetField("lifetime", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(view, new CancellationTokenSource());
+            view.State.Snapshot(await api.SnapshotAsync(default));
+            await view.SelectAsync(1);
+
+            var driverList = Field<ListBox>(view, "drivers");
+            Assert.Equal(3, driverList.Items.Count);
+            var firstItem = Assert.IsType<ListBoxItem>(driverList.Items[0]);
+            var card = Assert.IsType<Border>(firstItem.Content);
+            var cardText = string.Join(" ", AllTexts(card));
+            Assert.Contains("Tài xế kiểm thử 1", cardText);
+            Assert.Contains("TRIP-101", cardText);
+            Assert.Contains("Mới", cardText);
+
+            var detailPanel = Field<StackPanel>(view, "detail");
+            var detailText = string.Join("\n", AllTexts(detailPanel));
+            Assert.Contains("Tiến trình hành trình", detailText);
+            Assert.Contains("Khởi hành", detailText);
+            Assert.Contains("Điểm lấy kiểm thử", detailText);
+            Assert.Contains("Điểm giao kiểm thử", detailText);
+            Assert.Contains("Đang thực hiện", detailText);
+            Assert.DoesNotContain("InProgress", detailText);
+            Assert.DoesNotContain("Backend nhận", detailText);
+            Assert.DoesNotContain("Hàng hóa — mỗi lô một lần", detailText);
+
+            var openButton = AllButtons(detailPanel).SingleOrDefault(b => b.Content as string == "Mở chi tiết chuyến");
+            Assert.NotNull(openButton);
+        }
+        finally
+        {
+            await view.StopAsync();
+        }
+    });
+
+    private static IEnumerable<string> AllTexts(DependencyObject root)
+    {
+        if (root is TextBlock tb && !string.IsNullOrEmpty(tb.Text))
+        {
+            yield return tb.Text;
+        }
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is DependencyObject dep)
+            {
+                foreach (var text in AllTexts(dep))
+                {
+                    yield return text;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<Button> AllButtons(DependencyObject root)
+    {
+        if (root is Button button)
+        {
+            yield return button;
+        }
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is DependencyObject dep)
+            {
+                foreach (var nested in AllButtons(dep))
+                {
+                    yield return nested;
+                }
+            }
+        }
+    }
 }

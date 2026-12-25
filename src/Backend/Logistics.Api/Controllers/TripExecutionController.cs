@@ -13,6 +13,41 @@ public sealed class TripExecutionController(ITripExecutionService service) : Con
 {
     private long Actor => long.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id) ? id : 0;
     [HttpGet] public Task<IReadOnlyList<ExecutionProgress>> List(CancellationToken ct) => service.ListAsync(Actor, ct);
+    [HttpGet("history")]
+    [Authorize(Policy = AuthorizationPolicies.DriverOnly)]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public Task<DriverTripHistoryPage> History(
+        [FromQuery] string? fromDate,
+        [FromQuery] string? toDate,
+        [FromQuery] string? status,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        DateOnly? parsedFrom = null;
+        DateOnly? parsedTo = null;
+        if (!string.IsNullOrWhiteSpace(fromDate))
+        {
+            if (!DateOnly.TryParseExact(fromDate.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var f))
+            {
+                throw new Logistics.Application.Common.Exceptions.BadRequestException("Ngày bắt đầu phải có định dạng YYYY-MM-DD.");
+            }
+
+            parsedFrom = f;
+        }
+
+        if (!string.IsNullOrWhiteSpace(toDate))
+        {
+            if (!DateOnly.TryParseExact(toDate.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t))
+            {
+                throw new Logistics.Application.Common.Exceptions.BadRequestException("Ngày kết thúc phải có định dạng YYYY-MM-DD.");
+            }
+
+            parsedTo = t;
+        }
+
+        return service.HistoryAsync(Actor, new DriverTripHistoryQuery(parsedFrom, parsedTo, status, page, pageSize), ct);
+    }
     [HttpGet("limits")] public ExecutionLimits Limits() => new();
     [HttpGet("{trip:long:min(1)}")] public Task<ExecutionProgress> Read(long trip, CancellationToken ct) => service.ReadAsync(Actor, trip, ct);
     [HttpGet("{trip:long:min(1)}/gps-journey")]

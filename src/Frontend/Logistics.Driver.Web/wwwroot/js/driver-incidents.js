@@ -43,6 +43,7 @@
         username: pageRoot?.dataset?.currentUsername || null,
         fullName: null
     };
+    const draftStore = ui?.createScopedDraftStore ? ui.createScopedDraftStore(() => currentIdentity.accountId || '') : null;
 
     let reports = [];
     let currentTrip = null;
@@ -60,6 +61,56 @@
     const cardUploadQueues = new Map();
     const updateDrafts = new Map();
     const expandedReportIds = new Set();
+
+    function persistIncidentDraft(tripId, draft) {
+        if (!draftStore || !tripId || !draft) return;
+        draftStore.set(tripId, 'incident', 'new', {
+            type: String(draft.type || 'TRAFFIC'),
+            stopId: String(draft.stopId || ''),
+            continuation: String(draft.continuation || 'UNKNOWN'),
+            injuries: String(draft.injuries || 'UNKNOWN'),
+            description: String(draft.description || ''),
+            requestId: String(draft.requestId || newRequestId()),
+            confirmAdditional: !!draft.confirmAdditional,
+            uncertain: !!draft.uncertain
+        });
+    }
+
+    function clearPersistedIncidentDraft(tripId) {
+        incidentDrafts.delete(tripId);
+        incidentUploadQueues.delete(`incident-new:${tripId}`);
+        draftStore?.remove(tripId, 'incident', 'new');
+    }
+
+    function readUpdateDraft(report) {
+        if (updateDrafts.has(report.id)) return updateDrafts.get(report.id);
+        const rec = draftStore?.get(report.tripId, 'incident-update', String(report.id));
+        if (rec?.data && typeof rec.data.description === 'string') {
+            const val = {
+                description: rec.data.description,
+                requestId: typeof rec.data.requestId === 'string' && rec.data.requestId ? rec.data.requestId : newRequestId()
+            };
+            updateDrafts.set(report.id, val);
+            return val;
+        }
+        const empty = { description: '', requestId: newRequestId() };
+        updateDrafts.set(report.id, empty);
+        return empty;
+    }
+
+    function persistUpdateDraft(report, value) {
+        updateDrafts.set(report.id, value);
+        draftStore?.set(report.tripId, 'incident-update', String(report.id), {
+            description: String(value.description || ''),
+            requestId: String(value.requestId || newRequestId())
+        });
+    }
+
+    window.LogisticsDriverBridge?.auth?.onLogout?.(() => {
+        incidentDrafts.clear();
+        updateDrafts.clear();
+        draftStore?.clearMemory?.();
+    });
 
     const filterState = {
         search: '',
@@ -167,15 +218,17 @@
 
     function getOrCreateDraft(tripId) {
         if (!incidentDrafts.has(tripId)) {
+            const stored = draftStore?.get(tripId, 'incident', 'new')?.data;
             incidentDrafts.set(tripId, {
-                type: 'TRAFFIC',
-                stopId: '',
-                continuation: 'UNKNOWN',
-                injuries: 'UNKNOWN',
-                description: '',
+                type: stored?.type || 'TRAFFIC',
+                stopId: stored?.stopId || '',
+                continuation: stored?.continuation || 'UNKNOWN',
+                injuries: stored?.injuries || 'UNKNOWN',
+                description: stored?.description || '',
                 location: null,
-                requestId: newRequestId(),
-                confirmAdditional: false
+                requestId: stored?.requestId || newRequestId(),
+                confirmAdditional: !!stored?.confirmAdditional,
+                uncertain: !!stored?.uncertain
             });
         }
         return incidentDrafts.get(tripId);
@@ -218,6 +271,7 @@
             img.loading = 'lazy';
             img.onerror = () => thumb.replaceChildren(element('span', 'IMG', 'photo-thumb-fallback'));
             thumb.append(img);
+            ui?.bindLightboxTrigger?.(thumb, url, file.fileName);
 
             const meta = element('div', undefined, 'photo-card-meta');
             const link = element('a', truncateFileName(file.fileName), 'photo-card-name');
@@ -225,6 +279,16 @@
             link.target = '_blank';
             link.rel = 'noopener';
             link.title = file.fileName;
+            if (url && ui?.openLightbox) {
+                const onLinkClick = evt => {
+                    if (window.LogisticsDriverBridge?.media?.openViewer) {
+                        evt?.preventDefault?.();
+                        ui.openLightbox(url, file.fileName, link);
+                    }
+                };
+                if (typeof link.addEventListener === 'function') link.addEventListener('click', onLinkClick);
+                else link.onclick = onLinkClick;
+            }
             const sub = element('div', undefined, 'photo-card-sub');
             sub.append(element('span', 'Đã lưu', 'photo-badge photo-badge-saved'));
             if (file.sizeBytes) sub.append(element('span', formatBytes(file.sizeBytes), 'photo-size'));
@@ -448,11 +512,15 @@
                 }
 
                 // Append text update form (preserves draft & rowVersion/requestId)
+                const updateState = readUpdateDraft(report);
                 const label = element('label', 'Nội dung bổ sung', 'incident-field');
                 const input = element('textarea', undefined, 'form-control');
                 input.maxLength = 4000;
-                input.value = updateDrafts.get(report.id) || '';
-                input.oninput = () => updateDrafts.set(report.id, input.value);
+                input.value = updateState.description || '';
+                input.oninput = () => {
+                    updateState.description = input.value;
+                    persistUpdateDraft(report, updateState);
+                };
                 label.append(input);
                 extra.append(label);
 
@@ -462,7 +530,6 @@
 
                 const send = element('button', 'Gửi bổ sung', 'btn btn-outline-primary btn-sm');
                 send.type = 'button';
-                let updateId = newRequestId();
                 send.onclick = async () => {
                     if (!input.value.trim()) {
                         feedback.textContent = 'Hãy nhập nội dung bổ sung.';
@@ -476,11 +543,11 @@
                             body: JSON.stringify({
                                 rowVersion: report.rowVersion,
                                 description: input.value,
-                                requestId: updateId
+                                requestId: updateState.requestId
                             })
                         });
                         updateDrafts.delete(report.id);
-                        updateId = newRequestId();
+                        draftStore?.remove(report.tripId, 'incident-update', String(report.id));
                         expandedReportIds.add(report.id);
                         await load();
                     } catch (error) {
@@ -586,8 +653,7 @@
             const discardBtn = element('button', 'Xóa nháp chuyến cũ', 'btn btn-sm btn-outline-secondary');
             discardBtn.type = 'button';
             discardBtn.onclick = () => {
-                incidentDrafts.delete(noticeTripId);
-                incidentUploadQueues.delete(`incident-new:${noticeTripId}`);
+                clearPersistedIncidentDraft(noticeTripId);
                 draftSwitchNotice = null;
                 noticeBox.remove?.();
             };
@@ -634,10 +700,20 @@
         type.onchange = () => {
             draft.type = type.value;
             injuryLabel.hidden = type.value !== 'ACCIDENT';
+            persistIncidentDraft(capturedTripId, draft);
         };
-        stop.onchange = () => { draft.stopId = stop.value; };
-        continuation.onchange = () => { draft.continuation = continuation.value; };
-        injuries.onchange = () => { draft.injuries = injuries.value; };
+        stop.onchange = () => {
+            draft.stopId = stop.value;
+            persistIncidentDraft(capturedTripId, draft);
+        };
+        continuation.onchange = () => {
+            draft.continuation = continuation.value;
+            persistIncidentDraft(capturedTripId, draft);
+        };
+        injuries.onchange = () => {
+            draft.injuries = injuries.value;
+            persistIncidentDraft(capturedTripId, draft);
+        };
 
         const label = element('label', 'Mô tả tình hình', 'incident-field');
         const description = element('textarea', undefined, 'form-control');
@@ -645,7 +721,10 @@
         description.maxLength = 4000;
         description.value = draft.description || '';
         description.placeholder = 'Mô tả sự việc, tình trạng hàng hóa và hỗ trợ cần thiết…';
-        description.oninput = () => { draft.description = description.value; };
+        description.oninput = () => {
+            draft.description = description.value;
+            persistIncidentDraft(capturedTripId, draft);
+        };
         label.append(description);
         form.append(label);
 
@@ -678,11 +757,7 @@
         const locationMessage = element('p', draft.location ? `Đã gắn vị trí ${draft.location.latitude.toFixed(6)}, ${draft.location.longitude.toFixed(6)}.` : '', 'incident-feedback');
         setAttr(locationMessage, 'role', 'status');
         locationButton.onclick = () => {
-            if (!navigator.geolocation) {
-                locationMessage.textContent = 'Thiết bị không hỗ trợ lấy vị trí.';
-                return;
-            }
-            navigator.geolocation.getCurrentPosition(position => {
+            const onPosition = position => {
                 if (capturedGen !== formContextGen || currentTrip?.tripId !== capturedTripId) return;
                 draft.location = {
                     latitude: position.coords.latitude,
@@ -690,14 +765,28 @@
                     locationRecordedAt: new Date(position.timestamp).toISOString()
                 };
                 locationMessage.textContent = `Đã thêm vị trí ${draft.location.latitude.toFixed(6)}, ${draft.location.longitude.toFixed(6)}.`;
-            }, () => {
+            };
+            const onError = () => {
                 locationMessage.textContent = 'Chưa lấy được vị trí. Bạn vẫn có thể gửi báo cáo.';
-            }, { timeout: 10000, maximumAge: 0 });
+            };
+            const locOptions = { timeout: 10000, maximumAge: 0 };
+            const bridgeLoc = window.LogisticsDriverBridge?.location;
+            if (bridgeLoc && typeof bridgeLoc.getCurrentPosition === 'function') {
+                if (!bridgeLoc.getCurrentPosition(locOptions, onPosition, onError)) {
+                    locationMessage.textContent = 'Thiết bị không hỗ trợ lấy vị trí.';
+                }
+                return;
+            }
+            if (!navigator.geolocation) {
+                locationMessage.textContent = 'Thiết bị không hỗ trợ lấy vị trí.';
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(onPosition, onError, locOptions);
         };
         locRow.append(locationButton, locationMessage);
         form.append(locRow);
 
-        const feedback = element('p', '', 'incident-feedback incident-submit-feedback');
+        const feedback = element('p', draft.uncertain ? 'Lần gửi trước chưa rõ phản hồi từ máy chủ. Hãy bấm Kiểm tra lịch sử để đối chiếu trước khi gửi tiếp; mã yêu cầu vẫn được giữ để tránh tạo trùng.' : '', 'incident-feedback incident-submit-feedback');
         setAttr(feedback, 'role', 'status');
         feedback.dataset.incidentFeedback = 'main';
         form.append(feedback);
@@ -711,7 +800,60 @@
         submitRow.append(submit, confirm);
         form.append(submitRow);
 
+        const uncertainRow = element('div', undefined, 'incident-uncertain-actions');
+        const reconcileBtn = element('button', 'Kiểm tra lịch sử để đối chiếu', 'btn btn-outline-primary btn-sm');
+        reconcileBtn.type = 'button';
+        const clearDraftBtn = element('button', 'Xóa nháp này', 'btn btn-outline-secondary btn-sm');
+        clearDraftBtn.type = 'button';
+        uncertainRow.append(reconcileBtn, clearDraftBtn);
+        form.append(uncertainRow);
+
+        function applyUncertainLock() {
+            const locked = !!draft.uncertain;
+            type.disabled = locked;
+            stop.disabled = locked;
+            continuation.disabled = locked;
+            injuries.disabled = locked;
+            description.disabled = locked;
+            locationButton.disabled = locked;
+            submit.disabled = locked;
+            confirm.disabled = locked;
+            uncertainRow.hidden = !locked;
+        }
+
+        reconcileBtn.onclick = async () => {
+            reconcileBtn.disabled = true;
+            try {
+                const refreshed = await request('/driver-data/incidents');
+                reports = refreshed;
+                ui?.bus?.publishIncidentsSummary?.(reports);
+                renderList();
+                if (capturedGen !== formContextGen || currentTrip?.tripId !== capturedTripId) return;
+                draft.uncertain = false;
+                persistIncidentDraft(capturedTripId, draft);
+                applyUncertainLock();
+                feedback.textContent = 'Đã tải lại lịch sử để đối chiếu. Nếu báo cáo đã có trong danh sách, bấm "Xóa nháp này"; nếu chưa có, bạn có thể gửi lại thủ công với mã yêu cầu đã giữ.';
+            } catch (error) {
+                if (capturedGen !== formContextGen || currentTrip?.tripId !== capturedTripId) return;
+                feedback.textContent = (error.message || 'Chưa tải được lịch sử để đối chiếu.') + ' Biểu mẫu vẫn bị khóa cho đến khi đối chiếu thành công.';
+            } finally {
+                reconcileBtn.disabled = false;
+            }
+        };
+
+        clearDraftBtn.onclick = () => {
+            clearPersistedIncidentDraft(capturedTripId);
+            renderFormForTrip(currentTrip, { force: true });
+        };
+
+        applyUncertainLock();
+
         async function send(confirmAdditional) {
+            if (draft.uncertain) {
+                feedback.textContent = 'Hãy bấm Kiểm tra lịch sử để đối chiếu trước khi gửi tiếp.';
+                applyUncertainLock();
+                return;
+            }
             if (!description.value.trim()) {
                 feedback.textContent = 'Hãy nhập mô tả sự cố.';
                 return;
@@ -768,18 +910,20 @@
                 }
 
                 // Reset draft for this trip after successful creation
-                incidentDrafts.delete(capturedTripId);
-                incidentUploadQueues.delete(`incident-new:${capturedTripId}`);
+                clearPersistedIncidentDraft(capturedTripId);
                 expandedReportIds.add(saved.id);
                 await load();
                 if (capturedGen === formContextGen && currentTrip?.tripId === capturedTripId) {
                     renderFormForTrip(currentTrip, { force: true });
-                    const newFeedback = formRoot.querySelector?.('.incident-submit-feedback') || formRoot.querySelectorAll?.('p')?.find(p => p.dataset?.incidentFeedback === 'main') || feedback;
+                    const newFeedback = formRoot.querySelector?.('.incident-submit-feedback')
+                        || Array.from(formRoot.querySelectorAll?.('p') || []).find(p => p.dataset?.incidentFeedback === 'main')
+                        || feedback;
                     if (newFeedback) newFeedback.textContent = 'Đã gửi báo cáo sự cố.' + photoMessage;
                 }
             } catch (error) {
                 if (error.status === 409 && error.message.includes('đã có sự cố')) {
                     draft.confirmAdditional = true;
+                    persistIncidentDraft(capturedTripId, draft);
                     confirm.hidden = false;
                     feedback.textContent = error.message + ' Nội dung vẫn được giữ để kiểm tra lại.';
                     await load();
@@ -791,10 +935,19 @@
                         load()
                     ]);
                 } else {
-                    feedback.textContent = error.message + ' Nội dung vẫn được giữ để kiểm tra lại.';
+                    const isUncertain = !error.status || error.status >= 500 || error.name === 'AbortError';
+                    if (isUncertain) {
+                        draft.uncertain = true;
+                        persistIncidentDraft(capturedTripId, draft);
+                        applyUncertainLock();
+                    }
+                    feedback.textContent = error.message + (isUncertain
+                        ? ' Chưa rõ kết quả gửi; biểu mẫu đã tạm khóa để tránh tạo trùng. Hãy bấm Kiểm tra lịch sử để đối chiếu.'
+                        : ' Nội dung vẫn được giữ để kiểm tra lại.');
                 }
             } finally {
-                submit.disabled = confirm.disabled = false;
+                submit.disabled = confirm.disabled = !!draft.uncertain;
+                applyUncertainLock();
             }
         }
 

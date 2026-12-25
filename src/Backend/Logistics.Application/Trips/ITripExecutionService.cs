@@ -5,6 +5,7 @@ namespace Logistics.Application.Trips;
 public interface ITripExecutionService
 {
     Task<IReadOnlyList<ExecutionProgress>> ListAsync(long actor, CancellationToken ct);
+    Task<DriverTripHistoryPage> HistoryAsync(long actor, DriverTripHistoryQuery query, CancellationToken ct);
     Task<ExecutionProgress> ReadAsync(long actor, long trip, CancellationToken ct);
     Task<GpsJourney> ReadGpsJourneyAsync(long actor, long trip, CancellationToken ct);
     Task<ExecutionProgress> CommandAsync(long actor, long trip, string action, long? stop, object input, CancellationToken ct);

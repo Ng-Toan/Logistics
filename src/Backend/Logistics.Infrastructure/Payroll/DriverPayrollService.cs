@@ -69,6 +69,76 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
             { CalculationBasis = Basis(data) };
     }
 
+    public async Task<MyDriverPayrollResponse> GetMyPayrollAsync(long driverAccountId, DateOnly? month, CancellationToken ct)
+    {
+        if (month.HasValue)
+        {
+            ValidateMonth(month.Value);
+        }
+
+        await using var snapshot = await RequestFulfillmentService.ReadSnapshotAsync(db, ct);
+        var driver = await db.Drivers.AsNoTracking()
+            .SingleOrDefaultAsync(d => d.AccountId == driverAccountId, ct)
+            ?? throw new NotFoundException("Không tìm thấy hồ sơ tài xế.");
+
+        var availableMonths = await db.Database.SqlQuery<DateOnly>($"""
+            SELECT month_start AS "Value"
+            FROM public.driver_payroll_statements
+            WHERE driver_id={driver.Id} AND status IN ('APPROVED','PAID')
+            ORDER BY month_start DESC
+            """).ToArrayAsync(ct);
+
+        var targetMonth = month ?? (availableMonths.Length > 0 ? availableMonths[0] : First(Today));
+        ValidateMonth(targetMonth);
+
+        var statements = await db.Database.SqlQuery<StoredStatement>($"""
+            SELECT statement_id AS "Id", standard_hours AS "StandardHours", status AS "Status",
+                   snapshot::text AS "Snapshot", version AS "Version"
+            FROM public.driver_payroll_statements
+            WHERE driver_id={driver.Id} AND month_start={targetMonth} AND status IN ('APPROVED','PAID')
+            """).ToArrayAsync(ct);
+
+        var statement = statements.SingleOrDefault();
+        if (statement is null)
+        {
+            return new MyDriverPayrollResponse(
+                targetMonth,
+                IsFinalized: false,
+                Status: "NOT_FINALIZED",
+                StandardHours: null,
+                ConfirmedCount: 0,
+                AttendanceCount: 0,
+                Amounts: null,
+                Supplements: [],
+                SupplementTotalVnd: 0m,
+                CombinedTotalVnd: null,
+                AvailableMonths: availableMonths);
+        }
+
+        var decoded = Decode(statement);
+        var supplements = await db.Database.SqlQuery<PayrollSupplement>($"""
+            SELECT supplement_id AS "Id", amount_vnd AS "AmountVnd", reason AS "Reason", recorded_at AS "RecordedAt"
+            FROM public.driver_payroll_supplements
+            WHERE statement_id={statement.Id}
+            ORDER BY supplement_id
+            """).ToArrayAsync(ct);
+
+        var supplementTotal = supplements.Sum(s => s.AmountVnd);
+        var combinedTotal = decoded.Amounts is null ? (decimal?)null : decoded.Amounts.GrossVnd + supplementTotal;
+        return new MyDriverPayrollResponse(
+            targetMonth,
+            IsFinalized: true,
+            Status: statement.Status,
+            StandardHours: statement.StandardHours,
+            ConfirmedCount: decoded.Attendance.Count(r => r.Confirmed),
+            AttendanceCount: decoded.Attendance.Length,
+            Amounts: decoded.Amounts,
+            Supplements: supplements,
+            SupplementTotalVnd: supplementTotal,
+            CombinedTotalVnd: combinedTotal,
+            AvailableMonths: availableMonths);
+    }
+
     public async Task<DriverPayrollDetail> SetSalaryAsync(long driverId, DateOnly month, SaveDriverSalaryRate input,
         long actor, CancellationToken ct)
     {

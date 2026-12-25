@@ -13,10 +13,10 @@
             <p class="driver-muted mb-0">Cập nhật phân công chuyến, lịch làm việc và trạng thái vận hành của bạn.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <button id="notificationsAllBtn" type="button" class="btn btn-primary btn-sm">Tất cả</button>
-            <button id="notificationsUnreadBtn" type="button" class="btn btn-outline-primary btn-sm">Chưa đọc</button>
-            <button id="notificationsMarkAllBtn" type="button" class="btn btn-outline-secondary btn-sm" disabled>Đọc tất cả</button>
-            <button id="notificationsReloadBtn" type="button" class="btn btn-outline-secondary btn-sm">Tải lại</button>
+            <button id="notificationsAllBtn" type="button" class="btn btn-driver-primary driver-touch-btn">Tất cả</button>
+            <button id="notificationsUnreadBtn" type="button" class="btn btn-driver-outline driver-touch-btn">Chưa đọc</button>
+            <button id="notificationsMarkAllBtn" type="button" class="btn btn-outline-secondary driver-touch-btn" disabled>Đọc tất cả</button>
+            <button id="notificationsReloadBtn" type="button" class="btn btn-outline-secondary driver-touch-btn">Tải lại</button>
         </div>
     </div>
 
@@ -32,10 +32,10 @@
 
     <div id="notificationsList" class="d-flex flex-column gap-2" aria-label="Danh sách thông báo"></div>
 
-    <div class="d-flex justify-content-end align-items-center gap-2 mt-3">
+    <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-3">
         <span id="notificationsPageInfo" class="text-muted small me-auto"></span>
-        <button id="notificationsPrevBtn" type="button" class="btn btn-outline-secondary btn-sm" disabled>Trang trước</button>
-        <button id="notificationsNextBtn" type="button" class="btn btn-outline-secondary btn-sm" disabled>Trang sau</button>
+        <button id="notificationsPrevBtn" type="button" class="btn btn-outline-secondary driver-touch-btn" disabled>Trang trước</button>
+        <button id="notificationsNextBtn" type="button" class="btn btn-outline-secondary driver-touch-btn" disabled>Trang sau</button>
     </div>
 </section>
 @section Scripts {

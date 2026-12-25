@@ -3,6 +3,8 @@
     var controller = ViewContext.RouteData.Values["controller"]?.ToString();
     var action = ViewContext.RouteData.Values["action"]?.ToString();
     var overviewActive = controller == "Home" && action is "Index" or "Overview";
+    var historyActive = controller == "Home" && action == "History";
+    var payrollActive = controller == "Home" && action == "Payroll";
     var notificationsActive = controller == "Home" && action == "Notifications";
     var profileActive = controller == "Home" && action == "Profile";
     var scheduleActive = controller == "Home" && action == "Schedule";
@@ -11,13 +13,14 @@
 <html lang="vi">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>@ViewData["Title"] - Logistics Driver</title>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/driver.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/Logistics.Driver.Web.styles.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/driver-auth.css" asp-append-version="true" />
+    @await RenderSectionAsync("Styles", required: false)
 </head>
 <body class="driver-body @(fullSession ? "" : "driver-auth-page")">
     <a class="driver-skip-link" href="#main-content">Đến nội dung chính</a>
@@ -41,15 +44,23 @@
                         </a>
                         <a class="driver-nav-link @(notificationsActive ? "is-active" : "")" asp-controller="Home" asp-action="Notifications" data-driver-nav="notifications" aria-current="@(notificationsActive ? "page" : null)">
                             <span class="driver-nav-symbol" aria-hidden="true">🔔</span><span>Thông báo</span>
-                            <span id="driverNotificationBadge" class="badge rounded-pill bg-primary ms-auto d-none" aria-label="Thông báo chưa đọc">0</span>
+                            <span id="driverNotificationBadge" class="badge rounded-pill driver-badge-purple ms-auto d-none" aria-label="Thông báo chưa đọc">0</span>
                         </a>
                         <a class="driver-nav-link" asp-controller="Home" asp-action="Overview" asp-fragment="bao-cao-su-co" data-driver-nav="incidents">
                             <span class="driver-nav-symbol" aria-hidden="true">⚠</span><span>Báo cáo sự cố</span>
                         </a>
+                        <a class="driver-nav-link @(historyActive ? "is-active" : "")" asp-controller="Home" asp-action="History" aria-current="@(historyActive ? "page" : null)">
+                            <span class="driver-nav-symbol" aria-hidden="true">🕘</span><span>Lịch sử chuyến</span>
+                        </a>
+                        <a class="driver-nav-link @(scheduleActive ? "is-active" : "")" asp-controller="Home" asp-action="Schedule" aria-current="@(scheduleActive ? "page" : null)">
+                            <span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span>
+                        </a>
+                        <a class="driver-nav-link @(payrollActive ? "is-active" : "")" asp-controller="Home" asp-action="Payroll" aria-current="@(payrollActive ? "page" : null)">
+                            <span class="driver-nav-symbol" aria-hidden="true">₫</span><span>Bảng lương</span>
+                        </a>
                         <a class="driver-nav-link @(profileActive ? "is-active" : "")" asp-controller="Home" asp-action="Profile" aria-current="@(profileActive ? "page" : null)">
                             <span class="driver-nav-symbol" aria-hidden="true">◯</span><span>Hồ sơ</span>
                         </a>
-                        <a class="driver-nav-link @(scheduleActive ? "is-active" : "")" asp-controller="Home" asp-action="Schedule" aria-current="@(scheduleActive ? "page" : null)"><span class="driver-nav-symbol" aria-hidden="true">▤</span><span>Lịch làm việc</span></a>
                     </nav>
                 </div>
             </aside>
@@ -59,12 +70,15 @@
                 <div class="driver-topbar-inner">
                     @if (fullSession)
                     {
-                        <button class="btn driver-menu-button d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#driverNavigation" aria-controls="driverNavigation" aria-label="Mở menu điều hướng"><span aria-hidden="true">☰</span></button>
+                        <button id="driverMenuButton" class="btn driver-menu-button d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#driverNavigation" aria-controls="driverNavigation" aria-label="Mở menu điều hướng">
+                            <span aria-hidden="true">☰</span>
+                            <span id="driverMenuNotificationDot" class="driver-menu-dot d-none" aria-hidden="true"></span>
+                        </button>
                         <a class="driver-mobile-brand d-lg-none" asp-controller="Home" asp-action="Overview">Logistics <strong>Driver</strong></a>
                         <span class="driver-topbar-title d-none d-lg-block">@(profileActive ? "Hồ sơ" : overviewActive ? "Tổng quan" : ViewData["Title"])</span>
                         <form asp-controller="Account" asp-action="Logout" method="post" class="ms-auto">
                             @Html.AntiForgeryToken()
-                            <button class="btn btn-outline-secondary" type="submit">Đăng xuất</button>
+                            <button class="btn btn-outline-secondary driver-logout-btn" type="submit">Đăng xuất</button>
                         </form>
                     }
                     else
@@ -73,19 +87,54 @@
                     }
                 </div>
             </header>
-            <main id="main-content" class="driver-main" role="main">
+            @if (fullSession)
+            {
+                <div id="driverOfflineBanner" class="driver-offline-banner" role="status" aria-live="polite" hidden>
+                    Đang mất kết nối mạng. Các thao tác gửi dữ liệu có thể chưa hoàn tất — vui lòng kiểm tra lại khi có mạng.
+                </div>
+            }
+            <main id="main-content" class="driver-main @(fullSession ? "driver-main-has-bottom-nav" : "")" role="main">
                 @if (TempData["Notice"] is string notice) { <div class="alert alert-info" role="status">@notice</div> }
                 @RenderBody()
             </main>
             <footer class="driver-footer">© @DateTime.UtcNow.Year Logistics Driver</footer>
         </div>
     </div>
+    @if (fullSession)
+    {
+        <nav class="driver-bottom-nav d-lg-none" aria-label="Điều hướng nhanh">
+            <a class="driver-bottom-nav-link @(overviewActive ? "is-active" : "")" asp-controller="Home" asp-action="Overview" data-driver-bottom-nav="overview" aria-current="@(overviewActive ? "page" : null)">
+                <span class="driver-bottom-nav-icon" aria-hidden="true">▦</span>
+                <span>Tổng quan</span>
+            </a>
+            <a class="driver-bottom-nav-link @(scheduleActive ? "is-active" : "")" asp-controller="Home" asp-action="Schedule" data-driver-bottom-nav="schedule" aria-current="@(scheduleActive ? "page" : null)">
+                <span class="driver-bottom-nav-icon" aria-hidden="true">▤</span>
+                <span>Lịch</span>
+            </a>
+            <a class="driver-bottom-nav-link @(payrollActive ? "is-active" : "")" asp-controller="Home" asp-action="Payroll" data-driver-bottom-nav="payroll" aria-current="@(payrollActive ? "page" : null)">
+                <span class="driver-bottom-nav-icon" aria-hidden="true">₫</span>
+                <span>Lương</span>
+            </a>
+            <a class="driver-bottom-nav-link @(notificationsActive ? "is-active" : "")" asp-controller="Home" asp-action="Notifications" data-driver-bottom-nav="notifications" aria-current="@(notificationsActive ? "page" : null)">
+                <span class="driver-bottom-nav-icon driver-bottom-nav-icon-wrap" aria-hidden="true">
+                    <span>🔔</span>
+                    <span id="driverBottomNotificationBadge" class="driver-bottom-badge d-none">0</span>
+                </span>
+                <span>Thông báo</span>
+            </a>
+            <a class="driver-bottom-nav-link @(profileActive ? "is-active" : "")" asp-controller="Home" asp-action="Profile" data-driver-bottom-nav="profile" aria-current="@(profileActive ? "page" : null)">
+                <span class="driver-bottom-nav-icon" aria-hidden="true">◯</span>
+                <span>Hồ sơ</span>
+            </a>
+        </nav>
+    }
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     <script src="~/js/driver-auth.js" asp-append-version="true"></script>
     @if (fullSession)
     {
+        <script src="~/js/driver-bridge.js" asp-append-version="true"></script>
         <script src="~/js/driver-notifications-badge.js" asp-append-version="true"></script>
     }
     @await RenderSectionAsync("Scripts", required: false)

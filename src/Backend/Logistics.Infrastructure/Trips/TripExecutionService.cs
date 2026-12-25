@@ -6,6 +6,7 @@ using Logistics.Contracts.Trips;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
+using Logistics.Infrastructure.TransportRequests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -51,20 +52,282 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
         else if (account.Role != AccountRole.Admin) throw new ForbiddenException("Không có quyền.");
         return trip;
     }
+    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
+
+    private IQueryable<Trip> DriverOwnedTrips(long actor) =>
+        db.Trips.AsNoTracking().Where(t => db.TripAssignments.Any(a =>
+            a.TripId == t.Id
+            && a.Driver.AccountId == actor
+            && ((a.IsCurrent && t.CurrentDriverId == a.DriverId)
+                || (t.WorkCompletedAt != null && a.EndedAt == t.WorkCompletedAt)
+                || (t.Status == TripStatus.Failed && a.StartedAt != null && a.EndedAt != null))));
+
+    internal static string ComputeDeliveryOutcome(
+        TripStatus status,
+        IReadOnlyCollection<(long Id, decimal Quantity, decimal WeightKg)> lots,
+        IReadOnlyCollection<(long Id, StopType StopType)> stops,
+        IReadOnlyCollection<(long TripStopId, long CargoLotId, decimal? ActualQuantity, decimal? ActualWeightKg)> results)
+    {
+        var deliveryStopIds = stops.Where(s => s.StopType == StopType.Delivery).Select(s => s.Id).ToHashSet();
+        bool MissingDeliveryResult(long lotId) => !results.Any(r =>
+            r.CargoLotId == lotId
+            && r.ActualQuantity != null
+            && r.ActualWeightKg != null
+            && deliveryStopIds.Contains(r.TripStopId));
+
+        if (status != TripStatus.Failed && (lots.Count == 0 || lots.Any(l => MissingDeliveryResult(l.Id))))
+        {
+            return "Unknown";
+        }
+
+        decimal DeliveredSum(long lotId, bool weight) => results
+            .Where(r => r.CargoLotId == lotId && deliveryStopIds.Contains(r.TripStopId))
+            .Sum(r => (weight ? r.ActualWeightKg : r.ActualQuantity) ?? 0m);
+
+        if (lots.Any(l => DeliveredSum(l.Id, false) > 0m || DeliveredSum(l.Id, true) > 0m))
+        {
+            return lots.All(l => DeliveredSum(l.Id, false) == l.Quantity && DeliveredSum(l.Id, true) == l.WeightKg)
+                ? "Full"
+                : "Partial";
+        }
+
+        if (status == TripStatus.Failed)
+        {
+            return "None";
+        }
+
+        return lots.Count == 0 || lots.Any(l => MissingDeliveryResult(l.Id))
+            ? "Unknown"
+            : "None";
+    }
+
     public async Task<IReadOnlyList<ExecutionProgress>> ListAsync(long actor, CancellationToken ct)
     {
         var account = await ActorAsync(actor, ct);
         var query = db.Trips.AsNoTracking();
         if (account.Role == AccountRole.Driver)
-            query = query.Where(t => db.TripAssignments.Any(a => a.TripId == t.Id && a.Driver.AccountId == actor
-                && ((a.IsCurrent && t.CurrentDriverId == a.DriverId) || (t.WorkCompletedAt != null && a.EndedAt == t.WorkCompletedAt)
-                    || (t.Status==TripStatus.Failed&&a.StartedAt!=null&&a.EndedAt!=null))));
+            query = DriverOwnedTrips(actor);
         else if (account.Role == AccountRole.Staff) query = query.Where(t => t.Request.CreatedByAccountId == actor);
         else if (account.Role != AccountRole.Admin) throw new ForbiddenException("Không có quyền.");
         var ids = await query.OrderByDescending(t => t.Id).Take(100).Select(t => t.Id).ToListAsync(ct);
         var result = new List<ExecutionProgress>();
         foreach (var id in ids) result.Add(await ReadAsync(actor, id, ct));
         return result;
+    }
+
+    public async Task<DriverTripHistoryPage> HistoryAsync(long actor, DriverTripHistoryQuery query, CancellationToken ct)
+    {
+        if (query.Page < 1 || query.PageSize is < 1 or > 50)
+        {
+            throw new BadRequestException("Trang phải lớn hơn hoặc bằng 1 và số dòng mỗi trang từ 1 đến 50.");
+        }
+
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(VietnamOffset).DateTime);
+        DateOnly effectiveFrom;
+        DateOnly effectiveTo;
+        if (!query.FromDate.HasValue && !query.ToDate.HasValue)
+        {
+            effectiveTo = today;
+            effectiveFrom = today.AddDays(-89);
+        }
+        else if (query.FromDate.HasValue && !query.ToDate.HasValue)
+        {
+            effectiveFrom = query.FromDate.Value;
+            effectiveTo = today;
+        }
+        else if (!query.FromDate.HasValue && query.ToDate.HasValue)
+        {
+            effectiveTo = query.ToDate.Value;
+            var minAllowed = new DateOnly(2000, 1, 1);
+            if (effectiveTo >= minAllowed)
+            {
+                var candidateFrom = effectiveTo.AddDays(-89);
+                effectiveFrom = candidateFrom < minAllowed ? minAllowed : candidateFrom;
+            }
+            else
+            {
+                effectiveFrom = effectiveTo;
+            }
+        }
+        else
+        {
+            effectiveFrom = query.FromDate!.Value;
+            effectiveTo = query.ToDate!.Value;
+        }
+
+        if (effectiveFrom.Year is < 2000 or > 2100 || effectiveTo.Year is < 2000 or > 2100)
+        {
+            throw new BadRequestException("Khoảng ngày lọc phải nằm trong năm từ 2000 đến 2100.");
+        }
+
+        if (effectiveFrom > effectiveTo)
+        {
+            throw new BadRequestException("Ngày bắt đầu không được lớn hơn ngày kết thúc.");
+        }
+
+        if (effectiveTo.DayNumber - effectiveFrom.DayNumber > 366)
+        {
+            throw new BadRequestException("Khoảng ngày lọc tối đa 366 ngày.");
+        }
+
+        var normalizedStatus = string.IsNullOrWhiteSpace(query.Status)
+            ? "ALL"
+            : query.Status.Trim().ToUpperInvariant();
+
+        TripStatus[]? allowedStatuses = normalizedStatus switch
+        {
+            "ALL" => null,
+            "ACTIVE" => [TripStatus.Assigned, TripStatus.InProgress, TripStatus.Paused, TripStatus.AwaitingReconciliation],
+            "ASSIGNED" => [TripStatus.Assigned],
+            "IN_PROGRESS" => [TripStatus.InProgress],
+            "PAUSED" => [TripStatus.Paused],
+            "AWAITING_RECONCILIATION" => [TripStatus.AwaitingReconciliation],
+            "COMPLETED" => [TripStatus.Completed],
+            "FAILED" => [TripStatus.Failed],
+            _ => throw new BadRequestException("Bộ lọc trạng thái chuyến không hợp lệ.")
+        };
+
+        var fromUtc = new DateTimeOffset(effectiveFrom.ToDateTime(TimeOnly.MinValue), VietnamOffset).ToUniversalTime();
+        var toExclusiveUtc = new DateTimeOffset(effectiveTo.AddDays(1).ToDateTime(TimeOnly.MinValue), VietnamOffset).ToUniversalTime();
+
+        await using var snapshot = await RequestFulfillmentService.ReadSnapshotAsync(db, ct);
+        var account = await ActorAsync(actor, ct);
+        if (account.Role != AccountRole.Driver)
+        {
+            throw new ForbiddenException("Chỉ tài xế mới được xem lịch sử chuyến cá nhân.");
+        }
+
+        var filtered = DriverOwnedTrips(actor)
+            .Where(t => t.PlannedStartAt >= fromUtc && t.PlannedStartAt < toExclusiveUtc);
+
+        if (allowedStatuses is not null)
+        {
+            filtered = filtered.Where(t => allowedStatuses.Contains(t.Status));
+        }
+
+        var total = await filtered.CountAsync(ct);
+        var pageTrips = await filtered
+            .OrderByDescending(t => t.ExecutionStartAt ?? t.PlannedStartAt)
+            .ThenByDescending(t => t.Id)
+            .Skip((query.Page - 1) * query.PageSize)
+            .Take(query.PageSize)
+            .Select(t => new
+            {
+                t.Id,
+                t.TripCode,
+                CustomerName = t.Request.Customer.CustomerName,
+                t.RequestId,
+                t.Status,
+                PlannedStartAt = t.ExecutionStartAt ?? t.PlannedStartAt,
+                PlannedCompletionAt = t.ExecutionCompletionAt ?? t.PlannedEndAt,
+                t.ActualStartAt,
+                t.WorkCompletedAt
+            })
+            .ToListAsync(ct);
+
+        if (pageTrips.Count == 0)
+        {
+            return new DriverTripHistoryPage([], total, query.Page, query.PageSize, effectiveFrom, effectiveTo, normalizedStatus);
+        }
+
+        var tripIds = pageTrips.Select(t => t.Id).ToArray();
+        var requestIds = pageTrips.Select(t => t.RequestId).Distinct().ToArray();
+
+        var stops = await db.TripStops.AsNoTracking()
+            .Where(s => tripIds.Contains(s.TripId))
+            .Select(s => new { s.Id, s.TripId, s.StopType, s.PlannedSequence, s.Status, s.Address })
+            .ToListAsync(ct);
+
+        var stopIds = stops.Select(s => s.Id).ToArray();
+
+        var lots = await db.CargoLots.AsNoTracking()
+            .Where(l => requestIds.Contains(l.RequestId))
+            .Select(l => new { l.Id, l.RequestId, l.Quantity, l.WeightKg })
+            .ToListAsync(ct);
+
+        var results = stopIds.Length == 0
+            ? []
+            : await db.StopCargoResults.AsNoTracking()
+                .Where(r => stopIds.Contains(r.TripStopId))
+                .Select(r => new { r.TripStopId, r.CargoLotId, r.ActualQuantity, r.ActualWeightKg })
+                .ToListAsync(ct);
+
+        var handovers = await db.ReturnHandovers.AsNoTracking()
+            .Where(h => tripIds.Contains(h.TripId))
+            .Select(h => new { h.Id, h.TripId })
+            .ToListAsync(ct);
+
+        var handoverIds = handovers.Select(h => h.Id).ToArray();
+
+        var attachments = (stopIds.Length == 0 && handoverIds.Length == 0)
+            ? []
+            : await db.Attachments.AsNoTracking()
+                .Where(a => (a.EntityType == AttachmentEntityType.TripStop && stopIds.Contains(a.EntityId))
+                    || (a.EntityType == AttachmentEntityType.ReturnHandover && handoverIds.Contains(a.EntityId)))
+                .Select(a => new { a.EntityType, a.EntityId })
+                .ToListAsync(ct);
+
+        var stopsByTrip = stops.GroupBy(s => s.TripId).ToDictionary(g => g.Key, g => g.ToArray());
+        var lotsByRequest = lots.GroupBy(l => l.RequestId).ToDictionary(g => g.Key, g => g.ToArray());
+        var resultsByStop = results.GroupBy(r => r.TripStopId).ToDictionary(g => g.Key, g => g.ToArray());
+        var handoverByTrip = handovers.GroupBy(h => h.TripId).ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToHashSet());
+        var stopAttachmentCounts = attachments
+            .Where(a => a.EntityType == AttachmentEntityType.TripStop)
+            .GroupBy(a => a.EntityId)
+            .ToDictionary(g => g.Key, g => g.Count());
+        var handoverAttachmentCounts = attachments
+            .Where(a => a.EntityType == AttachmentEntityType.ReturnHandover)
+            .GroupBy(a => a.EntityId)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var items = new List<DriverTripHistoryItem>(pageTrips.Count);
+        foreach (var t in pageTrips)
+        {
+            var tripStops = stopsByTrip.GetValueOrDefault(t.Id) ?? [];
+            var tripLots = lotsByRequest.GetValueOrDefault(t.RequestId) ?? [];
+            var tripResults = tripStops
+                .SelectMany(s => resultsByStop.GetValueOrDefault(s.Id) ?? [])
+                .Select(r => (r.TripStopId, r.CargoLotId, r.ActualQuantity, r.ActualWeightKg))
+                .ToArray();
+            var tripStopDtos = tripStops.Select(s => (s.Id, s.StopType)).ToArray();
+            var tripLotDtos = tripLots.Select(l => (l.Id, l.Quantity, l.WeightKg)).ToArray();
+            var outcome = ComputeDeliveryOutcome(t.Status, tripLotDtos, tripStopDtos, tripResults);
+
+            var firstPickup = tripStops
+                .Where(s => s.StopType == StopType.Pickup)
+                .OrderBy(s => s.PlannedSequence)
+                .Select(s => s.Address)
+                .FirstOrDefault();
+
+            var lastDelivery = tripStops
+                .Where(s => s.StopType == StopType.Delivery)
+                .OrderBy(s => s.PlannedSequence)
+                .Select(s => s.Address)
+                .LastOrDefault();
+
+            var stopEvidence = tripStops.Sum(s => stopAttachmentCounts.GetValueOrDefault(s.Id));
+            var handoverEvidence = handoverByTrip.TryGetValue(t.Id, out var hIds)
+                ? hIds.Sum(hId => handoverAttachmentCounts.GetValueOrDefault(hId))
+                : 0;
+
+            items.Add(new DriverTripHistoryItem(
+                t.Id,
+                t.TripCode,
+                t.CustomerName,
+                t.Status.ToString(),
+                outcome,
+                t.PlannedStartAt,
+                t.PlannedCompletionAt,
+                t.ActualStartAt,
+                t.WorkCompletedAt,
+                tripStops.Count(s => s.Status == TripStopStatus.Completed),
+                tripStops.Length,
+                firstPickup,
+                lastDelivery,
+                stopEvidence + handoverEvidence));
+        }
+
+        return new DriverTripHistoryPage(items, total, query.Page, query.PageSize, effectiveFrom, effectiveTo, normalizedStatus);
     }
     internal static bool Terminal(TripStop s) => s.Status is TripStopStatus.Completed or TripStopStatus.Partial or TripStopStatus.Failed;
     private Task<bool> FailurePerformerAsync(long trip,long actor,CancellationToken ct)=>db.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT 1 FROM public.trips t JOIN public.trip_assignments a ON a.trip_id=t.trip_id JOIN public.drivers d USING(driver_id) WHERE t.trip_id={trip} AND t.status='FAILED' AND a.ended_at=t.failed_at AND a.started_at IS NOT NULL AND d.account_id={actor} AND d.employment_status='ACTIVE') AS \"Value\"").SingleAsync(ct);
@@ -135,10 +398,11 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
             current && !competing && t.Status == TripStatus.Assigned, current && t.WorkCompletedAt == null&&t.Status!=TripStatus.Failed,
             await db.GpsLocations.Where(g => g.TripId == id).MaxAsync(g => (DateTimeOffset?)g.ReceivedAt, ct),
             await DepotReturnViewAsync(t, driver, ct), nextConnection,
-            t.Status!=TripStatus.Failed&&(lots.Count==0||lots.Any(l=>!results.Any(r=>r.CargoLotId==l.Id&&r.ActualQuantity!=null&&r.ActualWeightKg!=null&&stops.Any(s=>s.Id==r.TripStopId&&s.StopType==StopType.Delivery))))?"Unknown":
-            lots.Any(l=>Actual(l,StopType.Delivery,false)>0||Actual(l,StopType.Delivery,true)>0)
-                ? lots.All(l=>Actual(l,StopType.Delivery,false)==l.Quantity&&Actual(l,StopType.Delivery,true)==l.WeightKg)?"Full":"Partial"
-                : t.Status==TripStatus.Failed?"None":lots.Count==0||lots.Any(l=>!results.Any(r=>r.CargoLotId==l.Id&&r.ActualQuantity!=null&&r.ActualWeightKg!=null&&stops.Any(s=>s.Id==r.TripStopId&&s.StopType==StopType.Delivery)))?"Unknown":"None")
+            ComputeDeliveryOutcome(
+                t.Status,
+                lots.Select(l => (l.Id, l.Quantity, l.WeightKg)).ToArray(),
+                stops.Select(s => (s.Id, s.StopType)).ToArray(),
+                results.Select(r => (r.TripStopId, r.CargoLotId, r.ActualQuantity, r.ActualWeightKg)).ToArray()))
             { PerformedDriverName=await db.TripAssignments.AsNoTracking().Where(a=>a.TripId==id&&a.StartedAt!=null).OrderByDescending(a=>a.StartedAt).Select(a=>a.Driver.FullName).FirstOrDefaultAsync(ct),
                 FailureIncidentId=t.Status==TripStatus.Failed?await db.Database.SqlQuery<long?>($"SELECT (to_jsonb(t)->>'failure_incident_id')::bigint AS \"Value\" FROM public.trips t WHERE trip_id={id}").SingleAsync(ct):null,
                 CanHandover=t.Status==TripStatus.Failed&&driver?.EmploymentStatus==DriverEmploymentStatus.Active

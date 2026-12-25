@@ -5,6 +5,7 @@ using System.Text.Json;
 using Logistics.Contracts.Authentication;
 using Logistics.Contracts.Drivers;
 using Logistics.Contracts.Notifications;
+using Logistics.Contracts.Payroll;
 using Logistics.Contracts.Schedules;
 using System.Globalization;
 
@@ -18,9 +19,54 @@ public sealed class DriverAuthApiClient(HttpClient http)
             Username = username, Password = password, DeviceName = "Logistics Driver Web"
         }, null, cancellationToken);
 
-    public async Task<LoginResponse> ChangeTemporaryPasswordAsync(string token, ChangePasswordRequest request,
+    public Task<LoginResponse> ChangeTemporaryPasswordAsync(string token, ChangePasswordRequest request,
         CancellationToken cancellationToken) =>
-        await SendAsync<LoginResponse>("api/auth/change-temporary-password", request, token, cancellationToken);
+        SendAsync<LoginResponse>("api/auth/change-temporary-password", request, token, cancellationToken);
+
+    public async Task ChangePasswordNoContentAsync(
+        string accessToken,
+        ChangePasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, "api/auth/change-password")
+        {
+            Content = JsonContent.Create(request)
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        await WithResponseAsync(message, async response =>
+        {
+            if (response.StatusCode == HttpStatusCode.NoContent)
+            {
+                return true;
+            }
+
+            if (response.IsSuccessStatusCode)
+            {
+                throw new HttpRequestException("Máy chủ trả về phản hồi không mong đợi khi đổi mật khẩu.");
+            }
+
+            string? detail = null;
+            try
+            {
+                using var json = await JsonDocument.ParseAsync(
+                    await response.Content.ReadAsStreamAsync(cancellationToken),
+                    cancellationToken: cancellationToken);
+                if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                    json.RootElement.TryGetProperty("detail", out var value) &&
+                    value.ValueKind == JsonValueKind.String)
+                {
+                    detail = value.GetString();
+                }
+            }
+            catch (JsonException)
+            {
+                // Keep generic error detail when response body is not JSON.
+            }
+
+            throw new DriverApiException(response.StatusCode, detail);
+        }, cancellationToken);
+    }
 
     public async Task<LoginResponse> RefreshAsync(string refreshToken, CancellationToken cancellationToken) =>
         await SendAsync<LoginResponse>("api/auth/refresh", new RefreshTokenRequest
@@ -35,7 +81,7 @@ public sealed class DriverAuthApiClient(HttpClient http)
         return await WithResponseAsync(request, async response =>
         {
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return false;
-            if (!response.IsSuccessStatusCode) throw new HttpRequestException("Không thể xác minh phiên với Backend.");
+            if (!response.IsSuccessStatusCode) throw new HttpRequestException("Không thể xác minh phiên với máy chủ.");
             var user = await response.Content.ReadFromJsonAsync<CurrentUserResponse>(cancellationToken);
             return user is { Role: "Driver", MustChangePassword: false };
         }, cancellationToken);
@@ -50,7 +96,7 @@ public sealed class DriverAuthApiClient(HttpClient http)
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         await WithResponseAsync(request, response =>
         {
-            if (!response.IsSuccessStatusCode) throw new HttpRequestException("Backend chưa xác nhận đăng xuất.");
+            if (!response.IsSuccessStatusCode) throw new HttpRequestException("Máy chủ chưa xác nhận đăng xuất.");
             return Task.FromResult(true);
         }, cancellationToken);
     }
@@ -68,6 +114,20 @@ public sealed class DriverAuthApiClient(HttpClient http)
         if (date is not null)
             path += "?date=" + date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return SendAsync<WorkScheduleWeekResponse>(HttpMethod.Get, path, null, accessToken, cancellationToken);
+    }
+
+    public Task<MyDriverPayrollResponse> GetMyPayrollAsync(
+        string accessToken,
+        string? month,
+        CancellationToken cancellationToken)
+    {
+        var path = "api/driver/me/payroll";
+        if (!string.IsNullOrWhiteSpace(month))
+        {
+            path += "?month=" + Uri.EscapeDataString(month.Trim());
+        }
+
+        return SendAsync<MyDriverPayrollResponse>(HttpMethod.Get, path, null, accessToken, cancellationToken);
     }
 
     public Task<NotificationInboxResponse> GetMyNotificationsAsync(
@@ -112,7 +172,7 @@ public sealed class DriverAuthApiClient(HttpClient http)
         {
             if (response.IsSuccessStatusCode)
                 return (await response.Content.ReadFromJsonAsync<T>(cancellationToken))
-                    ?? throw new HttpRequestException("Backend trả về dữ liệu không hợp lệ.");
+                    ?? throw new HttpRequestException("Máy chủ trả về dữ liệu không hợp lệ.");
 
             string? detail = null;
             try
@@ -139,7 +199,7 @@ public sealed class DriverAuthApiClient(HttpClient http)
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // HttpClient timeout is a transport failure; caller cancellation must propagate unchanged.
-            throw new HttpRequestException("Backend không phản hồi trong thời gian cho phép. Vui lòng thử lại.");
+            throw new HttpRequestException("Máy chủ không phản hồi trong thời gian cho phép. Vui lòng thử lại.");
         }
     }
 }

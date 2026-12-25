@@ -18,10 +18,11 @@ public class HomeController : Controller
 
     public IActionResult Index() => View(nameof(Overview));
 
-    public IActionResult Privacy()
-    {
-        return View();
-    }
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public IActionResult Payroll() => View();
+
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public IActionResult History() => View();
 
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     [AllowAnonymous]

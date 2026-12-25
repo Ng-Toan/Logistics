@@ -4,7 +4,6 @@ using Logistics.Contracts.Realtime;
 using Logistics.Driver.Web.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.SignalR;
 
 namespace Logistics.Driver.Web.Controllers;
 
@@ -18,7 +17,7 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         if (!TrySession(out var session)) return Unauthorized();
         try { return Json(await api.GetMyProfileAsync(session!.AccessToken, cancellationToken)); }
         catch (DriverApiException error) { return StatusCode((int)error.StatusCode, new { message = error.SafeMessage }); }
-        catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." }); }
+        catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được máy chủ. Hãy thử tải lại." }); }
     }
 
     [HttpGet("schedule/week")]
@@ -27,7 +26,30 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         if (!TrySession(out var session)) return Unauthorized();
         try { return Json(await api.GetMyScheduleWeekAsync(session!.AccessToken, date, cancellationToken)); }
         catch (DriverApiException error) { return StatusCode((int)error.StatusCode, new { message = error.SafeMessage }); }
-        catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." }); }
+        catch (HttpRequestException) { return StatusCode(503, new { message = "Không kết nối được máy chủ. Hãy thử tải lại." }); }
+    }
+
+    [HttpGet("payroll")]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<IActionResult> Payroll([FromQuery] string? month, CancellationToken cancellationToken)
+    {
+        if (!TrySession(out var session))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            return Json(await api.GetMyPayrollAsync(session!.AccessToken, month, cancellationToken));
+        }
+        catch (DriverApiException error)
+        {
+            return StatusCode((int)error.StatusCode, new { message = error.SafeMessage });
+        }
+        catch (HttpRequestException)
+        {
+            return StatusCode(503, new { message = "Không kết nối được máy chủ. Hãy thử tải lại." });
+        }
     }
 
     [HttpGet("notifications")]
@@ -63,7 +85,7 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         }
         catch (HttpRequestException)
         {
-            return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." });
+            return StatusCode(503, new { message = "Không kết nối được máy chủ. Hãy thử tải lại." });
         }
     }
 
@@ -86,7 +108,7 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         }
         catch (HttpRequestException)
         {
-            return StatusCode(503, new { message = "Không kết nối được Backend. Hãy thử tải lại." });
+            return StatusCode(503, new { message = "Không kết nối được máy chủ. Hãy thử tải lại." });
         }
     }
 
@@ -110,7 +132,7 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         }
         catch (HttpRequestException)
         {
-            return StatusCode(503, new { message = "Mất kết nối với Backend. Chưa rõ kết quả đánh dấu đã đọc." });
+            return StatusCode(503, new { message = "Mất kết nối với máy chủ. Chưa rõ kết quả đánh dấu đã đọc." });
         }
     }
 
@@ -134,7 +156,7 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
         }
         catch (HttpRequestException)
         {
-            return StatusCode(503, new { message = "Mất kết nối với Backend. Chưa rõ kết quả đánh dấu đọc tất cả." });
+            return StatusCode(503, new { message = "Mất kết nối với máy chủ. Chưa rõ kết quả đánh dấu đọc tất cả." });
         }
     }
 
@@ -167,10 +189,9 @@ public sealed class DriverDataController(DriverAuthApiClient api, DriverSessionS
                     request.AccuracyMeters, request.IsSimulated, request.CapturedAt, request.SampleId, request.JourneyBasis), cancellationToken);
             return Json(new { recordedAt = update.RecordedAt, isSimulated = update.IsSimulated });
         }
-        catch (HubException error) { return UnprocessableEntity(new { message = error.Message }); }
         catch (DriverApiException error) { return StatusCode((int)error.StatusCode, new { message = error.SafeMessage }); }
         catch (Exception error) when (error is HttpRequestException or InvalidOperationException or OperationCanceledException)
-        { return StatusCode(503, new { message = "Mất kết nối với Backend. Vị trí chưa được xác nhận." }); }
+        { return StatusCode(503, new { message = "Mất kết nối với máy chủ. Vị trí chưa được xác nhận." }); }
     }
 
     private bool TrySession(out DriverSession? session) =>

@@ -20,7 +20,7 @@ public sealed class DriverExecutionController(DriverExecutionClient api, DriverS
             var bytes = await response.Content.ReadAsByteArrayAsync(ct);
             if (!response.IsSuccessStatusCode)
             {
-                string message = "Backend chưa xác nhận thao tác. Tải lại tiến trình trước khi thử tiếp.";
+                string message = "Hệ thống chưa xác nhận thao tác. Tải lại tiến trình trước khi thử tiếp.";
                 if ((int)response.StatusCode < 500)
                 {
                     try { using var json = System.Text.Json.JsonDocument.Parse(bytes); if (json.RootElement.TryGetProperty("detail", out var detail)) message = detail.GetString() ?? message; }
@@ -35,6 +35,37 @@ public sealed class DriverExecutionController(DriverExecutionClient api, DriverS
         { return StatusCode(503, new { message = "Mất kết nối hoặc quá thời gian. Chưa rõ kết quả; tải lại tiến trình để đối chiếu." }); }
     }
     [HttpGet] public Task<IActionResult> List(CancellationToken ct) => Relay(HttpMethod.Get, "", null, ct);
+    [HttpGet("history")]
+    public Task<IActionResult> History(
+        [FromQuery] string? fromDate,
+        [FromQuery] string? toDate,
+        [FromQuery] string? status,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var parts = new List<string>
+        {
+            $"page={page}",
+            $"pageSize={pageSize}"
+        };
+        if (!string.IsNullOrWhiteSpace(fromDate))
+        {
+            parts.Add($"fromDate={Uri.EscapeDataString(fromDate.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(toDate))
+        {
+            parts.Add($"toDate={Uri.EscapeDataString(toDate.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            parts.Add($"status={Uri.EscapeDataString(status.Trim())}");
+        }
+
+        return Relay(HttpMethod.Get, $"/history?{string.Join("&", parts)}", null, ct);
+    }
     [HttpGet("limits")] public Task<IActionResult> Limits(CancellationToken ct) => Relay(HttpMethod.Get, "/limits", null, ct);
     [HttpGet("{trip:long:min(1)}")] public Task<IActionResult> Read(long trip, CancellationToken ct) => Relay(HttpMethod.Get, $"/{trip}", null, ct);
     [HttpGet("{trip:long:min(1)}/gps-journey")]

@@ -1,0 +1,27 @@
+@{
+    ViewData["Title"] = "Bảng lương";
+}
+<section class="driver-panel" data-driver-page="payroll" aria-labelledby="payrollTitle">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+            <p class="driver-eyebrow">THU NHẬP TÀI XẾ</p>
+            <h1 id="payrollTitle">Bảng lương</h1>
+            <p class="driver-muted mb-0">Chỉ hiển thị các kỳ lương đã chốt duyệt hoặc đã chi trả cùng khoản trả bổ sung (nếu có).</p>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="payrollMonthInput" class="visually-hidden">Chọn kỳ lương</label>
+            <input id="payrollMonthInput" type="month" class="form-control" style="width: auto; min-height: 44px;" />
+            <button id="payrollReloadBtn" type="button" class="btn btn-driver-primary driver-touch-btn">Xem kỳ này</button>
+        </div>
+    </div>
+
+    <div id="payrollAvailableMonths" class="driver-chip-list" aria-label="Các kỳ lương đã chốt"></div>
+
+    <div id="payrollStatus" class="driver-feedback mb-2" role="status" aria-live="polite">Đang tải bảng lương...</div>
+    <div id="payrollError" class="alert alert-danger" role="alert" hidden></div>
+
+    <div id="payrollContent"></div>
+</section>
+@section Scripts {
+    <script src="~/js/driver-payroll.js" asp-append-version="true"></script>
+}
