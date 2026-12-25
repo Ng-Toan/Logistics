@@ -23,4 +23,9 @@ public sealed record WorkScheduleEntryResponse(
     DateTimeOffset StartAt,
     DateTimeOffset EndAt,
     string? Note,
-    long RowVersion);
+    long RowVersion)
+{
+    public string? VehicleTypeCode { get; init; }
+    public string? VehicleTypeName { get; init; }
+    public decimal? VehicleTypeMaxWeightKg { get; init; }
+}

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Logistics.Contracts.Drivers;
 using Logistics.Contracts.Schedules;
 
@@ -15,7 +16,20 @@ internal sealed class ScheduleEntryDialog : Window
 
     private sealed record DriverOption(DriverListItemResponse Driver)
     {
-        public string Label => $"{Driver.DriverCode} · {Driver.FullName}{(Driver.AccountStatus == "LOCKED" ? " · Đã khóa" : "")}";
+        public string Label
+        {
+            get
+            {
+                var vehicle = !string.IsNullOrWhiteSpace(Driver.VehicleTypeName)
+                    ? $" · {Driver.VehicleTypeName}"
+                    : !string.IsNullOrWhiteSpace(Driver.VehicleTypeCode)
+                        ? $" · {Driver.VehicleTypeCode}"
+                        : string.Empty;
+                var locked = Driver.AccountStatus == "LOCKED" ? " · Đã khóa" : string.Empty;
+                return $"{Driver.DriverCode} · {Driver.FullName}{vehicle}{locked}";
+            }
+        }
+
         public override string ToString() => Label;
     }
 
@@ -27,11 +41,15 @@ internal sealed class ScheduleEntryDialog : Window
     private readonly TextBox _startTime = new() { Text = "00:00" };
     private readonly TextBox _endTime = new() { Text = "23:59" };
     private readonly TextBox _note = new();
+    private readonly Border _heavyNotice;
+    private readonly TextBlock _heavyNoticeText;
     private readonly DateOnly _weekStart;
     private readonly IReadOnlyList<DriverListItemResponse> _drivers;
     private readonly long? _existingDriverId;
+    private readonly bool _isNewEntry;
     private readonly TextBlock _error;
     private bool _populatingDrivers;
+    private bool _initializing = true;
 
     public WorkScheduleEntryInput? Result { get; private set; }
 
@@ -39,28 +57,83 @@ internal sealed class ScheduleEntryDialog : Window
         IReadOnlyList<DriverListItemResponse> drivers,
         DateOnly weekStart,
         WorkScheduleEntryResponse? existing = null,
-        bool requireShift = false)
+        bool requireShift = false,
+        DateOnly? prefillDate = null,
+        string? prefillShift = null)
     {
         _weekStart = weekStart;
         _drivers = drivers;
         _existingDriverId = existing?.DriverId;
+        _isNewEntry = existing is null;
         Title = existing is null ? "Thêm phân ca hoặc nghỉ phép" : "Sửa mục lịch";
+
         var fields = new StackPanel();
-        _error = ScheduleDialogLayout.Build(this,Title,$"Kỳ {weekStart:dd/MM/yyyy} – {weekStart.AddDays(6):dd/MM/yyyy}",fields,Save_Click);
+        _error = ScheduleDialogLayout.Build(
+            this,
+            Title,
+            $"Kỳ {weekStart:dd/MM/yyyy} – {weekStart.AddDays(6):dd/MM/yyyy}",
+            fields,
+            Save_Click);
+
+        _driver.SelectionChanged += (_, _) =>
+        {
+            if (!_populatingDrivers && !_initializing)
+            {
+                UpdateHeavyVehicleGuidance(autoSelectNight: _isNewEntry);
+            }
+        };
         AddField(fields, "Tài xế *", _driver);
+
+        _heavyNoticeText = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Color.FromRgb(146, 64, 14)),
+            FontSize = 12.5
+        };
+        _heavyNotice = new Border
+        {
+            Name = "HeavyVehicleNotice",
+            Background = new SolidColorBrush(Color.FromRgb(254, 243, 199)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(252, 211, 77)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 2, 0, 10),
+            Visibility = Visibility.Collapsed,
+            Child = _heavyNoticeText
+        };
+        fields.Children.Add(_heavyNotice);
+        RegisterName("HeavyVehicleNotice", _heavyNotice);
+
         _kind.Items.Add(new Option("SHIFT", "Ca làm việc"));
         if (!requireShift)
         {
             _kind.Items.Add(new Option("LEAVE", "Nghỉ phép"));
             if (existing?.EntryType == "DAY_OFF")
+            {
                 _kind.Items.Add(new Option("DAY_OFF", "Ngày nghỉ"));
+            }
         }
         _kind.IsEnabled = !requireShift;
-        _kind.SelectionChanged += (_, _) => UpdateControls();
+        _kind.SelectionChanged += (_, _) =>
+        {
+            if (!_initializing)
+            {
+                UpdateControls();
+            }
+        };
         AddField(fields, "Loại mục lịch", _kind);
+
         _shift.Items.Add(new Option("MORNING", "Ca sáng · 06:00–14:00"));
         _shift.Items.Add(new Option("AFTERNOON", "Ca chiều · 14:00–22:00"));
         _shift.Items.Add(new Option("NIGHT", "Ca tối · 22:00–06:00 hôm sau"));
+        _shift.SelectionChanged += (_, _) =>
+        {
+            if (!_initializing)
+            {
+                UpdateHeavyVehicleGuidance(autoSelectNight: false);
+            }
+        };
         AddField(fields, "Ca", _shift);
 
         var first = weekStart.ToDateTime(TimeOnly.MinValue);
@@ -78,21 +151,25 @@ internal sealed class ScheduleEntryDialog : Window
         AddField(fields, "Ghi chú", _note);
         fields.Children.Add(new TextBlock
         {
-            Text = "Ca làm việc chỉ dành cho tài xế đang làm và tài khoản hoạt động. Tài khoản đã khóa vẫn có thể ghi nhận nghỉ phép hoặc ngày nghỉ.",
-            TextWrapping = TextWrapping.Wrap, Foreground = System.Windows.Media.Brushes.DimGray,
+            Text = "Ca làm việc chỉ dành cho tài xế đang làm và tài khoản hoạt động. Xe từ 2,5 tấn (2.500 kg) trở lên chỉ được xếp Ca tối (22:00–06:00). Tài khoản đã khóa vẫn có thể ghi nhận nghỉ phép hoặc ngày nghỉ.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Brushes.DimGray,
             Margin = new Thickness(0, 8, 0, 0)
         });
 
         _kind.SelectedIndex = 0;
         _shift.SelectedIndex = 0;
+        PopulateDriversForKind(isShift: true);
+
         if (existing is not null)
         {
+            _kind.SelectedItem = _kind.Items.Cast<Option>()
+                .FirstOrDefault(x => x.Code == existing.EntryType) ?? _kind.Items[0];
+            PopulateDriversForKind(isShift: existing.EntryType == "SHIFT");
             _driver.SelectedItem = _driver.Items.Cast<DriverOption>()
                 .FirstOrDefault(x => x.Driver.Id == existing.DriverId);
-            _kind.SelectedItem = _kind.Items.Cast<Option>()
-                .FirstOrDefault(x => x.Code == existing.EntryType);
             _shift.SelectedItem = _shift.Items.Cast<Option>()
-                .FirstOrDefault(x => x.Code == existing.ShiftType);
+                .FirstOrDefault(x => x.Code == existing.ShiftType) ?? _shift.Items[0];
             var localStart = existing.StartAt.ToOffset(TimeSpan.FromHours(7));
             var localEnd = existing.EndAt.ToOffset(TimeSpan.FromHours(7));
             _startDate.SelectedDate = localStart.Date;
@@ -101,69 +178,188 @@ internal sealed class ScheduleEntryDialog : Window
             _endTime.Text = localEnd.ToString("HH:mm", CultureInfo.InvariantCulture);
             _note.Text = existing.Note ?? string.Empty;
         }
-        else _driver.SelectedIndex = _driver.Items.Count > 0 ? 0 : -1;
-        UpdateControls();
+        else
+        {
+            if (prefillDate.HasValue && prefillDate.Value >= weekStart && prefillDate.Value <= weekStart.AddDays(6))
+            {
+                var targetDate = prefillDate.Value.ToDateTime(TimeOnly.MinValue);
+                _startDate.SelectedDate = targetDate;
+                _endDate.SelectedDate = targetDate;
+            }
+
+            if (!string.IsNullOrWhiteSpace(prefillShift))
+            {
+                var normalizedShift = prefillShift.Trim().ToUpperInvariant();
+                _shift.SelectedItem = _shift.Items.Cast<Option>()
+                    .FirstOrDefault(x => x.Code == normalizedShift) ?? _shift.Items[0];
+            }
+
+            // Pick the first driver compatible with the prefilled shift when creating a new entry.
+            var initialShift = (_shift.SelectedItem as Option)?.Code;
+            var compatibleDriver = _driver.Items.Cast<DriverOption>()
+                .FirstOrDefault(d => WorkScheduleShiftRules.IsShiftAllowedForVehicle(
+                    "SHIFT",
+                    initialShift,
+                    d.Driver.VehicleTypeCode,
+                    d.Driver.VehicleTypeMaxWeightKg));
+            _driver.SelectedItem = compatibleDriver ?? (_driver.Items.Count > 0 ? _driver.Items[0] : null);
+        }
+
+        _initializing = false;
+        UpdateControls(preserveDriverSelection: true);
+        UpdateHeavyVehicleGuidance(autoSelectNight: _isNewEntry);
     }
 
     private void AddField(Panel panel, string label, Control control)
     {
-        var name = ReferenceEquals(control,_driver) ? "ScheduleDriverBox" : ReferenceEquals(control,_kind) ? "EntryKindBox"
-            : ReferenceEquals(control,_shift) ? "ShiftBox" : ReferenceEquals(control,_startDate) ? "StartDateBox"
-            : ReferenceEquals(control,_endDate) ? "EndDateBox" : ReferenceEquals(control,_startTime) ? "StartTimeBox"
-            : ReferenceEquals(control,_endTime) ? "EndTimeBox" : "NoteBox";
-        ScheduleDialogLayout.Field(this,panel,label,name,control);
+        var name = ReferenceEquals(control, _driver) ? "ScheduleDriverBox"
+            : ReferenceEquals(control, _kind) ? "EntryKindBox"
+            : ReferenceEquals(control, _shift) ? "ShiftBox"
+            : ReferenceEquals(control, _startDate) ? "StartDateBox"
+            : ReferenceEquals(control, _endDate) ? "EndDateBox"
+            : ReferenceEquals(control, _startTime) ? "StartTimeBox"
+            : ReferenceEquals(control, _endTime) ? "EndTimeBox"
+            : "NoteBox";
+        ScheduleDialogLayout.Field(this, panel, label, name, control);
     }
 
-    private void UpdateControls()
+    private void UpdateControls(bool preserveDriverSelection = false)
     {
         var code = (_kind.SelectedItem as Option)?.Code;
         var shift = code == "SHIFT";
-        if (!_populatingDrivers)
+        if (!preserveDriverSelection)
         {
-            _populatingDrivers = true;
-            var selectedId = (_driver.SelectedItem as DriverOption)?.Driver.Id ?? _existingDriverId;
-            _driver.Items.Clear();
-            foreach (var item in _drivers.Where(d => d.EmploymentStatus != "TERMINATED"
-                && (!shift || d.EmploymentStatus == "ACTIVE" && d.AccountStatus == "ACTIVE" || d.Id == _existingDriverId)).OrderByDescending(d => d.Id))
-                _driver.Items.Add(new DriverOption(item));
-            _driver.SelectedItem = _driver.Items.Cast<DriverOption>().FirstOrDefault(d => d.Driver.Id == selectedId);
-            _populatingDrivers = false;
+            PopulateDriversForKind(shift);
         }
+
         _shift.IsEnabled = shift;
         _endDate.IsEnabled = !shift;
         _startTime.IsEnabled = code == "LEAVE";
         _endTime.IsEnabled = code == "LEAVE";
+        UpdateHeavyVehicleGuidance(autoSelectNight: false);
+    }
+
+    private void PopulateDriversForKind(bool isShift)
+    {
+        if (_populatingDrivers)
+        {
+            return;
+        }
+
+        _populatingDrivers = true;
+        try
+        {
+            var selectedId = (_driver.SelectedItem as DriverOption)?.Driver.Id ?? _existingDriverId;
+            _driver.Items.Clear();
+            foreach (var item in _drivers
+                .Where(d => d.EmploymentStatus != "TERMINATED"
+                    && (!isShift || (d.EmploymentStatus == "ACTIVE" && d.AccountStatus == "ACTIVE") || d.Id == _existingDriverId))
+                .OrderByDescending(d => d.Id))
+            {
+                _driver.Items.Add(new DriverOption(item));
+            }
+
+            _driver.SelectedItem = _driver.Items.Cast<DriverOption>()
+                .FirstOrDefault(d => d.Driver.Id == selectedId);
+        }
+        finally
+        {
+            _populatingDrivers = false;
+        }
+    }
+
+    private void UpdateHeavyVehicleGuidance(bool autoSelectNight)
+    {
+        var kindCode = (_kind.SelectedItem as Option)?.Code;
+        if (kindCode != "SHIFT" || _driver.SelectedItem is not DriverOption selected)
+        {
+            _heavyNotice.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var isHeavy = WorkScheduleShiftRules.IsNightShiftOnlyVehicle(
+            selected.Driver.VehicleTypeCode,
+            selected.Driver.VehicleTypeMaxWeightKg);
+        if (!isHeavy)
+        {
+            _heavyNotice.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (autoSelectNight)
+        {
+            var nightOption = _shift.Items.Cast<Option>().FirstOrDefault(x => x.Code == "NIGHT");
+            if (nightOption is not null && !ReferenceEquals(_shift.SelectedItem, nightOption))
+            {
+                _shift.SelectedItem = nightOption;
+            }
+        }
+
+        var currentShift = (_shift.SelectedItem as Option)?.Code;
+        _heavyNoticeText.Text = string.Equals(currentShift, "NIGHT", StringComparison.OrdinalIgnoreCase)
+            ? WorkScheduleShiftRules.HeavyVehicleNightOnlyMessage(selected.Driver.FullName)
+            : WorkScheduleShiftRules.HeavyVehicleNightOnlyMessage(selected.Driver.FullName)
+                + " Vui lòng chọn Ca tối hoặc chuyển sang Nghỉ phép.";
+        _heavyNotice.Visibility = Visibility.Visible;
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        ScheduleDialogLayout.Error(_error,null);
+        ScheduleDialogLayout.Error(_error, null);
         if (_driver.SelectedItem is not DriverOption selectedDriver
             || _kind.SelectedItem is not Option kind
             || _startDate.SelectedDate is not DateTime startDate)
         {
-            ScheduleDialogLayout.Error(_error,"Hãy chọn tài xế, loại mục lịch và ngày bắt đầu.");
+            ScheduleDialogLayout.Error(_error, "Hãy chọn tài xế, loại mục lịch và ngày bắt đầu.");
             return;
         }
-        if (kind.Code == "SHIFT" && (selectedDriver.Driver.AccountStatus != "ACTIVE" || selectedDriver.Driver.EmploymentStatus != "ACTIVE"))
+
+        if (kind.Code == "SHIFT"
+            && (selectedDriver.Driver.AccountStatus != "ACTIVE"
+                || selectedDriver.Driver.EmploymentStatus != "ACTIVE"))
         {
-            ScheduleDialogLayout.Error(_error,"Chỉ tài xế đang làm và tài khoản hoạt động mới được phân ca. Hãy kiểm tra trạng thái tài xế và tài khoản trước khi phân ca.");
+            ScheduleDialogLayout.Error(
+                _error,
+                "Chỉ tài xế đang làm và tài khoản hoạt động mới được phân ca. Hãy kiểm tra trạng thái tài xế và tài khoản trước khi phân ca.");
             return;
         }
+
         DateTimeOffset start;
         DateTimeOffset end;
         string? shiftCode = null;
         if (kind.Code == "SHIFT")
         {
-            if (_shift.SelectedItem is not Option selectedShift) return;
+            if (_shift.SelectedItem is not Option selectedShift)
+            {
+                return;
+            }
+
             shiftCode = selectedShift.Code;
+            if (!WorkScheduleShiftRules.IsShiftAllowedForVehicle(
+                    kind.Code,
+                    shiftCode,
+                    selectedDriver.Driver.VehicleTypeCode,
+                    selectedDriver.Driver.VehicleTypeMaxWeightKg))
+            {
+                ScheduleDialogLayout.Error(
+                    _error,
+                    WorkScheduleShiftRules.HeavyVehicleNightOnlyMessage(selectedDriver.Driver.FullName));
+                return;
+            }
+
             if (startDate.DayOfWeek == DayOfWeek.Sunday
                 || (startDate.DayOfWeek == DayOfWeek.Saturday && shiftCode == "NIGHT"))
             {
-                ScheduleDialogLayout.Error(_error,"Chủ nhật và ca tối thứ Bảy không được xếp tài xế.");
+                ScheduleDialogLayout.Error(_error, "Chủ nhật và ca tối thứ Bảy không được xếp tài xế.");
                 return;
             }
-            var startHour = shiftCode switch { "MORNING" => 6, "AFTERNOON" => 14, _ => 22 };
+
+            var startHour = shiftCode switch
+            {
+                "MORNING" => 6,
+                "AFTERNOON" => 14,
+                _ => 22
+            };
             start = new DateTimeOffset(startDate.Date.AddHours(startHour), TimeSpan.FromHours(7));
             end = start.AddHours(8);
         }
@@ -171,9 +367,10 @@ internal sealed class ScheduleEntryDialog : Window
         {
             if (_endDate.SelectedDate is not DateTime endDate || endDate.Date < startDate.Date)
             {
-                ScheduleDialogLayout.Error(_error,"Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.");
+                ScheduleDialogLayout.Error(_error, "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.");
                 return;
             }
+
             start = new DateTimeOffset(startDate.Date, TimeSpan.FromHours(7));
             end = new DateTimeOffset(endDate.Date, TimeSpan.FromHours(7)).AddDays(1).AddTicks(-10);
         }
@@ -183,26 +380,34 @@ internal sealed class ScheduleEntryDialog : Window
                 || !TimeOnly.TryParseExact(_startTime.Text.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var startTime)
                 || !TimeOnly.TryParseExact(_endTime.Text.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var endTime))
             {
-                ScheduleDialogLayout.Error(_error,"Hãy chọn ngày hợp lệ và nhập giờ nghỉ theo dạng HH:mm.");
+                ScheduleDialogLayout.Error(_error, "Hãy chọn ngày hợp lệ và nhập giờ nghỉ theo dạng HH:mm.");
                 return;
             }
+
             start = new DateTimeOffset(startDate.Date.Add(startTime.ToTimeSpan()), TimeSpan.FromHours(7));
             end = new DateTimeOffset(endDate.Date.Add(endTime.ToTimeSpan()), TimeSpan.FromHours(7));
             if (end <= start)
             {
-                ScheduleDialogLayout.Error(_error,"Giờ kết thúc phải sau giờ bắt đầu.");
+                ScheduleDialogLayout.Error(_error, "Giờ kết thúc phải sau giờ bắt đầu.");
                 return;
             }
         }
+
         if (start <= DateTimeOffset.UtcNow
             || DateOnly.FromDateTime(start.Date) < _weekStart
             || DateOnly.FromDateTime(end.Date) > _weekStart.AddDays(6))
         {
-            ScheduleDialogLayout.Error(_error,"Chỉ được thêm hoặc sửa mục chưa bắt đầu và nằm trong tuần đã chọn.");
+            ScheduleDialogLayout.Error(_error, "Chỉ được thêm hoặc sửa mục chưa bắt đầu và nằm trong tuần đã chọn.");
             return;
         }
+
         Result = new WorkScheduleEntryInput(
-            selectedDriver.Driver.Id, kind.Code, shiftCode, start, end, _note.Text.Trim());
+            selectedDriver.Driver.Id,
+            kind.Code,
+            shiftCode,
+            start,
+            end,
+            _note.Text.Trim());
         DialogResult = true;
     }
 }

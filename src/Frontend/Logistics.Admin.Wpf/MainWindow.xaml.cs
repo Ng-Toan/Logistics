@@ -22,6 +22,7 @@ using Logistics.Admin.Wpf.Views.Schedules;
 using Logistics.Admin.Wpf.Views.Incidents;
 using Logistics.Admin.Wpf.Views.Payroll;
 using Logistics.Admin.Wpf.Views.Reports;
+using Logistics.Admin.Wpf.Views.AuditLogs;
 using Logistics.Admin.Wpf.Views.Settings;
 using Logistics.Admin.Wpf.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,7 +37,9 @@ namespace Logistics.Admin.Wpf
         private readonly DashboardLiveServices? _dashboardLiveServices;
         private readonly INotificationApiClient? _notificationApiClient;
         private readonly StaffWorkspaceApiClient? _staffWorkspaceApiClient;
+        private readonly IAuditLogApiClient? _auditLogApiClient;
         private readonly AdminNotificationBadgeCoordinator? _adminBadgeCoordinator;
+        private AuditLogView? _activeAuditLogView;
         private Button? _activeMenu;
         private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
         private bool _simulationEnabled;
@@ -50,7 +53,8 @@ namespace Logistics.Admin.Wpf
             IDashboardApiClient? dashboardApiClient = null,
             DashboardLiveServices? dashboardLiveServices = null,
             INotificationApiClient? notificationApiClient = null,
-            StaffWorkspaceApiClient? staffWorkspaceApiClient = null)
+            StaffWorkspaceApiClient? staffWorkspaceApiClient = null,
+            IAuditLogApiClient? auditLogApiClient = null)
         {
             InitializeComponent();
 
@@ -60,6 +64,7 @@ namespace Logistics.Admin.Wpf
             _dashboardLiveServices = dashboardLiveServices;
             _notificationApiClient = notificationApiClient;
             _staffWorkspaceApiClient = staffWorkspaceApiClient;
+            _auditLogApiClient = auditLogApiClient;
             AiAssistantButton.Visibility = authenticationSession.Role == "Admin" ? Visibility.Visible : Visibility.Collapsed;
             Closed += (_, _) => ClearAiAssistant();
             SizeChanged += (_, _) => { if (AiPanelColumn.Width.Value > 0) AiPanelColumn.Width = new GridLength(Math.Min(480, ActualWidth * 0.42)); };
@@ -83,7 +88,9 @@ namespace Logistics.Admin.Wpf
             }
             else
             {
-                var inboxClient = App.Services?.GetService<INotificationInboxApiClient>();
+                var inboxClient = Application.Current is App
+                    ? App.Services?.GetService<INotificationInboxApiClient>()
+                    : null;
                 if (inboxClient is not null)
                 {
                     _adminBadgeCoordinator = new AdminNotificationBadgeCoordinator(inboxClient, _authenticationSession);
@@ -100,12 +107,13 @@ namespace Logistics.Admin.Wpf
             }
             Loaded+=async(_,_)=>{await RefreshSimulationCapability();_simulationCapabilityTimer.Start();};
             _simulationCapabilityTimer.Tick+=async(_,_)=>await RefreshSimulationCapability();
-            Closed+=(_,_)=>{_simulationCapabilityTimer.Stop();_simulationLifetime.Cancel();};
+            Closed+=(_,_)=>{DeactivateAuditLogView(clearSessionData:true);_simulationCapabilityTimer.Stop();_simulationLifetime.Cancel();};
         }
 
         private bool CanOpen(Button button)
         {
             if (_authenticationSession is null || !_authenticationSession.IsAuthenticated) return false;
+            if (button == AuditLogButton) return string.Equals(_authenticationSession.Role, "Admin", StringComparison.OrdinalIgnoreCase);
             if(button==SimulationButton)return _simulationEnabled&&_authenticationSession.Role=="Admin";
             if(button==FinalPaymentButton||button==RedeliveryButton)return _authenticationSession.Role=="Admin";
             if (button == StaffAccountsButton) return !WorkspaceAccess.IsStaff(_authenticationSession) && _authenticationSession.StaffWorkflowEnabled;
@@ -120,6 +128,7 @@ namespace Logistics.Admin.Wpf
             try
             {
                 _simulationEnabled=_authenticationSession.IsAuthenticated&&_authenticationSession.Role=="Admin"
+                    && Application.Current is App
                     && App.Services.GetService<ISimulationMonitoringClient>() is {} api
                     && (await api.CapabilityAsync(_simulationLifetime.Token)).Enabled;
             }
@@ -142,6 +151,7 @@ namespace Logistics.Admin.Wpf
         private void StaffSessionEnded(object? sender, EventArgs args) => Dispatcher.BeginInvoke(() =>
         {
             if (_authenticationSession.IsAuthenticated) return;
+            DeactivateAuditLogView(clearSessionData: true);
             StopStaffWorkspace();
             if (Application.Current?.MainWindow != this) return;
             MainContent.Content = null;
@@ -151,6 +161,30 @@ namespace Logistics.Admin.Wpf
         private void StaffAccounts_Click(object sender, RoutedEventArgs e) =>
             ShowPage(() => new Views.Staff.StaffAccountsView(App.Services.GetRequiredService<StaffAccountsApiClient>()),
                 "Quản lý nhân viên", StaffAccountsButton);
+
+        private void AuditLog_Click(object sender, RoutedEventArgs e)
+        {
+            if (!CanOpen(AuditLogButton)) return;
+            ShowPage(
+                () => new AuditLogView(_auditLogApiClient ?? App.Services.GetRequiredService<IAuditLogApiClient>()),
+                "Nhật ký hệ thống",
+                AuditLogButton);
+        }
+
+        private void DeactivateAuditLogView(bool clearSessionData = false)
+        {
+            var view = _activeAuditLogView;
+            _activeAuditLogView = null;
+            if (view is null) return;
+            if (clearSessionData)
+            {
+                view.ClearSessionData();
+            }
+            else
+            {
+                view.Deactivate();
+            }
+        }
 
         private static string GetInitials(string username)
         {
@@ -168,7 +202,10 @@ namespace Logistics.Admin.Wpf
             Button activeButton)
         {
             if (!CanOpen(activeButton)) return;
-            MainContent.Content = createPage();
+            DeactivateAuditLogView();
+            var page = createPage();
+            _activeAuditLogView = page as AuditLogView;
+            MainContent.Content = page;
 
             BreadcrumbText.Text =
                 $"{(WorkspaceAccess.IsStaff(_authenticationSession) ? "Không gian nghiệp vụ" : "Không gian quản trị")}   /   {title}";
@@ -176,11 +213,14 @@ namespace Logistics.Admin.Wpf
             SetActiveMenu(activeButton);
         }
 
+        private IEnumerable<Button> AllNavigationButtons() =>
+            NavigationItems.Children.OfType<Button>()
+                .Concat(NavigationItems.Children.OfType<Expander>()
+                    .SelectMany(group => ((StackPanel)group.Content).Children.OfType<Button>()));
+
         private void SetActiveMenu(Button activeButton)
         {
-            foreach (var button in NavigationItems.Children.OfType<Button>().Concat(
-                NavigationItems.Children.OfType<Expander>().SelectMany(group => ((StackPanel)group.Content).Children.OfType<Button>()))
-                .Concat(new[] { SettingsButton, StaffAccountsButton }))
+            foreach (var button in AllNavigationButtons())
                 button.SetValue(Selector.IsSelectedProperty, false);
             if (_activeMenu is not null)
                 _activeMenu.SetValue(Selector.IsSelectedProperty, false);
@@ -203,7 +243,6 @@ namespace Logistics.Admin.Wpf
 
             if (!open)
             {
-                StaffAccountsButton.Visibility = SettingsButton.Visibility = Visibility.Collapsed;
                 return;
             }
 
@@ -233,10 +272,8 @@ namespace Logistics.Admin.Wpf
 
         private void ApplyNavigationFilter()
         {
-            // Capability refresh must not reveal wrapping footer labels in the 56px rail.
             if (NavigationScroll.Visibility != Visibility.Visible)
             {
-                StaffAccountsButton.Visibility = SettingsButton.Visibility = Visibility.Collapsed;
                 return;
             }
             var query = NormalizeMenuText(NavigationSearch.Text.Trim());
@@ -245,11 +282,7 @@ namespace Logistics.Admin.Wpf
             if (isFiltering && _expandedGroupsBeforeSearch is null)
                 _expandedGroupsBeforeSearch = groups.ToDictionary(group => group, group => group.IsExpanded);
 
-            var found = CanOpen(SettingsButton) && MatchesMenu(SettingsButton.Content, query);
-            SettingsButton.Visibility = found ? Visibility.Visible : Visibility.Collapsed;
-            var staffMatches = CanOpen(StaffAccountsButton) && MatchesMenu(StaffAccountsButton.Content, query);
-            StaffAccountsButton.Visibility = staffMatches ? Visibility.Visible : Visibility.Collapsed;
-            found |= staffMatches;
+            var found = false;
             foreach (var button in NavigationItems.Children.OfType<Button>())
             {
                 var matches = CanOpen(button) && MatchesMenu(button.Content, query);
@@ -466,7 +499,7 @@ namespace Logistics.Admin.Wpf
         {
             ShowPage(
                 () => new PayrollView(),
-                "Bảng lương",
+                "Bảng lương tài xế",
                 PayrollButton);
         }
 

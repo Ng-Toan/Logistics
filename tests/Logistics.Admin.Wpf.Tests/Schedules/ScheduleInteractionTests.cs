@@ -170,6 +170,337 @@ public sealed class ScheduleInteractionTests
         }));
         Assert.Equal(2,leave.Result!.DriverId);Assert.Equal("LEAVE",leave.Result.EntryType);await Task.CompletedTask;
     });
+
+    [Fact]
+    public void Chip_selection_reconciles_conflicting_detail_filters_and_selects_existing_row() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var view = new ScheduleView(new ScheduleClient(), new DriverClient());
+        var window = new Window { Content = view, Width = 1400, Height = 860, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            await Idle();
+
+            var detailSearch = (FluentSearchBox)view.FindName("DetailSearchBox");
+            detailSearch.Text = "Tài xế 1";
+            Click((Button)view.FindName("SearchDetailButton"));
+
+            var grid = (DataGrid)view.FindName("EntryGrid");
+            Assert.Single(grid.Items.Cast<object>());
+
+            var weekGrid = (Grid)view.FindName("WeekGrid");
+            var chipForDriver2 = FindChipButtons(weekGrid)
+                .Single(b => b.Tag is WorkScheduleEntryResponse entry && entry.Id == 2);
+            Click(chipForDriver2);
+            await Idle();
+
+            Assert.Equal(string.Empty, detailSearch.Text);
+            Assert.Equal(2, grid.Items.Count);
+            Assert.NotNull(grid.SelectedItem);
+            Assert.Contains("DRV000002", grid.SelectedItem!.ToString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Heavy_vehicle_dialog_auto_selects_night_blocks_morning_allows_leave_and_clears_on_light_switch() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var light = Driver(10) with { VehicleTypeMaxWeightKg = 1500m };
+        var heavy = new DriverListItemResponse(
+            11, "DRV000011", "Tài xế Xe Nặng", "0901234568", "heavy@example.invalid",
+            "999888777666", DateOnly.MaxValue, "ACTIVE", 2, "TRUCK_2_5T", "Xe tải 2.5 tấn",
+            "heavy@example.invalid", "ACTIVE", false, null, false)
+        {
+            VehicleTypeMaxWeightKg = 2500m
+        };
+
+        var dialog = new ScheduleEntryDialog(
+            [light, heavy],
+            new DateOnly(2099, 1, 5),
+            existing: null,
+            requireShift: false,
+            prefillDate: new DateOnly(2099, 1, 7),
+            prefillShift: "MORNING");
+        Assert.True(Modal(dialog, () =>
+        {
+            var picker = (ComboBox)dialog.FindName("ScheduleDriverBox");
+            var shift = (ComboBox)dialog.FindName("ShiftBox");
+            var startDate = (DatePicker)dialog.FindName("StartDateBox");
+            var kind = (ComboBox)dialog.FindName("EntryKindBox");
+            var notice = (Border)dialog.FindName("HeavyVehicleNotice");
+            var error = (TextBlock)dialog.FindName("FormError");
+
+            // Prefill applies on new entry, picking the compatible light driver first.
+            Assert.Equal(new DateTime(2099, 1, 7), startDate.SelectedDate);
+            Assert.Contains("DRV000010", picker.SelectedItem!.ToString());
+            Assert.Contains("Ca sáng", shift.SelectedItem!.ToString());
+            Assert.Equal(Visibility.Collapsed, notice.Visibility);
+
+            // Selecting heavy driver auto-selects NIGHT and shows guidance.
+            picker.SelectedItem = picker.Items.Cast<object>().Single(x => x.ToString()!.Contains("DRV000011"));
+            Assert.Contains("Ca tối", shift.SelectedItem!.ToString());
+            Assert.Equal(Visibility.Visible, notice.Visibility);
+
+            // Explicitly choosing MORNING blocks Save.
+            shift.SelectedIndex = 0;
+            Click((Button)dialog.FindName("SaveScheduleButton"));
+            Assert.Null(dialog.Result);
+            Assert.Contains("2,5 tấn", error.Text);
+
+            // Switching heavy -> light clears warning and allows morning shift.
+            picker.SelectedItem = picker.Items.Cast<object>().Single(x => x.ToString()!.Contains("DRV000010"));
+            Assert.Equal(Visibility.Collapsed, notice.Visibility);
+
+            // Switching back to heavy + LEAVE hides warning and allows saving LEAVE.
+            picker.SelectedItem = picker.Items.Cast<object>().Single(x => x.ToString()!.Contains("DRV000011"));
+            kind.SelectedIndex = 1; // LEAVE
+            Assert.Equal(Visibility.Collapsed, notice.Visibility);
+            Click((Button)dialog.FindName("SaveScheduleButton"));
+        }));
+        Assert.NotNull(dialog.Result);
+        Assert.Equal("LEAVE", dialog.Result!.EntryType);
+
+        await Task.CompletedTask;
+    });
+
+    [Fact]
+    public void Legacy_invalid_heavy_entry_ignores_prefill_preserves_initial_shift_and_blocks_save_until_fixed() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var heavy = new DriverListItemResponse(
+            11, "DRV000011", "Tài xế Xe Nặng", "0901234568", "heavy@example.invalid",
+            "999888777666", DateOnly.MaxValue, "ACTIVE", 2, "TRUCK_2_5T", "Xe tải 2.5 tấn",
+            "heavy@example.invalid", "ACTIVE", false, null, false)
+        {
+            VehicleTypeMaxWeightKg = 2500m
+        };
+        var start = new DateTimeOffset(new DateOnly(2099, 1, 6).ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7));
+        var legacyMorning = new WorkScheduleEntryResponse(
+            55, 11, "DRV000011", "Tài xế Xe Nặng", "SHIFT", "MORNING", start, start.AddHours(8), "Legacy", 1)
+        {
+            VehicleTypeCode = "TRUCK_2_5T",
+            VehicleTypeName = "Xe tải 2.5 tấn",
+            VehicleTypeMaxWeightKg = 2500m
+        };
+
+        var dialog = new ScheduleEntryDialog(
+            [heavy],
+            new DateOnly(2099, 1, 5),
+            existing: legacyMorning,
+            requireShift: false,
+            prefillDate: new DateOnly(2099, 1, 9),
+            prefillShift: "NIGHT");
+        Assert.True(Modal(dialog, () =>
+        {
+            var startDate = (DatePicker)dialog.FindName("StartDateBox");
+            var shift = (ComboBox)dialog.FindName("ShiftBox");
+            var notice = (Border)dialog.FindName("HeavyVehicleNotice");
+
+            // Existing entry ignores prefill and preserves legacy MORNING so user can inspect & fix it.
+            Assert.Equal(new DateTime(2099, 1, 6), startDate.SelectedDate);
+            Assert.Contains("Ca sáng", shift.SelectedItem!.ToString());
+            Assert.Equal(Visibility.Visible, notice.Visibility);
+
+            Click((Button)dialog.FindName("SaveScheduleButton"));
+            Assert.Null(dialog.Result);
+
+            // Fixing to NIGHT allows saving.
+            shift.SelectedIndex = 2;
+            Click((Button)dialog.FindName("SaveScheduleButton"));
+        }));
+        Assert.NotNull(dialog.Result);
+        Assert.Equal("NIGHT", dialog.Result!.ShiftType);
+
+        await Task.CompletedTask;
+    });
+
+    private sealed class GatedScheduleClient(Func<DateOnly, Task<WorkScheduleWeekResponse>> getWeek) : IWorkScheduleApiClient
+    {
+        public int Writes;
+        public Task<WorkScheduleWeekResponse> GetWeekAsync(DateOnly date, CancellationToken ct = default) => getWeek(date);
+        public Task<WorkScheduleWeekResponse> CreateAsync(CreateWorkScheduleRequest r, CancellationToken ct = default) { Writes++; throw new NotSupportedException(); }
+        public Task<WorkScheduleWeekResponse> AddEntryAsync(long id, AddWorkScheduleEntryRequest r, CancellationToken ct = default) { Writes++; throw new NotSupportedException(); }
+        public Task<WorkScheduleWeekResponse> UpdateEntryAsync(long id, long entry, UpdateWorkScheduleEntryRequest r, CancellationToken ct = default) { Writes++; throw new NotSupportedException(); }
+        public Task<WorkScheduleWeekResponse> DeleteEntryAsync(long id, long entry, DeleteWorkScheduleEntryRequest r, CancellationToken ct = default) { Writes++; throw new NotSupportedException(); }
+        public Task<WorkScheduleWeekResponse> PublishAsync(long id, long rv, CancellationToken ct = default) { Writes++; throw new NotSupportedException(); }
+        public Task<CreateScheduleDayOffResponse> CreateDayOffAsync(CreateScheduleDayOffRequest r, CancellationToken ct = default) { Writes++; throw new NotSupportedException(); }
+    }
+
+    private sealed class GatedDriverClient(TaskCompletionSource<IReadOnlyList<DriverListItemResponse>> gate) : IDriverApiClient
+    {
+        public int Calls;
+        public Task<IReadOnlyList<DriverListItemResponse>> GetDriversAsync(CancellationToken ct = default)
+        {
+            Calls++;
+            return gate.Task;
+        }
+        public Task<IReadOnlyList<VehicleTypeOptionResponse>> GetVehicleTypesAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<DriverDetailResponse> GetDriverAsync(long id, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<DriverCreatedResponse> CreateAsync(CreateDriverRequest r, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<DriverDetailResponse> UpdateAsync(long id, UpdateDriverRequest r, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<DriverAccountActionResponse> LockAsync(long id, LockDriverAccountRequest r, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<DriverAccountActionResponse> UnlockAsync(long id, UnlockDriverAccountRequest r, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Unloaded_or_busy_schedule_ignores_quick_add_and_duplicate_chip_double_click() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var loadTcs = new TaskCompletionSource<WorkScheduleWeekResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduleClient = new GatedScheduleClient(_ => loadTcs.Task);
+        var driverGate = new TaskCompletionSource<IReadOnlyList<DriverListItemResponse>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var driverClient = new GatedDriverClient(driverGate);
+
+        var view = new ScheduleView(scheduleClient, driverClient);
+        var window = new Window { Content = view, Width = 1400, Height = 860, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            await Idle();
+
+            // While week is still loading, quick-add buttons must not appear and Add/Edit stay disabled.
+            var weekGrid = (Grid)view.FindName("WeekGrid");
+            Assert.Empty(FindQuickAddButtons(weekGrid));
+            Assert.False(((Button)view.FindName("AddButton")).IsEnabled);
+
+            // Use the view's own active weekStart (Saturday morning is future on Mon-Fri; advance via NextWeek if run on weekend).
+            var weekField = typeof(ScheduleView).GetField("_weekStart", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var currentWeekStart = (DateOnly)weekField.GetValue(view)!;
+            var futureEntryStart = new DateTimeOffset(currentWeekStart.AddDays(5).ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7));
+            if (futureEntryStart <= DateTimeOffset.UtcNow)
+            {
+                // Complete initial load with empty week, then switch to next week cleanly.
+                var nextWeekTcs = new TaskCompletionSource<WorkScheduleWeekResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+                loadTcs.SetResult(new WorkScheduleWeekResponse(currentWeekStart, currentWeekStart.AddDays(6), null, []));
+                await Idle();
+                currentWeekStart = currentWeekStart.AddDays(7);
+                futureEntryStart = new DateTimeOffset(currentWeekStart.AddDays(1).ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7));
+                loadTcs = nextWeekTcs;
+                Click((Button)view.FindName("NextWeekButton"));
+                await Idle();
+            }
+
+            var entry = new WorkScheduleEntryResponse(1, 1, "DRV000001", "Tài xế 1", "SHIFT", "MORNING", futureEntryStart, futureEntryStart.AddHours(8), null, 1);
+
+            // Calling double-click before load finishes must do nothing.
+            await view.HandleChipDoubleClickAsync(entry);
+            Assert.Equal(0, driverClient.Calls);
+
+            // Complete load: chip & quick-add buttons appear on open future cells.
+            loadTcs.SetResult(new WorkScheduleWeekResponse(
+                currentWeekStart,
+                currentWeekStart.AddDays(6),
+                new(1, "SCH-FUT", "DRAFT", null, 1),
+                [entry]));
+            await Idle();
+
+            Assert.NotEmpty(FindQuickAddButtons(weekGrid));
+            Assert.Single(FindChipButtons(weekGrid));
+
+            // Fire two back-to-back double-clicks while the first driver lookup is still pending.
+            var firstEdit = view.HandleChipDoubleClickAsync(entry);
+            var secondEdit = view.HandleChipDoubleClickAsync(entry);
+            await Idle();
+
+            // Busy guard guarantees only 1 driver lookup starts and 0 writes happen.
+            Assert.Equal(1, driverClient.Calls);
+            Assert.Equal(0, scheduleClient.Writes);
+
+            // Unload before releasing pending lookup; allow Unloaded to run so stale result cannot open dialog.
+            window.Close();
+            await Idle();
+            driverGate.TrySetResult(Drivers);
+            await Task.WhenAll(firstEdit, secondEdit);
+            Assert.Equal(0, scheduleClient.Writes);
+        }
+        finally
+        {
+            if (window.IsVisible)
+            {
+                window.Close();
+            }
+        }
+    });
+
+    [Fact]
+    public void Quick_add_buttons_reappear_immediately_after_successful_write_operation() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var weekField = typeof(ScheduleView).GetField("_weekStart", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var runOp = typeof(ScheduleView).GetMethod("RunOperationAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var writeAsync = typeof(ScheduleView).GetMethod("WriteAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        var view = new ScheduleView(new ScheduleClient(), new DriverClient());
+        var window = new Window { Content = view, Width = 1400, Height = 860, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            await Idle();
+
+            var weekStart = (DateOnly)weekField.GetValue(view)!;
+            var futureStart = new DateTimeOffset(weekStart.AddDays(5).ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7));
+            if (futureStart <= DateTimeOffset.UtcNow)
+            {
+                weekStart = weekStart.AddDays(7);
+                futureStart = new DateTimeOffset(weekStart.AddDays(1).ToDateTime(new TimeOnly(6, 0)), TimeSpan.FromHours(7));
+                Click((Button)view.FindName("NextWeekButton"));
+                await Idle();
+            }
+
+            var updated = new WorkScheduleWeekResponse(
+                weekStart,
+                weekStart.AddDays(6),
+                new(1, "SCH1", "DRAFT", null, 2),
+                [new WorkScheduleEntryResponse(10, 1, "DRV000001", "Tài xế 1", "SHIFT", "MORNING", futureStart, futureStart.AddHours(8), null, 1)]);
+
+            Func<Func<bool>, Task> mutation = current =>
+                (Task)writeAsync.Invoke(view, [new Func<Task<WorkScheduleWeekResponse>>(() => Task.FromResult(updated)), current])!;
+            await (Task)runOp.Invoke(view, [mutation])!;
+            await Idle();
+
+            var weekGrid = (Grid)view.FindName("WeekGrid");
+            Assert.NotEmpty(FindQuickAddButtons(weekGrid));
+            Assert.Single(FindChipButtons(weekGrid));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    private static IEnumerable<Button> FindQuickAddButtons(DependencyObject root)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is Button button && button.Content?.ToString() == "+ Thêm")
+            {
+                yield return button;
+            }
+
+            foreach (var nested in FindQuickAddButtons(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private static IEnumerable<Button> FindChipButtons(DependencyObject root)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is Button button && button.Tag is WorkScheduleEntryResponse)
+            {
+                yield return button;
+            }
+
+            foreach (var nested in FindChipButtons(child))
+            {
+                yield return nested;
+            }
+        }
+    }
 }
 
 public sealed class ScheduleOperationStateTests

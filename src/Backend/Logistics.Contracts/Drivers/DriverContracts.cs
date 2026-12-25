@@ -74,7 +74,10 @@ public sealed record DriverListItemResponse(
     string AccountStatus,
     bool MustChangePassword,
     DateTimeOffset? TemporaryPasswordExpiresAt,
-    bool HasUnfinishedTrip);
+    bool HasUnfinishedTrip)
+{
+    public decimal? VehicleTypeMaxWeightKg { get; init; }
+}
 
 public sealed record DriverDetailResponse(
     long Id,

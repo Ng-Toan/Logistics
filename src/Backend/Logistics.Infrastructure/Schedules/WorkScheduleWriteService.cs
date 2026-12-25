@@ -1,3 +1,4 @@
+using System.Data;
 using Logistics.Application.Abstractions.Schedules;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Notifications;
@@ -7,7 +8,9 @@ using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Logistics.Infrastructure.Schedules;
 
@@ -30,7 +33,7 @@ internal sealed class WorkScheduleWriteService(
             throw new BadRequestException("Một lần tạo lịch chỉ nhận tối đa 500 mục.");
         EnsureWeekNotStarted(request.WeekStart);
 
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await BeginReadCommittedTransactionAsync(cancellationToken);
         try
         {
             var schedule = new WorkSchedule
@@ -42,6 +45,18 @@ internal sealed class WorkScheduleWriteService(
             };
             db.WorkSchedules.Add(schedule);
             await db.SaveChangesAsync(cancellationToken);
+
+            // Lock all distinct input drivers ascending FOR UPDATE before reading vehicle eligibility
+            // or writing any entry, matching trigger lock modes and preventing lock-upgrade deadlocks.
+            var distinctDriverIds = request.Entries
+                .Select(x => x.DriverId)
+                .Where(id => id > 0)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToArray();
+            await LockDriversForUpdateAsync(distinctDriverIds, cancellationToken);
+            EnsureWeekNotStarted(request.WeekStart);
+
             foreach (var item in request.Entries.OrderBy(x => x.DriverId).ThenBy(x => x.StartAt))
             {
                 var entry = await BuildEntryAsync(schedule, item, cancellationToken);
@@ -62,12 +77,18 @@ internal sealed class WorkScheduleWriteService(
     public async Task<WorkScheduleWeekResponse> AddEntryAsync(
         long scheduleId, AddWorkScheduleEntryRequest request, long adminAccountId, CancellationToken cancellationToken = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await BeginReadCommittedTransactionAsync(cancellationToken);
         try
         {
             var schedule = await LockScheduleAsync(scheduleId, cancellationToken);
             var reason = ValidateReason(schedule, request.Reason);
-            var entry = await BuildEntryAsync(schedule, request.Entry, cancellationToken);
+            var entryInput = request.Entry
+                ?? throw new BadRequestException("Tài xế hoặc khoảng thời gian không hợp lệ.");
+            if (entryInput.DriverId > 0)
+            {
+                await LockDriversForUpdateAsync([entryInput.DriverId], cancellationToken);
+            }
+            var entry = await BuildEntryAsync(schedule, entryInput, cancellationToken);
             db.WorkScheduleEntries.Add(entry);
             await db.SaveChangesAsync(cancellationToken);
             AddAudit(adminAccountId, "SCHEDULE_ENTRY_ADDED", entry.Id, "Thêm mục lịch làm việc.", "WORK_SCHEDULE_ENTRY", reason);
@@ -85,7 +106,7 @@ internal sealed class WorkScheduleWriteService(
         long scheduleId, long entryId, UpdateWorkScheduleEntryRequest request,
         long adminAccountId, CancellationToken cancellationToken = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await BeginReadCommittedTransactionAsync(cancellationToken);
         try
         {
             var schedule = await LockScheduleAsync(scheduleId, cancellationToken);
@@ -93,8 +114,16 @@ internal sealed class WorkScheduleWriteService(
             var entry = await LockEntryAsync(scheduleId, entryId, cancellationToken);
             if (entry.RowVersion != request.RowVersion)
                 throw new ConflictException("Mục lịch đã thay đổi. Hãy tải lại trước khi sửa.");
+
+            var entryInput = request.Entry
+                ?? throw new BadRequestException("Tài xế hoặc khoảng thời gian không hợp lệ.");
+            var driversToLock = entryInput.DriverId > 0
+                ? new[] { entry.DriverId, entryInput.DriverId }
+                : new[] { entry.DriverId };
+            await LockDriversForUpdateAsync(driversToLock, cancellationToken);
+
             EnsureFuture(entry.StartAt);
-            var replacement = await BuildEntryAsync(schedule, request.Entry, cancellationToken, entry.Id);
+            var replacement = await BuildEntryAsync(schedule, entryInput, cancellationToken, entry.Id);
             entry.DriverId = replacement.DriverId;
             entry.EntryType = replacement.EntryType;
             entry.ShiftType = replacement.ShiftType;
@@ -122,7 +151,7 @@ internal sealed class WorkScheduleWriteService(
         long scheduleId, long entryId, DeleteWorkScheduleEntryRequest request, long adminAccountId,
         CancellationToken cancellationToken = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await BeginReadCommittedTransactionAsync(cancellationToken);
         try
         {
             var schedule = await LockScheduleAsync(scheduleId, cancellationToken);
@@ -181,7 +210,7 @@ internal sealed class WorkScheduleWriteService(
         }
         EnsureFuture(segments[0].Start);
 
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await BeginReadCommittedTransactionAsync(cancellationToken);
         try
         {
             var missing = new List<DateOnly>();
@@ -264,7 +293,7 @@ internal sealed class WorkScheduleWriteService(
         long scheduleId, PublishWorkScheduleRequest request, long adminAccountId,
         CancellationToken cancellationToken = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await BeginReadCommittedTransactionAsync(cancellationToken);
         try
         {
             var schedule = await LockScheduleAsync(scheduleId, cancellationToken);
@@ -272,32 +301,69 @@ internal sealed class WorkScheduleWriteService(
                 throw new ConflictException("Lịch đã thay đổi. Hãy tải lại trước khi công bố.");
             if (schedule.Status != WorkScheduleStatus.Draft)
                 throw new BusinessRuleException("Chỉ có thể công bố lịch đang là bản nháp.");
+
+            // Include LEAVE and DAY_OFF drivers because the parent-update trigger locks all entry drivers.
+            var allEntryDriverIds = await db.WorkScheduleEntries.AsNoTracking()
+                .Where(e => e.WorkScheduleId == scheduleId)
+                .Select(e => e.DriverId)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToArrayAsync(cancellationToken);
+            await LockDriversForUpdateAsync(allEntryDriverIds, cancellationToken);
+
             EnsureWeekNotStarted(schedule.PeriodStart);
             await EnsureHasShiftAsync(scheduleId, cancellationToken);
-            var invalid = await db.WorkScheduleEntries.AsNoTracking()
+
+            var shiftRows = await db.WorkScheduleEntries.AsNoTracking()
                 .Where(e => e.WorkScheduleId == scheduleId && e.EntryType == ScheduleEntryType.Shift)
-                .AnyAsync(e => e.Driver.EmploymentStatus != DriverEmploymentStatus.Active
-                    || e.Driver.Account.Status != AccountStatus.Active
-                    || e.Driver.Account.Role != AccountRole.Driver,
-                    cancellationToken);
-            if (invalid)
+                .Select(e => new
+                {
+                    e.DriverId,
+                    e.Driver.FullName,
+                    e.Driver.AccountId,
+                    e.ShiftType,
+                    e.Driver.EmploymentStatus,
+                    AccountStatus = e.Driver.Account.Status,
+                    AccountRole = e.Driver.Account.Role,
+                    VehicleTypeCode = e.Driver.VehicleType != null ? e.Driver.VehicleType.Code : null,
+                    VehicleTypeMaxWeightKg = e.Driver.VehicleType != null
+                        ? (decimal?)e.Driver.VehicleType.MaximumWeightKg
+                        : null
+                })
+                .ToArrayAsync(cancellationToken);
+
+            if (shiftRows.Any(row => row.EmploymentStatus != DriverEmploymentStatus.Active
+                    || row.AccountStatus != AccountStatus.Active
+                    || row.AccountRole != AccountRole.Driver))
                 throw new BusinessRuleException("Lịch có tài xế đã nghỉ việc hoặc tài khoản bị khóa. Hãy điều chỉnh trước khi công bố.");
-            var driverShifts = await db.WorkScheduleEntries.AsNoTracking()
-                .Where(e => e.WorkScheduleId == scheduleId && e.EntryType == ScheduleEntryType.Shift)
-                .Select(e => new { e.DriverId, e.ShiftType }).Distinct().ToArrayAsync(cancellationToken);
-            if (driverShifts.GroupBy(e => e.DriverId).Any(group => group.Count() > 1))
+
+            if (shiftRows
+                .Select(row => new { row.DriverId, row.ShiftType })
+                .Distinct()
+                .GroupBy(row => row.DriverId)
+                .Any(group => group.Count() > 1))
                 throw new BusinessRuleException("Mỗi tài xế chỉ được làm một loại ca trong cùng tuần.");
+
+            var invalidHeavyEntry = shiftRows.FirstOrDefault(row =>
+                !WorkScheduleShiftRules.IsShiftAllowedForVehicle(
+                    "SHIFT",
+                    row.ShiftType?.ToString(),
+                    row.VehicleTypeCode,
+                    row.VehicleTypeMaxWeightKg));
+            if (invalidHeavyEntry is not null)
+                throw new BusinessRuleException(
+                    WorkScheduleShiftRules.HeavyVehicleNightOnlyMessage(invalidHeavyEntry.FullName)
+                    + " Hãy điều chỉnh trước khi công bố.");
+
             schedule.Status = WorkScheduleStatus.Published;
             schedule.PublishedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
             AddAudit(adminAccountId, "SCHEDULE_PUBLISHED", schedule.Id, "Công bố lịch làm việc.");
-            var shiftDriverAccountIds = await db.WorkScheduleEntries
-                .AsNoTracking()
-                .Where(e => e.WorkScheduleId == scheduleId && e.EntryType == ScheduleEntryType.Shift)
-                .Select(e => e.Driver.AccountId)
+            var shiftDriverAccountIds = shiftRows
+                .Select(row => row.AccountId)
                 .Distinct()
                 .OrderBy(id => id)
-                .ToArrayAsync(cancellationToken);
+                .ToArray();
 
             if (shiftDriverAccountIds.Length > 0)
             {
@@ -323,6 +389,40 @@ internal sealed class WorkScheduleWriteService(
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg)
         {
             throw MapDatabaseError(pg);
+        }
+    }
+
+    private Task<IDbContextTransaction> BeginReadCommittedTransactionAsync(CancellationToken ct) =>
+        db.Database.IsRelational()
+            ? db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct)
+            : db.Database.BeginTransactionAsync(ct);
+
+    private async Task LockDriversForUpdateAsync(IReadOnlyCollection<long> driverIds, CancellationToken ct)
+    {
+        if (!db.Database.IsRelational() || driverIds.Count == 0)
+        {
+            return;
+        }
+
+        var ordered = driverIds.Distinct().OrderBy(id => id).ToArray();
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = """
+            SELECT driver_id
+            FROM public.drivers
+            WHERE driver_id = ANY(@ids)
+            ORDER BY driver_id ASC
+            FOR UPDATE
+            """;
+        var idsParameter = new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint)
+        {
+            Value = ordered
+        };
+        command.Parameters.Add(idsParameter);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            // Materialize all rows so PostgreSQL acquires FOR UPDATE in ascending driver_id order.
         }
     }
 
@@ -382,7 +482,9 @@ internal sealed class WorkScheduleWriteService(
                 || localEnd.TimeOfDay.Ticks != TimeSpan.TicksPerDay - 10))
             throw new BusinessRuleException("Ngày nghỉ phải tính trọn ngày từ 00:00 đến hết ngày kết thúc.");
 
-        var driver = await db.Drivers.AsNoTracking().Include(d => d.Account)
+        var driver = await db.Drivers.AsNoTracking()
+            .Include(d => d.Account)
+            .Include(d => d.VehicleType)
             .SingleOrDefaultAsync(d => d.Id == input.DriverId, ct)
             ?? throw new NotFoundException("Không tìm thấy tài xế.");
         if (driver.EmploymentStatus == DriverEmploymentStatus.Terminated)
@@ -392,6 +494,16 @@ internal sealed class WorkScheduleWriteService(
                 || driver.Account.Status != AccountStatus.Active
                 || driver.Account.Role != AccountRole.Driver))
             throw new BusinessRuleException("Chỉ tài xế đang làm việc và tài khoản đang hoạt động mới được phân ca.");
+        if (entryType == ScheduleEntryType.Shift
+            && !WorkScheduleShiftRules.IsShiftAllowedForVehicle(
+                "SHIFT",
+                shiftType!.Value.ToString(),
+                driver.VehicleType?.Code,
+                driver.VehicleType?.MaximumWeightKg))
+        {
+            throw new BusinessRuleException(
+                WorkScheduleShiftRules.HeavyVehicleNightOnlyMessage(driver.FullName));
+        }
 
         return new WorkScheduleEntry
         {

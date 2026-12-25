@@ -62,6 +62,7 @@ public static class DependencyInjection
         services.AddScoped<Logistics.Application.Notifications.INotificationReadService, Logistics.Infrastructure.Notifications.NotificationReadService>();
         services.AddScoped<Logistics.Application.Notifications.INotificationInboxService, Logistics.Infrastructure.Notifications.NotificationInboxService>();
         services.AddScoped<Logistics.Application.Notifications.INotificationWriter, Logistics.Infrastructure.Notifications.NotificationWriter>();
+        services.AddScoped<Logistics.Application.Abstractions.AuditLogs.IAuditLogReadService, Logistics.Infrastructure.AuditLogs.AuditLogReadService>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddOptions<Logistics.Application.Staff.StaffWorkflowOptions>().Bind(configuration.GetSection("StaffWorkflow"));
         services.AddScoped<Logistics.Application.Staff.IStaffAccountService, Logistics.Infrastructure.Staff.StaffAccountService>();
