@@ -32,3 +32,16 @@ public sealed record DriverPayrollDetail(DriverPayrollRow Header, DateOnly Month
 {
     public string CalculationBasis { get; init; } = "";
 }
+
+public sealed record MyDriverPayrollResponse(
+    DateOnly Month,
+    bool IsFinalized,
+    string Status,
+    decimal? StandardHours,
+    int ConfirmedCount,
+    int AttendanceCount,
+    PayrollAmounts? Amounts,
+    IReadOnlyList<PayrollSupplement> Supplements,
+    decimal SupplementTotalVnd,
+    decimal? CombinedTotalVnd,
+    IReadOnlyList<DateOnly> AvailableMonths);

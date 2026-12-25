@@ -18,7 +18,7 @@ public sealed partial class DriverWebAuthTests
         using var client = CreateClient(factory);
         using var response = await LoginFullAsync(client);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("Không kết nối được Backend", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+        Assert.Contains("Không kết nối được máy chủ", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
         Assert.Equal(HttpStatusCode.Redirect, (await client.GetAsync("/")).StatusCode);
         Assert.Equal(1, backend.Calls[backend.TimeoutPath]);
     }
@@ -77,7 +77,7 @@ public sealed partial class DriverWebAuthTests
             ["ConfirmNewPassword"] = "Newpassword123!"
         });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("Không kết nối được Backend", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+        Assert.Contains("Không kết nối được máy chủ", WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
         Assert.StartsWith("/account/change-temporary-password", RedirectPath(await client.GetAsync("/driver-data/profile")));
         Assert.Equal(1, backend.Calls[backend.TimeoutPath]);
     }
@@ -118,7 +118,7 @@ public sealed partial class DriverWebAuthTests
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Contains(response.Headers.GetValues("Set-Cookie"), x => x.StartsWith("Logistics.Driver.Session=;") && x.Contains("expires="));
         var html = WebUtility.HtmlDecode(await client.GetStringAsync("/account/login"));
-        Assert.Contains("Backend chưa xác nhận thu hồi phiên", html);
+        Assert.Contains("máy chủ chưa xác nhận thu hồi phiên", html);
         Assert.DoesNotContain("Đã đăng xuất.", html);
         Assert.Equal(HttpStatusCode.Redirect, (await client.GetAsync("/")).StatusCode);
         using var replay = factory.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });

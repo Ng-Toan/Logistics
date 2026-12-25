@@ -2,13 +2,17 @@
     "use strict";
 
     function resolveEntityLink(relatedEntityType, relatedEntityId) {
-        if (!relatedEntityType || typeof relatedEntityId !== "number" || relatedEntityId <= 0) {
+        if (!relatedEntityType || typeof relatedEntityId !== "number" || !Number.isSafeInteger(relatedEntityId) || relatedEntityId <= 0) {
             return null;
         }
 
         const normalized = String(relatedEntityType).trim().toUpperCase();
         if (normalized === "TRIP") {
-            return { href: "/Home/Overview", label: "Mở tổng quan chuyến" };
+            return { href: `/Home/Overview?tripId=${encodeURIComponent(String(relatedEntityId))}`, label: "Mở chi tiết chuyến" };
+        }
+
+        if (normalized === "INCIDENT") {
+            return { href: "/Home/Overview#bao-cao-su-co", label: "Xem báo cáo sự cố" };
         }
 
         if (normalized === "WORK_SCHEDULE") {
@@ -280,19 +284,19 @@
         for (const item of state.items) {
             const card = doc.createElement("article");
             card.className = item.isRead
-                ? "border rounded p-3 bg-white"
-                : "border border-primary rounded p-3 bg-light";
+                ? "driver-notif-card is-read"
+                : "driver-notif-card is-unread";
 
             const meta = doc.createElement("div");
             meta.className = "d-flex flex-wrap align-items-center gap-2 mb-1 small";
 
             const category = doc.createElement("span");
-            category.className = "badge bg-secondary";
+            category.className = "driver-schedule-type";
             category.textContent = formatCategory(item.notificationType);
             meta.appendChild(category);
 
             const readBadge = doc.createElement("span");
-            readBadge.className = item.isRead ? "badge bg-light text-secondary border" : "badge bg-primary";
+            readBadge.className = item.isRead ? "badge bg-light text-secondary border" : "badge driver-badge-purple";
             readBadge.textContent = item.isRead ? "Đã đọc" : "Chưa đọc";
             meta.appendChild(readBadge);
 
@@ -316,7 +320,7 @@
             if (nav) {
                 const link = doc.createElement("a");
                 link.href = nav.href;
-                link.className = "btn btn-outline-primary btn-sm";
+                link.className = "btn btn-driver-outline driver-touch-btn";
                 link.textContent = nav.label;
                 actions.appendChild(link);
             }
@@ -324,7 +328,7 @@
             if (!item.isRead) {
                 const button = doc.createElement("button");
                 button.type = "button";
-                button.className = "btn btn-outline-secondary btn-sm";
+                button.className = "btn btn-outline-secondary driver-touch-btn";
                 button.textContent = "Đánh dấu đã đọc";
                 button.disabled = Boolean(state.mutating || state.writeLocked);
                 button.addEventListener("click", function () {

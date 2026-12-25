@@ -69,8 +69,10 @@
     </div>
     <form hidden>@Html.AntiForgeryToken()</form>
 </section>
-@section Scripts {
+@section Styles {
     <link rel="stylesheet" href="~/css/driver-execution.css" asp-append-version="true" />
+}
+@section Scripts {
     <script src="~/js/driver-ui-shared.js" asp-append-version="true"></script>
     <script src="~/js/driver-execution-gps.js" asp-append-version="true"></script>
     <script src="~/js/driver-gps-simulation.js" asp-append-version="true"></script>

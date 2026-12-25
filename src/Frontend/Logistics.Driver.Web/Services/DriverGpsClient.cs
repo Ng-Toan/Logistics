@@ -1,6 +1,4 @@
 using Logistics.Contracts.Realtime;
-using Microsoft.AspNetCore.SignalR;
-using Microsoft.AspNetCore.SignalR.Client;
 
 namespace Logistics.Driver.Web.Services;
 
@@ -19,7 +17,7 @@ public sealed class DriverGpsClient(IConfiguration configuration, IHttpClientFac
         using var response = await clients.CreateClient("DriverGps").SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            var message = "GPS chưa được backend xác nhận.";
+            var message = "Vị trí GPS chưa được hệ thống xác nhận.";
             if ((int)response.StatusCode < 500)
             {
                 try

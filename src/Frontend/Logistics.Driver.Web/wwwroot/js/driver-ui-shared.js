@@ -32,6 +32,164 @@
 
     const TERMINAL_STOP_STATUSES = ['Completed', 'Partial', 'Failed'];
     const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+    const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
+    function buildMapUrl(lat, lng) {
+        const bridgeBuilder = globalThis.LogisticsDriverBridge?.navigation?.buildMapUrl;
+        if (typeof bridgeBuilder === 'function') {
+            return bridgeBuilder(lat, lng);
+        }
+        if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+        if (lat === 0 && lng === 0) return null;
+        return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(String(lat))},${encodeURIComponent(String(lng))}`;
+    }
+
+    function openLightbox(url, title, triggerEl) {
+        if (!url) return false;
+        const bridgeViewer = globalThis.LogisticsDriverBridge?.media?.openViewer;
+        if (typeof bridgeViewer === 'function') {
+            return bridgeViewer(url, title, triggerEl);
+        }
+        globalThis.open?.(url, '_blank', 'noopener,noreferrer');
+        return true;
+    }
+
+    function createScopedDraftStore(getAccountId, customStorage) {
+        const memory = new Map();
+
+        function storage() {
+            if (customStorage) return customStorage;
+            if (globalThis.LogisticsDriverBridge?.storage) return globalThis.LogisticsDriverBridge.storage;
+            return null;
+        }
+
+        function buildKey(tripId, scope, subKey) {
+            const accountId = String(getAccountId?.() || '').trim();
+            const trip = String(tripId ?? '').trim();
+            const sc = String(scope || '').trim();
+            const sub = String(subKey ?? '').trim();
+            if (!accountId || !trip || !sc || !sub) return null;
+            return `driver-draft:v1:${accountId}:${trip}:${sc}:${sub}`;
+        }
+
+        function safeGetRaw(key) {
+            const s = storage();
+            if (s && typeof s.getJson === 'function') return s.getJson(key);
+            if (typeof localStorage !== 'undefined') {
+                try {
+                    const raw = localStorage.getItem(key);
+                    return raw ? JSON.parse(raw) : null;
+                } catch {
+                    try { localStorage.removeItem(key); } catch { /* ignore */ }
+                    return null;
+                }
+            }
+            return memory.has(key) ? memory.get(key) : null;
+        }
+
+        function safeSetRaw(key, value) {
+            memory.set(key, value);
+            const s = storage();
+            if (s && typeof s.setJson === 'function') {
+                s.setJson(key, value);
+                return;
+            }
+            if (typeof localStorage !== 'undefined') {
+                try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* memory fallback */ }
+            }
+        }
+
+        function safeRemoveRaw(key) {
+            memory.delete(key);
+            const s = storage();
+            if (s && typeof s.remove === 'function') {
+                s.remove(key);
+                return;
+            }
+            if (typeof localStorage !== 'undefined') {
+                try { localStorage.removeItem(key); } catch { /* ignore */ }
+            }
+        }
+
+        return {
+            get(tripId, scope, subKey) {
+                const key = buildKey(tripId, scope, subKey);
+                if (!key) return null;
+                const accountId = String(getAccountId()).trim();
+                const rec = safeGetRaw(key);
+                if (!rec || typeof rec !== 'object' || rec.version !== 1 || rec.accountId !== accountId) {
+                    return null;
+                }
+                if (typeof rec.expiresAt === 'number' && rec.expiresAt <= Date.now()) {
+                    safeRemoveRaw(key);
+                    return null;
+                }
+                return rec;
+            },
+            set(tripId, scope, subKey, payload) {
+                const key = buildKey(tripId, scope, subKey);
+                if (!key || !payload || typeof payload !== 'object') return false;
+                const now = Date.now();
+                const record = {
+                    version: 1,
+                    accountId: String(getAccountId()).trim(),
+                    tripId: String(tripId).trim(),
+                    scope: String(scope).trim(),
+                    subKey: String(subKey).trim(),
+                    updatedAt: now,
+                    expiresAt: now + DRAFT_TTL_MS,
+                    data: payload
+                };
+                safeSetRaw(key, record);
+                return true;
+            },
+            remove(tripId, scope, subKey) {
+                const key = buildKey(tripId, scope, subKey);
+                if (!key) return;
+                safeRemoveRaw(key);
+            },
+            clearMemory() {
+                memory.clear();
+            },
+            clearAll() {
+                memory.clear();
+                const s = storage();
+                if (s && typeof s.clearPrefix === 'function') {
+                    s.clearPrefix('driver-draft:v1:');
+                    return;
+                }
+                if (typeof localStorage !== 'undefined') {
+                    try {
+                        for (let i = localStorage.length - 1; i >= 0; i--) {
+                            const k = localStorage.key(i);
+                            if (k && k.startsWith('driver-draft:v1:')) localStorage.removeItem(k);
+                        }
+                    } catch { /* ignore */ }
+                }
+            }
+        };
+    }
+
+    function bindLightboxTrigger(elNode, url, title) {
+        if (!elNode || !url) return;
+        setAttr(elNode, 'role', 'button');
+        setAttr(elNode, 'tabindex', '0');
+        setAttr(elNode, 'aria-label', `Xem ảnh ${title || 'bằng chứng'}`);
+        const activate = evt => {
+            evt?.preventDefault?.();
+            openLightbox(url, title, elNode);
+        };
+        if (typeof elNode.addEventListener === 'function') {
+            elNode.addEventListener('click', activate);
+            elNode.addEventListener('keydown', evt => {
+                if (evt.key === 'Enter' || evt.key === ' ') activate(evt);
+            });
+        } else {
+            elNode.onclick = activate;
+        }
+    }
 
     function isTerminalStop(stop) {
         return !!stop && TERMINAL_STOP_STATUSES.includes(stop.status);
@@ -450,6 +608,19 @@
                 setAttr(link, 'aria-current', match ? 'page' : null);
             }
 
+            const bottomLinks = document.querySelectorAll?.('[data-driver-bottom-nav]') || [];
+            for (const link of bottomLinks) {
+                const target = link.dataset?.driverBottomNav;
+                const match = target === activeView;
+                if (link.classList) {
+                    link.classList.toggle('is-active', match);
+                } else {
+                    const base = String(link.className || '').replace(/\bis-active\b/g, '').trim();
+                    link.className = match ? `${base} is-active`.trim() : base;
+                }
+                setAttr(link, 'aria-current', match ? 'page' : null);
+            }
+
             const topTitle = document.querySelector?.('.driver-topbar-title');
             if (topTitle) topTitle.textContent = activeView === 'incidents' ? 'Báo cáo sự cố' : 'Tổng quan';
             if (typeof document !== 'undefined' && document.title && !document.title.includes('preview')) {
@@ -555,6 +726,7 @@
         const items = queueStore.get(ctxKey);
 
         let running = false;
+        let preparingCount = 0;
         let disposed = false;
         let localSeq = 0;
 
@@ -569,14 +741,28 @@
         input.className = 'photo-uploader-input';
         setAttr(input, 'aria-label', label);
 
-        const trigger = el('button', `+ ${label}`, 'btn btn-outline-primary photo-uploader-btn');
-        trigger.type = 'button';
-        trigger.onclick = () => {
-            if (!trigger.disabled) input.click?.();
+        const cameraBtn = el('button', '+ Chụp ảnh', 'btn btn-outline-primary photo-uploader-btn driver-touch-btn');
+        cameraBtn.type = 'button';
+        cameraBtn.onclick = () => {
+            if (cameraBtn.disabled) return;
+            input.multiple = false;
+            setAttr(input, 'capture', 'environment');
+            input.click?.();
         };
 
+        const galleryBtn = el('button', '+ Chọn từ thư viện', 'btn btn-outline-secondary photo-uploader-btn driver-touch-btn');
+        galleryBtn.type = 'button';
+        galleryBtn.onclick = () => {
+            if (galleryBtn.disabled) return;
+            input.multiple = !!multiple;
+            setAttr(input, 'capture', null);
+            input.click?.();
+        };
+
+        const trigger = cameraBtn;
+
         const limitHint = el('span', '', 'photo-uploader-limit');
-        toolbar.append(trigger, input, limitHint);
+        toolbar.append(cameraBtn, galleryBtn, input, limitHint);
         root.append(toolbar);
 
         if (note) {
@@ -603,7 +789,7 @@
         }
 
         function hasBlockingState() {
-            return running || items.some(it => it.status === 'uploading' || it.status === 'queued' || it.status === 'uncertain');
+            return running || preparingCount > 0 || items.some(it => it.status === 'uploading' || it.status === 'queued' || it.status === 'uncertain');
         }
 
         function notifyBusy() {
@@ -631,7 +817,7 @@
             }
         }
 
-        function renderThumb(fileUrl, fileName) {
+        function renderThumb(fileUrl, fileName, interactive = false) {
             const wrap = el('div', undefined, 'photo-thumb');
             if (fileUrl) {
                 const img = el('img');
@@ -643,6 +829,7 @@
                     wrap.replaceChildren(el('span', 'IMG', 'photo-thumb-fallback'));
                 };
                 wrap.append(img);
+                if (interactive) bindLightboxTrigger(wrap, fileUrl, fileName);
             } else {
                 wrap.append(el('span', 'IMG', 'photo-thumb-fallback'));
             }
@@ -657,13 +844,23 @@
             const saved = getSaved() || [];
             for (const f of saved) {
                 const card = el('div', undefined, 'photo-card photo-card-saved');
-                const thumb = renderThumb(f.url, f.name);
+                const thumb = renderThumb(f.url, f.name, true);
                 const meta = el('div', undefined, 'photo-card-meta');
                 const link = el('a', truncateFileName(f.name), 'photo-card-name');
                 link.href = f.url;
                 link.target = '_blank';
                 link.rel = 'noopener';
                 link.title = f.name;
+                if (f.url) {
+                    const onLinkClick = evt => {
+                        if (globalThis.LogisticsDriverBridge?.media?.openViewer) {
+                            evt?.preventDefault?.();
+                            openLightbox(f.url, f.name, link);
+                        }
+                    };
+                    if (typeof link.addEventListener === 'function') link.addEventListener('click', onLinkClick);
+                    else link.onclick = onLinkClick;
+                }
                 const sub = el('div', undefined, 'photo-card-sub');
                 sub.append(
                     el('span', 'Đã lưu', 'photo-badge photo-badge-saved'),
@@ -731,8 +928,9 @@
                 grid.append(card);
             }
 
-            trigger.disabled = running;
-            input.disabled = running;
+            cameraBtn.disabled = running || preparingCount > 0;
+            galleryBtn.disabled = running || preparingCount > 0;
+            input.disabled = running || preparingCount > 0;
             notifyBusy();
         }
 
@@ -944,12 +1142,7 @@
             await processQueue(capturedCtx);
         }
 
-        function handleFiles(fileList) {
-            const selected = fileList ? [...fileList] : [];
-            try { input.value = ''; } catch { /* ignore in mock */ }
-            if (!selected.length) return; // Cancelled picker: zero requests
-
-            const { accepted, errors } = precheckFiles(selected);
+        function enqueuePreparedFiles(accepted, errors) {
             if (errors.length && !accepted.length) {
                 feedback.textContent = errors.join(' ');
                 render();
@@ -988,6 +1181,51 @@
             }
         }
 
+        function handleFiles(fileList) {
+            const selected = fileList ? [...fileList] : [];
+            try {
+                input.value = '';
+                input.multiple = !!multiple;
+                setAttr(input, 'capture', null);
+            } catch { /* ignore in mock */ }
+            if (!selected.length) return; // Cancelled picker: zero requests
+
+            const prepareFn = globalThis.LogisticsDriverBridge?.media?.preparePhoto;
+            if (typeof prepareFn !== 'function') {
+                const { accepted, errors } = precheckFiles(selected);
+                enqueuePreparedFiles(accepted, errors);
+                return;
+            }
+
+            const capturedCtx = getContext();
+            const lim = getLimits();
+            preparingCount++;
+            feedback.textContent = 'Đang chuẩn bị ảnh…';
+            render();
+            void (async () => {
+                try {
+                    const preparedList = [];
+                    const prepErrors = [];
+                    for (const rawFile of selected) {
+                        const res = await prepareFn(rawFile, lim || {});
+                        if (!isContextStillValid(capturedCtx)) return;
+                        if (!res || !res.ok || !res.file) {
+                            prepErrors.push(`${truncateFileName(rawFile?.name || 'anh', 20)}: ${res?.error || 'không thể xử lý ảnh.'}`);
+                        } else {
+                            preparedList.push(res.file);
+                        }
+                    }
+                    if (!isContextStillValid(capturedCtx)) return;
+                    const { accepted, errors } = precheckFiles(preparedList);
+                    enqueuePreparedFiles(accepted, [...prepErrors, ...errors]);
+                } finally {
+                    preparingCount = Math.max(0, preparingCount - 1);
+                    if (isContextStillValid(capturedCtx)) render();
+                    else notifyBusy();
+                }
+            })();
+        }
+
         input.onchange = () => handleFiles(input.files);
 
         render();
@@ -996,6 +1234,8 @@
             root,
             input,
             trigger,
+            cameraBtn,
+            galleryBtn,
             feedback,
             grid,
             render,
@@ -1029,11 +1269,213 @@
         };
     }
 
+    function findCargoInfo(progress, cargoLotId) {
+        for (const s of progress?.stops || []) {
+            for (const c of s.cargo || []) {
+                if (c.id === cargoLotId) return c;
+            }
+        }
+        return null;
+    }
+
+    function appendReadOnlyEvidence(parent, tripId, items) {
+        if (!Array.isArray(items) || !items.length) return;
+        const wrap = el('div', undefined, 'photo-grid photo-grid-readonly');
+        for (const f of items) {
+            const url = `/driver-data/execution/${tripId}/evidence/${f.id}`;
+            const card = el('div', undefined, 'photo-card photo-card-saved');
+            const thumb = el('div', undefined, 'photo-thumb');
+            const img = el('img');
+            img.src = url;
+            img.alt = f.name || 'Ảnh bằng chứng';
+            img.className = 'photo-thumb-img';
+            img.loading = 'lazy';
+            img.onerror = () => thumb.replaceChildren(el('span', 'IMG', 'photo-thumb-fallback'));
+            thumb.append(img);
+            bindLightboxTrigger(thumb, url, f.name);
+
+            const meta = el('div', undefined, 'photo-card-meta');
+            const a = el('a', truncateFileName(f.name), 'photo-card-name execution-file');
+            a.href = url;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            a.title = f.name;
+            const onLinkClick = evt => {
+                if (globalThis.LogisticsDriverBridge?.media?.openViewer) {
+                    evt?.preventDefault?.();
+                    openLightbox(url, f.name, a);
+                }
+            };
+            if (typeof a.addEventListener === 'function') a.addEventListener('click', onLinkClick);
+            else a.onclick = onLinkClick;
+            const sub = el('div', undefined, 'photo-card-sub');
+            sub.append(el('span', 'Đã lưu', 'photo-badge photo-badge-saved'));
+            if (f.size) sub.append(el('span', formatBytes(f.size), 'photo-size'));
+            meta.append(a, sub);
+            card.append(thumb, meta);
+            wrap.append(card);
+        }
+        parent.append(wrap);
+    }
+
+    /**
+     * Pure read-only trip detail renderer for History modal and historical Overview deep-links.
+     * Sends zero mutations, touches zero GPS state, and emits zero event-bus updates.
+     */
+    function renderTripReadOnly(progress) {
+        const container = el('div', undefined, 'exec-readonly-view');
+        if (!progress) {
+            container.append(el('p', 'Không có dữ liệu chuyến để hiển thị.', 'execution-card exec-empty-state'));
+            return container;
+        }
+
+        const deliveryOutcomes = {
+            Full: 'Giao đủ',
+            Partial: 'Giao một phần',
+            None: 'Không giao được',
+            Unknown: 'Chưa xác định'
+        };
+
+        const header = el('section', undefined, 'execution-card exec-trip-header');
+        const headingRow = el('div', undefined, 'exec-trip-heading-row');
+        headingRow.append(
+            el('h2', progress.tripCode, 'exec-trip-code'),
+            el('span', STATUS_LABELS[progress.status] || progress.status, `exec-status-badge exec-status-${progress.status}`),
+            el('span', 'Chỉ xem', 'exec-stat-pill')
+        );
+        header.append(headingRow);
+        if (progress.customer) header.append(el('p', `Khách thuê: ${progress.customer}`, 'exec-trip-customer'));
+
+        const timeGrid = el('div', undefined, 'exec-time-grid');
+        const planned = el('div', undefined, 'exec-time-block');
+        planned.append(
+            el('span', 'Kế hoạch', 'exec-time-kicker'),
+            el('p', `Bốc: ${formatTime(progress.plannedStartAt)} · Giao xong: ${formatTime(progress.plannedCompletionAt)}`, 'exec-time-value')
+        );
+        const actual = el('div', undefined, 'exec-time-block');
+        actual.append(
+            el('span', 'Thực tế đã ghi nhận', 'exec-time-kicker'),
+            el('p', `Khởi hành: ${formatTime(progress.departedAt)} · Xong điểm khách: ${formatTime(progress.customerCompletedAt)} · Kết thúc: ${formatTime(progress.workCompletedAt)}`, 'exec-time-value')
+        );
+        timeGrid.append(planned, actual);
+        header.append(timeGrid);
+
+        const steps = buildJourneySteps(progress);
+        if (steps.length) {
+            const list = el('ol', undefined, 'exec-stepper');
+            for (const step of steps) {
+                const li = el('li', undefined, `exec-step exec-step-${step.state}`);
+                const wrap = el('div', undefined, 'exec-step-btn');
+                wrap.append(
+                    el('span', step.icon, 'exec-step-icon'),
+                    el('span', step.label, 'exec-step-label'),
+                    el('span', step.sublabel, 'exec-step-sub')
+                );
+                li.append(wrap);
+                list.append(li);
+            }
+            header.append(list);
+        }
+        container.append(header);
+
+        if (progress.status === 'Failed') {
+            const alert = el('div', undefined, 'exec-inline-alert exec-alert-danger');
+            alert.append(el('p', 'Chuyến đã kết thúc thất bại do sự cố. Đây không phải xác nhận giao đủ.'));
+            container.append(alert);
+        }
+
+        const stops = progress.stops || [];
+        if (stops.length) {
+            const stopSection = el('section', undefined, 'exec-itinerary');
+            stopSection.append(el('h3', 'Các điểm dừng', 'exec-section-title'));
+            stops.forEach((s, idx) => {
+                const card = el('article', undefined, 'execution-card exec-readonly-stop');
+                const badges = el('div', undefined, 'exec-card-badges');
+                const statusText = s.skippedNoCargo
+                    ? 'Không có hàng để giao'
+                    : (STOP_STATUS_LABELS[s.status] || (s.status === 'Pending' ? 'Chưa thực hiện' : s.status));
+                badges.append(
+                    el('span', `${s.kind === 'Pickup' ? 'Điểm lấy' : 'Điểm giao'} ${idx + 1}`, 'exec-kind-badge exec-kind-badge-sm'),
+                    el('span', statusText, 'exec-stat-pill')
+                );
+                card.append(badges, el('h4', s.address || '—', 'exec-stop-address'));
+                const mapUrl = buildMapUrl(s.latitude, s.longitude);
+                if (mapUrl) {
+                    const a = el('a', 'Chỉ đường (Google Maps)', 'driver-map-link');
+                    a.href = mapUrl;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    card.append(a);
+                }
+                const phone = sanitizePhone(s.contactPhone);
+                if (s.contactName || phone.display) {
+                    card.append(el('p', [s.contactName, phone.display].filter(Boolean).join(' · '), 'exec-detail-meta'));
+                }
+                card.append(el('p', `Đã đến: ${formatTime(s.arrivedAt)} · Bắt đầu bốc/dỡ: ${formatTime(s.serviceStartedAt)} · Hoàn tất: ${formatTime(s.completedAt)}`, 'exec-detail-meta'));
+                for (const c of s.cargo || []) {
+                    card.append(
+                        el('p', `${c.name} (${c.code}) · Kế hoạch ${c.expectedQuantity} ${c.unit} / ${c.expectedWeightKg} kg · Đã lấy ${c.collectedQuantity}, đã giao ${c.deliveredQuantity}`, 'exec-detail-line'),
+                        el('p', `Thực tế: ${c.actualQuantity ?? '—'} ${c.unit} / ${c.actualWeightKg ?? '—'} kg${c.reason ? ' · ' + c.reason : ''}`, 'exec-detail-actual')
+                    );
+                }
+                appendReadOnlyEvidence(card, progress.tripId, s.evidence);
+                stopSection.append(card);
+            });
+            container.append(stopSection);
+        }
+
+        if (progress.handover) {
+            const h = progress.handover;
+            const hCard = el('section', undefined, 'execution-card exec-handover-summary');
+            hCard.append(el('h3', 'Bàn giao Kho công ty', 'exec-lot-title'));
+            if (h.recordedSource === 'ADMIN') {
+                hCard.append(el('p', `Admin ${h.recordedByName || ''} ghi nhận thay tài xế · ${formatTime(h.recordedAt)} · ${h.recordedReason || ''}`, 'exec-inline-alert exec-alert-warning'));
+            }
+            hCard.append(el('p', `Trạng thái: ${HANDOVER_STATUS_LABELS[h.status] || h.status} · Bàn giao: ${formatTime(h.handedOverAt)} · Kho xác nhận: ${formatTime(h.confirmedAt)}`, 'exec-detail-line'));
+            for (const item of h.items || []) {
+                const info = findCargoInfo(progress, item.cargoLotId);
+                const label = info ? `${info.name} (${info.code})` : `Lô hàng #${item.cargoLotId}`;
+                const unitSuffix = info?.unit ? ` ${info.unit}` : '';
+                hCard.append(el('p', `${label}: đã bàn giao ${item.quantity}${unitSuffix}${item.reason ? ' · ' + item.reason : ''}`, 'exec-detail-actual'));
+            }
+            appendReadOnlyEvidence(hCard, progress.tripId, h.evidence);
+            container.append(hCard);
+        }
+
+        if (progress.depotReturn) {
+            const r = progress.depotReturn;
+            const rCard = el('section', undefined, 'execution-card');
+            rCard.append(
+                el('h3', 'Về Kho', 'exec-lot-title'),
+                el('p', r.address || '—', 'exec-contact-text'),
+                el('p', `Bắt đầu về: ${formatTime(r.startedAt)} · Dự kiến tới: ${formatTime(r.estimatedAt)} · Xác nhận đã về: ${formatTime(r.returnedAt)}`, 'exec-detail-meta')
+            );
+            const mapUrl = buildMapUrl(r.latitude, r.longitude);
+            if (mapUrl) {
+                const a = el('a', 'Chỉ đường về Kho', 'driver-map-link');
+                a.href = mapUrl;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                rCard.append(a);
+            }
+            container.append(rCard);
+        }
+
+        const footer = el('div', undefined, 'exec-outcome-bar');
+        footer.append(el('p', 'Kết quả giao hàng: ' + (deliveryOutcomes[progress.deliveryOutcome] || 'Chưa xác định')));
+        container.append(footer);
+        return container;
+    }
+
     return {
         STATUS_LABELS,
         STOP_STATUS_LABELS,
         HANDOVER_STATUS_LABELS,
         isTerminalStop,
+        buildMapUrl,
+        openLightbox,
+        bindLightboxTrigger,
+        createScopedDraftStore,
         el,
         setAttr,
         formatTime,
@@ -1048,6 +1490,7 @@
         bus,
         isIncidentHash,
         initNavigation,
-        createPhotoUploader
+        createPhotoUploader,
+        renderTripReadOnly
     };
 });

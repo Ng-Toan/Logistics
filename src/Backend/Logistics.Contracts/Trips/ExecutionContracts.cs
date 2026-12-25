@@ -46,3 +46,35 @@ public sealed record GpsJourneyPoint(decimal Latitude, decimal Longitude);
 public sealed record GpsJourneySegment(string Key, string Kind, string From, string To, double DurationSeconds,
     double DistanceMeters, string RouteBasis, bool AtDestination, IReadOnlyList<GpsJourneyPoint> Geometry,
     string? RouteFingerprint = null);
+
+public sealed record DriverTripHistoryQuery(
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    string? Status = null,
+    int Page = 1,
+    int PageSize = 20);
+
+public sealed record DriverTripHistoryItem(
+    long TripId,
+    string TripCode,
+    string Customer,
+    string Status,
+    string DeliveryOutcome,
+    DateTimeOffset? PlannedStartAt,
+    DateTimeOffset? PlannedCompletionAt,
+    DateTimeOffset? ActualStartAt,
+    DateTimeOffset? WorkCompletedAt,
+    int CompletedStopCount,
+    int TotalStopCount,
+    string? FirstPickupAddress,
+    string? LastDeliveryAddress,
+    int EvidenceCount);
+
+public sealed record DriverTripHistoryPage(
+    IReadOnlyList<DriverTripHistoryItem> Items,
+    int Total,
+    int Page,
+    int PageSize,
+    DateOnly EffectiveFromDate,
+    DateOnly EffectiveToDate,
+    string EffectiveStatus);

@@ -90,7 +90,9 @@
 
         if (typeof document !== "undefined") {
             const badgeEl = document.getElementById("driverNotificationBadge");
-            if (badgeEl) {
+            const bottomBadgeEl = document.getElementById("driverBottomNotificationBadge");
+            const menuDotEl = document.getElementById("driverMenuNotificationDot");
+            if (badgeEl || bottomBadgeEl || menuDotEl) {
                 const coordinator = createBadgeCoordinator(async function () {
                     const response = await fetch("/driver-data/notifications/unread-count", {
                         credentials: "same-origin",
@@ -103,6 +105,14 @@
                     return response.json();
                 }, function (count) {
                     applyBadgeDom(badgeEl, count);
+                    applyBadgeDom(bottomBadgeEl, count);
+                    if (menuDotEl) {
+                        if (count > 0) {
+                            menuDotEl.classList.remove("d-none");
+                        } else {
+                            menuDotEl.classList.add("d-none");
+                        }
+                    }
                 });
 
                 root.driverNotificationBadgeCoordinator = coordinator;

@@ -24,8 +24,15 @@ public sealed class SimulationMonitoringView : UserControl
     private readonly SimulationMonitorState state;
     private readonly Grid canvas=new(), left=new(),right=new();
     private readonly ColumnDefinition leftColumn=new(){Width=new(290)},rightColumn=new(){Width=new(0)};
-    private readonly ListBox drivers=new(){BorderThickness=new(0),Margin=new(8),HorizontalContentAlignment=HorizontalAlignment.Stretch};
-    private readonly StackPanel detail=new(){Margin=new(16)},toolbar=new(){Orientation=Orientation.Horizontal};
+    private readonly ListBox drivers = new()
+    {
+        BorderThickness = new(0),
+        Background = Brushes.Transparent,
+        Margin = new(8, 6, 6, 8),
+        HorizontalContentAlignment = HorizontalAlignment.Stretch
+    };
+    private readonly StackPanel detail = new() { Margin = new(14) };
+    private readonly StackPanel toolbar = new() { Orientation = Orientation.Horizontal };
     private readonly TextBlock status=new(){Text="Đang lấy capability…",Margin=new(12,4,12,4),TextWrapping=TextWrapping.Wrap};
     private readonly TextBlock mapStatus=new(){TextWrapping=TextWrapping.Wrap,Margin=new(12,4,12,4)};
     private readonly FluentSearchBox search = new()
@@ -101,8 +108,13 @@ public sealed class SimulationMonitoringView : UserControl
         actions.Children.Add(Button("Chi tiết",()=>{rightColumn.Width=rightColumn.Width.Value==0?new(360):new(0);focusRevision++;RenderMap();},global::Wpf.Ui.Controls.SymbolRegular.PanelRight24));
         var info=new WrapPanel();info.Children.Add(status);info.Children.Add(mapStatus);root.Children.Add(info);Grid.SetRow(info,2);
         canvas.ColumnDefinitions.Add(leftColumn);canvas.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});canvas.ColumnDefinitions.Add(rightColumn);
-        Grid.SetRow(canvas,1);root.Children.Add(canvas);canvas.Children.Add(left);left.Children.Add(drivers);
-        Grid.SetColumn(right,2);canvas.Children.Add(right);right.Background=Brushes.White;
+        Grid.SetRow(canvas,1);root.Children.Add(canvas);
+        left.Background = new SolidColorBrush(Color.FromRgb(245, 247, 251));
+        left.Children.Add(drivers);
+        canvas.Children.Add(left);
+        ApplyDriverListItemStyle();
+        Grid.SetColumn(right,2);canvas.Children.Add(right);
+        right.Background = new SolidColorBrush(Color.FromRgb(245, 247, 251));
         right.Children.Add(new ScrollViewer{Content=detail,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
         drivers.SelectionChanged+=async(_,_)=>{if(!listRendering&&drivers.SelectedItem is ListBoxItem item&&item.Tag is long id)await SelectAsync(id);};
         Loaded+=async(_,_)=>await StartAsync();Unloaded+=async(_,_)=>await StopAsync();
@@ -231,34 +243,623 @@ public sealed class SimulationMonitoringView : UserControl
     }
     private void Text(string text,bool heading=false)=>detail.Children.Add(new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(0,7,0,5),FontSize=heading?16:13,FontWeight=heading?FontWeights.SemiBold:FontWeights.Normal});
     private static string Time(DateTimeOffset? t)=>t?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss")??"—";
+    private static string ShortTime(DateTimeOffset? t) => t?.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm") ?? "";
+    private static Brush BrushOf(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
+
+    private enum MilestoneState { Done, Active, Failed, Pending }
+    private sealed record TimelineMilestone(string Title, string Subtitle, string? TimeText, MilestoneState State);
+
+    private void ApplyDriverListItemStyle()
+    {
+        var style = new Style(typeof(ListBoxItem));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.MarginProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+        style.Setters.Add(new Setter(FrameworkElement.FocusVisualStyleProperty, null));
+
+        var template = new ControlTemplate(typeof(ListBoxItem));
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+        template.VisualTree = presenter;
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        drivers.ItemContainerStyle = style;
+    }
+
+    private static Border MakeBadge(string text, string bgHex, string borderHex, string fgHex, double fontSize = 11) => new()
+    {
+        Background = BrushOf(bgHex),
+        BorderBrush = BrushOf(borderHex),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(7, 2, 7, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = fontSize,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf(fgHex)
+        }
+    };
+
+    private static (string Label, string Bg, string Border, string Fg) TripStatusBadge(string status) => status switch
+    {
+        "Assigned" => ("Chờ khởi hành", "#F3E8FF", "#D8B4FE", "#5B21B6"),
+        "InProgress" => ("Đang thực hiện", "#DBEAFE", "#93C5FD", "#1D4ED8"),
+        "AwaitingReconciliation" => ("Chờ đối soát", "#FEF3C7", "#FCD34D", "#92400E"),
+        "Completed" => ("Đã hoàn thành", "#DCFCE7", "#86EFAC", "#166534"),
+        "Failed" => ("Giao thất bại", "#FEE2E2", "#FCA5A5", "#991B1B"),
+        "Paused" => ("Tạm dừng", "#F1F5F9", "#CBD5E1", "#475569"),
+        _ => (status, "#F1F5F9", "#CBD5E1", "#475569")
+    };
+
+    private (string Label, string Bg, string Border, string Fg) GpsBadge(SimulationDriver d)
+    {
+        if (d.Position is null)
+        {
+            return ("Chưa có", "#F1F5F9", "#CBD5E1", "#475569");
+        }
+        if (state.IsStale(d))
+        {
+            return ("Cũ", "#FEE2E2", "#FCA5A5", "#991B1B");
+        }
+        return ("Mới", "#DCFCE7", "#86EFAC", "#166534");
+    }
+
+    private UIElement BuildDriverCard(SimulationDriver d, bool selected)
+    {
+        var gps = GpsBadge(d);
+        var card = new Border
+        {
+            Background = selected ? BrushOf("#EFF6FF") : Brushes.White,
+            BorderBrush = selected ? BrushOf("#2563EB") : BrushOf("#DCE5F0"),
+            BorderThickness = new Thickness(selected ? 1.5 : 1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(11, 9, 11, 9),
+            Margin = new Thickness(0, 0, 0, 6),
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+
+        var stack = new StackPanel();
+
+        var topRow = new Grid();
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var nameBlock = new TextBlock
+        {
+            Text = d.Name,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#172033"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        var badge = MakeBadge(gps.Label, gps.Bg, gps.Border, gps.Fg, 11);
+        Grid.SetColumn(badge, 1);
+        topRow.Children.Add(nameBlock);
+        topRow.Children.Add(badge);
+        stack.Children.Add(topRow);
+
+        var tripVehicle = string.Join(" · ",
+            new[] { d.TripCode, d.VehicleType }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        stack.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(tripVehicle) ? d.DriverCode : tripVehicle,
+            FontSize = 12,
+            Foreground = BrushOf("#475569"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 3, 0, 2)
+        });
+
+        var stateColor = d.WorkState is "Moving" or "Processing" ? "#2563EB" : "#475569";
+        stack.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(d.Description) ? "Chưa có điểm hiện tại" : d.Description,
+            FontSize = 12,
+            Foreground = BrushOf(stateColor),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        card.Child = stack;
+        return card;
+    }
+
     private void RenderRows()
     {
-        listRendering=true;drivers.Items.Clear();
-        foreach(var d in state.Visible){var item=new ListBoxItem{Tag=d.DriverId,Padding=new(10),Content=new TextBlock{Text=$"{d.Name} · {d.DriverCode}\n{d.VehicleType??"Chưa có loại xe"}\n{d.TripCode??"Cần đối chiếu"} · {d.Description}\nMô phỏng · {state.Freshness(d)}\nĐo: {Time(d.Position?.RecordedAt)}",TextWrapping=TextWrapping.Wrap}};drivers.Items.Add(item);if(state.SelectedId==d.DriverId)drivers.SelectedItem=item;}
-        foreach(var (key,b) in filters){var label=key switch{"All"=>"Tất cả","Moving"=>"Đang di chuyển","Processing"=>"Đang xử lý tại điểm","Handover"=>"Cần bàn giao Kho",_=>"GPS quá cũ"};var count=state.Drivers.Count(d=>key=="All"||key=="Stale"&&state.IsStale(d)||key!="Stale"&&d.WorkState==key);filterCounts[key].Text=count.ToString();b.BorderThickness=new(state.Filter==key?2:1);System.Windows.Automation.AutomationProperties.SetName(b,$"{label} · {count}");System.Windows.Automation.AutomationProperties.SetItemStatus(b,state.Filter==key?"Đang chọn":"Chưa chọn");}
-        if(state.Drivers.Count==0)status.Text="Chưa có tài xế trong phạm vi công việc được giám sát.";
-        else if(state.Visible.Count==0)status.Text="Không có kết quả theo bộ lọc; bộ đếm tính trên toàn phạm vi giám sát.";
-        if(detailGps!=null&&selectedDetail?.Driver.DriverId==state.SelectedId&&state.Selected is {} row)detailGps.Text=GpsDescription(row);
-        listRendering=false;RenderMap();
+        listRendering = true;
+        drivers.Items.Clear();
+        foreach (var d in state.Visible)
+        {
+            var isSelected = state.SelectedId == d.DriverId;
+            var item = new ListBoxItem
+            {
+                Tag = d.DriverId,
+                Content = BuildDriverCard(d, isSelected)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(
+                item,
+                $"{d.Name} · {d.DriverCode} · {d.TripCode ?? "Chưa có chuyến"} · {state.Freshness(d)}");
+            drivers.Items.Add(item);
+            if (isSelected)
+            {
+                drivers.SelectedItem = item;
+            }
+        }
+        foreach (var (key, b) in filters)
+        {
+            var label = key switch
+            {
+                "All" => "Tất cả",
+                "Moving" => "Đang di chuyển",
+                "Processing" => "Đang xử lý tại điểm",
+                "Handover" => "Cần bàn giao Kho",
+                _ => "GPS quá cũ"
+            };
+            var count = state.Drivers.Count(d => key == "All" || (key == "Stale" && state.IsStale(d)) || (key != "Stale" && d.WorkState == key));
+            filterCounts[key].Text = count.ToString();
+            b.BorderThickness = new(state.Filter == key ? 2 : 1);
+            System.Windows.Automation.AutomationProperties.SetName(b, $"{label} · {count}");
+            System.Windows.Automation.AutomationProperties.SetItemStatus(b, state.Filter == key ? "Đang chọn" : "Chưa chọn");
+        }
+        if (state.Drivers.Count == 0)
+        {
+            status.Text = "Chưa có tài xế trong phạm vi công việc được giám sát.";
+        }
+        else if (state.Visible.Count == 0)
+        {
+            status.Text = "Không có kết quả theo bộ lọc; bộ đếm tính trên toàn phạm vi giám sát.";
+        }
+        if (detailGps != null && selectedDetail?.Driver.DriverId == state.SelectedId && state.Selected is {} row)
+        {
+            detailGps.Text = GpsDescription(row);
+        }
+        listRendering = false;
+        RenderMap();
     }
+
+    private static List<TimelineMilestone> BuildMilestones(ExecutionProgress p)
+    {
+        var items = new List<TimelineMilestone>();
+
+        // 1. Khởi hành
+        if (p.DepartedAt != null)
+        {
+            items.Add(new("Khởi hành", "Đã khởi hành", ShortTime(p.DepartedAt), MilestoneState.Done));
+        }
+        else if (p.Status == "Assigned")
+        {
+            items.Add(new("Khởi hành", "Chờ khởi hành", null, MilestoneState.Active));
+        }
+        else if (p.Status == "Failed")
+        {
+            items.Add(new("Khởi hành", "Chưa khởi hành", null, MilestoneState.Failed));
+        }
+        else
+        {
+            items.Add(new("Khởi hành", "Chưa khởi hành", null, MilestoneState.Pending));
+        }
+
+        // 2. Các điểm lấy / giao
+        var pickupIdx = 0;
+        var deliveryIdx = 0;
+        var firstUnfinishedIdx = -1;
+        for (var i = 0; i < p.Stops.Count; i++)
+        {
+            if (p.Stops[i].Status is not ("Completed" or "Partial" or "Failed"))
+            {
+                firstUnfinishedIdx = i;
+                break;
+            }
+        }
+
+        for (var i = 0; i < p.Stops.Count; i++)
+        {
+            var s = p.Stops[i];
+            var prefix = s.Kind == "Pickup" ? $"Lấy {++pickupIdx}" : $"Giao {++deliveryIdx}";
+            var title = $"{prefix} · {s.Address}";
+
+            if (s.SkippedNoCargo)
+            {
+                items.Add(new(title, "Không có hàng để giao", ShortTime(s.CompletedAt), s.CompletedAt != null ? MilestoneState.Done : MilestoneState.Pending));
+                continue;
+            }
+
+            switch (s.Status)
+            {
+                case "Completed":
+                    items.Add(new(title, "Đã xong", ShortTime(s.CompletedAt), MilestoneState.Done));
+                    break;
+                case "Partial":
+                    items.Add(new(title, "Một phần", ShortTime(s.CompletedAt), MilestoneState.Done));
+                    break;
+                case "Failed":
+                    items.Add(new(title, "Thất bại", ShortTime(s.CompletedAt), MilestoneState.Failed));
+                    break;
+                default:
+                    if (s.ServiceStartedAt != null)
+                    {
+                        items.Add(new(title, "Đang bốc/dỡ", ShortTime(s.ServiceStartedAt), MilestoneState.Active));
+                    }
+                    else if (s.ArrivedAt != null)
+                    {
+                        items.Add(new(title, "Đã đến điểm", ShortTime(s.ArrivedAt), MilestoneState.Active));
+                    }
+                    else if (p.Status == "Failed")
+                    {
+                        items.Add(new(title, "Đã dừng do sự cố", null, MilestoneState.Failed));
+                    }
+                    else if (p.Status == "InProgress" && i == firstUnfinishedIdx)
+                    {
+                        items.Add(new(title, "Đang tới điểm", null, MilestoneState.Active));
+                    }
+                    else
+                    {
+                        items.Add(new(title, "Chưa tới lượt", null, MilestoneState.Pending));
+                    }
+                    break;
+            }
+        }
+
+        // 3. Bàn giao Kho (chỉ hiện khi có hồ sơ bàn giao hoặc cần bàn giao)
+        if (p.Handover is {} h)
+        {
+            if (h.ConfirmedAt != null)
+            {
+                items.Add(new("Bàn giao Kho", "Kho đã xác nhận", ShortTime(h.ConfirmedAt), MilestoneState.Done));
+            }
+            else if (h.HandedOverAt != null)
+            {
+                items.Add(new("Bàn giao Kho", "Đã bàn giao Kho", ShortTime(h.HandedOverAt), MilestoneState.Done));
+            }
+            else if (h.ArrivedAt != null)
+            {
+                items.Add(new("Bàn giao Kho", "Đã đến nơi bàn giao", ShortTime(h.ArrivedAt), MilestoneState.Active));
+            }
+            else
+            {
+                items.Add(new("Bàn giao Kho", "Chờ bàn giao Kho", null, MilestoneState.Active));
+            }
+        }
+        else if (p.CanHandover)
+        {
+            items.Add(new("Bàn giao Kho", "Cần bàn giao Kho", null, MilestoneState.Active));
+        }
+
+        // 4. Về Kho / Hoàn tất
+        if (p.Status == "Failed")
+        {
+            var subtitle = p.DepotReturn?.ReturnedAt != null
+                ? $"Đã về Kho · {ShortTime(p.DepotReturn.ReturnedAt)}"
+                : p.DepotReturn?.StartedAt != null
+                    ? "Đang về Kho"
+                    : "Kết thúc do sự cố";
+            items.Add(new("Giao thất bại", subtitle, ShortTime(p.WorkCompletedAt), MilestoneState.Failed));
+        }
+        else if (p.DepotReturn is {} dr)
+        {
+            if (dr.ReturnedAt != null)
+            {
+                items.Add(new("Về Kho", "Đã xác nhận về Kho", ShortTime(dr.ReturnedAt), MilestoneState.Done));
+            }
+            else if (dr.StartedAt != null)
+            {
+                var eta = dr.EstimatedAt != null ? $" · Dự kiến {ShortTime(dr.EstimatedAt)}" : "";
+                items.Add(new("Về Kho", "Đang về Kho" + eta, ShortTime(dr.StartedAt), MilestoneState.Active));
+            }
+            else if (p.WorkCompletedAt != null)
+            {
+                items.Add(new("Về Kho", "Hoàn tất giao, chưa về Kho", ShortTime(p.WorkCompletedAt), MilestoneState.Active));
+            }
+            else
+            {
+                items.Add(new("Về Kho", "Chưa tới lượt", null, MilestoneState.Pending));
+            }
+        }
+        else if (p.WorkCompletedAt != null)
+        {
+            items.Add(new("Hoàn tất", "Đã hoàn tất công việc", ShortTime(p.WorkCompletedAt), MilestoneState.Done));
+        }
+        else
+        {
+            items.Add(new("Về Kho / Hoàn tất", "Chưa tới lượt", null, MilestoneState.Pending));
+        }
+
+        return items;
+    }
+
+    private static UIElement BuildTimelineCard(ExecutionProgress p)
+    {
+        var milestones = BuildMilestones(p);
+        var container = new StackPanel();
+        container.Children.Add(new TextBlock
+        {
+            Text = "Tiến trình hành trình",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#172033"),
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        for (var i = 0; i < milestones.Count; i++)
+        {
+            var m = milestones[i];
+            var isFirst = i == 0;
+            var isLast = i == milestones.Count - 1;
+
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var rail = new Grid();
+            if (!isFirst)
+            {
+                var prevDone = milestones[i - 1].State == MilestoneState.Done;
+                rail.Children.Add(new System.Windows.Shapes.Rectangle
+                {
+                    Width = 2,
+                    Height = 10,
+                    Fill = BrushOf(prevDone ? "#16A34A" : "#DCE5F0"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 0, 0, 0)
+                });
+            }
+            if (!isLast)
+            {
+                rail.Children.Add(new System.Windows.Shapes.Rectangle
+                {
+                    Width = 2,
+                    Fill = BrushOf(m.State == MilestoneState.Done ? "#16A34A" : "#DCE5F0"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                    Margin = new Thickness(0, 26, 0, 0)
+                });
+            }
+
+            var (glyph, bg, border, fg, thickness) = m.State switch
+            {
+                MilestoneState.Done => ("✓", "#16A34A", "#16A34A", "#FFFFFF", 1.5),
+                MilestoneState.Active => ("→", "#2563EB", "#DBEAFE", "#FFFFFF", 3.0),
+                MilestoneState.Failed => ("!", "#DC2626", "#FEE2E2", "#FFFFFF", 3.0),
+                _ => ("○", "#FFFFFF", "#CBD5E1", "#94A3B8", 1.5)
+            };
+
+            var dot = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(13),
+                Background = BrushOf(bg),
+                BorderBrush = BrushOf(border),
+                BorderThickness = new Thickness(thickness),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = glyph,
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = BrushOf(fg),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            rail.Children.Add(dot);
+            row.Children.Add(rail);
+
+            var content = new StackPanel
+            {
+                Margin = new Thickness(8, 2, 0, isLast ? 2 : 14)
+            };
+            var titleColor = m.State switch
+            {
+                MilestoneState.Active => "#1D4ED8",
+                MilestoneState.Failed => "#991B1B",
+                MilestoneState.Pending => "#64748B",
+                _ => "#172033"
+            };
+            content.Children.Add(new TextBlock
+            {
+                Text = m.Title,
+                FontSize = 13,
+                FontWeight = m.State == MilestoneState.Pending ? FontWeights.Normal : FontWeights.SemiBold,
+                Foreground = BrushOf(titleColor),
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            var subText = string.IsNullOrWhiteSpace(m.TimeText)
+                ? m.Subtitle
+                : $"{m.Subtitle} · {m.TimeText}";
+            var subColor = m.State switch
+            {
+                MilestoneState.Done => "#166534",
+                MilestoneState.Active => "#2563EB",
+                MilestoneState.Failed => "#B91C1C",
+                _ => "#64748B"
+            };
+            content.Children.Add(new TextBlock
+            {
+                Text = subText,
+                FontSize = 12,
+                Foreground = BrushOf(subColor),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+
+            Grid.SetColumn(content, 1);
+            row.Children.Add(content);
+            container.Children.Add(row);
+        }
+
+        return new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = BrushOf("#DCE5F0"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = container
+        };
+    }
+
     private void RenderDetail(SimulationDetail d)
     {
-        detail.Children.Clear();Text($"{d.Driver.Name} · {d.Driver.DriverCode}",true);Text(d.Driver.VehicleType??"Chưa có loại xe");
-        Text($"{d.Driver.TripCode} · Yêu cầu {d.RequestCode}",true);Text(d.Driver.Description);
-        detailGps=new TextBlock{Text=GpsDescription(state.Selected??d.Driver),TextWrapping=TextWrapping.Wrap,Margin=new(0,7,0,5)};detail.Children.Add(detailGps);
-        if(d.RouteIssue!=null)Text(d.RouteIssue);
-        if(d.Progress is not {} p)return;
-        Text($"Khách thuê: {p.Customer} · {p.Status}");Text($"KẾ HOẠCH: {Time(p.PlannedStartAt)} → {Time(p.PlannedCompletionAt)}\nTHỰC TẾ: Khởi hành {Time(p.DepartedAt)} · Xong điểm khách {Time(p.CustomerCompletedAt)} · Kết thúc {Time(p.WorkCompletedAt)}");
-        foreach(var s in p.Stops){Text($"{(s.Kind=="Pickup"?"Lấy":"Giao")} · {s.Address}",true);Text(s.SkippedNoCargo?"Không có hàng để giao — không ghi nhận đã tới":$"{StopStatus(s)}\nĐến {Time(s.ArrivedAt)} · Bốc/dỡ {Time(s.ServiceStartedAt)} · Kết quả {Time(s.CompletedAt)}");Evidence(d.Driver,p.TripId,s.Evidence);}
-        Text("Hàng hóa — mỗi lô một lần",true);
-        foreach(var c in p.Stops.SelectMany(s=>s.Cargo).DistinctBy(c=>c.Id))Text($"{c.Code} · {c.Name}\nDự kiến {c.ExpectedQuantity} {c.Unit} / {c.ExpectedWeightKg} kg\nĐã lấy {c.CollectedQuantity} / {c.CollectedWeightKg} kg; đã giao {c.DeliveredQuantity} / {c.DeliveredWeightKg} kg\nChưa lấy {c.ExpectedQuantity-c.CollectedQuantity} {c.Unit}; đã lấy chưa giao {c.CollectedQuantity-c.DeliveredQuantity} {c.Unit} / {c.CollectedWeightKg-c.DeliveredWeightKg} kg");
-        if(p.Handover is {} h){Text("Bàn giao công ty",true);Text($"{h.Address} · Đến {Time(h.ArrivedAt)}\nTài xế bàn giao {Time(h.HandedOverAt)} · Kho xác nhận {Time(h.ConfirmedAt)}");foreach(var c in h.Items)Text($"Lô {c.CargoLotId}: {c.Quantity} · {c.Reason}");Evidence(d.Driver,p.TripId,h.Evidence);}
-        if(p.DepotReturn is {} r)Text($"Về Kho: bắt đầu {Time(r.StartedAt)}\nETA (dự kiến) {Time(r.EstimatedAt)} · Đã xác nhận về {Time(r.ReturnedAt)}");
-        if(p.NextConnection is {} n)Text($"Chuyến tiếp theo {n.TripCode} · {n.Mode}\n{n.PickupAddress} · Kế hoạch {Time(n.StartAt)}\n{n.Issue}",true);
-        detail.Children.Add(Button("Mở chi tiết chuyến",()=>OpenTripRequested?.Invoke(p.TripId)));
+        detail.Children.Clear();
+
+        // 1. Header card gọn
+        var headerStack = new StackPanel();
+        headerStack.Children.Add(new TextBlock
+        {
+            Text = $"{d.Driver.Name} · {d.Driver.DriverCode}",
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = BrushOf("#172033"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!string.IsNullOrWhiteSpace(d.Driver.VehicleType))
+        {
+            headerStack.Children.Add(new TextBlock
+            {
+                Text = d.Driver.VehicleType,
+                FontSize = 12,
+                Foreground = BrushOf("#475569"),
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
+
+        if (d.Progress is {} prog)
+        {
+            var badgeInfo = TripStatusBadge(prog.Status);
+            var tripRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            tripRow.Children.Add(new TextBlock
+            {
+                Text = d.Driver.TripCode ?? prog.TripCode,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = BrushOf("#152238"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+            tripRow.Children.Add(MakeBadge(badgeInfo.Label, badgeInfo.Bg, badgeInfo.Border, badgeInfo.Fg, 12));
+            headerStack.Children.Add(tripRow);
+        }
+        else if (!string.IsNullOrWhiteSpace(d.Driver.TripCode))
+        {
+            headerStack.Children.Add(new TextBlock
+            {
+                Text = d.Driver.TripCode,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = BrushOf("#152238"),
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+        }
+
+        detailGps = new TextBlock
+        {
+            Text = GpsDescription(state.Selected ?? d.Driver),
+            FontSize = 12,
+            Foreground = BrushOf("#475569"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        headerStack.Children.Add(detailGps);
+
+        detail.Children.Add(new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = BrushOf("#DCE5F0"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = headerStack
+        });
+
+        if (d.RouteIssue != null)
+        {
+            detail.Children.Add(new Border
+            {
+                Background = BrushOf("#FEF3C7"),
+                BorderBrush = BrushOf("#FCD34D"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = new TextBlock
+                {
+                    Text = d.RouteIssue,
+                    FontSize = 12,
+                    Foreground = BrushOf("#92400E"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
+
+        if (d.Progress is not {} p)
+        {
+            return;
+        }
+
+        // 2. Timeline hành trình
+        detail.Children.Add(BuildTimelineCard(p));
+
+        // 3. Ảnh bằng chứng (chỉ hiện khi có ảnh, thu gọn mặc định)
+        var allEvidence = p.Stops
+            .SelectMany(s => s.Evidence)
+            .Concat(p.Handover?.Evidence ?? [])
+            .ToArray();
+        if (allEvidence.Length > 0)
+        {
+            var evidencePanel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            Evidence(d.Driver, p.TripId, allEvidence, evidencePanel);
+            detail.Children.Add(new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = BrushOf("#DCE5F0"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = new Expander
+                {
+                    Header = $"Ảnh bằng chứng ({allEvidence.Length})",
+                    IsExpanded = false,
+                    Content = evidencePanel
+                }
+            });
+        }
+
+        // 4. Nút Mở chi tiết chuyến full-width
+        var openTripBtn = new Button
+        {
+            Content = "Mở chi tiết chuyến",
+            MinHeight = 38,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 2, 0, 4)
+        };
+        openTripBtn.SetResourceReference(StyleProperty, "WorkspacePrimaryButton");
+        openTripBtn.Click += (_, _) => OpenTripRequested?.Invoke(p.TripId);
+        detail.Children.Add(openTripBtn);
     }
+
     private static string StopStatus(ExecutionStop s)=>s.Status switch{"Completed"=>"Đã ghi đủ","Partial"=>"Đã ghi một phần","Failed"=>"Thất bại",_=>s.ServiceStartedAt!=null?"Đang xử lý":s.ArrivedAt!=null?"Đã đến":"Chưa đến"};
-    private string GpsDescription(SimulationDriver row)=>$"Nguồn Mô phỏng · {state.Freshness(row)}\nĐo {Time(row.Position?.RecordedAt)}\nBackend nhận {Time(row.Position?.ReceivedAt)} · Chính xác {row.Position?.AccuracyMeters?.ToString()??"—"} m";
+    private string GpsDescription(SimulationDriver row)
+    {
+        var gpsLabel = row.Position is null
+            ? "Chưa có vị trí"
+            : state.IsStale(row)
+                ? "Vị trí cũ"
+                : "Vị trí mới";
+        var accuracy = row.Position?.AccuracyMeters?.ToString("0.#") ?? "—";
+        return $"GPS mô phỏng · {gpsLabel} · Chính xác {accuracy} m\nCập nhật: {Time(row.Position?.RecordedAt)}";
+    }
     private bool IsEvidenceCurrent(SimulationDriver row,CancellationTokenSource scope,CancellationToken token)=>
         !token.IsCancellationRequested&&lifetime!=null&&session.IsAuthenticated&&session.Role=="Admin"
         &&ReferenceEquals(evidenceContext,scope)&&evidenceIdentity==EvidenceContext.From(row)
@@ -279,13 +880,48 @@ public sealed class SimulationMonitoringView : UserControl
         {if(IsEvidenceCurrent(row,scope,token))await DisableAsync("Tính năng đã tắt hoặc phiên không còn quyền.");}
         catch{if(IsEvidenceCurrent(row,scope,token))Text("Không tải được bằng chứng này. Các dữ liệu khác vẫn được giữ. Bấm Xem / tải để thử lại.");}
     }
-    private void Evidence(SimulationDriver row,long trip,IReadOnlyList<ExecutionFile> files)
+    private void Evidence(SimulationDriver row, long trip, IReadOnlyList<ExecutionFile> files, Panel? target = null)
     {
-        foreach(var file in files)detail.Children.Add(Button("Xem / tải · "+file.Name,async()=>await LoadEvidenceAsync(row,trip,file.Id,bytes=>{
-                using var stream=new MemoryStream(bytes);var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();
-                var body=new DockPanel();var save=Button("Lưu ảnh",()=>{var dialog=new Microsoft.Win32.SaveFileDialog{FileName=Path.GetFileName(file.Name),Filter="Image|*.png;*.jpg;*.jpeg"};if(dialog.ShowDialog()==true)File.WriteAllBytes(dialog.FileName,bytes);});DockPanel.SetDock(save,Dock.Top);body.Children.Add(save);body.Children.Add(new Image{Source=bitmap,Stretch=Stretch.Uniform});
-                new Window{Owner=Window.GetWindow(this),Title=file.Name,Width=800,Height=650,Content=body}.Show();
-        })));
+        var host = target ?? detail;
+        foreach (var file in files)
+        {
+            var btn = Button("Xem / tải · " + file.Name, async () => await LoadEvidenceAsync(row, trip, file.Id, bytes =>
+            {
+                using var stream = new MemoryStream(bytes);
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.StreamSource = stream;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                var body = new DockPanel();
+                var save = Button("Lưu ảnh", () =>
+                {
+                    var dialog = new Microsoft.Win32.SaveFileDialog
+                    {
+                        FileName = Path.GetFileName(file.Name),
+                        Filter = "Image|*.png;*.jpg;*.jpeg"
+                    };
+                    if (dialog.ShowDialog() == true)
+                    {
+                        File.WriteAllBytes(dialog.FileName, bytes);
+                    }
+                });
+                DockPanel.SetDock(save, Dock.Top);
+                body.Children.Add(save);
+                body.Children.Add(new Image { Source = bitmap, Stretch = Stretch.Uniform });
+                new Window
+                {
+                    Owner = Window.GetWindow(this),
+                    Title = file.Name,
+                    Width = 800,
+                    Height = 650,
+                    Content = body
+                }.Show();
+            }));
+            btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            host.Children.Add(btn);
+        }
     }
     private static Guid MarkerId(long id,bool stop=false){var bytes=new byte[16];BitConverter.GetBytes(id).CopyTo(bytes,0);bytes[15]=(byte)(stop?2:1);return new(bytes);}
     private void RenderMap()

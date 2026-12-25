@@ -391,12 +391,19 @@ public sealed partial class DriverWebAuthTests
         public bool LockedLogin { get; init; }
         public bool ExpireAccessSoon { get; init; }
         public bool PublishSchedule { get; init; }
+        public HttpStatusCode ChangePasswordStatus { get; set; } = HttpStatusCode.NoContent;
+        public string? ChangePasswordDetail { get; set; }
         public int LogoutCalls { get; private set; }
         public int ChangeCalls { get; private set; }
+        public int ChangeOwnPasswordCalls { get; private set; }
         public int RefreshCalls { get; private set; }
         public int ProfileCalls { get; private set; }
         public int ReadinessCalls { get; private set; }
         public int ScheduleCalls { get; private set; }
+        public int PayrollCalls { get; private set; }
+        public int HistoryCalls { get; private set; }
+        public string? LastPayrollQuery { get; private set; }
+        public string? LastHistoryQuery { get; private set; }
         public string? ScheduleQuery { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -404,6 +411,24 @@ public sealed partial class DriverWebAuthTests
             RequestUris.Add(request.RequestUri!);
             var path = request.RequestUri!.AbsolutePath;
             Calls[path] = Calls.GetValueOrDefault(path) + 1;
+            if (path == "/api/trip-execution/history")
+            {
+                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+                HistoryCalls++;
+                LastHistoryQuery = request.RequestUri.Query;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new Logistics.Contracts.Trips.DriverTripHistoryPage(
+                        [new Logistics.Contracts.Trips.DriverTripHistoryItem(
+                            31, "TRIP-000031", "Khách A", "Completed", "Full",
+                            DateTimeOffset.Parse("2026-12-20T01:00:00Z"),
+                            DateTimeOffset.Parse("2026-12-20T06:00:00Z"),
+                            DateTimeOffset.Parse("2026-12-20T01:05:00Z"),
+                            DateTimeOffset.Parse("2026-12-20T06:00:00Z"),
+                            2, 2, "Kho lấy", "Kho giao", 3)],
+                        1, 1, 20, new DateOnly(2026, 9, 28), new DateOnly(2026, 12, 26), "ALL"))
+                });
+            }
             if (path.StartsWith("/api/trip-execution",StringComparison.Ordinal))
             {
                 Assert.NotNull(request.Headers.Authorization);
@@ -437,6 +462,43 @@ public sealed partial class DriverWebAuthTests
             {
                 ChangeCalls++;
                 return Task.FromResult(Session(false));
+            }
+            if (path == "/api/auth/change-password")
+            {
+                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+                ChangeOwnPasswordCalls++;
+                if (ChangePasswordStatus == HttpStatusCode.NoContent)
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+                }
+
+                return Task.FromResult(new HttpResponseMessage(ChangePasswordStatus)
+                {
+                    Content = ChangePasswordDetail is null
+                        ? new StringContent("{}")
+                        : JsonContent.Create(new { detail = ChangePasswordDetail })
+                });
+            }
+            if (path == "/api/driver/me/payroll")
+            {
+                Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+                PayrollCalls++;
+                LastPayrollQuery = request.RequestUri.Query;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new Logistics.Contracts.Payroll.MyDriverPayrollResponse(
+                        new DateOnly(2026, 11, 1),
+                        true,
+                        "PAID",
+                        176m,
+                        10,
+                        10,
+                        new Logistics.Contracts.Payroll.PayrollAmounts(8_800_000m, 176m, 80m, 0m, 8m, 50_000m, 0.3m, 4_000_000m, 120_000m, 4_120_000m),
+                        [new Logistics.Contracts.Payroll.PayrollSupplement(1, 200_000m, "Phụ cấp bổ sung", DateTimeOffset.Parse("2026-12-05T02:00:00Z"))],
+                        200_000m,
+                        4_320_000m,
+                        [new DateOnly(2026, 11, 1)]))
+                });
             }
             if (path == "/api/auth/me")
             {
@@ -524,5 +586,179 @@ public sealed partial class DriverWebAuthTests
         request.Headers.Add("RequestVerificationToken",token);
         Assert.Equal(HttpStatusCode.OK,(await client.SendAsync(request)).StatusCode);
         Assert.Equal(1,backend.Calls[$"/api/trip-execution/31/{operation}"]);
+    }
+
+    [Fact]
+    public async Task OverhaulPagesBottomNavAssetsAndRemovedPrivacyRouteWorkCorrectly()
+    {
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/Home/Privacy")).StatusCode);
+
+        foreach (var pagePath in new[] { "/Home/Overview", "/Home/Payroll", "/Home/History", "/account/change-password" })
+        {
+            using var pageRes = await client.GetAsync(pagePath);
+            Assert.Equal(HttpStatusCode.OK, pageRes.StatusCode);
+            if (pagePath is "/Home/Payroll" or "/Home/History" or "/account/change-password")
+            {
+                Assert.True(pageRes.Headers.CacheControl?.NoStore);
+            }
+
+            var html = await pageRes.Content.ReadAsStringAsync();
+            Assert.Contains("driver-bottom-nav-link", html);
+            Assert.Contains("driver-bridge.js", html);
+
+            var assets = Regex.Matches(html, "(?:src|href)=\"([^\"]+\\.(?:js|css)[^\"]*)\"")
+                .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value))
+                .Distinct();
+            foreach (var asset in assets)
+            {
+                using var assetRes = await client.GetAsync(asset);
+                Assert.Equal(HttpStatusCode.OK, assetRes.StatusCode);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PayrollAndHistoryBffEnforceAuthNoStoreAndBearerForwarding()
+    {
+        var anonBackend = new FakeBackend();
+        using (var anonFactory = CreateFactory(anonBackend))
+        using (var anonClient = CreateClient(anonFactory))
+        {
+            Assert.StartsWith("/account/login", RedirectPath(await anonClient.GetAsync("/Home/Payroll")));
+            Assert.StartsWith("/account/login", RedirectPath(await anonClient.GetAsync("/Home/History")));
+            Assert.StartsWith("/account/login", RedirectPath(await anonClient.GetAsync("/driver-data/payroll")));
+            Assert.StartsWith("/account/login", RedirectPath(await anonClient.GetAsync("/driver-data/execution/history")));
+            Assert.Equal(0, anonBackend.PayrollCalls);
+            Assert.Equal(0, anonBackend.HistoryCalls);
+        }
+
+        var tempBackend = new FakeBackend { TemporaryLogin = true };
+        using (var tempFactory = CreateFactory(tempBackend))
+        using (var tempClient = CreateClient(tempFactory))
+        {
+            await LoginFullAsync(tempClient);
+            Assert.StartsWith("/account/change-temporary-password", RedirectPath(await tempClient.GetAsync("/driver-data/payroll")));
+            Assert.StartsWith("/account/change-temporary-password", RedirectPath(await tempClient.GetAsync("/driver-data/execution/history")));
+            Assert.Equal(0, tempBackend.PayrollCalls);
+            Assert.Equal(0, tempBackend.HistoryCalls);
+        }
+
+        var backend = new FakeBackend();
+        using var factory = CreateFactory(backend);
+        using var client = CreateClient(factory);
+        await LoginFullAsync(client);
+
+        using var payrollRes = await client.GetAsync("/driver-data/payroll?month=2026-11");
+        Assert.Equal(HttpStatusCode.OK, payrollRes.StatusCode);
+        Assert.True(payrollRes.Headers.CacheControl?.NoStore);
+        var payroll = await payrollRes.Content.ReadFromJsonAsync<Logistics.Contracts.Payroll.MyDriverPayrollResponse>();
+        Assert.Equal("PAID", payroll?.Status);
+        Assert.Equal(4_120_000m, payroll?.Amounts?.GrossVnd);
+        Assert.Equal(200_000m, payroll?.SupplementTotalVnd);
+        Assert.Equal("?month=2026-11", backend.LastPayrollQuery);
+
+        using var historyRes = await client.GetAsync("/driver-data/execution/history?status=COMPLETED&page=1&pageSize=20");
+        Assert.Equal(HttpStatusCode.OK, historyRes.StatusCode);
+        Assert.True(historyRes.Headers.CacheControl?.NoStore);
+        var history = await historyRes.Content.ReadFromJsonAsync<Logistics.Contracts.Trips.DriverTripHistoryPage>();
+        Assert.Equal(1, history?.Total);
+        Assert.Contains("status=COMPLETED", backend.LastHistoryQuery);
+    }
+
+    [Fact]
+    public async Task VoluntaryChangePasswordHandles204ValidationAntiforgeryTempTicketAndOutcomeUnknown()
+    {
+        // Temporary ticket is blocked cleanly.
+        var tempBackend = new FakeBackend { TemporaryLogin = true };
+        using (var tempFactory = CreateFactory(tempBackend))
+        using (var tempClient = CreateClient(tempFactory))
+        {
+            await LoginFullAsync(tempClient);
+            Assert.StartsWith("/account/change-temporary-password", RedirectPath(await tempClient.GetAsync("/account/change-password")));
+            Assert.Equal(0, tempBackend.ChangeOwnPasswordCalls);
+        }
+
+        // Missing antiforgery returns 400 with zero backend calls.
+        var csrfBackend = new FakeBackend();
+        using (var csrfFactory = CreateFactory(csrfBackend))
+        using (var csrfClient = CreateClient(csrfFactory))
+        {
+            await LoginFullAsync(csrfClient);
+            var noToken = await csrfClient.PostAsync("/account/change-password", new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["CurrentPassword"] = "OldPass1!",
+                ["NewPassword"] = "NewPass2!",
+                ["ConfirmNewPassword"] = "NewPass2!"
+            }));
+            Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+            Assert.Equal(0, csrfBackend.ChangeOwnPasswordCalls);
+
+            // Weak password rejected before calling backend.
+            var weak = await PostFormAsync(csrfClient, "/account/change-password", new Dictionary<string, string>
+            {
+                ["CurrentPassword"] = "OldPass1!",
+                ["NewPassword"] = "simple123",
+                ["ConfirmNewPassword"] = "simple123"
+            });
+            Assert.Equal(HttpStatusCode.OK, weak.StatusCode);
+            Assert.Equal(0, csrfBackend.ChangeOwnPasswordCalls);
+
+            // Wrong current password (401) keeps session intact and displays error.
+            csrfBackend.ChangePasswordStatus = HttpStatusCode.Unauthorized;
+            csrfBackend.ChangePasswordDetail = "Mật khẩu hiện tại không đúng.";
+            var wrong = await PostFormAsync(csrfClient, "/account/change-password", new Dictionary<string, string>
+            {
+                ["CurrentPassword"] = "WrongPass1!",
+                ["NewPassword"] = "NewPass2!",
+                ["ConfirmNewPassword"] = "NewPass2!"
+            });
+            Assert.Equal(HttpStatusCode.OK, wrong.StatusCode);
+            Assert.Contains("Mật khẩu hiện tại không đúng", WebUtility.HtmlDecode(await wrong.Content.ReadAsStringAsync()));
+            Assert.Equal(HttpStatusCode.OK, (await csrfClient.GetAsync("/driver-data/profile")).StatusCode);
+
+            // 204 NoContent signs out locally and redirects to login with success notice.
+            csrfBackend.ChangePasswordStatus = HttpStatusCode.NoContent;
+            csrfBackend.ChangePasswordDetail = null;
+            var ok = await PostFormAsync(csrfClient, "/account/change-password", new Dictionary<string, string>
+            {
+                ["CurrentPassword"] = "OldPass1!",
+                ["NewPassword"] = "NewPass2!",
+                ["ConfirmNewPassword"] = "NewPass2!"
+            });
+            Assert.Equal(HttpStatusCode.Redirect, ok.StatusCode);
+            Assert.StartsWith("/account/login", RedirectPath(ok));
+            Assert.Contains("Đổi mật khẩu thành công", WebUtility.HtmlDecode(await csrfClient.GetStringAsync("/account/login")));
+            Assert.Equal(HttpStatusCode.Redirect, (await csrfClient.GetAsync("/driver-data/profile")).StatusCode);
+        }
+
+        // Transport timeout / 500 -> single call (no replay), clears session, explicit OutcomeUnknown notice.
+        foreach (var mode in new[] { "timeout", "500" })
+        {
+            var errBackend = new FakeBackend
+            {
+                TimeoutPath = mode == "timeout" ? "/api/auth/change-password" : null,
+                ChangePasswordStatus = mode == "500" ? HttpStatusCode.InternalServerError : HttpStatusCode.NoContent
+            };
+            using var errFactory = CreateFactory(errBackend);
+            using var errClient = CreateClient(errFactory);
+            await LoginFullAsync(errClient);
+            var res = await PostFormAsync(errClient, "/account/change-password", new Dictionary<string, string>
+            {
+                ["CurrentPassword"] = "OldPass1!",
+                ["NewPassword"] = "NewPass2!",
+                ["ConfirmNewPassword"] = "NewPass2!"
+            });
+            Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+            Assert.StartsWith("/account/login", RedirectPath(res));
+            var loginHtml = WebUtility.HtmlDecode(await errClient.GetStringAsync("/account/login"));
+            Assert.Contains("Chưa xác định được kết quả đổi mật khẩu", loginHtml);
+            Assert.Equal(HttpStatusCode.Redirect, (await errClient.GetAsync("/driver-data/profile")).StatusCode);
+            Assert.Equal(1, errBackend.Calls["/api/auth/change-password"]);
+        }
     }
 }

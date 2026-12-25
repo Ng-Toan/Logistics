@@ -1,0 +1,67 @@
+@{
+    ViewData["Title"] = "Lịch sử chuyến";
+}
+<section class="driver-panel" data-driver-page="history" aria-labelledby="historyTitle">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+            <p class="driver-eyebrow">NHẬT KÝ VẬN HÀNH</p>
+            <h1 id="historyTitle">Lịch sử chuyến</h1>
+            <p class="driver-muted mb-0">Tra cứu các chuyến đã được phân công và xem lại chi tiết tiến trình ở chế độ chỉ đọc.</p>
+        </div>
+        <button id="historyReloadBtn" type="button" class="btn btn-outline-secondary driver-touch-btn">Tải lại</button>
+    </div>
+
+    <form id="historyFilterForm" class="row g-2 align-items-end mb-3">
+        <div class="col-6 col-md-3">
+            <label for="historyFromDate" class="form-label small fw-semibold mb-1">Từ ngày</label>
+            <input id="historyFromDate" type="date" class="form-control" style="min-height: 44px;" />
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="historyToDate" class="form-label small fw-semibold mb-1">Đến ngày</label>
+            <input id="historyToDate" type="date" class="form-control" style="min-height: 44px;" />
+        </div>
+        <div class="col-12 col-md-4">
+            <label for="historyStatus" class="form-label small fw-semibold mb-1">Trạng thái chuyến</label>
+            <select id="historyStatus" class="form-select" style="min-height: 44px;">
+                <option value="ALL">Tất cả trạng thái</option>
+                <option value="ACTIVE">Đang mở (chờ/đang chạy/đối soát)</option>
+                <option value="COMPLETED">Đã hoàn thành</option>
+                <option value="FAILED">Giao thất bại</option>
+            </select>
+        </div>
+        <div class="col-12 col-md-2 d-grid">
+            <button id="historyApplyBtn" type="submit" class="btn btn-driver-primary driver-touch-btn">Lọc</button>
+        </div>
+    </form>
+
+    <div id="historyEffectiveHint" class="small text-muted mb-2"></div>
+    <div id="historyStatusMsg" class="driver-feedback mb-2" role="status" aria-live="polite">Đang tải lịch sử chuyến...</div>
+    <div id="historyError" class="alert alert-danger" role="alert" hidden></div>
+    <div id="historyEmpty" class="driver-schedule-empty" role="status" hidden>
+        <h2 class="h5">Chưa có chuyến phù hợp</h2>
+        <p class="mb-0">Thử mở rộng khoảng ngày hoặc chọn trạng thái khác để tra cứu thêm.</p>
+    </div>
+
+    <div id="historyList" class="d-flex flex-column gap-2" aria-label="Danh sách lịch sử chuyến"></div>
+
+    <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-3">
+        <span id="historyPageInfo" class="text-muted small me-auto"></span>
+        <button id="historyPrevBtn" type="button" class="btn btn-outline-secondary driver-touch-btn" disabled>Trang trước</button>
+        <button id="historyNextBtn" type="button" class="btn btn-outline-secondary driver-touch-btn" disabled>Trang sau</button>
+    </div>
+
+    <dialog id="historyDetailDialog" class="driver-detail-dialog" aria-modal="true" aria-labelledby="historyDetailTitle">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <h2 id="historyDetailTitle" class="h5 mb-0">Chi tiết chuyến</h2>
+            <button id="historyDetailCloseBtn" type="button" class="btn btn-outline-secondary driver-touch-btn">Đóng</button>
+        </div>
+        <div id="historyDetailBody"></div>
+    </dialog>
+</section>
+@section Styles {
+    <link rel="stylesheet" href="~/css/driver-execution.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script src="~/js/driver-ui-shared.js" asp-append-version="true"></script>
+    <script src="~/js/driver-history.js" asp-append-version="true"></script>
+}

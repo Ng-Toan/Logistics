@@ -2,12 +2,19 @@
     ViewData["Title"] = "Hồ sơ tài xế";
 }
 <section class="driver-panel" data-driver-page="profile">
-    <p class="driver-eyebrow">THÔNG TIN CÁ NHÂN</p>
-    <h1>Hồ sơ tài xế</h1>
-    <p class="driver-muted">Thông tin do quản trị viên quản lý. Trang này chỉ cho phép xem.</p>
-    <div id="profileLoading" class="driver-feedback" role="status">Đang tải hồ sơ từ Backend...</div>
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+        <div>
+            <p class="driver-eyebrow">THÔNG TIN CÁ NHÂN</p>
+            <h1>Hồ sơ tài xế</h1>
+            <p class="driver-muted mb-0">Thông tin do quản trị viên quản lý. Trang này chỉ cho phép xem.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-primary driver-touch-btn" asp-controller="Account" asp-action="ChangePassword">Đổi mật khẩu</a>
+        </div>
+    </div>
+    <div id="profileLoading" class="driver-feedback" role="status">Đang tải hồ sơ...</div>
     <div id="profileError" class="alert alert-danger" role="alert" hidden></div>
-    <button id="profileRetry" class="btn btn-outline-secondary" type="button" hidden>Thử tải lại</button>
+    <button id="profileRetry" class="btn btn-outline-secondary driver-touch-btn" type="button" hidden>Thử tải lại</button>
     <dl id="profileContent" class="driver-profile-grid" hidden>
         <div><dt>Mã tài xế</dt><dd data-profile="driverCode"></dd></div>
         <div><dt>Tên đăng nhập</dt><dd data-profile="username"></dd></div>

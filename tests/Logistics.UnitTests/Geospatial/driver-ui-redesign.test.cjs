@@ -1032,3 +1032,115 @@ test('Original GPS panel stays intact: switches to Simulated and respects backen
         app.cleanup();
     }
 });
+
+test('GPS proximity popup appears <=100m, glows arrival button, calls native hook, transitions at <=25m, and clears outside/stop', async () => {
+    const { createBridge } = require('../../../src/Frontend/Logistics.Driver.Web/wwwroot/js/driver-bridge.js');
+    const trip = makeTrip(31, 'TRIP-000031');
+    const app = await createAppHarness({
+        trips: [trip],
+        fetchHook: (url, opts) => {
+            if (opts.method === 'POST' && url.endsWith('/driver-data/gps/location')) {
+                return {
+                    ok: true,
+                    status: 200,
+                    redirected: false,
+                    json: async () => ({ recordedAt: new Date(1000000).toISOString(), isSimulated: false })
+                };
+            }
+            return undefined;
+        }
+    });
+    try {
+        // Mimic real browser NodeList (iterable + forEach + length, no Array methods like .find/.filter/.map).
+        const rawQsa = app.byId.executionDetail.querySelectorAll.bind(app.byId.executionDetail);
+        app.byId.executionDetail.querySelectorAll = sel => {
+            const items = rawQsa(sel);
+            const nodeList = {
+                length: items.length,
+                forEach: (cb, thisArg) => items.forEach(cb, thisArg),
+                [Symbol.iterator]: () => items[Symbol.iterator]()
+            };
+            items.forEach((item, idx) => { nodeList[idx] = item; });
+            return nodeList;
+        };
+
+        const nativeAlerts = [];
+        const bridge = createBridge({
+            window: app.context.window,
+            document: app.context.document,
+            navigator: app.context.navigator,
+            storage: makeStorage(),
+            nativeBridge: {
+                notifications: {
+                    showProximityAlert(payload) {
+                        nativeAlerts.push(payload);
+                    }
+                }
+            }
+        });
+        app.context.window.LogisticsDriverBridge = bridge;
+        app.context.LogisticsDriverBridge = bridge;
+
+        let watchCb = null;
+        app.context.navigator.geolocation = {
+            watchPosition: cb => { watchCb = cb; return 11; },
+            getCurrentPosition: () => {},
+            clearWatch: () => {}
+        };
+
+        const panelRoot = app.byId.executionGpsPanel;
+        const playBtn = panelRoot.querySelectorAll('button').find(b => b.textContent === 'Chạy đoạn hiện tại');
+        const stopBtn = panelRoot.querySelectorAll('button').find(b => b.textContent === 'Dừng');
+        await playBtn.click();
+        await flush();
+        assert.ok(typeof watchCb === 'function');
+
+        const arriveBtn = Array.from(app.byId.executionDetail.querySelectorAll('button')).find(b => b.textContent === 'Đã đến');
+        assert.ok(arriveBtn);
+
+        // ~55m from (10.81, 106.71) -> near zone popup + glow + 1 native alert + GPS upload still succeeds, ZERO stop POSTs
+        watchCb({ timestamp: app.context.Date.now(), coords: { latitude: 10.8095, longitude: 106.71, accuracy: 10 } });
+        await app.tick(1000);
+        await flush();
+        const popup = app.byId.overviewWorkspace.querySelector('.exec-proximity-popup');
+        assert.ok(popup);
+        assert.equal(popup.hidden, false);
+        assert.match(popup.allText(), /Còn khoảng \d+ m nữa tới nơi/);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-glow'), true);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-ready'), false);
+        assert.equal(nativeAlerts.length, 1);
+        assert.equal(nativeAlerts[0].arrivedZone, false);
+        assert.equal(app.requests.filter(r => r.method === 'POST' && r.url.endsWith('/driver-data/gps/location')).length, 1);
+        assert.equal(app.requests.filter(r => r.method === 'POST' && r.url.includes('/stops/')).length, 0);
+
+        // ~11m from (10.81, 106.71) -> arrived zone popup + ready glow + 2nd native alert
+        watchCb({ timestamp: app.context.Date.now(), coords: { latitude: 10.8099, longitude: 106.71, accuracy: 8 } });
+        await flush();
+        assert.equal(popup.hidden, false);
+        assert.match(popup.allText(), /Bạn đã tới nơi/);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-glow'), true);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-ready'), true);
+        assert.equal(nativeAlerts.length, 2);
+        assert.equal(nativeAlerts[1].arrivedZone, true);
+        assert.equal(app.requests.filter(r => r.method === 'POST' && r.url.includes('/stops/')).length, 0);
+
+        // ~222m away -> popup hides and glow clears
+        watchCb({ timestamp: app.context.Date.now(), coords: { latitude: 10.808, longitude: 106.71, accuracy: 10 } });
+        await flush();
+        assert.equal(popup.hidden, true);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-glow'), false);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-ready'), false);
+
+        // Re-enter ~55m then stop GPS -> popup hides and glow clears
+        watchCb({ timestamp: app.context.Date.now(), coords: { latitude: 10.8095, longitude: 106.71, accuracy: 10 } });
+        await flush();
+        assert.equal(popup.hidden, false);
+        stopBtn.click();
+        await flush();
+        assert.equal(popup.hidden, true);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-glow'), false);
+        assert.equal(arriveBtn.classList.contains('exec-arrival-ready'), false);
+    } finally {
+        app.cleanup();
+    }
+});

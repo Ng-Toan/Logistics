@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using Logistics.Contracts.Authentication;
 using Logistics.Driver.Web.Models;
@@ -43,7 +44,7 @@ public sealed class AccountController(DriverAuthApiClient api, DriverSessionStor
                 : RedirectToAction("Overview", "Home");
         }
         catch (DriverApiException error) { ModelState.AddModelError(string.Empty, error.SafeMessage); }
-        catch (HttpRequestException) { ModelState.AddModelError(string.Empty, "Không kết nối được Backend. Vui lòng thử lại."); }
+        catch (HttpRequestException) { ModelState.AddModelError(string.Empty, "Không kết nối được máy chủ. Vui lòng thử lại."); }
         return View(form);
     }
 
@@ -88,8 +89,94 @@ public sealed class AccountController(DriverAuthApiClient api, DriverSessionStor
             ModelState.AddModelError(nameof(form.NewPassword), error.SafeMessage);
         }
         catch (DriverApiException error) { ModelState.AddModelError(string.Empty, error.SafeMessage); }
-        catch (HttpRequestException) { ModelState.AddModelError(string.Empty, "Không kết nối được Backend. Vui lòng thử lại."); }
+        catch (HttpRequestException) { ModelState.AddModelError(string.Empty, "Không kết nối được máy chủ. Vui lòng thử lại."); }
         return View(form);
+    }
+
+    [Authorize(Policy = "DriverAccess")]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    [HttpGet("change-password")]
+    public IActionResult ChangePassword()
+    {
+        if (!User.HasClaim("driver_session", "full"))
+        {
+            return Forbid();
+        }
+
+        return View(new ChangeOwnPasswordForm());
+    }
+
+    [Authorize(Policy = "DriverAccess")]
+    [ValidateAntiForgeryToken]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(ChangeOwnPasswordForm form, CancellationToken cancellationToken)
+    {
+        if (!User.HasClaim("driver_session", "full"))
+        {
+            return Forbid();
+        }
+
+        if (form.NewPassword != form.ConfirmNewPassword)
+        {
+            ModelState.AddModelError(nameof(form.ConfirmNewPassword), "Xác nhận mật khẩu không khớp.");
+        }
+
+        if (!ModelState.IsValid)
+        {
+            return View(form);
+        }
+
+        var sessionId = User.FindFirstValue(DriverCookieEvents.SessionId);
+        if (!sessions.TryGet(sessionId, out var current) || current is null || current.MustChangePassword)
+        {
+            return Challenge();
+        }
+
+        try
+        {
+            await current.Gate.WaitAsync(cancellationToken);
+            try
+            {
+                if (!sessions.TryGet(sessionId, out var latest) || latest is null || latest.MustChangePassword)
+                {
+                    return Challenge();
+                }
+
+                await api.ChangePasswordNoContentAsync(latest.AccessToken, new ChangePasswordRequest
+                {
+                    CurrentPassword = form.CurrentPassword,
+                    NewPassword = form.NewPassword,
+                    ConfirmNewPassword = form.ConfirmNewPassword
+                }, cancellationToken);
+            }
+            finally
+            {
+                current.Gate.Release();
+            }
+
+            sessions.Remove(sessionId);
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["Notice"] = "Đổi mật khẩu thành công. Vui lòng đăng nhập lại bằng mật khẩu mới.";
+            return RedirectToAction(nameof(Login));
+        }
+        catch (DriverApiException error) when ((int)error.StatusCode < 500 && error.Message == DriverPasswordPolicy.ErrorMessage)
+        {
+            ModelState.AddModelError(nameof(form.NewPassword), error.SafeMessage);
+            return View(form);
+        }
+        catch (DriverApiException error) when (error.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            ModelState.AddModelError(string.Empty, error.SafeMessage);
+            return View(form);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or DriverApiException)
+        {
+            sessions.Remove(sessionId);
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TempData["Notice"] = "Chưa xác định được kết quả đổi mật khẩu do gián đoạn kết nối hoặc lỗi máy chủ. Phiên hiện tại đã được đóng để bảo mật — vui lòng không gửi lại ngay mà hãy thử đăng nhập lại bằng mật khẩu mới (hoặc mật khẩu cũ nếu chưa đổi).";
+            return RedirectToAction(nameof(Login));
+        }
     }
 
     [Authorize]
@@ -124,7 +211,7 @@ public sealed class AccountController(DriverAuthApiClient api, DriverSessionStor
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         TempData["Notice"] = revoked
             ? "Đã đăng xuất."
-            : "Đã xóa phiên trên trình duyệt; Backend chưa xác nhận thu hồi phiên. Vui lòng thử lại khi dịch vụ hoạt động.";
+            : "Đã xóa phiên trên trình duyệt; máy chủ chưa xác nhận thu hồi phiên. Vui lòng thử lại khi dịch vụ hoạt động.";
         return RedirectToAction(nameof(Login));
     }
 
