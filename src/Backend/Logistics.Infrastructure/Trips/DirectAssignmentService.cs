@@ -1,14 +1,20 @@
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Notifications;
 using Logistics.Application.Trips;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Fulfillment = Logistics.Infrastructure.TransportRequests.RequestFulfillmentService;
 
 namespace Logistics.Infrastructure.Trips;
 
-internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvider clock, TripPlanningService planning) : IDirectAssignmentService
+internal sealed class DirectAssignmentService(
+    LogisticsDbContext db,
+    TimeProvider clock,
+    TripPlanningService planning,
+    INotificationWriter? notifications = null) : IDirectAssignmentService
 {
     public Task<long> AssignAsync(long tripId, long driverId, long actorId, CancellationToken cancellationToken)
         => throw new BadRequestException("Cần phiên bản chuyến và căn cứ kế hoạch hiện hành.");
@@ -74,9 +80,25 @@ internal sealed class DirectAssignmentService(LogisticsDbContext db, TimeProvide
         // The database synchronizes current_driver_id from the inserted assignment.
         await db.Entry(trip).ReloadAsync(cancellationToken);
         trip.Status = TripStatus.Assigned;
-        db.AuditLogs.Add(new AuditLog { ActorAccountId = actorId, ActorType = AuditActorType.Admin,
-            Action = "TRIP_ASSIGNED", EntityType = "TRIP", EntityId = tripId,
-            Description = $"Phân công trực tiếp tài xế {driverId}.", CreatedAt = clock.GetUtcNow() });
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorAccountId = actorId,
+            ActorType = AuditActorType.Admin,
+            Action = "TRIP_ASSIGNED",
+            EntityType = "TRIP",
+            EntityId = tripId,
+            Description = $"Phân công trực tiếp tài xế {driverId}.",
+            CreatedAt = clock.GetUtcNow()
+        });
+        var writer = notifications ?? new NotificationWriter(db, clock);
+        await writer.AddForAccountAsync(
+            driver.AccountId,
+            NotificationType.Assignment,
+            $"Phân công chuyến mới: {trip.TripCode}",
+            $"Bạn đã được phân công thực hiện chuyến {trip.TripCode}.",
+            "TRIP",
+            tripId,
+            cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO public.direct_assignment_outbox(assignment_id,driver_account_id)

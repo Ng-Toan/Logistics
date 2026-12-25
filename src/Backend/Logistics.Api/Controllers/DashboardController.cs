@@ -12,6 +12,8 @@ namespace Logistics.Api.Controllers;
 public sealed class DashboardController(IDashboardReadService service) : ControllerBase
 {
     [HttpGet("operations")]
-    public Task<DashboardOperationsResponse> Operations(CancellationToken cancellationToken)
-        => service.ReadAsync(cancellationToken);
+    public Task<DashboardOperationsResponse> Operations(
+        [FromQuery] int days = 7,
+        CancellationToken cancellationToken = default) =>
+        service.ReadAsync(days, cancellationToken);
 }

@@ -1,8 +1,10 @@
 using Logistics.Application.Abstractions.Schedules;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Notifications;
 using Logistics.Contracts.Schedules;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -12,7 +14,8 @@ namespace Logistics.Infrastructure.Schedules;
 internal sealed class WorkScheduleWriteService(
     LogisticsDbContext db,
     IWorkScheduleReadService reader,
-    TimeProvider clock) : IWorkScheduleWriteService
+    TimeProvider clock,
+    INotificationWriter? notifications = null) : IWorkScheduleWriteService
 {
     private static readonly TimeZoneInfo Vietnam = TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
 
@@ -288,6 +291,27 @@ internal sealed class WorkScheduleWriteService(
             schedule.PublishedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
             AddAudit(adminAccountId, "SCHEDULE_PUBLISHED", schedule.Id, "Công bố lịch làm việc.");
+            var shiftDriverAccountIds = await db.WorkScheduleEntries
+                .AsNoTracking()
+                .Where(e => e.WorkScheduleId == scheduleId && e.EntryType == ScheduleEntryType.Shift)
+                .Select(e => e.Driver.AccountId)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToArrayAsync(cancellationToken);
+
+            if (shiftDriverAccountIds.Length > 0)
+            {
+                var writer = notifications ?? new NotificationWriter(db, clock);
+                await writer.AddForAccountsAsync(
+                    shiftDriverAccountIds,
+                    NotificationType.Schedule,
+                    $"Lịch làm việc tuần {schedule.PeriodStart:dd/MM} – {schedule.PeriodEnd:dd/MM}",
+                    $"Lịch làm việc {schedule.ScheduleCode} từ {schedule.PeriodStart:dd/MM/yyyy} đến {schedule.PeriodEnd:dd/MM/yyyy} đã được công bố.",
+                    "WORK_SCHEDULE",
+                    schedule.Id,
+                    cancellationToken);
+            }
+
             await db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
             return await reader.GetWeekAsync(schedule.PeriodStart, cancellationToken);

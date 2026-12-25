@@ -60,6 +60,8 @@ public static class DependencyInjection
         services.AddSingleton<Logistics.Application.Reports.ReportExporterRegistry>();
         services.AddScoped<Logistics.Infrastructure.Notifications.OperationalAlertReader>();
         services.AddScoped<Logistics.Application.Notifications.INotificationReadService, Logistics.Infrastructure.Notifications.NotificationReadService>();
+        services.AddScoped<Logistics.Application.Notifications.INotificationInboxService, Logistics.Infrastructure.Notifications.NotificationInboxService>();
+        services.AddScoped<Logistics.Application.Notifications.INotificationWriter, Logistics.Infrastructure.Notifications.NotificationWriter>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddOptions<Logistics.Application.Staff.StaffWorkflowOptions>().Bind(configuration.GetSection("StaffWorkflow"));
         services.AddScoped<Logistics.Application.Staff.IStaffAccountService, Logistics.Infrastructure.Staff.StaffAccountService>();

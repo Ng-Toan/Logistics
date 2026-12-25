@@ -25,10 +25,23 @@ public sealed class DashboardTests
     private sealed class Api : IDashboardApiClient
     {
         public int Calls;
+        public int LastDays = 7;
+        public List<int> RequestedDays { get; } = [];
         public CancellationToken LastToken;
         public Func<CancellationToken, Task<DashboardOperationsResponse>> Read = _ => Task.FromResult(Snapshot);
-        public Task<DashboardOperationsResponse> ReadAsync(CancellationToken cancellationToken = default)
-        { Calls++; LastToken = cancellationToken; return Read(cancellationToken); }
+        public Func<int, CancellationToken, Task<DashboardOperationsResponse>>? ReadWithDays;
+
+        public Task<DashboardOperationsResponse> ReadAsync(CancellationToken cancellationToken = default) =>
+            ReadAsync(7, cancellationToken);
+
+        public Task<DashboardOperationsResponse> ReadAsync(int trendDays, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            LastDays = trendDays;
+            RequestedDays.Add(trendDays);
+            LastToken = cancellationToken;
+            return ReadWithDays is not null ? ReadWithDays(trendDays, cancellationToken) : Read(cancellationToken);
+        }
     }
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
@@ -56,6 +69,26 @@ public sealed class DashboardTests
         var result = await new DashboardApiClient(http, Session()).ReadAsync();
         Assert.Equal(105, result.TripsToday);
         Assert.Equal("TRIP-21", Assert.Single(result.Trips).TripCode);
+    }
+
+    [Fact]
+    public async Task ClientSendsDaysQueryOnlyForNonDefaultPeriods()
+    {
+        var paths = new List<string>();
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            paths.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Snapshot) });
+        })) { BaseAddress = new("https://fixture.invalid/base/") };
+
+        var client = new DashboardApiClient(http, Session());
+        await client.ReadAsync(7);
+        await client.ReadAsync(14);
+        await client.ReadAsync(30);
+
+        Assert.Equal(
+            ["/base/api/dashboard/operations", "/base/api/dashboard/operations?days=14", "/base/api/dashboard/operations?days=30"],
+            paths);
     }
 
     [Theory]
@@ -271,6 +304,222 @@ public sealed class DashboardTests
         Assert.DoesNotContain("private-details", vm.DataStatus);
         api.Read = _ => Task.FromResult(data with { OperatingTrips = 0, Trips = [], Insights = data.Insights! with { LiveTrips = [] } });
         await vm.RefreshAsync(); Assert.Empty(vm.MapSnapshot.Points); Assert.Empty(vm.LiveTrips);
+    });
+
+    [Fact]
+    public void PeriodSwitchSupersedesOutOfOrderResponsesCoalescesRefreshAndLabelsFailedSwitch() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var data = CompleteSnapshot();
+        var clock = new Clock(data.GeneratedAt);
+        var pendingByDays = new Dictionary<int, TaskCompletionSource<DashboardOperationsResponse>>();
+        var api = new Api
+        {
+            ReadWithDays = (days, _) =>
+            {
+                var tcs = new TaskCompletionSource<DashboardOperationsResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+                pendingByDays[days] = tcs;
+                return tcs.Task;
+            }
+        };
+
+        var vm = new DashboardViewModel(api, clock);
+        var load7 = vm.SelectTrendDaysAsync(7);
+        var load14 = vm.SelectTrendDaysAsync(14);
+        // Ordinary refresh during active switch must coalesce and NOT fire a duplicate call.
+        await vm.RefreshAsync();
+        Assert.Equal([7, 14], api.RequestedDays);
+
+        var load30 = vm.SelectTrendDaysAsync(30);
+        Assert.Equal(30, vm.SelectedTrendDays);
+
+        // API ignores cancellation and completes 30 first, then 14 (success), then 7 (failure).
+        pendingByDays[30].SetResult(data with
+        {
+            Insights = data.Insights! with { TrendDays = 30 }
+        });
+        await load30;
+        Assert.Equal(30, vm.DisplayedTrendDays);
+        Assert.False(vm.HasError);
+
+        pendingByDays[14].SetResult(data with
+        {
+            Insights = data.Insights! with { TrendDays = 14 }
+        });
+        pendingByDays[7].SetException(new HttpRequestException("late-failure"));
+        await Task.WhenAll(load14, load7);
+
+        // 30 stays published; superseded success & failure are ignored.
+        Assert.Equal(30, vm.DisplayedTrendDays);
+        Assert.False(vm.HasError);
+
+        // Failed period switch retains previous 30-day snapshot and labels DisplayedTrendDays accurately.
+        var failed14 = vm.SelectTrendDaysAsync(14);
+        pendingByDays[14].SetException(new HttpRequestException());
+        await failed14;
+
+        Assert.Equal(14, vm.SelectedTrendDays);
+        Assert.Equal(30, vm.DisplayedTrendDays);
+        Assert.True(vm.HasError);
+        Assert.Contains("30 ngày", vm.ErrorBannerMessage, StringComparison.Ordinal);
+
+        // Unload during switch prevents late completion from publishing.
+        var load7After = vm.SelectTrendDaysAsync(7);
+        vm.Deactivate();
+        pendingByDays[7].SetResult(data with { TripsToday = 999, Insights = data.Insights! with { TrendDays = 7 } });
+        await load7After;
+        Assert.Equal(30, vm.DisplayedTrendDays);
+        Assert.Equal("105", vm.Stats[0].Value);
+    });
+
+    [Fact]
+    public void PendingWorkVisibilityRespectsInternalReviewEnabledFlag() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var data = CompleteSnapshot();
+        var disabled = data with
+        {
+            Insights = data.Insights! with
+            {
+                PendingWork = new DashboardPendingWorkSummary(false, 2, null, null, 3, 1, 4)
+            }
+        };
+        var api = new Api { Read = _ => Task.FromResult(disabled) };
+        var vm = new DashboardViewModel(api);
+        await vm.RefreshAsync();
+
+        Assert.False(vm.ShowInternalReviewQueues);
+        Assert.Equal("2", vm.PendingRequestsCount);
+        Assert.Equal("—", vm.PendingQuotationsCount);
+        Assert.Equal("—", vm.PendingContractsCount);
+        Assert.Equal("3", vm.OpenIncidentsCount);
+        Assert.Contains("1 sự cố chưa xử lý không thể tiếp tục", vm.CannotContinueLabel, StringComparison.Ordinal);
+        Assert.Equal("4", vm.AwaitingReconciliationCount);
+
+        var enabled = data with
+        {
+            Insights = data.Insights! with
+            {
+                PendingWork = new DashboardPendingWorkSummary(true, 2, 5, 6, 0, 0, 1)
+            }
+        };
+        api.Read = _ => Task.FromResult(enabled);
+        await vm.RefreshAsync();
+
+        Assert.True(vm.ShowInternalReviewQueues);
+        Assert.Equal("5", vm.PendingQuotationsCount);
+        Assert.Equal("6", vm.PendingContractsCount);
+        Assert.False(vm.HasCannotContinueIncidents);
+    });
+
+    [Fact]
+    public void RedesignedDashboardViewEnforcesScrollForwardingVisibilityNavigationEmptyStateAndCleanCopy() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var baseData = CompleteSnapshot();
+        var disabledSnapshot = baseData with
+        {
+            Insights = baseData.Insights! with
+            {
+                TrendDays = 7,
+                DailyTripCounts = baseData.Insights.DailyValues.Select(d => new DashboardDailyTripCount(d.Date, 1)).ToArray(),
+                TodayTripStatuses = [],
+                PendingWork = new DashboardPendingWorkSummary(false, 2, null, null, 3, 1, 4)
+            }
+        };
+
+        var api = new Api { ReadWithDays = (days, _) => Task.FromResult(disabledSnapshot with
+        {
+            Insights = disabledSnapshot.Insights! with { TrendDays = days }
+        }) };
+
+        var view = new DashboardView(api);
+        var fired = new List<string>();
+        view.OpenRequests += () => fired.Add("requests");
+        view.OpenQuotes += () => fired.Add("quotes");
+        view.OpenContracts += () => fired.Add("contracts");
+        view.OpenIncidents += () => fired.Add("incidents");
+        view.OpenTrips += () => fired.Add("trips");
+        view.OpenReports += () => fired.Add("reports");
+        view.OpenNotifications += () => fired.Add("notifications");
+
+        var window = new Window { Content = view, Width = 1280, Height = 820, Left = -30000, Top = -30000, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            window.Show();
+            await RedeliveryWorkflowTests.Idle();
+
+            var pageScroll = Assert.IsType<ScrollViewer>(view.FindName("PageScrollViewer"));
+            var trendChart = Assert.IsType<LiveChartsCore.SkiaSharpView.WPF.CartesianChart>(view.FindName("TrendChart"));
+            var donutChart = Assert.IsType<LiveChartsCore.SkiaSharpView.WPF.PieChart>(view.FindName("TodayStatusChart"));
+            var grid = Assert.IsType<DataGrid>(view.FindName("OperatingTripsGrid"));
+            var liveScroll = Assert.IsType<ScrollViewer>(view.FindName("LiveTripsScroll"));
+
+            Assert.True(pageScroll.IsAncestorOf(trendChart));
+            Assert.True(Logistics.Admin.Wpf.Controls.NestedScrollBehavior.GetForwardWheel(trendChart));
+            Assert.True(Logistics.Admin.Wpf.Controls.NestedScrollBehavior.GetForwardWheel(donutChart));
+            Assert.True(Logistics.Admin.Wpf.Controls.NestedScrollBehavior.GetForwardWheel(grid));
+            Assert.True(Logistics.Admin.Wpf.Controls.NestedScrollBehavior.GetForwardWheel(liveScroll));
+            Assert.True(grid.IsReadOnly);
+            Assert.False(grid.AutoGenerateColumns);
+
+            // Empty TodayTripStatuses renders explicit empty state.
+            Assert.Equal(Visibility.Visible, ((Border)view.FindName("EmptyTodayStatusBox")).Visibility);
+
+            // Disabled internal review hides quote/contract cards while keeping request/incident/reconciliation visible.
+            Assert.Equal(Visibility.Visible, ((Button)view.FindName("PendingRequestsButton")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Button)view.FindName("PendingQuotesButton")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Button)view.FindName("PendingContractsButton")).Visibility);
+            Assert.Equal(Visibility.Visible, ((Button)view.FindName("PendingIncidentsButton")).Visibility);
+            Assert.Equal(Visibility.Visible, ((Button)view.FindName("PendingReconciliationButton")).Visibility);
+
+            // Switching to 14 and 30 days calls API with exact period parameters.
+            ((Button)view.FindName("Trend14DaysButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await RedeliveryWorkflowTests.Idle();
+            ((Button)view.FindName("Trend30DaysButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Contains(14, api.RequestedDays);
+            Assert.Contains(30, api.RequestedDays);
+
+            // Enabling internal review reveals quote/contract cards.
+            api.ReadWithDays = (days, _) => Task.FromResult(disabledSnapshot with
+            {
+                Insights = disabledSnapshot.Insights! with
+                {
+                    TrendDays = days,
+                    TodayTripStatuses = [new DashboardTripStatusCount("Completed", "Hoàn thành", 2)],
+                    PendingWork = new DashboardPendingWorkSummary(true, 2, 5, 6, 3, 1, 4)
+                }
+            });
+            RedeliveryWorkflowTests.Click(view, "Làm mới");
+            await RedeliveryWorkflowTests.Idle();
+            Assert.Equal(Visibility.Visible, ((Button)view.FindName("PendingQuotesButton")).Visibility);
+            Assert.Equal(Visibility.Visible, ((Button)view.FindName("PendingContractsButton")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Border)view.FindName("EmptyTodayStatusBox")).Visibility);
+
+            // Click every navigation action.
+            ((Button)view.FindName("PendingRequestsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)view.FindName("PendingQuotesButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)view.FindName("PendingContractsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)view.FindName("PendingIncidentsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)view.FindName("PendingReconciliationButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)view.FindName("OpenReportsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)view.FindName("OpenNotificationsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            Assert.Equal(["requests", "quotes", "contracts", "incidents", "trips", "reports", "notifications"], fired);
+
+            // Verify no developer/technical jargon leaks into user-facing summary strings.
+            var vm = (DashboardViewModel)view.DataContext;
+            var combined = string.Join("\n",
+                vm.DataStatus,
+                vm.ChartStatus,
+                vm.CannotContinueLabel,
+                string.Join(" ", vm.Stats.Select(s => s.Title + " " + s.SubValue)));
+            Assert.DoesNotContain("HĐNT", combined, StringComparison.Ordinal);
+            Assert.DoesNotContain("từ API", combined, StringComparison.Ordinal);
+            Assert.DoesNotContain("LOG-37", combined, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
     });
 
     private sealed class RealtimeFixture : IDashboardRealtimeClient

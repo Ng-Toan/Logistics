@@ -1,11 +1,14 @@
 using System.Data;
+using System.Globalization;
 using System.Security.Claims;
 using Logistics.Application.Common.Exceptions;
+using Logistics.Application.Notifications;
 using Logistics.Application.TransportRequests;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
-using Logistics.Infrastructure.Persistence;
 using Logistics.Infrastructure.Contracts;
+using Logistics.Infrastructure.Notifications;
+using Logistics.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +17,11 @@ using Npgsql;
 namespace Logistics.Api.Controllers;
 
 [ApiController, Route("api/admin/final-payments"), Authorize(Policy = AuthorizationPolicies.AdminOnly)]
-public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfillmentService fulfillment, FinalPaymentGateway gateway) : ControllerBase
+public sealed class FinalPaymentsController(
+    LogisticsDbContext db,
+    IRequestFulfillmentService fulfillment,
+    FinalPaymentGateway gateway,
+    INotificationWriter? notifications = null) : ControllerBase
 {
     public sealed record Confirm(Guid CommandId, long? ContractId, long RootRowVersion, string Basis, string? Recipient = null, long? FrameworkAgreementId = null, long? OutsidePaymentAttemptId = null);
     [HttpGet]
@@ -489,6 +496,14 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                     Description = "Admin xác nhận đã thực thu phần còn lại",
                     Metadata = System.Text.Json.JsonSerializer.SerializeToDocument(new { root, contractId = id, input.CommandId, input.OutsidePaymentAttemptId, amount })
                 });
+                var writer = notifications ?? new NotificationWriter(db, TimeProvider.System);
+                await writer.AddForActiveAdminsAsync(
+                    NotificationType.Payment,
+                    "Đã xác nhận thanh toán cuối",
+                    $"Quản trị viên đã xác nhận thực thu {amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"))} đ.",
+                    "CONTRACT",
+                    id,
+                    ct);
             }
             else
             {
@@ -539,6 +554,14 @@ public sealed class FinalPaymentsController(LogisticsDbContext db, IRequestFulfi
                     Description = "Admin xác nhận đã thực thu đơn hợp đồng nguyên tắc",
                     Metadata = System.Text.Json.JsonSerializer.SerializeToDocument(new { root, frameworkAgreementId = faId, input.CommandId, input.OutsidePaymentAttemptId, amount })
                 });
+                var writer = notifications ?? new NotificationWriter(db, TimeProvider.System);
+                await writer.AddForActiveAdminsAsync(
+                    NotificationType.Payment,
+                    "Đã xác nhận thanh toán cuối (Khách quen)",
+                    $"Quản trị viên đã xác nhận thực thu {amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"))} đ cho đơn khách quen.",
+                    "TRANSPORT_REQUEST",
+                    root,
+                    ct);
             }
 
             await db.SaveChangesAsync(ct);

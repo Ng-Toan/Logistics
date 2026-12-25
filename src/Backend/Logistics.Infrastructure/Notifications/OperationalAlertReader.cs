@@ -17,7 +17,15 @@ public sealed class OperationalAlertReader(LogisticsDbContext db, IDashboardComp
     Logistics.Application.Settings.ISystemSettingsReader? settings = null)
 {
     public const int GpsStaleSeconds = 90;
-    public async Task<OperationalAlerts> ReadAsync(DateTimeOffset now, DateOnly date, CancellationToken ct)
+
+    public Task<OperationalAlerts> ReadAsync(DateTimeOffset now, DateOnly date, CancellationToken ct) =>
+        ReadAsync(now, date, ct, preloadedTiming: null);
+
+    public async Task<OperationalAlerts> ReadAsync(
+        DateTimeOffset now,
+        DateOnly date,
+        CancellationToken ct,
+        IReadOnlyList<RequestDeliveryTiming>? preloadedTiming)
     {
         var staleSeconds = settings is null ? GpsStaleSeconds : (await settings.ReadAsync(ct)).GpsStaleSeconds;
         var end = new DateTimeOffset(date.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
@@ -37,7 +45,8 @@ public sealed class OperationalAlertReader(LogisticsDbContext db, IDashboardComp
         var waiting = await db.Trips.AsNoTracking().Where(t => t.Request.DeletedAt == null &&
             t.Status == TripStatus.WaitingAssignment && (t.ExecutionStartAt ?? t.PlannedStartAt) < end)
             .Select(t => new { t.Id, t.TripCode, Start = t.ExecutionStartAt ?? t.PlannedStartAt }).ToArrayAsync(ct);
-        var timing = await new RequestDeliveryTimingReader(db, completion).ReadAsync(now, ct);
+        // Treat any non-null preloadedTiming (including empty) as authoritative so callers avoid duplicate reads.
+        var timing = preloadedTiming ?? await new RequestDeliveryTimingReader(db, completion).ReadAsync(now, ct);
         var overdue = timing.Where(r => r.RequestedAt < now && r.Started &&
             r.FinishedAt == null).ToArray();
         var items = new List<NotificationFeedItem>();

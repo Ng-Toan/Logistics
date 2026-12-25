@@ -1,8 +1,10 @@
 using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Incidents;
+using Logistics.Application.Notifications;
 using Logistics.Contracts.Incidents;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
+using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Logistics.Infrastructure.Trips;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +12,11 @@ using System.Security.Cryptography;
 
 namespace Logistics.Infrastructure.Incidents;
 
-internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock, ExecutionFileStore files) : IIncidentService
+internal sealed class IncidentService(
+    LogisticsDbContext db,
+    TimeProvider clock,
+    ExecutionFileStore files,
+    INotificationWriter? notifications = null) : IIncidentService
 {
     public async Task<IReadOnlyList<IncidentResponse>> ListAsync(long actorId, CancellationToken cancellationToken)
     {
@@ -112,6 +118,17 @@ internal sealed class IncidentService(LogisticsDbContext db, TimeProvider clock,
         db.Incidents.Add(incident);
         await db.SaveChangesAsync(cancellationToken);
         AddAudit(actor, incident.Id, "INCIDENT_CREATED", "Tạo báo cáo sự cố.");
+        var writer = notifications ?? new NotificationWriter(db, clock);
+        var notifTitle = continuation == "CANNOT_CONTINUE"
+            ? $"Sự cố không thể tiếp tục: {trip.TripCode}"
+            : $"Báo cáo sự cố mới: {trip.TripCode}";
+        await writer.AddForActiveAdminsAsync(
+            NotificationType.Incident,
+            notifTitle,
+            $"{trip.TripCode}: {description}",
+            "TRIP",
+            trip.Id,
+            cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return await ToResponseAsync(incident, cancellationToken);
