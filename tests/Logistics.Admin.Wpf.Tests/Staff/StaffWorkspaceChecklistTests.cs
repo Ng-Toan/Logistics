@@ -81,8 +81,26 @@ public sealed class StaffWorkspaceChecklistTests
             Assert.Null(window.FindName("TrackingButton"));
             Assert.Null(window.FindName("RouteButton"));
 
-            foreach (var blocked in new[] { "DriverButton", "ScheduleButton", "PayrollButton", "ReportButton", "SettingsButton", "StaffAccountsButton", "AiAssistantButton", "FinalPaymentButton", "RedeliveryButton" })
+            foreach (var blocked in new[] { "DriverButton", "ScheduleButton", "PayrollButton", "ReportButton", "SettingsButton", "StaffAccountsButton", "AuditLogButton", "AiAssistantButton", "FinalPaymentButton", "RedeliveryButton" })
                 Assert.Equal(Visibility.Collapsed, ((Button)window.FindName(blocked)).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Expander)window.FindName("SystemAdminGroup")).Visibility);
+
+            // Staff searching for admin-only system management must still see SystemAdminGroup collapsed.
+            var search = (TextBox)window.FindName("NavigationSearch");
+            search.Text = "nhật ký";
+            Assert.Equal(Visibility.Collapsed, ((Button)window.FindName("AuditLogButton")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Expander)window.FindName("SystemAdminGroup")).Visibility);
+            search.Text = "quản trị hệ thống";
+            Assert.Equal(Visibility.Collapsed, ((Expander)window.FindName("SystemAdminGroup")).Visibility);
+            search.Clear();
+            Assert.Equal(Visibility.Collapsed, ((Expander)window.FindName("SystemAdminGroup")).Visibility);
+
+            // Collapse & expand sidebar must keep SystemAdminGroup & AuditLogButton collapsed for Staff.
+            var toggle = (Button)window.FindName("ToggleNavigation");
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(Visibility.Collapsed, ((Button)window.FindName("AuditLogButton")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Expander)window.FindName("SystemAdminGroup")).Visibility);
 
             window.Show();
             await Until(() => ((TextBlock)window.FindName("AdminNameText")).Text == "Nguyễn Văn Hồ Sơ");
@@ -401,6 +419,87 @@ public sealed class StaffWorkspaceChecklistTests
         Assert.Equal(string.Empty, pw.Password);
         Assert.Equal(string.Empty, pwVis.Text);
     });
+
+    [Fact]
+    public void Admin_sidebar_groups_system_admin_renames_payroll_and_deactivates_audit_view_on_navigation() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var session = AdminSession();
+        var pendingAudit = new TaskCompletionSource<Logistics.Contracts.AuditLogs.AuditLogPageResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var auditToken = CancellationToken.None;
+        var window = new MainWindow(
+            new FakeAuthApi(),
+            session,
+            auditLogApiClient: new StubAuditClient((_, ct) =>
+            {
+                auditToken = ct;
+                return pendingAudit.Task;
+            }))
+        {
+            Opacity = 0, ShowActivated = false, ShowInTaskbar = false
+        };
+        try
+        {
+            var group = (Expander)window.FindName("SystemAdminGroup");
+            Assert.Equal(Visibility.Visible, group.Visibility);
+            Assert.Equal("Quản trị hệ thống", group.Tag?.ToString());
+
+            foreach (var name in new[] { "StaffAccountsButton", "AuditLogButton", "SettingsButton" })
+                Assert.Equal(Visibility.Visible, ((Button)window.FindName(name)).Visibility);
+
+            Assert.Equal("Bảng lương tài xế", ((Button)window.FindName("PayrollButton")).Content?.ToString());
+
+            // Footer keeps only ProfileButton.
+            var profile = (Button)window.FindName("ProfileButton");
+            var footerStack = Assert.IsType<StackPanel>(profile.Parent);
+            Assert.Single(footerStack.Children);
+
+            Assert.Equal(Visibility.Visible, ((Button)window.FindName("AuditLogButton")).Visibility);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void Admin_audit_view_in_mainwindow_cancels_inflight_load_on_navigation() => TripPlanningWorkflowTests.Sta(async () =>
+    {
+        var session = AdminSession();
+        var pendingAudit = new TaskCompletionSource<Logistics.Contracts.AuditLogs.AuditLogPageResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var auditToken = CancellationToken.None;
+        var window = new MainWindow(
+            new FakeAuthApi(),
+            session,
+            auditLogApiClient: new StubAuditClient((_, ct) =>
+            {
+                auditToken = ct;
+                return pendingAudit.Task;
+            }))
+        {
+            Opacity = 0, ShowActivated = false, ShowInTaskbar = false
+        };
+        try
+        {
+            window.Show();
+            ((Button)window.FindName("AuditLogButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => auditToken != CancellationToken.None);
+
+            // Switch to Dashboard -> AuditLogView must be deactivated & canceled.
+            ((Button)window.FindName("DashboardButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(auditToken.IsCancellationRequested);
+            pendingAudit.TrySetResult(new Logistics.Contracts.AuditLogs.AuditLogPageResponse(
+                [], 1, 20, 0, 1, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 30), [], []));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
+        finally { window.Close(); }
+    });
+
+    private sealed class StubAuditClient(
+        Func<Logistics.Contracts.AuditLogs.AuditLogQuery, CancellationToken, Task<Logistics.Contracts.AuditLogs.AuditLogPageResponse>> onGetLogs) : IAuditLogApiClient
+    {
+        public Task<Logistics.Contracts.AuditLogs.AuditLogPageResponse> GetLogsAsync(Logistics.Contracts.AuditLogs.AuditLogQuery query, CancellationToken ct = default) =>
+            onGetLogs(query, ct);
+
+        public Task<Logistics.Contracts.AuditLogs.AuditLogDetailResponse> GetDetailAsync(long id, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+    }
 
     private static IEnumerable<Button> FindButtons(DependencyObject root, string content)
     {

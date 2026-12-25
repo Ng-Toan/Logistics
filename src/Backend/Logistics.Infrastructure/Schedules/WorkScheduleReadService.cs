@@ -35,6 +35,7 @@ internal sealed class WorkScheduleReadService(LogisticsDbContext db) : IWorkSche
         var entries = await db.WorkScheduleEntries.AsNoTracking()
             .Where(entry => entry.WorkScheduleId == schedule.Id && entry.DriverId == driverId)
             .Include(entry => entry.Driver)
+            .ThenInclude(driver => driver.VehicleType)
             .OrderBy(entry => entry.StartAt).ToListAsync(cancellationToken);
         return new WorkScheduleWeekResponse(weekStart, weekEnd,
             new WorkScheduleHeaderResponse(schedule.Id, schedule.ScheduleCode,
@@ -42,7 +43,12 @@ internal sealed class WorkScheduleReadService(LogisticsDbContext db) : IWorkSche
             entries.Select(entry => new WorkScheduleEntryResponse(
                 entry.Id, entry.DriverId, entry.Driver.DriverCode, entry.Driver.FullName,
                 EntryTypeCode(entry.EntryType), entry.ShiftType?.ToString().ToUpperInvariant(),
-                entry.StartAt, entry.EndAt, entry.Note, entry.RowVersion)).ToArray());
+                entry.StartAt, entry.EndAt, entry.Note, entry.RowVersion)
+            {
+                VehicleTypeCode = entry.Driver.VehicleType?.Code,
+                VehicleTypeName = entry.Driver.VehicleType?.Name,
+                VehicleTypeMaxWeightKg = entry.Driver.VehicleType?.MaximumWeightKg
+            }).ToArray());
     }
 
     public async Task<WorkScheduleWeekResponse> GetWeekAsync(
@@ -74,6 +80,7 @@ internal sealed class WorkScheduleReadService(LogisticsDbContext db) : IWorkSche
         var entries = await db.WorkScheduleEntries.AsNoTracking()
             .Where(entry => entry.WorkScheduleId == schedule.Id)
             .Include(entry => entry.Driver)
+            .ThenInclude(driver => driver.VehicleType)
             .OrderBy(entry => entry.StartAt)
             .ThenBy(entry => entry.Driver.DriverCode)
             .ToListAsync(cancellationToken);
@@ -97,7 +104,12 @@ internal sealed class WorkScheduleReadService(LogisticsDbContext db) : IWorkSche
                 entry.StartAt,
                 entry.EndAt,
                 entry.Note,
-                entry.RowVersion)).ToArray());
+                entry.RowVersion)
+            {
+                VehicleTypeCode = entry.Driver.VehicleType?.Code,
+                VehicleTypeName = entry.Driver.VehicleType?.Name,
+                VehicleTypeMaxWeightKg = entry.Driver.VehicleType?.MaximumWeightKg
+            }).ToArray());
     }
 
     private static string EntryTypeCode(ScheduleEntryType entryType) => entryType switch

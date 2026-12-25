@@ -26,6 +26,7 @@ namespace Logistics.Admin.Wpf
         {
             var refreshToken = _authenticationSession.RefreshToken;
             ClearAiAssistant();
+            DeactivateAuditLogView(clearSessionData: true);
             StopStaffWorkspace();
             try
             {
@@ -60,6 +61,7 @@ namespace Logistics.Admin.Wpf
             if (dialog.ShowDialog() != true) return;
 
             StopStaffWorkspace();
+            DeactivateAuditLogView(clearSessionData: true);
             _authenticationSession.Clear();
             MessageBox.Show(
                 "Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại.",
@@ -72,6 +74,7 @@ namespace Logistics.Admin.Wpf
         private void OpenLoginAndClose()
         {
             ClearAiAssistant();
+            DeactivateAuditLogView(clearSessionData: true);
             StopStaffWorkspace();
             if (Application.Current?.MainWindow != this) return;
             ProfileOverlay.Visibility = Visibility.Collapsed;

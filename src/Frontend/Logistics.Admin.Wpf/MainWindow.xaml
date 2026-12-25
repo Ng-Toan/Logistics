@@ -58,10 +58,6 @@
                 <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource WorkspaceBorderBrush}"
                         BorderThickness="0,1,0,0" Padding="0,6,0,0">
                     <StackPanel>
-                        <Button x:Name="StaffAccountsButton" Content="Quản lý nhân viên" Tag="Person24"
-                                Style="{StaticResource WorkspaceNavigationButton}" Click="StaffAccounts_Click"/>
-                        <Button x:Name="SettingsButton" Content="Cấu hình hệ thống" Tag="Settings24"
-                                Style="{StaticResource WorkspaceNavigationButton}" Click="Settings_Click"/>
                         <Button x:Name="ProfileButton" Style="{StaticResource WorkspaceToolbarButton}" Padding="4,3" Margin="0,4,0,0"
                                 HorizontalContentAlignment="Stretch" ToolTip="Hồ sơ quản trị"
                                 AutomationProperties.Name="Hồ sơ quản trị" Click="OpenProfile_Click">
@@ -164,12 +160,31 @@
                                 </StackPanel>
                             </Expander.Header>
                             <StackPanel>
-                                <Button x:Name="PayrollButton" Content="Bảng lương" Tag="Wallet24"
+                                <Button x:Name="PayrollButton" Content="Bảng lương tài xế" Tag="Wallet24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Payroll_Click"/>
                                 <Button x:Name="ReportButton" Content="Báo cáo thống kê" Tag="DataBarVertical24"
                                         Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
                                         Click="Report_Click"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander x:Name="SystemAdminGroup" IsExpanded="False" Margin="0,2" Tag="Quản trị hệ thống">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <ui:SymbolIcon Symbol="Settings24" FontSize="16" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Quản trị hệ thống" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <Button x:Name="StaffAccountsButton" Content="Quản lý nhân viên" Tag="Person24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="StaffAccounts_Click"/>
+                                <Button x:Name="AuditLogButton" Content="Nhật ký hệ thống" Tag="History24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="AuditLog_Click"/>
+                                <Button x:Name="SettingsButton" Content="Cấu hình hệ thống" Tag="Settings24"
+                                        Style="{StaticResource WorkspaceNavigationButton}" Margin="12,2,0,2"
+                                        Click="Settings_Click"/>
                             </StackPanel>
                         </Expander>
                         <TextBlock x:Name="NavigationEmpty" Visibility="Collapsed" Text="Không tìm thấy chức năng"

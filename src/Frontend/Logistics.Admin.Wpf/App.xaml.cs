@@ -79,6 +79,11 @@ namespace Logistics.Admin.Wpf
                 client.BaseAddress = baseAddress;
                 client.Timeout = TimeSpan.FromSeconds(20);
             }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
+            services.AddHttpClient<IAuditLogApiClient, AuditLogApiClient>(client =>
+            {
+                client.BaseAddress = baseAddress;
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).AddHttpMessageHandler<AuthenticatedHttpHandler>().RemoveAllLoggers();
             services.AddHttpClient<IAiAssistantApiClient, AiAssistantApiClient>(client =>
             { client.BaseAddress = baseAddress; client.Timeout = TimeSpan.FromSeconds(150); })
                 .AddHttpMessageHandler<AuthenticatedHttpHandler>();

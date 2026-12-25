@@ -1,3 +1,4 @@
+using System.Data;
 using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -5,6 +6,7 @@ using Logistics.Application.Abstractions.Drivers;
 using Logistics.Application.Authentication.Abstractions;
 using Logistics.Application.Common.Exceptions;
 using Logistics.Contracts.Drivers;
+using Logistics.Contracts.Schedules;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Persistence;
@@ -84,7 +86,10 @@ internal sealed class DriverManagementService : IDriverManagementService
             ToCode(driver.Account.Status),
             driver.Account.MustChangePassword,
             driver.Account.TemporaryPasswordExpiresAt,
-            assigned.Contains(driver.Id))).ToArray();
+            assigned.Contains(driver.Id))
+        {
+            VehicleTypeMaxWeightKg = driver.VehicleType?.MaximumWeightKg
+        }).ToArray();
     }
 
     public async Task<DriverDetailResponse> GetDriverAsync(long driverId, CancellationToken cancellationToken = default)
@@ -184,17 +189,29 @@ internal sealed class DriverManagementService : IDriverManagementService
         CancellationToken cancellationToken = default)
     {
         ValidateUpdateRequest(request);
-        await ValidateVehicleTypeAsync(request.VehicleTypeId, cancellationToken);
         if (!TryParseEmploymentStatus(request.EmploymentStatus, out var employmentStatus))
             throw FieldValidation(nameof(request.EmploymentStatus), "Trạng thái việc làm không hợp lệ.");
 
-        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+            : await _db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
             var driver = await LockDriverAsync(driverId, cancellationToken);
             if(DriverProfileValidation.ExpiryError(request.LicenseExpiresAt,DriverProfileValidation.Today(_timeProvider),driver.LicenseExpiresAt) is {} expiryError)
                 throw FieldValidation(nameof(request.LicenseExpiresAt),expiryError);
             var account = await LockAccountAsync(driver.AccountId, cancellationToken);
+
+            // Evaluate the target vehicle inside the transaction after acquiring the driver lock.
+            var targetVehicle = request.VehicleTypeId.HasValue
+                ? await _db.VehicleTypes.AsNoTracking()
+                    .Where(type => type.Id == request.VehicleTypeId.Value && type.IsActive)
+                    .Select(type => new { type.Id, type.Code, type.MaximumWeightKg })
+                    .SingleOrDefaultAsync(cancellationToken)
+                : null;
+            if (request.VehicleTypeId.HasValue && targetVehicle is null)
+                throw FieldValidation("VehicleTypeId", "Loại xe không tồn tại hoặc đã ngừng hoạt động.");
+
             var hasUnfinishedTrip = await HasUnfinishedTripAsync(driver.Id, cancellationToken);
             var operationalChange = driver.VehicleTypeId != request.VehicleTypeId
                 || driver.EmploymentStatus != employmentStatus;
@@ -203,6 +220,27 @@ internal sealed class DriverManagementService : IDriverManagementService
             if (driver.EmploymentStatus == DriverEmploymentStatus.Terminated
                 && employmentStatus != DriverEmploymentStatus.Terminated)
                 throw new BusinessRuleException("Không thể chuyển Driver đã TERMINATED trở lại trạng thái làm việc.");
+
+            var postLockNow = _timeProvider.GetUtcNow();
+            if (driver.VehicleTypeId != request.VehicleTypeId
+                && targetVehicle is not null
+                && WorkScheduleShiftRules.IsNightShiftOnlyVehicle(targetVehicle.Code, targetVehicle.MaximumWeightKg))
+            {
+                // Intentionally non-locking read under the driver FOR UPDATE lock to avoid
+                // inverting the schedule -> driver lock order used by WorkScheduleWriteService.
+                var hasConflictingDayShift = await _db.WorkScheduleEntries.AsNoTracking()
+                    .AnyAsync(entry =>
+                        entry.DriverId == driver.Id
+                        && entry.EntryType == ScheduleEntryType.Shift
+                        && entry.ShiftType != ShiftType.Night
+                        && entry.EndAt > postLockNow
+                        && (entry.WorkSchedule.Status == WorkScheduleStatus.Draft
+                            || entry.WorkSchedule.Status == WorkScheduleStatus.Published),
+                        cancellationToken);
+                if (hasConflictingDayShift)
+                    throw new ConflictException(
+                        "Không thể đổi sang loại xe từ 2,5 tấn (2.500 kg) trở lên vì tài xế đang có hoặc sắp có ca sáng/ca chiều trong lịch nháp hoặc đã công bố. Hãy chuyển sang Ca tối (22:00–06:00) trước.");
+            }
 
             var wasTerminated = driver.EmploymentStatus == DriverEmploymentStatus.Terminated;
             driver.FullName = request.FullName.Trim();
@@ -214,7 +252,7 @@ internal sealed class DriverManagementService : IDriverManagementService
             driver.EmploymentStatus = employmentStatus;
             driver.HiredAt = request.HiredAt;
             if (employmentStatus == DriverEmploymentStatus.Terminated && !wasTerminated)
-                driver.TerminatedAt = LocalDate(_timeProvider.GetUtcNow());
+                driver.TerminatedAt = LocalDate(postLockNow);
             else if (employmentStatus != DriverEmploymentStatus.Terminated)
                 driver.TerminatedAt = null;
             if (employmentStatus == DriverEmploymentStatus.Terminated && driver.HiredAt is null)
@@ -224,7 +262,7 @@ internal sealed class DriverManagementService : IDriverManagementService
                 && driver.HiredAt is { } hiredAt
                 && terminatedAt < hiredAt)
                 throw FieldValidation(nameof(request.HiredAt), "Ngày tuyển dụng không được sau ngày chấm dứt.");
-            driver.UpdatedAt = _timeProvider.GetUtcNow();
+            driver.UpdatedAt = postLockNow;
 
             AddAudit(adminAccountId, "DRIVER_UPDATED", driver.Id, "Cập nhật hồ sơ Driver.", driver.UpdatedAt);
             await _db.SaveChangesAsync(cancellationToken);
