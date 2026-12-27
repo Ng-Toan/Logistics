@@ -243,22 +243,31 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
         }
 
         const string payrollSql = """
-            WITH supplements AS (
-                SELECT statement_id, SUM(amount_vnd) AS supplement_vnd
-                FROM public.driver_payroll_supplements
-                GROUP BY statement_id
+            WITH period_statements AS (
+                SELECT s.statement_id,
+                       s.driver_id,
+                       s.month_start,
+                       s.status,
+                       (s.snapshot -> 'Amounts' -> 'GrossVnd')::text AS gross_json
+                FROM public.driver_payroll_statements s
+                WHERE s.month_start >= @first_month
+                  AND s.month_start < @after_last_month
+            ),
+            supplements AS (
+                SELECT sup.statement_id, SUM(sup.amount_vnd) AS supplement_vnd
+                FROM public.driver_payroll_supplements sup
+                JOIN period_statements ps ON ps.statement_id = sup.statement_id
+                GROUP BY sup.statement_id
             )
-            SELECT s.statement_id,
-                   s.driver_id,
-                   s.month_start,
-                   s.status,
-                   (s.snapshot -> 'Amounts' -> 'GrossVnd')::text AS gross_json,
+            SELECT ps.statement_id,
+                   ps.driver_id,
+                   ps.month_start,
+                   ps.status,
+                   ps.gross_json,
                    COALESCE(x.supplement_vnd, 0) AS supplement_vnd
-            FROM public.driver_payroll_statements s
+            FROM period_statements ps
             LEFT JOIN supplements x USING (statement_id)
-            WHERE s.month_start >= @first_month
-              AND s.month_start < @after_last_month
-            ORDER BY s.month_start, s.driver_id, s.statement_id;
+            ORDER BY ps.month_start, ps.driver_id, ps.statement_id;
             """;
 
         var statements = new Dictionary<(long DriverId, DateOnly MonthStart), string>();
@@ -402,32 +411,53 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
         int totalTrips = 0;
 
         const string tripsSql = """
-            WITH RECURSIVE request_roots AS (
-                SELECT r.request_id, r.framework_agreement_id, ARRAY[r.request_id] AS path
+            WITH RECURSIVE period_trips AS (
+                SELECT t.trip_id, t.request_id, t.status, t.current_driver_id
+                FROM public.trips t
+                WHERE t.planned_start_at >= @start_utc
+                  AND t.planned_start_at < @end_utc
+                  AND (@driver_id IS NULL OR t.current_driver_id = @driver_id)
+            ),
+            lineage AS (
+                SELECT r.request_id AS leaf_request_id,
+                       r.request_id AS current_id,
+                       r.parent_request_id,
+                       r.framework_agreement_id,
+                       (r.deleted_at IS NOT NULL) AS any_deleted,
+                       ARRAY[r.request_id] AS path
                 FROM public.transport_requests r
-                WHERE r.parent_request_id IS NULL
+                WHERE r.request_id IN (SELECT DISTINCT request_id FROM period_trips)
                 UNION ALL
-                SELECT c.request_id, p.framework_agreement_id, p.path || c.request_id
-                FROM public.transport_requests c
-                JOIN request_roots p ON c.parent_request_id = p.request_id
-                WHERE NOT (c.request_id = ANY(p.path))
+                SELECT l.leaf_request_id,
+                       p.request_id AS current_id,
+                       p.parent_request_id,
+                       p.framework_agreement_id,
+                       (l.any_deleted OR p.deleted_at IS NOT NULL) AS any_deleted,
+                       l.path || p.request_id
+                FROM lineage l
+                JOIN public.transport_requests p ON p.request_id = l.parent_request_id
+                WHERE NOT (p.request_id = ANY(l.path))
+            ),
+            request_roots AS (
+                SELECT l.leaf_request_id AS request_id,
+                       l.framework_agreement_id
+                FROM lineage l
+                WHERE l.parent_request_id IS NULL
+                  AND NOT l.any_deleted
             )
             SELECT t.status,
                    t.current_driver_id,
                    d.driver_code,
                    d.full_name,
                    COUNT(*)::int AS trip_count
-            FROM public.trips t
-            LEFT JOIN request_roots r ON r.request_id = t.request_id
+            FROM period_trips t
+            JOIN request_roots r ON r.request_id = t.request_id
             LEFT JOIN public.drivers d ON d.driver_id = t.current_driver_id
-            WHERE t.planned_start_at >= @start_utc
-              AND t.planned_start_at < @end_utc
-              AND (
-                  @order_channel = 'ALL'
-                  OR (@order_channel = 'STANDARD' AND r.framework_agreement_id IS NULL)
-                  OR (@order_channel = 'REGULAR' AND r.framework_agreement_id IS NOT NULL)
-              )
-              AND (@driver_id IS NULL OR t.current_driver_id = @driver_id)
+            WHERE (
+                @order_channel = 'ALL'
+                OR (@order_channel = 'STANDARD' AND r.framework_agreement_id IS NULL)
+                OR (@order_channel = 'REGULAR' AND r.framework_agreement_id IS NOT NULL)
+            )
             GROUP BY t.status, t.current_driver_id, d.driver_code, d.full_name;
             """;
 
@@ -476,36 +506,61 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
         int unknownDriverIncidents = 0;
 
         const string incidentsSql = """
-            WITH RECURSIVE request_roots AS (
-                SELECT r.request_id, r.framework_agreement_id, ARRAY[r.request_id] AS path
+            WITH RECURSIVE period_incidents AS (
+                SELECT i.incident_type,
+                       i.status,
+                       COALESCE(i.continuation_status, 'UNSPECIFIED') AS continuation_key,
+                       i.related_driver_id,
+                       t.request_id
+                FROM public.incidents i
+                JOIN public.trips t ON t.trip_id = i.trip_id
+                WHERE i.reported_at >= @start_utc
+                  AND i.reported_at < @end_utc
+                  AND (@driver_id IS NULL OR i.related_driver_id = @driver_id)
+            ),
+            lineage AS (
+                SELECT r.request_id AS leaf_request_id,
+                       r.request_id AS current_id,
+                       r.parent_request_id,
+                       r.framework_agreement_id,
+                       (r.deleted_at IS NOT NULL) AS any_deleted,
+                       ARRAY[r.request_id] AS path
                 FROM public.transport_requests r
-                WHERE r.parent_request_id IS NULL
+                WHERE r.request_id IN (SELECT DISTINCT request_id FROM period_incidents)
                 UNION ALL
-                SELECT c.request_id, p.framework_agreement_id, p.path || c.request_id
-                FROM public.transport_requests c
-                JOIN request_roots p ON c.parent_request_id = p.request_id
-                WHERE NOT (c.request_id = ANY(p.path))
+                SELECT l.leaf_request_id,
+                       p.request_id AS current_id,
+                       p.parent_request_id,
+                       p.framework_agreement_id,
+                       (l.any_deleted OR p.deleted_at IS NOT NULL) AS any_deleted,
+                       l.path || p.request_id
+                FROM lineage l
+                JOIN public.transport_requests p ON p.request_id = l.parent_request_id
+                WHERE NOT (p.request_id = ANY(l.path))
+            ),
+            request_roots AS (
+                SELECT l.leaf_request_id AS request_id,
+                       l.framework_agreement_id
+                FROM lineage l
+                WHERE l.parent_request_id IS NULL
+                  AND NOT l.any_deleted
             )
             SELECT i.incident_type,
                    i.status,
-                   COALESCE(i.continuation_status, 'UNSPECIFIED') AS continuation_key,
+                   i.continuation_key,
                    i.related_driver_id,
                    d.driver_code,
                    d.full_name,
                    COUNT(*)::int AS incident_count
-            FROM public.incidents i
-            LEFT JOIN public.trips t ON t.trip_id = i.trip_id
-            LEFT JOIN request_roots r ON r.request_id = t.request_id
+            FROM period_incidents i
+            JOIN request_roots r ON r.request_id = i.request_id
             LEFT JOIN public.drivers d ON d.driver_id = i.related_driver_id
-            WHERE i.reported_at >= @start_utc
-              AND i.reported_at < @end_utc
-              AND (
-                  @order_channel = 'ALL'
-                  OR (@order_channel = 'STANDARD' AND r.framework_agreement_id IS NULL)
-                  OR (@order_channel = 'REGULAR' AND r.framework_agreement_id IS NOT NULL)
-              )
-              AND (@driver_id IS NULL OR i.related_driver_id = @driver_id)
-            GROUP BY i.incident_type, i.status, COALESCE(i.continuation_status, 'UNSPECIFIED'),
+            WHERE (
+                @order_channel = 'ALL'
+                OR (@order_channel = 'STANDARD' AND r.framework_agreement_id IS NULL)
+                OR (@order_channel = 'REGULAR' AND r.framework_agreement_id IS NOT NULL)
+            )
+            GROUP BY i.incident_type, i.status, i.continuation_key,
                      i.related_driver_id, d.driver_code, d.full_name;
             """;
 
@@ -914,7 +969,7 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
         }
 
         var allRequests = await db.TransportRequests.AsNoTracking()
-            .Select(r => new { r.Id, r.ParentRequestId, r.FrameworkAgreementId })
+            .Select(r => new { r.Id, r.ParentRequestId, r.FrameworkAgreementId, r.DeletedAt })
             .ToDictionaryAsync(r => r.Id, cancellationToken);
 
         string? ResolveChannel(long requestId)
@@ -923,6 +978,11 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
             var currentId = requestId;
             while (allRequests.TryGetValue(currentId, out var node) && visited.Add(currentId))
             {
+                if (node.DeletedAt != null)
+                {
+                    return null;
+                }
+
                 if (node.ParentRequestId is long parentId)
                 {
                     currentId = parentId;
@@ -952,12 +1012,14 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
                 continue;
             }
 
-            if (query.OrderChannel != ReportFilterConstants.ChannelAll)
+            if (!requestChannels.TryGetValue(trip.RequestId, out var ch) || ch is null)
             {
-                if (!requestChannels.TryGetValue(trip.RequestId, out var ch) || ch != query.OrderChannel)
-                {
-                    continue;
-                }
+                continue;
+            }
+
+            if (query.OrderChannel != ReportFilterConstants.ChannelAll && ch != query.OrderChannel)
+            {
+                continue;
             }
 
             var status = ToUpperSnake(trip.Status);
@@ -1006,14 +1068,16 @@ public sealed class AdoNetReportReader(LogisticsDbContext db)
                 continue;
             }
 
-            if (query.OrderChannel != ReportFilterConstants.ChannelAll)
+            if (!tripRequestMap.TryGetValue(incident.TripId, out var reqId)
+                || !requestChannels.TryGetValue(reqId, out var ch)
+                || ch is null)
             {
-                if (!tripRequestMap.TryGetValue(incident.TripId, out var reqId)
-                    || !requestChannels.TryGetValue(reqId, out var ch)
-                    || ch != query.OrderChannel)
-                {
-                    continue;
-                }
+                continue;
+            }
+
+            if (query.OrderChannel != ReportFilterConstants.ChannelAll && ch != query.OrderChannel)
+            {
+                continue;
             }
 
             var typeKey = ToUpperSnake(incident.IncidentType);

@@ -9,11 +9,46 @@ document.querySelectorAll("[data-password-toggle]").forEach(button => {
     });
 });
 document.querySelectorAll("[data-loading-form]").forEach(form => {
-    form.addEventListener("submit", () => {
-        if (!form.checkValidity()) return;
-        const button = form.querySelector("[type=submit]");
+    const button = form.querySelector("[type=submit]");
+    if (button && !button.dataset.submitLabel) {
+        button.dataset.submitLabel = button.textContent;
+    }
+
+    form.addEventListener("submit", event => {
+        if (event.defaultPrevented) {
+            return;
+        }
+        if (typeof form.checkValidity === "function" && !form.checkValidity()) {
+            return;
+        }
+        if (typeof window.jQuery === "function") {
+            const $form = window.jQuery(form);
+            if (typeof $form.data === "function" && $form.data("validator")
+                && typeof $form.valid === "function" && !$form.valid()) {
+                return;
+            }
+        }
+        if (!button) {
+            return;
+        }
+        if (!button.dataset.submitLabel) {
+            button.dataset.submitLabel = button.textContent;
+        }
         button.disabled = true;
         button.textContent = button.dataset.loadingLabel || "Đang xử lý...";
+    });
+});
+
+window.addEventListener("pageshow", () => {
+    document.querySelectorAll("[data-loading-form]").forEach(form => {
+        const button = form.querySelector("[type=submit]");
+        if (!button) {
+            return;
+        }
+        button.disabled = false;
+        if (button.dataset.submitLabel) {
+            button.textContent = button.dataset.submitLabel;
+        }
     });
 });
 

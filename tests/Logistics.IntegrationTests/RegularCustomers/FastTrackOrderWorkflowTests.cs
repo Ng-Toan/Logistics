@@ -259,6 +259,9 @@ public sealed class FastTrackOrderWorkflowTests
         await db.SaveChangesAsync();
 
         // Seed LOG-37 route & handling tariffs.
+        var vnTodayStart = new DateTimeOffset(
+            now.ToOffset(TimeSpan.FromHours(7)).Date,
+            TimeSpan.FromHours(7)).ToUniversalTime();
         RouteTariffBand[] bands =
         [
             new(10, 200_000m),
@@ -266,7 +269,7 @@ public sealed class FastTrackOrderWorkflowTests
             new(100, 900_000m)
         ];
         await services.Pricing.AddAsync(
-            new RouteTariffInput(vt.Id, now.AddHours(-1), bands, 30_000m) { OperationId = Guid.NewGuid() },
+            new RouteTariffInput(vt.Id, vnTodayStart, bands, 30_000m) { OperationId = Guid.NewGuid() },
             admin.Id,
             default);
         HandlingTariffBand[] handlingBands =
@@ -276,7 +279,7 @@ public sealed class FastTrackOrderWorkflowTests
             new(1000, 150_000m)
         ];
         await new HandlingPricingService(db, clock).AddAsync(
-            new HandlingTariffInput(now.AddHours(-1), handlingBands) { OperationId = Guid.NewGuid() },
+            new HandlingTariffInput(vnTodayStart, handlingBands) { OperationId = Guid.NewGuid() },
             admin.Id,
             default);
 

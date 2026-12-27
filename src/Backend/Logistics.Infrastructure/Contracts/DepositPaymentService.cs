@@ -8,6 +8,7 @@ using Logistics.Domain.Enums;
 using Logistics.Infrastructure.Notifications;
 using Logistics.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Logistics.Infrastructure.Contracts;
@@ -18,7 +19,9 @@ public sealed class DepositPaymentService(
     VnPayQueryClient query,
     IOptions<VnPayOptions> settings,
     TimeProvider clock,
-    INotificationWriter? notifications = null) : IDepositPaymentService
+    INotificationWriter? notifications = null,
+    DepositRecoveryCursor? recoveryCursor = null,
+    ILogger<DepositPaymentService>? logger = null) : IDepositPaymentService
 {
     private VnPayOptions Ready()
     {
@@ -247,38 +250,126 @@ public sealed class DepositPaymentService(
 
     public async Task<int> ExpireDueAsync(CancellationToken ct)
     {
+        var now = clock.GetUtcNow();
         // Resolve ambiguous in-time attempts before considering expiry. QueryDR runs
         // without a database transaction; unresolved attempts stay pending.
         if (settings.Value.IsReady)
         {
-            var unresolved = await db.PaymentTransactions.AsNoTracking().Where(p => p.Purpose == PaymentPurpose.Deposit
-                    && p.Status == PaymentStatus.Pending && p.GatewayExpiresAt <= clock.GetUtcNow() && p.ContractId != null)
-                .Select(p => p.ContractId!.Value).Distinct().Take(20).ToListAsync(ct);
-            foreach (var contractId in unresolved)
+            var cursor = recoveryCursor ?? new DepositRecoveryCursor();
+            var snapshot = cursor.Snapshot();
+            var unresolved = await LoadUnresolvedBatchAsync(now, snapshot.LastExpiresAt, snapshot.LastContractId, ct);
+            if (unresolved.Count == 0 && snapshot.LastExpiresAt.HasValue)
             {
-                try { await CheckResultAsync(contractId, ct); }
-                catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
-                { db.ChangeTracker.Clear(); /* Keep pending for next recovery attempt. */ }
+                cursor.Reset();
+                unresolved = await LoadUnresolvedBatchAsync(now, null, 0, ct);
+            }
+
+            foreach (var item in unresolved)
+            {
+                try
+                {
+                    await CheckResultAsync(item.ContractId, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    db.ChangeTracker.Clear();
+                    logger?.LogWarning(
+                        "Deposit QueryDR recovery deferred for contract {ContractId} ({ErrorType}).",
+                        item.ContractId,
+                        e.GetType().Name);
+                }
+                finally
+                {
+                    if (!ct.IsCancellationRequested)
+                    {
+                        cursor.Advance(item.EarliestExpiresAt, item.ContractId);
+                    }
+                }
+            }
+
+            if (unresolved.Count < 20)
+            {
+                cursor.Reset();
             }
         }
-        var due = await db.Contracts.AsNoTracking().Where(c => c.Status == ContractStatus.Active
-                && c.DepositDueAt != null && c.DepositDueAt <= clock.GetUtcNow())
-            .Select(c => c.Id).Take(50).ToListAsync(ct);
+
+        var due = await db.Contracts.AsNoTracking()
+            .Where(c => c.Status == ContractStatus.Active
+                && c.DepositDueAt != null
+                && c.DepositDueAt <= now
+                && !db.PaymentTransactions.Any(p =>
+                    p.ContractId == c.Id
+                    && p.Purpose == PaymentPurpose.Deposit
+                    && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Success)))
+            .OrderBy(c => c.DepositDueAt)
+            .ThenBy(c => c.Id)
+            .Select(c => c.Id)
+            .Take(50)
+            .ToListAsync(ct);
+
         var expired = 0;
         foreach (var id in due)
         {
-            var requestId = await db.Contracts.AsNoTracking().Where(c => c.Id == id).Select(c => c.RequestId).SingleAsync(ct);
+            var requestId = await db.Contracts.AsNoTracking()
+                .Where(c => c.Id == id)
+                .Select(c => c.RequestId)
+                .SingleAsync(ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM public.transport_requests WHERE request_id={requestId} FOR UPDATE", ct);
             var c = await db.Contracts.FromSqlInterpolated(
                 $"SELECT * FROM public.contracts WHERE contract_id={id} FOR UPDATE").SingleAsync(ct);
-            if (c.Status == ContractStatus.Active && c.DepositDueAt <= clock.GetUtcNow()
-                && !await db.PaymentTransactions.AnyAsync(p => p.ContractId == id && p.Purpose == PaymentPurpose.Deposit
+            if (c.Status == ContractStatus.Active
+                && c.DepositDueAt <= clock.GetUtcNow()
+                && !await db.PaymentTransactions.AnyAsync(p => p.ContractId == id
+                    && p.Purpose == PaymentPurpose.Deposit
                     && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Success), ct))
-            { c.Status = ContractStatus.ExpiredUnpaidDeposit; await db.SaveChangesAsync(ct); expired++; }
+            {
+                c.Status = ContractStatus.ExpiredUnpaidDeposit;
+                await db.SaveChangesAsync(ct);
+                expired++;
+            }
             await tx.CommitAsync(ct);
         }
         return expired;
+    }
+
+    private async Task<List<(long ContractId, DateTimeOffset EarliestExpiresAt)>> LoadUnresolvedBatchAsync(
+        DateTimeOffset now,
+        DateTimeOffset? afterExpiresAt,
+        long afterContractId,
+        CancellationToken ct)
+    {
+        var grouped = db.PaymentTransactions.AsNoTracking()
+            .Where(p => p.Purpose == PaymentPurpose.Deposit
+                && p.Status == PaymentStatus.Pending
+                && p.GatewayExpiresAt != null
+                && p.GatewayExpiresAt <= now
+                && p.ContractId != null)
+            .GroupBy(p => p.ContractId!.Value)
+            .Select(g => new
+            {
+                ContractId = g.Key,
+                EarliestExpiresAt = g.Min(p => p.GatewayExpiresAt!.Value)
+            });
+
+        if (afterExpiresAt is { } cursorTime)
+        {
+            grouped = grouped.Where(x =>
+                x.EarliestExpiresAt > cursorTime
+                || (x.EarliestExpiresAt == cursorTime && x.ContractId > afterContractId));
+        }
+
+        var rows = await grouped
+            .OrderBy(x => x.EarliestExpiresAt)
+            .ThenBy(x => x.ContractId)
+            .Take(20)
+            .ToListAsync(ct);
+
+        return rows.Select(x => (x.ContractId, x.EarliestExpiresAt)).ToList();
     }
 }

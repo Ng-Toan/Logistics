@@ -15,6 +15,7 @@ public partial class DriverView : UserControl
     private readonly IDriverApiClient _api;
     private readonly ObservableCollection<DriverListItemResponse> _drivers = [];
     private bool _loading;
+    private bool _outcomeUnknown;
     private string _appliedSearch="";
 
     public DriverView() : this(App.Services.GetRequiredService<IDriverApiClient>()) { }
@@ -57,6 +58,7 @@ public partial class DriverView : UserControl
             var result = await _api.GetDriversAsync();
             _drivers.Clear();
             foreach (var row in result.OrderByDescending(d=>d.Id)) _drivers.Add(row);
+            _outcomeUnknown = false;
             ApplyFilters(true);
         }
         catch (Exception ex) { ShowError(ex); StatusText.Text = "Không tải được dữ liệu"; }
@@ -96,9 +98,10 @@ public partial class DriverView : UserControl
         if (DriverGrid is null || EditDriverButton is null
             || AccountButton is null || CreateDriverButton is null || ReloadDriverButton is null) return;
         var item = DriverGrid.SelectedItem as DriverListItemResponse;
-        CreateDriverButton.IsEnabled = ReloadDriverButton.IsEnabled = DriverGrid.IsEnabled = !_loading;
-        SearchDriverButton.IsEnabled=!_loading&&!string.IsNullOrWhiteSpace(SearchBox.Text);
-        EditDriverButton.IsEnabled = AccountButton.IsEnabled = !_loading && item is not null;
+        ReloadDriverButton.IsEnabled = DriverGrid.IsEnabled = !_loading;
+        CreateDriverButton.IsEnabled = !_loading && !_outcomeUnknown;
+        SearchDriverButton.IsEnabled = !_loading && !string.IsNullOrWhiteSpace(SearchBox.Text);
+        EditDriverButton.IsEnabled = AccountButton.IsEnabled = !_loading && !_outcomeUnknown && item is not null;
         AccountButton.Content = item?.AccountStatus == "LOCKED" ? "Mở khóa tài khoản" : "Khóa tài khoản";
     }
 
@@ -124,68 +127,164 @@ public partial class DriverView : UserControl
 
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
+        if (_loading || _outcomeUnknown) return;
+        _loading = true;
+        UpdateActions();
+        DriverCreatedResponse? created = null;
         try
         {
             var types = await _api.GetVehicleTypesAsync();
-            var editor = new DriverEditorWindow(types, null) { Owner = Window.GetWindow(this) };
-            if (editor.ShowDialog() != true) return;
-            var created = await _api.CreateAsync(editor.CreateRequest!);
-            var credentials = new DriverCredentialsWindow(
-                created.Driver.DriverCode,
-                created.Driver.Username,
-                editor.TemporaryPassword,
-                header: "Tạo tài khoản thành công",
-                description: "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực theo cấu hình hệ thống tại lúc cấp.",
-                title: "Driver được tạo")
+            var editor = new DriverEditorWindow(types, null, submitAsync: async win =>
             {
-                Owner = Window.GetWindow(this)
-            };
-            credentials.ShowDialog();
-            await ReloadAsync();
+                created = await _api.CreateAsync(win.CreateRequest!);
+                return true;
+            }) { Owner = Window.GetWindow(this) };
+            var saved = editor.ShowDialog() == true;
+            if (!saved)
+            {
+                if (editor.OutcomeUnknown)
+                {
+                    MarkOutcomeUnknown("Chưa rõ kết quả tạo tài xế. Hãy bấm Làm mới để đối chiếu danh sách.");
+                }
+                return;
+            }
+            if (created is not null)
+            {
+                var credentials = new DriverCredentialsWindow(
+                    created.Driver.DriverCode,
+                    created.Driver.Username,
+                    editor.TemporaryPassword,
+                    header: "Tạo tài khoản thành công",
+                    description: "Gửi thông tin đăng nhập cho Driver qua kênh ngoài. Mật khẩu tạm có hiệu lực theo cấu hình hệ thống tại lúc cấp.",
+                    title: "Driver được tạo")
+                {
+                    Owner = Window.GetWindow(this)
+                };
+                credentials.ShowDialog();
+            }
         }
         catch (Exception ex) { ShowError(ex); }
+        finally { _loading = false; UpdateActions(); }
+        if (created is not null)
+        {
+            await ReloadAsync();
+        }
     }
 
     private async void Edit_Click(object sender, RoutedEventArgs e)
     {
         var item = (sender as FrameworkElement)?.Tag as DriverListItemResponse ?? DriverGrid.SelectedItem as DriverListItemResponse;
-        if (_loading || item is null) return;
+        if (_loading || _outcomeUnknown || item is null) return;
+        _loading = true;
+        UpdateActions();
+        var updated = false;
         try
         {
             var types = await _api.GetVehicleTypesAsync();
             var current = await _api.GetDriverAsync(item.Id);
-            var editor = new DriverEditorWindow(types, current) { Owner = Window.GetWindow(this) };
-            if (editor.ShowDialog() != true) return;
-            await _api.UpdateAsync(item.Id, editor.UpdateRequest!);
-            await ReloadAsync();
+            var editor = new DriverEditorWindow(types, current, submitAsync: async win =>
+            {
+                await _api.UpdateAsync(item.Id, win.UpdateRequest!);
+                return true;
+            }) { Owner = Window.GetWindow(this) };
+            updated = editor.ShowDialog() == true;
+            if (!updated && editor.OutcomeUnknown)
+            {
+                MarkOutcomeUnknown("Chưa rõ kết quả cập nhật tài xế. Hãy bấm Làm mới để đối chiếu danh sách.");
+            }
         }
         catch (Exception ex) { ShowError(ex); }
+        finally { _loading = false; UpdateActions(); }
+        if (updated)
+        {
+            await ReloadAsync();
+        }
     }
 
     private async void Account_Click(object sender, RoutedEventArgs e)
     {
         var item = (sender as FrameworkElement)?.Tag as DriverListItemResponse ?? DriverGrid.SelectedItem as DriverListItemResponse;
-        if (_loading || item is null) return;
+        if (_loading || _outcomeUnknown || item is null) return;
         if (item.AccountStatus == "ACTIVE")
         {
-            var reason = AskReason($"Lý do khóa tài khoản {item.Username}");
-            if (reason is null) return;
-            try { await _api.LockAsync(item.Id, new LockDriverAccountRequest { Reason = reason }); await ReloadAsync(); }
-            catch (Exception ex) { ShowError(ex); }
+            var dialog = new DriverActionReasonDialog(
+                $"Lý do khóa tài khoản {item.Username}",
+                onSubmit: async reason =>
+                {
+                    try
+                    {
+                        await _api.LockAsync(item.Id, new LockDriverAccountRequest { Reason = reason });
+                        return ModalSubmitResult.Success();
+                    }
+                    catch (AuthenticationApiException ex) when (ex.OutcomeUnknown)
+                    {
+                        return ModalSubmitResult.UncertainResult(
+                            UserFacingError.Format(ex, "Chưa xác định được kết quả khóa tài khoản. Hãy bấm Làm mới để đối chiếu."));
+                    }
+                    catch (AuthenticationApiException ex)
+                    {
+                        return ModalSubmitResult.Rejected(
+                            UserFacingError.Format(ex, "Không thể khóa tài khoản."));
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        return ModalSubmitResult.UncertainResult(
+                            UserFacingError.Format(ex, "Chưa xác định được kết quả khóa tài khoản. Hãy bấm Làm mới để đối chiếu."));
+                    }
+                })
+            {
+                Owner = Window.GetWindow(this)
+            };
+
+            if (dialog.ShowDialog() == true)
+            {
+                await ReloadAsync();
+            }
+            else if (dialog.OutcomeUnknown)
+            {
+                MarkOutcomeUnknown("Chưa xác định được kết quả khóa tài khoản. Hãy bấm Làm mới để đối chiếu.");
+            }
             return;
         }
 
-        var unlockReason = AskReason($"Lý do mở khóa tài khoản {item.Username} và cấp mật khẩu tạm mới");
-        if (unlockReason is null) return;
-        try
+        DriverAccountActionResponse? unlockResult = null;
+        var unlockDialog = new DriverActionReasonDialog(
+            $"Lý do mở khóa tài khoản {item.Username} và cấp mật khẩu tạm mới",
+            onSubmit: async reason =>
+            {
+                try
+                {
+                    unlockResult = await _api.UnlockAsync(item.Id, new UnlockDriverAccountRequest { Reason = reason });
+                    return ModalSubmitResult.Success();
+                }
+                catch (AuthenticationApiException ex) when (ex.OutcomeUnknown)
+                {
+                    return ModalSubmitResult.UncertainResult(
+                        UserFacingError.Format(ex, "Chưa xác định được kết quả mở khóa tài khoản. Hãy bấm Làm mới để đối chiếu."));
+                }
+                catch (AuthenticationApiException ex)
+                {
+                    return ModalSubmitResult.Rejected(
+                        UserFacingError.Format(ex, "Không thể mở khóa tài khoản."));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    return ModalSubmitResult.UncertainResult(
+                        UserFacingError.Format(ex, "Chưa xác định được kết quả mở khóa tài khoản. Hãy bấm Làm mới để đối chiếu."));
+                }
+            })
         {
-            var result = await _api.UnlockAsync(item.Id, new UnlockDriverAccountRequest { Reason = unlockReason });
-            if (result.NewTemporaryPassword is not null)
+            Owner = Window.GetWindow(this)
+        };
+
+        if (unlockDialog.ShowDialog() == true)
+        {
+            if (unlockResult?.NewTemporaryPassword is not null)
             {
                 var credentials = new DriverCredentialsWindow(
-                    result.Driver.DriverCode,
-                    result.Driver.Username,
-                    result.NewTemporaryPassword,
+                    unlockResult.Driver.DriverCode,
+                    unlockResult.Driver.Username,
+                    unlockResult.NewTemporaryPassword,
                     header: "Đã mở khóa tài khoản",
                     description: "Gửi mật khẩu tạm mới cho Driver qua kênh ngoài. Mật khẩu có hiệu lực theo cấu hình hệ thống tại lúc cấp.",
                     title: "Mật khẩu tạm mới")
@@ -194,16 +293,25 @@ public partial class DriverView : UserControl
                 };
                 credentials.ShowDialog();
             }
+
             await ReloadAsync();
         }
-        catch (Exception ex) { ShowError(ex); }
+        else if (unlockDialog.OutcomeUnknown)
+        {
+            MarkOutcomeUnknown("Chưa xác định được kết quả mở khóa tài khoản. Hãy bấm Làm mới để đối chiếu.");
+        }
     }
 
-    private string? AskReason(string title)
+    private void MarkOutcomeUnknown(string message)
     {
-        var dialog = new DriverActionReasonDialog(title) { Owner = Window.GetWindow(this) };
-        return dialog.ShowDialog() == true ? dialog.Reason : null;
+        _outcomeUnknown = true;
+        StatusText.Text = message;
+        UpdateActions();
     }
 
-    private static void ShowError(Exception ex) => MessageBox.Show(ex.Message, "Không thể hoàn tất thao tác", MessageBoxButton.OK, MessageBoxImage.Warning);
+    private static void ShowError(Exception ex) => MessageBox.Show(
+        UserFacingError.Format(ex, "Không thể hoàn tất thao tác."),
+        "Không thể hoàn tất thao tác",
+        MessageBoxButton.OK,
+        MessageBoxImage.Warning);
 }

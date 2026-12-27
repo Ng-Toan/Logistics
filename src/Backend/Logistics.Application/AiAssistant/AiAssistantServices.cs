@@ -40,6 +40,8 @@ public sealed class AiAssistantOptions
 }
 
 public sealed record AiToolDefinition(string Name, string Description, JsonElement Schema);
+// Backend state used for tool availability, separate from optional provider diagnostics.
+public sealed record AiToolContext(bool SelectedCustomer, bool PreparedProposal, bool HasProposal, bool ExistingRequest);
 public sealed record AiModelReply(JsonObject Content, int? InputTokens, int? OutputTokens);
 public sealed record AiInvocation(string Kind, string Name, string Outcome, long DurationMs, int? InputTokens = null, int? OutputTokens = null,
     long? RequestId = null, long? RequestVersion = null, Guid? TurnId = null, Guid? CallId = null, int? CallOrdinal = null,

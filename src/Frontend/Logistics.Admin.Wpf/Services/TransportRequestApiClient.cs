@@ -195,7 +195,8 @@ internal sealed class TransportRequestApiClient(
         }
 
         using var request = new HttpRequestMessage(method, path);
-        if (reviewWrite) request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        var isWrite = (reviewWrite || method != HttpMethod.Get) && !importRead;
+        if (isWrite) request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
         if (!string.IsNullOrWhiteSpace(idempotencyKey)) request.Headers.Add("Idempotency-Key", idempotencyKey);
 
         request.Headers.Authorization =
@@ -271,7 +272,7 @@ internal sealed class TransportRequestApiClient(
 
                 IReadOnlyDictionary<string, string[]>? fieldErrors = null;
                 string? code = null;
-                bool unknown = reviewWrite && (int)response.StatusCode >= 500;
+                bool unknown = isWrite && (int)response.StatusCode >= 500;
                 IReadOnlyList<TransportRequestReviewWarning> warnings=[];
                 try
                 {
@@ -306,7 +307,7 @@ internal sealed class TransportRequestApiClient(
                 JsonOptions,
                 cancellationToken)
                 ?? throw new AuthenticationApiException(
-                    "API trả về dữ liệu rỗng hoặc không hợp lệ.") { OutcomeUnknown=reviewWrite };
+                    "API trả về dữ liệu rỗng hoặc không hợp lệ.") { OutcomeUnknown=isWrite };
         }
         catch (AuthenticationRefreshException) when (importRead)
         {
@@ -317,19 +318,19 @@ internal sealed class TransportRequestApiClient(
         {
             throw new AuthenticationApiException(
                 importRead ? "Đọc Excel quá thời gian chờ. Bạn có thể chọn file và thử lại."
-                    : "Máy chủ phản hồi quá lâu. Nếu vừa lưu, hãy kiểm tra lại danh sách hoặc chi tiết trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
+                    : "Máy chủ phản hồi quá lâu. Nếu vừa lưu, hãy kiểm tra lại danh sách hoặc chi tiết trước khi gửi lại.") { OutcomeUnknown=isWrite };
         }
         catch (HttpRequestException)
         {
             throw new AuthenticationApiException(
                 importRead ? "Không kết nối được API để đọc Excel. Kiểm tra kết nối và thử lại."
-                    : "Không nhận được kết quả từ API Logistics. Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
+                    : "Không nhận được kết quả từ API Logistics. Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=isWrite };
         }
         catch (JsonException)
         {
             throw new AuthenticationApiException(
                 importRead ? "Kết quả đọc Excel từ API không hợp lệ. Vui lòng thử lại."
-                    : "Không đọc được dữ liệu API trả về. Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=reviewWrite };
+                    : "Không đọc được dữ liệu API trả về. Nếu vừa lưu, hãy kiểm tra lại dữ liệu trước khi gửi lại.") { OutcomeUnknown=isWrite };
         }
     }
 }

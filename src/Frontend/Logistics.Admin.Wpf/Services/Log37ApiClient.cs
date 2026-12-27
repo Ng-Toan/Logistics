@@ -27,20 +27,23 @@ internal sealed class Log37ApiClient(HttpClient http, IAuthenticationSession ses
     private async Task<T> Send<T>(HttpMethod method, string uri, object? input = null)
     {
         if (string.IsNullOrWhiteSpace(session.AccessToken))
+        {
             throw new AuthenticationApiException("Phiên đăng nhập hết hạn. Vui lòng đăng nhập lại.");
+        }
+
         using var request = new HttpRequestMessage(method, uri);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
         if (input is not null)
         {
             request.Content = JsonContent.Create(input, input.GetType());
-            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
         }
-        using var response = await http.SendAsync(request);
-        if (!response.IsSuccessStatusCode)
-        {
-            var problem = await ApiProblemDetails.ReadAsync(response, default);
-            throw new AuthenticationApiException(problem.FirstValidationError ?? problem.Detail ?? "Không xử lý được yêu cầu.", response.StatusCode);
-        }
-        return await response.Content.ReadFromJsonAsync<T>() ?? throw new AuthenticationApiException("API không trả về dữ liệu.");
+
+        return await ApiWriteTransport.SendJsonAsync<T>(
+            http,
+            request,
+            jsonOptions: null,
+            readFallback: "Không tải được dữ liệu bảng lương hoặc biểu giá. Vui lòng thử lại.",
+            writeFallback: "Không xử lý được yêu cầu.",
+            uncertainMessage: "Chưa xác định được kết quả lưu. Hãy bấm Tải lại để kiểm tra chi tiết trước khi thực hiện tiếp.");
     }
 }

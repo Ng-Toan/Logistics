@@ -16,10 +16,11 @@ internal sealed partial class AiAssistantService
         var draft = purpose is "SelectForDraft" or "ChangeDraftCustomer";
         if (draft && c.RequestId is not null)
             return AiJson.Element(new { error = "ReadOnlyContext", guidance = "Hội thoại này phân tích hồ sơ đã lưu." });
-        var query = args.GetProperty("query").GetString()!.Trim(); var page = args.TryGetProperty("page", out var number) ? number.GetInt32() : 1;
-        var matches = await db.Customers.AsNoTracking().Where(x => x.CustomerCode.Contains(query) || x.CustomerName.Contains(query))
-            .OrderBy(x => x.CustomerCode).Skip((page - 1) * 10).Take(11)
-            .Select(x => new AiCustomerOption(x.Id, x.CustomerCode, x.CustomerName, x.Type.ToString(), x.IsActive && x.EmailVerifiedAt != null)).ToArrayAsync(ct);
+        var query = args.GetProperty("query").GetString()!.Trim();
+        var page = args.TryGetProperty("page", out var number) ? number.GetInt32() : 1;
+        var matches = await QueryCustomerSearchPage(query, page)
+            .Select(x => new AiCustomerOption(x.Id, x.CustomerCode, x.CustomerName, x.Type.ToString(), x.IsActive && x.EmailVerifiedAt != null))
+            .ToArrayAsync(ct);
         var proposal = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(p => p.ConversationId == c.Id, ct);
         if (draft && proposal?.Status == "Created")
             return AiJson.Element(new { error = "ProposalAlreadyCreated", guidance = "Mở cuộc trao đổi mới nếu cần soạn đề xuất khác." });
@@ -33,10 +34,20 @@ internal sealed partial class AiAssistantService
         var readOnlyLookup = purpose == "Lookup" || (purpose == "ClarifyLookup" && matches.Length == 1);
         if (readOnlyLookup && matches.Length == 1 && workflow.ViewedCustomerId != matches[0].Id)
         {
-            await using var viewTx = await db.Database.BeginTransactionAsync(ct);
-            var current = await LockAsync(c.Id, ct); await RequireLeaseAsync(c.Id, lease, ct);
-            current.Workflow = AiJson.Write(AiWorkflow.Read(current.Workflow) with { ViewedCustomerId = matches[0].Id });
-            await db.SaveChangesAsync(ct); await viewTx.CommitAsync(ct);
+            try
+            {
+                await using var viewTx = await db.Database.BeginTransactionAsync(ct);
+                var current = await LockAsync(c.Id, ct);
+                await RequireLeaseAsync(c.Id, lease, ct);
+                current.Workflow = AiJson.Write(AiWorkflow.Read(current.Workflow) with { ViewedCustomerId = matches[0].Id });
+                await db.SaveChangesAsync(ct);
+                await viewTx.CommitAsync(ct);
+            }
+            catch
+            {
+                db.ChangeTracker.Clear();
+                throw;
+            }
         }
         if (readOnlyLookup || matches.Length == 0)
         {
@@ -45,20 +56,29 @@ internal sealed partial class AiAssistantService
             return AiJson.Element(new { customers = matches.Take(10), hasMore = matches.Length > 10, details,
                 guidance = "Kết quả tra cứu không thay đổi khách của đề xuất." });
         }
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        c = await LockAsync(c.Id, ct); await RequireLeaseAsync(c.Id, lease, ct);
         var cardPurpose = draft ? "Draft" : "Lookup";
-        var old = await db.Set<AiConversationCard>().Where(k => k.ConversationId == c.Id && k.Kind == "CustomerChoice" && k.Status == "Pending").ToArrayAsync(ct);
-        var same = old.FirstOrDefault(k => k.ProposalVersion == (draft ? proposal?.Version : null) &&
-            AiJson.Read<AiCardPayload>(k.Payload).Purpose == cardPurpose &&
-            AiJson.Write(AiJson.Read<AiCardPayload>(k.Payload).Customers) == AiJson.Write(matches.Take(10).ToArray()));
-        if (same is null)
+        try
         {
-            foreach (var card in old.Where(k => AiJson.Read<AiCardPayload>(k.Payload).Purpose == cardPurpose)) card.Status = "Invalidated";
-            await AddCardAsync(c.Id, lease, "CustomerChoice", new(Customers: matches.Take(10).ToArray(), Purpose: cardPurpose), draft ? proposal : null, ct);
-            await db.SaveChangesAsync(ct);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            c = await LockAsync(c.Id, ct);
+            await RequireLeaseAsync(c.Id, lease, ct);
+            var old = await db.Set<AiConversationCard>().Where(k => k.ConversationId == c.Id && k.Kind == "CustomerChoice" && k.Status == "Pending").ToArrayAsync(ct);
+            var same = old.FirstOrDefault(k => k.ProposalVersion == (draft ? proposal?.Version : null) &&
+                AiJson.Read<AiCardPayload>(k.Payload).Purpose == cardPurpose &&
+                AiJson.Write(AiJson.Read<AiCardPayload>(k.Payload).Customers) == AiJson.Write(matches.Take(10).ToArray()));
+            if (same is null)
+            {
+                foreach (var card in old.Where(k => AiJson.Read<AiCardPayload>(k.Payload).Purpose == cardPurpose)) card.Status = "Invalidated";
+                await AddCardAsync(c.Id, lease, "CustomerChoice", new(Customers: matches.Take(10).ToArray(), Purpose: cardPurpose), draft ? proposal : null, ct);
+                await db.SaveChangesAsync(ct);
+            }
+            await tx.CommitAsync(ct);
         }
-        await tx.CommitAsync(ct);
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
         return AiJson.Element(new { customers = matches.Take(10), hasMore = matches.Length > 10, purpose = cardPurpose,
             interaction = new { state = "AwaitingCustomer", purpose = cardPurpose } });
     }
@@ -88,8 +108,9 @@ internal sealed partial class AiAssistantService
             var query = term.GetString()!.Trim();
             var page = args.TryGetProperty("page", out var number) && number.ValueKind == JsonValueKind.Number &&
                 number.TryGetInt32(out var pageValue) && pageValue is >= 1 and <= 100 ? pageValue : 1;
-            search = await db.Customers.AsNoTracking().Where(x => x.CustomerCode.Contains(query) || x.CustomerName.Contains(query))
-                .OrderBy(x => x.CustomerCode).Skip((page - 1) * 10).Take(11).Select(x => new { x.Id, x.RowVersion, x.IsActive, x.EmailVerifiedAt }).ToArrayAsync(ct);
+            search = await QueryCustomerSearchPage(query, page)
+                .Select(x => new { x.Id, x.RowVersion, x.IsActive, x.EmailVerifiedAt })
+                .ToArrayAsync(ct);
         }
         // Validate live receipts if present; only a validity flag enters the keyed fingerprint.
         var receiptsValid = true;
@@ -100,5 +121,23 @@ internal sealed partial class AiAssistantService
             planBasis = name == "analyze_transport" && args.ValueKind == JsonValueKind.Object && args.TryGetProperty("action", out var action)
                 && action.ValueKind == JsonValueKind.String && action.GetString() == "Review" ? p?.Plan : null,
             customerState, search, receiptsValid });
+    }
+
+    private IQueryable<Customer> QueryCustomerSearchPage(string query, int page)
+    {
+        var text = query.Trim().ToLowerInvariant();
+        var source = db.Customers.AsNoTracking();
+        var filtered = db.Database.IsNpgsql()
+            ? source.Where(x =>
+                EF.Functions.Collate(x.CustomerCode, "pg_c_utf8").ToLower().Contains(text)
+                || EF.Functions.Collate(x.CustomerName, "pg_c_utf8").ToLower().Contains(text))
+            : source.Where(x =>
+                x.CustomerCode.ToLower().Contains(text)
+                || x.CustomerName.ToLower().Contains(text));
+
+        return filtered
+            .OrderBy(x => x.CustomerCode)
+            .Skip((page - 1) * 10)
+            .Take(11);
     }
 }

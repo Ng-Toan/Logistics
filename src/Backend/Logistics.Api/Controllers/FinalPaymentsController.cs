@@ -30,6 +30,14 @@ public sealed class FinalPaymentsController(
         if (state is not (null or "waiting" or "pending" or "paid")) return BadRequest();
         var term = string.IsNullOrWhiteSpace(search) ? null : search.Trim().ToLower();
 
+        await using var snapshot = db.Database.IsNpgsql() && db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct)
+            : null;
+        if (snapshot is not null)
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+        }
+
         var candidates = db.Contracts.AsNoTracking().Where(c => c.Request.RequestType == TransportRequestType.Normal &&
             c.Request.ParentRequestId == null && c.Request.DeletedAt == null &&
             (c.Request.Status == TransportRequestStatus.Completed || c.Request.Status == TransportRequestStatus.Closed));
@@ -39,7 +47,8 @@ public sealed class FinalPaymentsController(
                 c.Request.RequestCode.ToLower().Contains(term) || c.Request.Customer.CustomerName.ToLower().Contains(term) ||
                 c.Request.Customer.CustomerCode.ToLower().Contains(term));
         }
-        var rows = await candidates.OrderByDescending(c => c.RequestId).Select(c => new
+
+        var projectedContracts = candidates.Select(c => new
         {
             c.RequestId,
             c.Id,
@@ -51,7 +60,15 @@ public sealed class FinalPaymentsController(
                 (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Expired)),
             Paid = db.PaymentTransactions.Any(p => p.ContractId == c.Id && p.Purpose == PaymentPurpose.FinalPayment &&
                 p.Status == PaymentStatus.Success)
-        }).ToListAsync(ct);
+        });
+        projectedContracts = state switch
+        {
+            "paid" => projectedContracts.Where(x => x.Paid),
+            "pending" => projectedContracts.Where(x => !x.Paid && x.Pending),
+            "waiting" => projectedContracts.Where(x => !x.Paid && !x.Pending),
+            _ => projectedContracts
+        };
+        var rows = await projectedContracts.OrderByDescending(c => c.RequestId).ToListAsync(ct);
 
         var frameworkCandidates =
             from r in db.TransportRequests.AsNoTracking()
@@ -72,7 +89,8 @@ public sealed class FinalPaymentsController(
                 x.Request.Customer.CustomerName.ToLower().Contains(term) ||
                 x.Request.Customer.CustomerCode.ToLower().Contains(term));
         }
-        var frameworkRows = await frameworkCandidates.OrderByDescending(x => x.Request.Id).Select(x => new
+
+        var projectedFrameworks = frameworkCandidates.Select(x => new
         {
             RequestId = x.Request.Id,
             AgreementId = x.Agreement.Id,
@@ -86,7 +104,15 @@ public sealed class FinalPaymentsController(
             Paid = db.PaymentTransactions.Any(p => p.RequestId == x.Request.Id && p.ContractId == null &&
                 p.Purpose == PaymentPurpose.FinalPayment &&
                 p.Status == PaymentStatus.Success)
-        }).ToListAsync(ct);
+        });
+        projectedFrameworks = state switch
+        {
+            "paid" => projectedFrameworks.Where(x => x.Paid),
+            "pending" => projectedFrameworks.Where(x => !x.Paid && x.Pending),
+            "waiting" => projectedFrameworks.Where(x => !x.Paid && !x.Pending),
+            _ => projectedFrameworks
+        };
+        var frameworkRows = await projectedFrameworks.OrderByDescending(x => x.RequestId).ToListAsync(ct);
 
         var allRequestIds = rows.Select(r => r.RequestId).Concat(frameworkRows.Select(r => r.RequestId)).Distinct().ToArray();
         var progress = new Dictionary<long, Logistics.Contracts.TransportRequests.RequestFulfillment>();
@@ -141,6 +167,11 @@ public sealed class FinalPaymentsController(
                     FrameworkAgreementNumber = (string?)row.AgreementNumber
                 }));
             }
+        }
+
+        if (snapshot is not null)
+        {
+            await snapshot.CommitAsync(ct);
         }
 
         return Ok(items.OrderByDescending(i => i.RequestId).Select(i => i.Payload).ToList());
@@ -275,7 +306,22 @@ public sealed class FinalPaymentsController(
             else if (fwEmails.Any(m => m.State == "SENDING")) fwEmailBlockedReason = "Email thanh toán đang được gửi.";
         }
         var fwCanSendEmail = evidence.CanAssessFinalCollection && fwRemaining > 0 && fwEmailBlockedReason is null;
-        var fwCanCheckVnPay = fwHistory.Any(p => p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Pending);
+        var fwHasManualSuccess = fwHistory.Any(p =>
+            p.Purpose == PaymentPurpose.FinalPayment
+            && p.Provider == "MANUAL"
+            && p.Status == PaymentStatus.Success);
+        var fwReconciledQueryDrIds = fwProviderEvents
+            .Where(e => e.Source == "QueryDR"
+                && FinalPaymentGateway.IsTerminalProviderEvidence(e.ResponseCode, e.TransactionStatus, e.ProviderCollected))
+            .Select(e => e.PaymentId)
+            .ToHashSet();
+        var fwCanCheckVnPay = fwHistory.Any(p =>
+            p.Purpose == PaymentPurpose.FinalPayment
+            && p.Provider == "VNPAY_SANDBOX"
+            && (p.Status == PaymentStatus.Pending
+                || (fwHasManualSuccess
+                    && p.Status == PaymentStatus.Expired
+                    && !fwReconciledQueryDrIds.Contains(p.Id))));
         return Ok(new
         {
             evidence,

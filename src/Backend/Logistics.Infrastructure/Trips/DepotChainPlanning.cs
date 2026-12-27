@@ -70,8 +70,56 @@ internal sealed partial class TripPlanningService
         return updates;
     }
 
-    private async Task<string> ChainBasisAsync(long driver, long target, CancellationToken ct)
+    private async Task<string> ChainBasisAsync(long driver, long target, CancellationToken ct, CandidateBatchInput? batch = null)
     {
+        if (batch is not null)
+        {
+            var batchAssignments = batch.DriverAssignmentsByDriverId.TryGetValue(driver, out var loadedAssignments)
+                ? loadedAssignments
+                : [];
+            var batchShifts = batch.AllShiftsByDriverId.TryGetValue(driver, out var loadedShifts)
+                ? loadedShifts
+                : [];
+            var batchSources = batchAssignments
+                .Select(a => new
+                {
+                    a.Id,
+                    a.TripId,
+                    a.IsCurrent,
+                    a.StartedAt,
+                    a.EndedAt,
+                    a.ConnectionSourceTripId,
+                    a.ConnectionMode,
+                    a.Trip.RowVersion,
+                    a.Trip.PlanningBasis,
+                    a.Trip.DepotReturnStartedAt,
+                    a.Trip.DepotReturnEstimatedAt,
+                    a.Trip.DepotReturnedAt
+                })
+                .ToArray();
+            var batchShiftRows = batchShifts
+                .Select(e => new
+                {
+                    e.Id,
+                    e.StartAt,
+                    e.EndAt,
+                    e.EntryType,
+                    e.ShiftType,
+                    Status = e.ScheduleStatus
+                })
+                .ToArray();
+            return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                Policy = Application.Trips.TripTimeCalculator.PolicyVersion,
+                sources = batchSources,
+                shifts = batchShiftRows,
+                Depot.Verified,
+                Depot.Latitude,
+                Depot.Longitude,
+                Depot.VerificationSource
+            })));
+        }
+
         var sources = await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driver && a.TripId != target)
             .OrderBy(a => a.Id).Select(a => new { a.Id, a.TripId, a.IsCurrent, a.StartedAt, a.EndedAt,
                 a.ConnectionSourceTripId, a.ConnectionMode, a.Trip.RowVersion, a.Trip.PlanningBasis,

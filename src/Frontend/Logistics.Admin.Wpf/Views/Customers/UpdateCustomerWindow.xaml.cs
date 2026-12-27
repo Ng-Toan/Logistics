@@ -15,6 +15,7 @@ public partial class UpdateCustomerWindow : Window
     private readonly CustomerResponse _originalCustomer;
     private bool _isSaving;
 
+    public bool OutcomeUnknown { get; private set; }
     public CustomerResponse? UpdatedCustomer { get; private set; }
 
     public UpdateCustomerWindow(CustomerResponse customer) : this(customer, App.Services.GetRequiredService<ICustomerApiClient>()) { }
@@ -87,7 +88,7 @@ public partial class UpdateCustomerWindow : Window
         object sender,
         RoutedEventArgs e)
     {
-        if (_isSaving)
+        if (_isSaving || OutcomeUnknown)
         {
             return;
         }
@@ -167,22 +168,33 @@ public partial class UpdateCustomerWindow : Window
         }
         catch (InvalidOperationException exception)
         {
-            ShowError(exception.Message);
+            if (exception.Data["OutcomeUnknown"] is true)
+            {
+                OutcomeUnknown = true;
+                ShowError(exception.Message + " Hãy đóng form và làm mới danh sách để đối chiếu kết quả trước khi thử lại.");
+            }
+            else
+            {
+                ShowError(exception.Message);
+            }
         }
         catch (HttpRequestException)
         {
+            OutcomeUnknown = true;
             ShowError(
                 "Kết nối bị lỗi. Hãy đóng form và làm mới danh sách "
                 + "để kiểm tra kết quả trước khi thử lại.");
         }
         catch (OperationCanceledException)
         {
+            OutcomeUnknown = true;
             ShowError(
                 "API phản hồi quá thời gian chờ. Hãy đóng form "
                 + "và làm mới danh sách để kiểm tra kết quả.");
         }
         catch (Exception)
         {
+            OutcomeUnknown = true;
             ShowError(
                 "Không đọc được kết quả cập nhật. "
                 + "Hãy đóng form và làm mới danh sách.");
@@ -190,8 +202,8 @@ public partial class UpdateCustomerWindow : Window
         finally
         {
             _isSaving = false;
-            FormPanel.IsEnabled = true;
-            SaveButton.IsEnabled = true;
+            FormPanel.IsEnabled = !OutcomeUnknown;
+            SaveButton.IsEnabled = !OutcomeUnknown;
             CancelButton.IsEnabled = true;
             SaveButton.Content = "Lưu cập nhật";
         }

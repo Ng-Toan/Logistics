@@ -7,8 +7,11 @@ namespace Logistics.Infrastructure.Drivers;
 
 internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, TimeProvider timeProvider)
 {
-    public async Task<int> LockExpiredAccountsAsync(CancellationToken cancellationToken)
+    internal const int DefaultBatchSize = 100;
+
+    public async Task<int> LockExpiredAccountsAsync(CancellationToken cancellationToken, int batchSize = DefaultBatchSize)
     {
+        var limit = Math.Clamp(batchSize, 1, 500);
         var now = timeProvider.GetUtcNow();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var expiredAccounts = await db.Accounts
@@ -16,13 +19,28 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
                 SELECT * FROM accounts
                 WHERE role IN ('DRIVER', 'STAFF') AND must_change_password = true
                     AND temporary_password_expires_at <= {now} AND status = 'ACTIVE'
+                ORDER BY account_id
+                LIMIT {limit}
                 FOR UPDATE SKIP LOCKED
                 """)
             .ToListAsync(cancellationToken);
+        if (expiredAccounts.Count == 0)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return 0;
+        }
+
         var expiredAccountIds = expiredAccounts.Select(account => account.Id).ToArray();
         var driversByAccountId = await db.Drivers
             .Where(driver => expiredAccountIds.Contains(driver.AccountId))
             .ToDictionaryAsync(driver => driver.AccountId, cancellationToken);
+
+        await db.RefreshTokens
+            .Where(token => expiredAccountIds.Contains(token.AccountId) && token.RevokedAt == null)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(token => token.RevokedAt, now)
+                .SetProperty(token => token.RevokeReason, "Mật khẩu tạm đã hết hạn."), cancellationToken);
+
         foreach (var account in expiredAccounts)
         {
             account.Status = AccountStatus.Locked;
@@ -32,12 +50,6 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
             {
                 driver.UpdatedAt = now;
             }
-
-            await db.RefreshTokens
-                .Where(token => token.AccountId == account.Id && token.RevokedAt == null)
-                .ExecuteUpdateAsync(update => update
-                    .SetProperty(token => token.RevokedAt, now)
-                    .SetProperty(token => token.RevokeReason, "Mật khẩu tạm đã hết hạn."), cancellationToken);
 
             db.AuditLogs.Add(new AuditLog
             {
@@ -52,9 +64,9 @@ internal sealed class TemporaryPasswordExpiryService(LogisticsDbContext db, Time
             });
         }
 
-        if (expiredAccounts.Count > 0)
-            await db.SaveChangesAsync(cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
         return expiredAccounts.Count;
     }
 }

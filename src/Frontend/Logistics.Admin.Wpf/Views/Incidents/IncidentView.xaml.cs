@@ -14,6 +14,8 @@ public partial class IncidentView : UserControl
     private readonly ITripApiClient trips;
     private IReadOnlyList<IncidentRow> rows = [];
     private bool loaded;
+    private bool busy;
+    private bool outcomeUnknown;
     private readonly long? initialIncidentId;
     private readonly bool readOnly;
 
@@ -34,14 +36,19 @@ public partial class IncidentView : UserControl
 
     private async Task LoadAsync()
     {
+        if (busy) return;
+        busy = true;
+        UpdateActions();
         try
         {
             rows = (await incidents.ListAsync()).Select(item => new IncidentRow(item)).ToArray();
             loaded = true;
+            outcomeUnknown = false;
             ApplyFilter();
             if(initialIncidentId is {} selected)IncidentGrid.SelectedItem=rows.FirstOrDefault(r=>r.Item.Id==selected);
         }
         catch (Exception error) { MessageBox.Show(error.Message, "Không thể tải sự cố", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally { busy = false; UpdateActions(); }
     }
 
     private void ApplyFilter()
@@ -65,17 +72,41 @@ public partial class IncidentView : UserControl
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await LoadAsync();
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
+        if (readOnly || busy || outcomeUnknown) return;
         var dialog = new IncidentCreateWindow(incidents, trips) { Owner = Window.GetWindow(this) };
-        if (dialog.ShowDialog() == true) await LoadAsync();
+        if (dialog.ShowDialog() == true)
+        {
+            await LoadAsync();
+        }
+        else if (dialog.OutcomeUnknown)
+        {
+            MarkOutcomeUnknown("Chưa rõ kết quả tạo sự cố. Hãy bấm Làm mới để đối chiếu danh sách.");
+        }
+    }
+
+    private void UpdateActions()
+    {
+        var row = IncidentGrid.SelectedItem as IncidentRow;
+        var canMutate = !readOnly && !busy && !outcomeUnknown;
+        CreateButton.IsEnabled = canMutate;
+        AcceptButton.IsEnabled = canMutate && row?.Item.Status == "Open";
+        UpdateButton.IsEnabled = canMutate && row is not null && row.Item.Status != "Resolved";
+        ResolveButton.IsEnabled = canMutate && row?.Item.Status == "InProgress";
+        TripButton.IsEnabled = !busy && row is not null;
+        RefreshButton.IsEnabled = !busy;
+    }
+
+    private void MarkOutcomeUnknown(string message)
+    {
+        outcomeUnknown = true;
+        ResultCount.Text = message;
+        UpdateActions();
     }
 
     private void Selection_Changed(object sender, SelectionChangedEventArgs e)
     {
         var row = IncidentGrid.SelectedItem as IncidentRow;
-        AcceptButton.IsEnabled = !readOnly && row?.Item.Status == "Open";
-        UpdateButton.IsEnabled = !readOnly && row is not null && row.Item.Status != "Resolved";
-        ResolveButton.IsEnabled = !readOnly && row?.Item.Status == "InProgress";
-        TripButton.IsEnabled = row is not null;
+        UpdateActions();
         DetailText.Text = row is null ? "Chọn một sự cố để xem chi tiết." :
             $"Người tạo: {row.Item.CreatedByRole ?? "Không rõ"} · Điểm liên quan: {row.Item.StopAddress ?? "Không có"}\n" +
             $"Khả năng tiếp tục: {ContinuationLabel(row.Item.Continuation)} · Người bị thương: {InjuryLabel(row.Item.Injuries)}\nMô tả: {row.Item.Description}\n" +
@@ -123,26 +154,58 @@ public partial class IncidentView : UserControl
 
     private async void Accept_Click(object sender, RoutedEventArgs e)
     {
-        if (IncidentGrid.SelectedItem is not IncidentRow row) return;
-        try { await incidents.AcceptAsync(row.Item.Id, new(row.Item.RowVersion, null)); await LoadAsync(); }
-        catch (Exception error) { MessageBox.Show(error.Message, "Không thể tiếp nhận", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        if (readOnly || busy || outcomeUnknown || IncidentGrid.SelectedItem is not IncidentRow row) return;
+        busy = true;
+        UpdateActions();
+        var accepted = false;
+        try
+        {
+            await incidents.AcceptAsync(row.Item.Id, new(row.Item.RowVersion, null));
+            accepted = true;
+        }
+        catch (AuthenticationApiException error)
+        {
+            if (error.OutcomeUnknown) MarkOutcomeUnknown(error.Message + " Hãy bấm Làm mới để đối chiếu danh sách.");
+            MessageBox.Show(error.Message, "Không thể tiếp nhận", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
+        {
+            MarkOutcomeUnknown("Chưa xác định được kết quả tiếp nhận sự cố. Hãy bấm Làm mới để đối chiếu.");
+            MessageBox.Show(error.Message, "Không thể tiếp nhận", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { busy = false; UpdateActions(); }
+        if (accepted) await LoadAsync();
     }
 
     private async void Update_Click(object sender, RoutedEventArgs e)
     {
-        if (IncidentGrid.SelectedItem is not IncidentRow row) return;
+        if (readOnly || busy || outcomeUnknown || IncidentGrid.SelectedItem is not IncidentRow row) return;
         var requestId = Guid.NewGuid();
         var dialog = new IncidentTextWindow("Bổ sung thông tin", "Nội dung bổ sung",
             value => incidents.UpdateAsync(row.Item.Id, new(row.Item.RowVersion, value, requestId))) { Owner = Window.GetWindow(this) };
-        if (dialog.ShowDialog() == true) await LoadAsync();
+        if (dialog.ShowDialog() == true)
+        {
+            await LoadAsync();
+        }
+        else if (dialog.OutcomeUnknown)
+        {
+            MarkOutcomeUnknown("Chưa rõ kết quả bổ sung thông tin sự cố. Hãy bấm Làm mới để đối chiếu.");
+        }
     }
 
     private async void Resolve_Click(object sender, RoutedEventArgs e)
     {
-        if (IncidentGrid.SelectedItem is not IncidentRow row) return;
+        if (readOnly || busy || outcomeUnknown || IncidentGrid.SelectedItem is not IncidentRow row) return;
         var dialog = new IncidentTextWindow("Đóng sự cố", "Kết quả xử lý",
             value => incidents.ResolveAsync(row.Item.Id, new(row.Item.RowVersion, value))) { Owner = Window.GetWindow(this) };
-        if (dialog.ShowDialog() == true) await LoadAsync();
+        if (dialog.ShowDialog() == true)
+        {
+            await LoadAsync();
+        }
+        else if (dialog.OutcomeUnknown)
+        {
+            MarkOutcomeUnknown("Chưa rõ kết quả đóng sự cố. Hãy bấm Làm mới để đối chiếu.");
+        }
     }
 
     private sealed record IncidentRow(IncidentResponse Item)

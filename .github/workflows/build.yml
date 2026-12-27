@@ -50,15 +50,22 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Run Driver GPS, simulation and completion dialog regressions
+      - name: Run Driver GPS, simulation, map and notification JS regressions
         run: >-
           node --test
+          tests/Logistics.UnitTests/Geospatial/driver-auth.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-bridge.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-execution-gps.test.cjs
-          tests/Logistics.UnitTests/Geospatial/driver-settings.test.cjs
-          tests/Logistics.UnitTests/Geospatial/driver-handover-draft.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-gps-simulation.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-handover-draft.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-history.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-payroll.test.cjs
+          tests/Logistics.UnitTests/Geospatial/driver-settings.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-simulation-ui.test.cjs
           tests/Logistics.UnitTests/Geospatial/driver-ui-redesign.test.cjs
+          tests/Logistics.UnitTests/Geospatial/map-render.test.cjs
+          tests/Logistics.UnitTests/Geospatial/map-visuals.test.cjs
+          tests/Logistics.UnitTests/Notifications/driver-notifications.test.cjs
 
       - name: Upload Windows test evidence
         if: always()
@@ -102,5 +109,41 @@ jobs:
         with:
           name: log31-postgresql-results
           path: TestResults/log31
+          if-no-files-found: error
+    # GitHub tears down this job-owned service container on success or failure.
+
+  dbup-postgresql:
+    name: DbUp PostgreSQL regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: dbup_test
+          POSTGRES_PASSWORD: dbup-ci-test-only
+          POSTGRES_DB: test_dbup_ci
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --no-locale"
+        ports:
+          - "127.0.0.1:55432:5432"
+        options: >-
+          --health-cmd "pg_isready -U dbup_test -d test_dbup_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Run isolated DbUp PostgreSQL tests (no skipped regressions)
+        shell: pwsh
+        run: ./tests/Run-DbUpCi.ps1
+      - name: Upload DbUp PostgreSQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbup-postgresql-results
+          path: TestResults/dbup
           if-no-files-found: error
     # GitHub tears down this job-owned service container on success or failure.

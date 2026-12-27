@@ -25,6 +25,22 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
     private sealed record RoutePoint(long Id, int Order, string Type, string Address, decimal Latitude, decimal Longitude);
     private sealed record Receipt(long RequestId, long VehicleTypeId, decimal Meters, long TariffId, decimal Fare,
         int ExtraStops, decimal ExtraStopVnd, string RouteHash, DateTimeOffset ExpiresAt, long? HandlingTariffId = null, decimal HandlingTotal = 0, int PricingVersion = 1);
+    private sealed record StandardPreviewInput(
+        RoutePoint[] Points,
+        VehicleType Vehicle,
+        decimal TotalWeightKg,
+        string SourceHash,
+        TariffRow Tariff,
+        DateTimeOffset EvaluatedAt);
+    private sealed record FastTrackPreviewInput(
+        long AgreementId,
+        string AgreementNumber,
+        RoutePoint[] Points,
+        VehicleType Vehicle,
+        decimal TotalWeightKg,
+        string SourceHash,
+        TariffRow Tariff,
+        DateTimeOffset EvaluatedAt);
     internal sealed record Prepared(string BasisJson, List<QuotationChargeInput> Lines);
     private sealed record StoredBasis(QuotationRouteBasis Route, string RouteHash, string? SourceHash = null, bool NeedsReprice = false);
     private static readonly TimeSpan Vietnam = TimeSpan.FromHours(7);
@@ -86,29 +102,92 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
 
     public async Task<QuotationRoutePreview> PreviewAsync(long requestId, long vehicleId, CancellationToken ct)
     {
-        await using var snapshot = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct) : null;
+        // Caller-owned transaction exception: never open, commit, dispose, or mark READ ONLY the caller's transaction.
+        if (db.Database.CurrentTransaction is not null)
+        {
+            var input = await LoadStandardPreviewInputAsync(requestId, vehicleId, clock.GetUtcNow(), ct);
+            var meters = await CalculateRouteMetersAsync(input.Points, ct);
+            var handling = await HandlingAsync(requestId, ct, input.EvaluatedAt);
+            return BuildStandardPreview(requestId, input, meters, handling);
+        }
+
+        StandardPreviewInput phase1;
+        await using (var phase1Snapshot = await BeginReadOnlySnapshotAsync(ct))
+        {
+            phase1 = await LoadStandardPreviewInputAsync(requestId, vehicleId, clock.GetUtcNow(), ct);
+            if (phase1Snapshot is not null)
+            {
+                await phase1Snapshot.CommitAsync(ct);
+            }
+        }
+
+        // Execute OSRM HTTP call with zero database transactions open.
+        var routeMeters = await CalculateRouteMetersAsync(phase1.Points, ct);
+
+        await using var phase3Snapshot = await BeginReadOnlySnapshotAsync(ct);
+        var phase3 = await LoadStandardPreviewInputAsync(requestId, vehicleId, clock.GetUtcNow(), ct);
+        if (phase3.SourceHash != phase1.SourceHash
+            || phase3.Vehicle.Id != phase1.Vehicle.Id
+            || phase3.TotalWeightKg != phase1.TotalWeightKg)
+        {
+            throw new ConflictException("Dữ liệu yêu cầu đã thay đổi trong lúc tính tuyến. Vui lòng xem trước lại.");
+        }
+
+        var phase3Handling = await HandlingAsync(requestId, ct, phase3.EvaluatedAt);
+        var preview = BuildStandardPreview(requestId, phase3, routeMeters, phase3Handling);
+        if (phase3Snapshot is not null)
+        {
+            await phase3Snapshot.CommitAsync(ct);
+        }
+
+        return preview;
+    }
+
+    private QuotationRoutePreview BuildStandardPreview(
+        long requestId,
+        StandardPreviewInput input,
+        decimal meters,
+        HandlingPriceBasis handling)
+    {
+        var basis = Calculate(input.Tariff, input.Points, meters) with { Handling = handling };
+        var receipt = new Receipt(
+            requestId,
+            input.Vehicle.Id,
+            meters,
+            input.Tariff.Id,
+            basis.FareVnd,
+            basis.ExtraStops,
+            basis.ExtraStopVnd,
+            input.SourceHash,
+            input.EvaluatedAt.AddMinutes(30),
+            handling.TariffId,
+            handling.TotalVnd,
+            2);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(receipt);
+        return new(basis, Convert.ToBase64String(payload) + "." + Convert.ToBase64String(Sign(payload)));
+    }
+
+    private async Task<StandardPreviewInput> LoadStandardPreviewInputAsync(
+        long requestId,
+        long vehicleId,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
         var request = await db.TransportRequests.AsNoTracking().ForStaff(actor).SingleOrDefaultAsync(x => x.Id == requestId, ct)
             ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
         var errors = new QuotationDraftRules(clock).ValidateRequest(request);
-        if (errors.Count > 0) throw new ValidationException(errors);
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
         var points = await PointsAsync(requestId, ct);
         var vehicle = await db.VehicleTypes.AsNoTracking().SingleOrDefaultAsync(v => v.Id == vehicleId, ct)
             ?? throw new NotFoundException("Không tìm thấy nhóm xe.");
         CheckVehicle(vehicle, request.TotalWeightKg);
-        var now = clock.GetUtcNow();
         var tariff = await ActiveTariffAsync(vehicle.Id, now, ct);
-        var route = await routing.CalculateAsync(points.Select(p =>
-            new GeoCoordinate((double)p.Latitude, (double)p.Longitude)).ToArray(), ct);
-        if (!double.IsFinite(route.DistanceMeters) || route.DistanceMeters is < 0 or > 100_000_000)
-            throw new BadRequestException("Quãng đường định tuyến không hợp lệ.");
-        var meters = Math.Round((decimal)route.DistanceMeters, 3, MidpointRounding.AwayFromZero);
-        var handling = await HandlingAsync(requestId, ct);
-        var basis = Calculate(tariff, points, meters) with { Handling = handling };
         var sourceHash = await SourceHashAsync(requestId, points, ct);
-        var receipt = new Receipt(requestId, vehicle.Id, meters, tariff.Id, basis.FareVnd,
-            basis.ExtraStops, basis.ExtraStopVnd, sourceHash, now.AddMinutes(30), handling.TariffId, handling.TotalVnd, 2);
-        var payload = JsonSerializer.SerializeToUtf8Bytes(receipt);
-        return new(basis, Convert.ToBase64String(payload) + "." + Convert.ToBase64String(Sign(payload)));
+        return new StandardPreviewInput(points, vehicle, request.TotalWeightKg, sourceHash, tariff, now);
     }
 
     internal async Task<Prepared> PrepareAsync(QuotationDraftInput input, TransportRequest request, CancellationToken ct)
@@ -136,9 +215,96 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         long? vehicleTypeId,
         CancellationToken ct)
     {
-        await using var snapshot = db.Database.CurrentTransaction is null && db.Database.IsNpgsql()
-            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct)
-            : null;
+        // Caller-owned transaction exception: never open, commit, dispose, or mark READ ONLY the caller's transaction.
+        if (db.Database.CurrentTransaction is not null)
+        {
+            var input = await LoadFastTrackPreviewInputAsync(requestId, vehicleTypeId, clock.GetUtcNow(), ct);
+            var meters = await CalculateRouteMetersAsync(input.Points, ct);
+            var handling = await HandlingAsync(requestId, ct, input.EvaluatedAt);
+            return BuildFastTrackPreview(requestId, input, meters, handling);
+        }
+
+        FastTrackPreviewInput phase1;
+        await using (var phase1Snapshot = await BeginReadOnlySnapshotAsync(ct))
+        {
+            phase1 = await LoadFastTrackPreviewInputAsync(requestId, vehicleTypeId, clock.GetUtcNow(), ct);
+            if (phase1Snapshot is not null)
+            {
+                await phase1Snapshot.CommitAsync(ct);
+            }
+        }
+
+        // Execute OSRM HTTP call with zero database transactions open.
+        var routeMeters = await CalculateRouteMetersAsync(phase1.Points, ct);
+
+        await using var phase3Snapshot = await BeginReadOnlySnapshotAsync(ct);
+        var phase3 = await LoadFastTrackPreviewInputAsync(requestId, vehicleTypeId, clock.GetUtcNow(), ct);
+        if (phase3.SourceHash != phase1.SourceHash
+            || phase3.Vehicle.Id != phase1.Vehicle.Id
+            || phase3.AgreementId != phase1.AgreementId
+            || phase3.TotalWeightKg != phase1.TotalWeightKg)
+        {
+            throw new ConflictException("Dữ liệu yêu cầu đã thay đổi trong lúc tính tuyến. Vui lòng xem trước lại.");
+        }
+
+        var phase3Handling = await HandlingAsync(requestId, ct, phase3.EvaluatedAt);
+        var response = BuildFastTrackPreview(requestId, phase3, routeMeters, phase3Handling);
+        if (phase3Snapshot is not null)
+        {
+            await phase3Snapshot.CommitAsync(ct);
+        }
+
+        return response;
+    }
+
+    private Logistics.Contracts.TransportRequests.FastTrackPricingPreviewResponse BuildFastTrackPreview(
+        long requestId,
+        FastTrackPreviewInput input,
+        decimal meters,
+        HandlingPriceBasis handling)
+    {
+        var basis = Calculate(input.Tariff, input.Points, meters) with { Handling = handling };
+        var totalAmount = basis.FareVnd + (basis.ExtraStops * basis.ExtraStopVnd) + handling.TotalVnd;
+        if (!QuotationMoney.IsWholeVnd(totalAmount) || totalAmount <= 0)
+        {
+            throw new BadRequestException("Tổng cước duyệt nhanh không hợp lệ.");
+        }
+
+        var expiresAt = input.EvaluatedAt.AddMinutes(30);
+        var receipt = new Receipt(
+            requestId,
+            input.Vehicle.Id,
+            meters,
+            input.Tariff.Id,
+            basis.FareVnd,
+            basis.ExtraStops,
+            basis.ExtraStopVnd,
+            input.SourceHash,
+            expiresAt,
+            handling.TariffId,
+            handling.TotalVnd,
+            2);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(receipt);
+        var token = Convert.ToBase64String(payload) + "." + Convert.ToBase64String(Sign(payload));
+
+        return new Logistics.Contracts.TransportRequests.FastTrackPricingPreviewResponse(
+            requestId,
+            input.AgreementId,
+            input.AgreementNumber,
+            input.Vehicle.Id,
+            input.Vehicle.Name,
+            totalAmount,
+            basis,
+            token,
+            expiresAt);
+    }
+
+    private async Task<FastTrackPreviewInput> LoadFastTrackPreviewInputAsync(
+        long requestId,
+        long? vehicleTypeId,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
         var request = await db.TransportRequests.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == requestId && x.DeletedAt == null, ct)
             ?? throw new NotFoundException("Không tìm thấy yêu cầu vận chuyển.");
@@ -146,12 +312,12 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         {
             throw new ConflictException("Chỉ xem trước giá hợp đồng nguyên tắc cho yêu cầu đang chờ duyệt.");
         }
+
         if (request.FrameworkAgreementId is not { } faId)
         {
             throw new BadRequestException("Yêu cầu này không gắn hợp đồng nguyên tắc.");
         }
 
-        var now = clock.GetUtcNow();
         var agreement = await db.CustomerFrameworkAgreements.AsNoTracking()
             .SingleOrDefaultAsync(a => a.Id == faId, ct)
             ?? throw new ConflictException("Không tìm thấy hợp đồng nguyên tắc của yêu cầu.");
@@ -189,6 +355,40 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
         CheckVehicle(vehicle, request.TotalWeightKg);
 
         var tariff = await ActiveTariffAsync(vehicle.Id, now, ct);
+        var sourceHash = await SourceHashAsync(requestId, points, ct);
+        return new FastTrackPreviewInput(
+            agreement.Id,
+            agreement.AgreementNumber,
+            points,
+            vehicle,
+            request.TotalWeightKg,
+            sourceHash,
+            tariff,
+            now);
+    }
+
+    private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginReadOnlySnapshotAsync(CancellationToken ct)
+    {
+        if (!db.Database.IsNpgsql())
+        {
+            return null;
+        }
+
+        var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task<decimal> CalculateRouteMetersAsync(RoutePoint[] points, CancellationToken ct)
+    {
         var route = await routing.CalculateAsync(
             points.Select(p => new GeoCoordinate((double)p.Latitude, (double)p.Longitude)).ToArray(),
             ct);
@@ -197,43 +397,7 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
             throw new BadRequestException("Quãng đường định tuyến không hợp lệ.");
         }
 
-        var meters = Math.Round((decimal)route.DistanceMeters, 3, MidpointRounding.AwayFromZero);
-        var handling = await HandlingAsync(requestId, ct);
-        var basis = Calculate(tariff, points, meters) with { Handling = handling };
-        var totalAmount = basis.FareVnd + (basis.ExtraStops * basis.ExtraStopVnd) + handling.TotalVnd;
-        if (!QuotationMoney.IsWholeVnd(totalAmount) || totalAmount <= 0)
-        {
-            throw new BadRequestException("Tổng cước duyệt nhanh không hợp lệ.");
-        }
-
-        var expiresAt = now.AddMinutes(30);
-        var sourceHash = await SourceHashAsync(requestId, points, ct);
-        var receipt = new Receipt(
-            requestId,
-            vehicle.Id,
-            meters,
-            tariff.Id,
-            basis.FareVnd,
-            basis.ExtraStops,
-            basis.ExtraStopVnd,
-            sourceHash,
-            expiresAt,
-            handling.TariffId,
-            handling.TotalVnd,
-            2);
-        var payload = JsonSerializer.SerializeToUtf8Bytes(receipt);
-        var token = Convert.ToBase64String(payload) + "." + Convert.ToBase64String(Sign(payload));
-
-        return new Logistics.Contracts.TransportRequests.FastTrackPricingPreviewResponse(
-            requestId,
-            agreement.Id,
-            agreement.AgreementNumber,
-            vehicle.Id,
-            vehicle.Name,
-            totalAmount,
-            basis,
-            token,
-            expiresAt);
+        return Math.Round((decimal)route.DistanceMeters, 3, MidpointRounding.AwayFromZero);
     }
 
     internal async Task<(long VehicleTypeId, decimal TotalAmount, string BasisJson)> VerifyAndFreezeFastTrackAsync(
@@ -317,12 +481,18 @@ public sealed class QuotationPricingService(LogisticsDbContext db, IRoutingServi
                 l.ChargeType switch { QuotationChargeType.TripFare=>"TRIP_FARE", QuotationChargeType.ExtraStop=>"EXTRA_STOP", QuotationChargeType.SpecialHandling=>"SPECIAL_HANDLING", _=>l.ChargeType.ToString().ToUpperInvariant() },
                 (decimal?)l.Quantity,(decimal?)l.UnitPrice,l.Description)));
 
-    private async Task<HandlingPriceBasis> HandlingAsync(long requestId, CancellationToken ct)
+    private async Task<HandlingPriceBasis> HandlingAsync(
+        long requestId,
+        CancellationToken ct,
+        DateTimeOffset? evaluatedAt = null)
     {
-        var stops=await db.RequestStops.AsNoTracking().Where(s=>s.RequestId==requestId).OrderBy(s=>s.SequenceNumber).ThenBy(s=>s.Id).ToArrayAsync(ct);
-        var lots=await db.CargoLots.AsNoTracking().Where(l=>l.RequestId==requestId).OrderBy(l=>l.Id).ToArrayAsync(ct);
-        return await new HandlingPricingService(db,clock,actor).CalculateAsync(stops.Select(s=>new HandlingPoint(s.Id,s.SequenceNumber,s.StopType.ToString(),s.Address,s.HandlingProvider)).ToArray(),
-            lots.Select(l=>new HandlingLot(l.Id,l.PickupStopId,l.DeliveryStopId,l.WeightKg)).ToArray(),ct);
+        var stops = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == requestId).OrderBy(s => s.SequenceNumber).ThenBy(s => s.Id).ToArrayAsync(ct);
+        var lots = await db.CargoLots.AsNoTracking().Where(l => l.RequestId == requestId).OrderBy(l => l.Id).ToArrayAsync(ct);
+        return await new HandlingPricingService(db, clock, actor).CalculateAsync(
+            stops.Select(s => new HandlingPoint(s.Id, s.SequenceNumber, s.StopType.ToString(), s.Address, s.HandlingProvider)).ToArray(),
+            lots.Select(l => new HandlingLot(l.Id, l.PickupStopId, l.DeliveryStopId, l.WeightKg)).ToArray(),
+            ct,
+            evaluatedAt);
     }
     private async Task<string> SourceHashAsync(long requestId, RoutePoint[] points, CancellationToken ct)
     {

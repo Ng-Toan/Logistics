@@ -16,6 +16,8 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
 {
     private static readonly TimeSpan Vietnam = TimeSpan.FromHours(7);
     private sealed record StoredStatement(long Id, decimal StandardHours, string Status, string Snapshot, long Version);
+    private sealed record DriverStoredStatement(long DriverId, long Id, decimal StandardHours, string Status, string Snapshot, long Version);
+    private sealed record DriverStoredSalaryRate(long DriverId, DateOnly EffectiveMonth, decimal MonthlyVnd, decimal NightPremiumRate);
     private sealed record StoredAttendance(long EntryId, DateOnly WorkDate, long ScheduleVersion, long Version,
         DateTimeOffset? WorkStart, DateTimeOffset? WorkEnd, DateTimeOffset? PaidLeaveStart,
         DateTimeOffset? PaidLeaveEnd, string? Reason);
@@ -35,16 +37,129 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
     {
         await using var snapshot = await RequestFulfillmentService.ReadSnapshotAsync(db, ct);
         ValidateMonth(month);
-        var end = month.AddMonths(1).AddDays(-1);
-        var drivers = await db.Drivers.AsNoTracking().Where(d => (d.HiredAt == null || d.HiredAt <= end)
-            && (d.TerminatedAt == null || d.TerminatedAt >= month))
-            .OrderBy(d => d.FullName).ThenBy(d => d.Id).ToArrayAsync(ct);
-        List<DriverPayrollRow> rows = [];
+        var monthEnd = month.AddMonths(1);
+        var end = monthEnd.AddDays(-1);
+        var drivers = await db.Drivers.AsNoTracking()
+            .Where(d => (d.HiredAt == null || d.HiredAt <= end)
+                && (d.TerminatedAt == null || d.TerminatedAt >= month))
+            .OrderBy(d => d.FullName)
+            .ThenBy(d => d.Id)
+            .ToArrayAsync(ct);
+        if (drivers.Length == 0)
+        {
+            return [];
+        }
+
+        var driverIds = drivers.Select(d => d.Id).ToArray();
+        var statementsByDriverId = (await db.Database.SqlQuery<DriverStoredStatement>($"""
+            SELECT driver_id AS "DriverId", statement_id AS "Id", standard_hours AS "StandardHours",
+                   status AS "Status", snapshot::text AS "Snapshot", version AS "Version"
+            FROM public.driver_payroll_statements
+            WHERE month_start={month} AND driver_id=ANY({driverIds})
+            """).ToArrayAsync(ct))
+            .ToDictionary(
+                s => s.DriverId,
+                s => new StoredStatement(s.Id, s.StandardHours, s.Status, s.Snapshot, s.Version));
+
+        var nonFinalDrivers = drivers
+            .Where(d => !statementsByDriverId.TryGetValue(d.Id, out var st) || st.Status == "DRAFT")
+            .ToArray();
+
+        var draftDriverIds = nonFinalDrivers
+            .Where(d => statementsByDriverId.TryGetValue(d.Id, out var st) && st.Status == "DRAFT")
+            .Select(d => d.Id)
+            .ToArray();
+        var ratesByDriverId = draftDriverIds.Length == 0
+            ? Enumerable.Empty<DriverStoredSalaryRate>().ToLookup(r => r.DriverId, r => new DriverSalaryRate(r.EffectiveMonth, r.MonthlyVnd, r.NightPremiumRate))
+            : (await db.Database.SqlQuery<DriverStoredSalaryRate>($"""
+                SELECT driver_id AS "DriverId", effective_month AS "EffectiveMonth",
+                       monthly_vnd AS "MonthlyVnd", night_premium_rate AS "NightPremiumRate"
+                FROM public.driver_salary_rates
+                WHERE driver_id=ANY({draftDriverIds})
+                ORDER BY driver_id, effective_month DESC
+                """).ToArrayAsync(ct))
+                .ToLookup(r => r.DriverId, r => new DriverSalaryRate(r.EffectiveMonth, r.MonthlyVnd, r.NightPremiumRate));
+
+        var activeWindows = nonFinalDrivers
+            .Select(driver =>
+            {
+                var effectiveStart = driver.HiredAt is { } hired && hired > month ? hired : month;
+                var effectiveEnd = driver.TerminatedAt is { } endDate && endDate < monthEnd ? endDate.AddDays(1) : monthEnd;
+                return (Driver: driver, Start: effectiveStart, End: effectiveEnd);
+            })
+            .Where(w => w.End > w.Start)
+            .ToArray();
+
+        var candidatesByDriverId = new Dictionary<long, Candidate[]>();
+        var attendanceByKey = new Dictionary<(long EntryId, DateOnly WorkDate), StoredAttendance>();
+        if (activeWindows.Length > 0)
+        {
+            var activeDriverIds = activeWindows.Select(w => w.Driver.Id).ToArray();
+            var monthStartUtc = Midnight(month).ToUniversalTime();
+            var monthEndUtc = Midnight(monthEnd).ToUniversalTime();
+            var entriesByDriverId = (await db.WorkScheduleEntries.AsNoTracking()
+                .Include(e => e.WorkSchedule)
+                .Where(e => activeDriverIds.Contains(e.DriverId)
+                    && e.WorkSchedule.Status == WorkScheduleStatus.Published
+                    && e.StartAt < monthEndUtc
+                    && e.EndAt > monthStartUtc)
+                .OrderBy(e => e.StartAt)
+                .ToArrayAsync(ct))
+                .ToLookup(e => e.DriverId);
+
+            foreach (var window in activeWindows)
+            {
+                var fromUtc = Midnight(window.Start).ToUniversalTime();
+                var toUtc = Midnight(window.End).ToUniversalTime();
+                var expanded = entriesByDriverId[window.Driver.Id]
+                    .Where(e => e.StartAt < toUtc && e.EndAt > fromUtc)
+                    .SelectMany(entry => Expand(entry, window.Start, window.End))
+                    .ToArray();
+                candidatesByDriverId[window.Driver.Id] = expanded;
+            }
+
+            var allEntryIds = candidatesByDriverId.Values
+                .SelectMany(list => list)
+                .Select(c => c.EntryId)
+                .Distinct()
+                .ToArray();
+            if (allEntryIds.Length > 0)
+            {
+                attendanceByKey = (await db.Database.SqlQuery<StoredAttendance>($"""
+                    SELECT schedule_entry_id AS "EntryId", work_date AS "WorkDate", schedule_version AS "ScheduleVersion",
+                           version AS "Version", work_start AS "WorkStart", work_end AS "WorkEnd",
+                           paid_leave_start AS "PaidLeaveStart", paid_leave_end AS "PaidLeaveEnd", reason AS "Reason"
+                    FROM public.driver_attendance
+                    WHERE schedule_entry_id=ANY({allEntryIds})
+                    """).ToArrayAsync(ct))
+                    .ToDictionary(r => (r.EntryId, r.WorkDate));
+            }
+        }
+
+        var now = Now;
+        List<DriverPayrollRow> rows = new(drivers.Length);
         foreach (var driver in drivers)
         {
-            var data = await ReadMonthAsync(driver.Id, month, ct, driver);
+            var statement = statementsByDriverId.GetValueOrDefault(driver.Id);
+            MonthData data;
+            if (statement is { Status: not "DRAFT" })
+            {
+                data = new MonthData(driver, month, [], statement, [], false);
+            }
+            else
+            {
+                var rates = statement?.Status == "DRAFT"
+                    ? ratesByDriverId[driver.Id].ToArray()
+                    : [];
+                var attendanceRows = candidatesByDriverId.TryGetValue(driver.Id, out var candidates)
+                    ? BuildAttendanceRows(candidates, attendanceByKey, null, now)
+                    : [];
+                data = new MonthData(driver, month, rates, statement, attendanceRows, false);
+            }
+
             rows.Add(Header(data, ShowAmounts(data)));
         }
+
         return rows;
     }
 
@@ -366,17 +481,41 @@ public sealed class DriverPayrollService(LogisticsDbContext db, TimeProvider clo
             WHERE driver_id={driverId} AND status IN ('APPROVED','PAID')
               AND month_start BETWEEN {month.AddMonths(-1)} AND {month.AddMonths(1)}
             """).ToArrayAsync(ct);
-        var rows = candidates.Select(c =>
+        var rows = BuildAttendanceRows(candidates, byKey, protectedMonths, Now);
+        return new(driver, month, rates, statement, rows, missingWeeks);
+    }
+
+    private static PayrollAttendanceRow[] BuildAttendanceRows(
+        Candidate[] candidates,
+        Dictionary<(long EntryId, DateOnly WorkDate), StoredAttendance> byKey,
+        DateOnly[]? protectedMonths,
+        DateTimeOffset now)
+    {
+        return candidates.Select(c =>
         {
             var saved = byKey.GetValueOrDefault((c.EntryId, c.Day));
             var confirmed = saved is not null && saved.ScheduleVersion == c.ScheduleVersion;
-            var canEdit = c.To <= Now && !protectedMonths.Any(m => c.From < Midnight(m.AddMonths(1)) && c.To > Midnight(m));
-            return new PayrollAttendanceRow(c.EntryId, c.ScheduleVersion, saved?.Version, c.Day, c.Week, c.Kind,
-                c.Shift, c.From, c.To, confirmed, confirmed ? saved?.WorkStart : null, confirmed ? saved?.WorkEnd : null,
-                confirmed ? saved?.PaidLeaveStart : null, confirmed ? saved?.PaidLeaveEnd : null,
-                confirmed ? saved?.Reason : null, canEdit);
+            var canEdit = protectedMonths is not null
+                && c.To <= now
+                && !protectedMonths.Any(m => c.From < Midnight(m.AddMonths(1)) && c.To > Midnight(m));
+            return new PayrollAttendanceRow(
+                c.EntryId,
+                c.ScheduleVersion,
+                saved?.Version,
+                c.Day,
+                c.Week,
+                c.Kind,
+                c.Shift,
+                c.From,
+                c.To,
+                confirmed,
+                confirmed ? saved?.WorkStart : null,
+                confirmed ? saved?.WorkEnd : null,
+                confirmed ? saved?.PaidLeaveStart : null,
+                confirmed ? saved?.PaidLeaveEnd : null,
+                confirmed ? saved?.Reason : null,
+                canEdit);
         }).OrderBy(r => r.From).ThenBy(r => r.EntryId).ToArray();
-        return new(driver, month, rates, statement, rows, missingWeeks);
     }
 
     private static IEnumerable<Candidate> Expand(WorkScheduleEntry entry, DateOnly start, DateOnly end)

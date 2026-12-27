@@ -22,6 +22,89 @@ public sealed class DriverOverhaulPostgreSqlTests
     private static readonly DateOnly October = new(2026, 10, 1);
     private static readonly DateOnly November = new(2026, 11, 1);
 
+    internal sealed record HistoryFixtureDates(
+        DateOnly DbTodayVn,
+        DateOnly ActiveDayVn,
+        DateOnly FailedDayVn,
+        DateTimeOffset SyntheticNowUtc,
+        DateTimeOffset Day90Start,
+        DateTimeOffset Day5,
+        DateOnly[] ScheduleWeekStarts);
+
+    internal static HistoryFixtureDates ResolveHistoryFixtureDates(DateTimeOffset dbNowUtc)
+    {
+        var dbTodayVn = DateOnly.FromDateTime(dbNowUtc.ToOffset(VietnamOffset).DateTime);
+        var activeDayVn = dbTodayVn.AddDays(1);
+        if (activeDayVn.DayOfWeek == DayOfWeek.Sunday)
+        {
+            activeDayVn = activeDayVn.AddDays(1);
+        }
+
+        var failedDayVn = dbTodayVn.AddDays(-1);
+        if (failedDayVn.DayOfWeek == DayOfWeek.Sunday)
+        {
+            failedDayVn = failedDayVn.AddDays(-1);
+        }
+
+        var syntheticNowUtc = new DateTimeOffset(activeDayVn.ToDateTime(new TimeOnly(17, 0)), VietnamOffset).ToUniversalTime();
+        var day90Start = new DateTimeOffset(activeDayVn.AddDays(-89).ToDateTime(TimeOnly.MinValue), VietnamOffset);
+        var day5 = new DateTimeOffset(dbTodayVn.AddDays(-5).ToDateTime(new TimeOnly(8, 0)), VietnamOffset);
+
+        static DateOnly WeekStart(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+        var scheduleWeekStarts = new[] { WeekStart(failedDayVn), WeekStart(activeDayVn) }
+            .Distinct()
+            .OrderBy(d => d)
+            .ToArray();
+
+        return new HistoryFixtureDates(
+            dbTodayVn,
+            activeDayVn,
+            failedDayVn,
+            syntheticNowUtc,
+            day90Start,
+            day5,
+            scheduleWeekStarts);
+    }
+
+    [Fact]
+    public void HistoryFixtureAnchorAvoidsSundaysAndKeepsActiveTripInFutureAcrossBoundaries()
+    {
+        var samples = new[]
+        {
+            new DateTimeOffset(2026, 12, 26, 12, 0, 0, VietnamOffset), // Saturday
+            new DateTimeOffset(2026, 12, 27, 12, 0, 0, VietnamOffset), // Sunday
+            new DateTimeOffset(2026, 12, 28, 12, 0, 0, VietnamOffset), // Monday
+            new DateTimeOffset(2026, 12, 25, 23, 55, 0, VietnamOffset), // Friday 23:55 VN
+            new DateTimeOffset(2026, 12, 26, 0, 5, 0, VietnamOffset), // Saturday 00:05 VN
+            new DateTimeOffset(2026, 12, 27, 23, 55, 0, VietnamOffset), // Sunday 23:55 VN
+            new DateTimeOffset(2026, 12, 28, 0, 5, 0, VietnamOffset) // Monday 00:05 VN
+        };
+
+        foreach (var sample in samples)
+        {
+            var dbNowUtc = sample.ToUniversalTime();
+            var anchor = ResolveHistoryFixtureDates(dbNowUtc);
+
+            Assert.NotEqual(DayOfWeek.Sunday, anchor.ActiveDayVn.DayOfWeek);
+            Assert.NotEqual(DayOfWeek.Sunday, anchor.FailedDayVn.DayOfWeek);
+
+            var activeOccupiedUntil = new DateTimeOffset(anchor.ActiveDayVn.ToDateTime(new TimeOnly(21, 0)), VietnamOffset).ToUniversalTime();
+            Assert.True(activeOccupiedUntil > dbNowUtc);
+
+            var failedAt = new DateTimeOffset(anchor.FailedDayVn.ToDateTime(new TimeOnly(15, 35)), VietnamOffset).ToUniversalTime();
+            Assert.True(failedAt < dbNowUtc);
+            Assert.True(anchor.Day5.AddHours(3).ToUniversalTime() < dbNowUtc);
+            Assert.True(anchor.Day5 >= anchor.Day90Start);
+            Assert.True(anchor.FailedDayVn >= DateOnly.FromDateTime(anchor.Day90Start.ToOffset(VietnamOffset).DateTime));
+
+            foreach (var shiftDay in new[] { anchor.FailedDayVn, anchor.ActiveDayVn })
+            {
+                Assert.Contains(anchor.ScheduleWeekStarts, weekStart =>
+                    shiftDay >= weekStart && shiftDay <= weekStart.AddDays(5));
+            }
+        }
+    }
+
     private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow.ToUniversalTime();
@@ -289,9 +372,10 @@ public sealed class DriverOverhaulPostgreSqlTests
     {
         using var owned = new DatabaseMigrationTests.OwnedDatabase();
         owned.Run(new MigrationCatalog(), MigrationOperation.Bootstrap);
-        var nowUtc = new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero); // 17:00 VN
-        var todayVn = DateOnly.FromDateTime(nowUtc.ToOffset(VietnamOffset).DateTime);
-        var clock = new FixedClock(nowUtc);
+        var dbNowUtc = DateTimeOffset.UtcNow;
+        var anchor = ResolveHistoryFixtureDates(dbNowUtc);
+        var todayVn = anchor.ActiveDayVn;
+        var clock = new FixedClock(anchor.SyntheticNowUtc);
 
         await using var conn = new NpgsqlConnection(owned.ConnectionString);
         await conn.OpenAsync();
@@ -328,19 +412,26 @@ public sealed class DriverOverhaulPostgreSqlTests
             VALUES (@acc, 'DRV-HB', 'Driver B', '0902000002', '012345678912', DATE '2030-01-01') RETURNING driver_id
             """, ("acc", driverBAccountId));
 
-        // Published weekly schedule covering TRIP-H3 (day-2 MORNING 06:00..14:00 VN), TRIP-H4 & TRIP-H5 (today AFTERNOON 14:00..22:00 VN).
-        var weekStart = todayVn.AddDays(-(((int)todayVn.DayOfWeek + 6) % 7));
-        var schedId = await Insert("""
-            INSERT INTO work_schedules(schedule_code, period_start, period_end, status, published_at)
-            VALUES ('SCH-OVH-H', @ps, @pe, 'PUBLISHED', CURRENT_TIMESTAMP) RETURNING work_schedule_id
-            """, ("ps", weekStart), ("pe", weekStart.AddDays(6)));
+        // Published weekly schedule(s) covering TRIP-H3 (failedDayVn AFTERNOON), TRIP-H4 & TRIP-H5 (activeDayVn AFTERNOON).
+        var schedulesByWeek = new Dictionary<DateOnly, long>();
+        for (var i = 0; i < anchor.ScheduleWeekStarts.Length; i++)
+        {
+            var weekStart = anchor.ScheduleWeekStarts[i];
+            schedulesByWeek[weekStart] = await Insert("""
+                INSERT INTO work_schedules(schedule_code, period_start, period_end, status, published_at)
+                VALUES (@code, @ps, @pe, 'PUBLISHED', CURRENT_TIMESTAMP) RETURNING work_schedule_id
+                """, ("code", $"SCH-OVH-H-{i}"), ("ps", weekStart), ("pe", weekStart.AddDays(6)));
+        }
+
+        static DateOnly WeekStartFor(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
         foreach (var (drvId, day, shift, startHour) in new[]
         {
-            (driverAId, todayVn.AddDays(-2), "MORNING", 6),
-            (driverAId, todayVn, "AFTERNOON", 14),
-            (driverBId, todayVn, "AFTERNOON", 14)
+            (driverAId, anchor.FailedDayVn, "AFTERNOON", 14),
+            (driverAId, anchor.ActiveDayVn, "AFTERNOON", 14),
+            (driverBId, anchor.ActiveDayVn, "AFTERNOON", 14)
         })
         {
+            var schedId = schedulesByWeek[WeekStartFor(day)];
             var shStart = new DateTimeOffset(day.ToDateTime(new TimeOnly(startHour, 0)), VietnamOffset);
             await Insert("""
                 INSERT INTO work_schedule_entries(work_schedule_id, driver_id, entry_type, shift_type, start_at, end_at)
@@ -428,7 +519,7 @@ public sealed class DriverOverhaulPostgreSqlTests
             await Insert("""
                 UPDATE contract_document_sets SET frozen_at = CURRENT_TIMESTAMP, frozen_by = @adm WHERE id = @set RETURNING id
                 """, ("adm", adminId), ("set", evSet));
-            var acceptedAt = nowUtc;
+            var acceptedAt = dbNowUtc;
             await Insert("""
                 UPDATE contracts SET accepted_at = @accepted WHERE contract_id = @c RETURNING contract_id
                 """, ("accepted", acceptedAt), ("c", contractId));
@@ -663,18 +754,18 @@ public sealed class DriverOverhaulPostgreSqlTests
         }
 
         // Trip 1: Completed Full, right at inclusive 90-day boundary midnight UTC+7 (3 stop + 0 handover = 3 evidence).
-        var day90Start = new DateTimeOffset(todayVn.AddDays(-89).ToDateTime(TimeOnly.MinValue), VietnamOffset);
+        var day90Start = anchor.Day90Start;
         var tripFull = await SeedTrip("TRIP-H1", "COMPLETED", day90Start, day90Start.AddHours(1), day90Start.AddHours(4), null, "COMPLETED",
             delivered1Qty: 10m, delivered1Wt: 100m, delivered2Qty: 10m, delivered2Wt: 100m, handoverAttachments: 0);
 
         // Trip 2: Completed Partial (lot1 full, lot2 partial -> 6 boxes handed back), 5 days ago (3 stop + 2 handover = 5 evidence).
-        var day5 = new DateTimeOffset(todayVn.AddDays(-5).ToDateTime(new TimeOnly(8, 0)), VietnamOffset);
+        var day5 = anchor.Day5;
         var tripPartial = await SeedTrip("TRIP-H2", "COMPLETED", day5, day5.AddMinutes(10), day5.AddHours(3), null, "COMPLETED",
             delivered1Qty: 10m, delivered1Wt: 100m, delivered2Qty: 4m, delivered2Wt: 40m,
             handoverAttachments: 2, delivery2Status: "PARTIAL");
 
-        // Seed TRIP-H4 (today AFTERNOON) and TRIP-H5 BEFORE TRIP-H3 (FAILED) so P3106 never blocks TRIP-H4.
-        var day0 = new DateTimeOffset(todayVn.ToDateTime(new TimeOnly(14, 30)), VietnamOffset);
+        // Seed TRIP-H4 (activeDayVn AFTERNOON) and TRIP-H5 BEFORE TRIP-H3 (FAILED) so P3106 never blocks TRIP-H4.
+        var day0 = new DateTimeOffset(anchor.ActiveDayVn.ToDateTime(new TimeOnly(14, 30)), VietnamOffset);
         var tripActive = await SeedTrip("TRIP-H4", "IN_PROGRESS", day0, day0.AddMinutes(5), null, driverAId, "CURRENT",
             delivery1Status: "PENDING", delivery2Status: "PENDING");
 
@@ -682,9 +773,9 @@ public sealed class DriverOverhaulPostgreSqlTests
         await SeedTrip("TRIP-H5", "ASSIGNED", day0.AddMinutes(5), null, null, driverBId, "REASSIGNED_AWAY",
             delivery1Status: "PENDING", delivery2Status: "PENDING");
 
-        // Trip 3: Failed (None outcome), 2 days ago (1 pickup stop + 1 handover = 2 evidence).
-        var day2 = new DateTimeOffset(todayVn.AddDays(-2).ToDateTime(new TimeOnly(7, 0)), VietnamOffset);
-        var tripFailed = await SeedTrip("TRIP-H3", "FAILED", day2, day2.AddMinutes(5), null, null, "FAILED",
+        // Trip 3: Failed (None outcome), past non-Sunday AFTERNOON shift (1 pickup stop + 1 handover = 2 evidence).
+        var dayFailed = new DateTimeOffset(anchor.FailedDayVn.ToDateTime(new TimeOnly(14, 30)), VietnamOffset);
+        var tripFailed = await SeedTrip("TRIP-H3", "FAILED", dayFailed, dayFailed.AddMinutes(5), null, null, "FAILED",
             delivered1Qty: 0m, delivered1Wt: 0m, delivery1Status: "FAILED", delivery2Status: "PENDING", handoverAttachments: 0);
 
         // Add Trip 3's pending handover and attachment AFTER Trip 4/5 assignments are inserted.

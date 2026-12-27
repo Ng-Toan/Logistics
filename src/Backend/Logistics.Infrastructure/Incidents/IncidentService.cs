@@ -20,20 +20,34 @@ internal sealed class IncidentService(
 {
     public async Task<IReadOnlyList<IncidentResponse>> ListAsync(long actorId, CancellationToken cancellationToken)
     {
+        await using var snapshot = await Logistics.Infrastructure.TransportRequests.RequestFulfillmentService.ReadSnapshotAsync(db, cancellationToken);
         var actor = await ActorAsync(actorId, cancellationToken);
         var query = db.Incidents.AsNoTracking().AsQueryable();
         if (actor.Role == AccountRole.Staff)
+        {
             query = query.Where(i => i.Trip.Request.CreatedByAccountId == actorId && i.Trip.Request.DeletedAt == null);
+        }
+
         if (actor.Role == AccountRole.Driver)
         {
             var driverId = await DriverIdAsync(actorId, cancellationToken);
             query = query.Where(item => item.RelatedDriverId == driverId || item.ReportedByAccountId == actorId);
         }
 
-        var items = await query.OrderByDescending(item => item.ReportedAt).ToListAsync(cancellationToken);
-        var result = new List<IncidentResponse>(items.Count);
-        foreach (var item in items)
-            result.Add(await ToResponseAsync(item, cancellationToken));
+        var items = await query
+            .OrderByDescending(item => item.ReportedAt)
+            .ThenByDescending(item => item.Id)
+            .ToListAsync(cancellationToken);
+
+        IReadOnlyList<IncidentResponse> result = items.Count == 0
+            ? []
+            : await ToResponsesAsync(items, cancellationToken);
+
+        if (snapshot is not null)
+        {
+            await snapshot.CommitAsync(cancellationToken);
+        }
+
         return result;
     }
 
@@ -296,22 +310,122 @@ internal sealed class IncidentService(
         => db.Incidents.Where(item => item.Id == id).ExecuteUpdateAsync(setters => setters
             .SetProperty(item => item.RowVersion, item => item.RowVersion + 1), ct);
 
-    private async Task<IncidentResponse> ToResponseAsync(Incident item, CancellationToken ct)
+    private async Task<IncidentResponse> ToResponseAsync(Incident item, CancellationToken ct) =>
+        (await ToResponsesAsync([item], ct))[0];
+
+    private async Task<IReadOnlyList<IncidentResponse>> ToResponsesAsync(IReadOnlyList<Incident> items, CancellationToken ct)
     {
-        var tripCode = await db.Trips.Where(trip => trip.Id == item.TripId).Select(trip => trip.TripCode).SingleAsync(ct);
-        var driverName = await db.Drivers.Where(driver => driver.Id == item.RelatedDriverId).Select(driver => driver.FullName).SingleOrDefaultAsync(ct);
-        var stopAddress = await db.TripStops.Where(stop => stop.Id == item.TripStopId).Select(stop => stop.Address).SingleOrDefaultAsync(ct);
-        var creatorRole = await db.Accounts.Where(account => account.Id == item.ReportedByAccountId)
-            .Select(account => (AccountRole?)account.Role).SingleOrDefaultAsync(ct);
-        var updates = await db.IncidentUpdates.AsNoTracking().Where(update => update.IncidentId == item.Id)
-            .OrderBy(update => update.CreatedAt).ThenBy(update => update.Id)
-            .Select(update => new IncidentUpdateResponse(update.Id, update.AuthorAccountId, update.Description, update.CreatedAt)).ToListAsync(ct);
-        var attachments = await db.Attachments.AsNoTracking().Where(file => file.EntityType == AttachmentEntityType.Incident && file.EntityId == item.Id)
-            .OrderBy(file => file.Id).Select(file => new IncidentAttachmentResponse(file.Id, file.FileName, file.ContentType, file.FileSizeBytes)).ToListAsync(ct);
-        return new IncidentResponse(item.Id, item.TripId, tripCode, item.RelatedDriverId, driverName, item.TripStopId,
-            stopAddress, item.ReportedByAccountId, creatorRole?.ToString(), TypeName(item.IncidentType), item.Status.ToString(), item.Description,
-            item.ContinuationStatus, item.InjuryStatus, item.Latitude, item.Longitude, item.LocationRecordedAt,
-            item.Resolution, item.ReportedAt, item.ResolvedAt, item.RowVersion, updates, attachments);
+        if (items.Count == 0)
+        {
+            return [];
+        }
+
+        var incidentIds = items.Select(i => i.Id).ToArray();
+        var tripIds = items.Select(i => i.TripId).Distinct().ToArray();
+        var driverIds = items
+            .Where(i => i.RelatedDriverId.HasValue)
+            .Select(i => i.RelatedDriverId!.Value)
+            .Distinct()
+            .ToArray();
+        var stopIds = items
+            .Where(i => i.TripStopId.HasValue)
+            .Select(i => i.TripStopId!.Value)
+            .Distinct()
+            .ToArray();
+        var reporterIds = items
+            .Where(i => i.ReportedByAccountId.HasValue)
+            .Select(i => i.ReportedByAccountId!.Value)
+            .Distinct()
+            .ToArray();
+
+        var tripCodesById = await db.Trips.AsNoTracking()
+            .Where(trip => tripIds.Contains(trip.Id))
+            .Select(trip => new { trip.Id, trip.TripCode })
+            .ToDictionaryAsync(x => x.Id, x => x.TripCode, ct);
+
+        var driverNamesById = driverIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await db.Drivers.AsNoTracking()
+                .Where(driver => driverIds.Contains(driver.Id))
+                .Select(driver => new { driver.Id, driver.FullName })
+                .ToDictionaryAsync(x => x.Id, x => x.FullName, ct);
+
+        var stopAddressesById = stopIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await db.TripStops.AsNoTracking()
+                .Where(stop => stopIds.Contains(stop.Id))
+                .Select(stop => new { stop.Id, stop.Address })
+                .ToDictionaryAsync(x => x.Id, x => x.Address, ct);
+
+        var creatorRolesById = reporterIds.Length == 0
+            ? new Dictionary<long, AccountRole>()
+            : await db.Accounts.AsNoTracking()
+                .Where(account => reporterIds.Contains(account.Id))
+                .Select(account => new { account.Id, account.Role })
+                .ToDictionaryAsync(x => x.Id, x => x.Role, ct);
+
+        var updatesByIncidentId = (await db.IncidentUpdates.AsNoTracking()
+            .Where(update => incidentIds.Contains(update.IncidentId))
+            .OrderBy(update => update.CreatedAt)
+            .ThenBy(update => update.Id)
+            .Select(update => new
+            {
+                update.IncidentId,
+                Response = new IncidentUpdateResponse(update.Id, update.AuthorAccountId, update.Description, update.CreatedAt)
+            })
+            .ToListAsync(ct))
+            .GroupBy(x => x.IncidentId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<IncidentUpdateResponse>)g.Select(x => x.Response).ToList());
+
+        var attachmentsByIncidentId = (await db.Attachments.AsNoTracking()
+            .Where(file => file.EntityType == AttachmentEntityType.Incident && incidentIds.Contains(file.EntityId))
+            .OrderBy(file => file.Id)
+            .Select(file => new
+            {
+                file.EntityId,
+                Response = new IncidentAttachmentResponse(file.Id, file.FileName, file.ContentType, file.FileSizeBytes)
+            })
+            .ToListAsync(ct))
+            .GroupBy(x => x.EntityId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<IncidentAttachmentResponse>)g.Select(x => x.Response).ToList());
+
+        var responses = new List<IncidentResponse>(items.Count);
+        foreach (var item in items)
+        {
+            var tripCode = tripCodesById[item.TripId];
+            var driverName = item.RelatedDriverId is { } dId && driverNamesById.TryGetValue(dId, out var dn) ? dn : null;
+            var stopAddress = item.TripStopId is { } sId && stopAddressesById.TryGetValue(sId, out var sa) ? sa : null;
+            var creatorRole = item.ReportedByAccountId is { } rId && creatorRolesById.TryGetValue(rId, out var role) ? role.ToString() : null;
+            var updates = updatesByIncidentId.TryGetValue(item.Id, out var loadedUpdates) ? loadedUpdates : [];
+            var attachments = attachmentsByIncidentId.TryGetValue(item.Id, out var loadedAttachments) ? loadedAttachments : [];
+
+            responses.Add(new IncidentResponse(
+                item.Id,
+                item.TripId,
+                tripCode,
+                item.RelatedDriverId,
+                driverName,
+                item.TripStopId,
+                stopAddress,
+                item.ReportedByAccountId,
+                creatorRole,
+                TypeName(item.IncidentType),
+                item.Status.ToString(),
+                item.Description,
+                item.ContinuationStatus,
+                item.InjuryStatus,
+                item.Latitude,
+                item.Longitude,
+                item.LocationRecordedAt,
+                item.Resolution,
+                item.ReportedAt,
+                item.ResolvedAt,
+                item.RowVersion,
+                updates,
+                attachments));
+        }
+
+        return responses;
     }
 
     private static IncidentAttachmentResponse ToAttachment(Attachment attachment)

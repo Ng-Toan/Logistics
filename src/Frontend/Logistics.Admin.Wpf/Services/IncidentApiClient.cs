@@ -42,7 +42,12 @@ internal sealed class IncidentApiClient(HttpClient http, IAuthenticationSession 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
         var token = session.AccessToken ?? throw new AuthenticationApiException("Phiên đăng nhập đã hết hạn.");
+        var isWrite = method != HttpMethod.Get;
         using var request = new HttpRequestMessage(method, path);
+        if (isWrite)
+        {
+            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        }
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is not null) request.Content = JsonContent.Create(body);
         try
@@ -61,18 +66,40 @@ internal sealed class IncidentApiClient(HttpClient http, IAuthenticationSession 
                     }
                     catch (JsonException) { }
                 }
-                throw new AuthenticationApiException(message, response.StatusCode);
+                throw new AuthenticationApiException(message, response.StatusCode)
+                {
+                    OutcomeUnknown = isWrite && (int)response.StatusCode >= 500
+                };
             }
-            return await response.Content.ReadFromJsonAsync<T>(cancellationToken)
-                ?? throw new AuthenticationApiException("Dữ liệu sự cố trả về không hợp lệ.");
+            try
+            {
+                return await response.Content.ReadFromJsonAsync<T>(cancellationToken)
+                    ?? throw new AuthenticationApiException("Dữ liệu sự cố trả về không hợp lệ.")
+                    {
+                        OutcomeUnknown = isWrite
+                    };
+            }
+            catch (JsonException)
+            {
+                throw new AuthenticationApiException("Không đọc được phản hồi sự cố từ máy chủ. Hãy tải lại để kiểm tra kết quả.")
+                {
+                    OutcomeUnknown = isWrite
+                };
+            }
         }
         catch (HttpRequestException)
         {
-            throw new AuthenticationApiException("Không thể kết nối máy chủ. Hãy tải lại để kiểm tra kết quả.");
+            throw new AuthenticationApiException("Không thể kết nối máy chủ. Hãy tải lại để kiểm tra kết quả.")
+            {
+                OutcomeUnknown = isWrite
+            };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new AuthenticationApiException("Máy chủ chưa phản hồi. Hãy tải lại để kiểm tra kết quả.", isTimeout: true);
+            throw new AuthenticationApiException("Máy chủ chưa phản hồi. Hãy tải lại để kiểm tra kết quả.", isTimeout: true)
+            {
+                OutcomeUnknown = isWrite
+            };
         }
     }
 }

@@ -4,6 +4,7 @@ using Logistics.Application.Common.Exceptions;
 using Logistics.Application.Geospatial;
 using Logistics.Application.Trips;
 using Logistics.Contracts.Geospatial;
+using Logistics.Contracts.Schedules;
 using Logistics.Contracts.Trips;
 using Logistics.Domain.Entities;
 using Logistics.Domain.Enums;
@@ -103,16 +104,246 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         return await AssessRequestCandidatesAsync(manifest, plan, token);
     }
 
+    internal sealed record ShiftEntryProjection(
+        long Id,
+        long DriverId,
+        DateTimeOffset StartAt,
+        DateTimeOffset EndAt,
+        ScheduleEntryType EntryType,
+        ShiftType? ShiftType,
+        WorkScheduleStatus ScheduleStatus);
+
+    internal sealed record DispatchBatchContext(
+        TransportRequest Request,
+        bool Paid,
+        bool? WarehouseSourceReady);
+
+    // Immutable per-call snapshot passed only by read-only candidate evaluation loops.
+    // Never stored on service state and never passed by locked write paths.
+    internal sealed record CandidateBatchInput(
+        IReadOnlyDictionary<long, Account> AccountsById,
+        IReadOnlyDictionary<long, VehicleType> VehiclesById,
+        DispatchBatchContext? Dispatch,
+        IReadOnlyDictionary<long, ShiftEntryProjection[]> AllShiftsByDriverId,
+        IReadOnlyDictionary<long, TripAssignment[]> DriverAssignmentsByDriverId,
+        IReadOnlyDictionary<long, ReturnHandover[]> ReturnHandoversByTripId,
+        IReadOnlyDictionary<long, TripStop[]> TripStopsByTripId,
+        IReadOnlySet<long> TripsWithStopCargoResults,
+        IReadOnlyDictionary<long, TripAssignment[]> AllAssignmentsByTripId,
+        IReadOnlyDictionary<long, long[]> RequestStopIdsByRequestId,
+        IReadOnlyDictionary<(long TripId, long DriverId), FailedTripLocation.Evidence> FailedEndpointsByTripDriver);
+
+    private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginReadOnlySnapshotAsync(CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is not null || !db.Database.IsNpgsql())
+        {
+            return null;
+        }
+
+        var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task<CandidateBatchInput> LoadCandidateBatchInputAsync(
+        Trip trip,
+        Driver[] drivers,
+        bool requireDispatch,
+        CancellationToken token)
+    {
+        var driverIds = drivers.Select(d => d.Id).ToArray();
+        var accountIds = drivers.Select(d => d.AccountId).Distinct().ToArray();
+        var vehicleTypeIds = drivers
+            .Where(d => d.VehicleTypeId.HasValue)
+            .Select(d => d.VehicleTypeId!.Value)
+            .Distinct()
+            .ToArray();
+
+        var accountsById = await db.Accounts.AsNoTracking()
+            .Where(a => accountIds.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, token);
+
+        var vehiclesById = vehicleTypeIds.Length == 0
+            ? new Dictionary<long, VehicleType>()
+            : await db.VehicleTypes.AsNoTracking()
+                .Where(v => vehicleTypeIds.Contains(v.Id))
+                .ToDictionaryAsync(v => v.Id, token);
+
+        DispatchBatchContext? dispatch = null;
+        if (requireDispatch)
+        {
+            var request = await db.TransportRequests.AsNoTracking()
+                .SingleAsync(r => r.Id == trip.RequestId, token);
+            var paid = await TripDepositGuard.HasDispatchAuthorizationAsync(
+                db,
+                trip.RequestId,
+                requireActiveAgreement: request.RequestType == TransportRequestType.Normal,
+                clock.GetUtcNow(),
+                token);
+            bool? warehouseSourceReady = request.RequestType == TransportRequestType.Redelivery
+                ? await TripManagementService.WarehouseManifestReadyAsync(db, request.Id, token)
+                : null;
+            dispatch = new DispatchBatchContext(request, paid, warehouseSourceReady);
+        }
+
+        var shiftRows = await db.WorkScheduleEntries.AsNoTracking()
+            .Where(e => driverIds.Contains(e.DriverId))
+            .OrderBy(e => e.Id)
+            .Select(e => new ShiftEntryProjection(
+                e.Id,
+                e.DriverId,
+                e.StartAt,
+                e.EndAt,
+                e.EntryType,
+                e.ShiftType,
+                e.WorkSchedule.Status))
+            .ToArrayAsync(token);
+        var allShiftsByDriverId = shiftRows
+            .GroupBy(e => e.DriverId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var assignmentRows = await db.TripAssignments.AsNoTracking()
+            .Where(a => driverIds.Contains(a.DriverId) && a.TripId != trip.Id)
+            .Include(a => a.Trip)
+            .OrderBy(a => a.Id)
+            .ToArrayAsync(token);
+        var driverAssignmentsByDriverId = assignmentRows
+            .GroupBy(a => a.DriverId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var distinctTrips = assignmentRows
+            .Select(a => a.Trip)
+            .DistinctBy(t => t.Id)
+            .ToArray();
+        var nonFailedOtherTripIds = distinctTrips
+            .Where(t => t.Status != TripStatus.Failed)
+            .Select(t => t.Id)
+            .ToArray();
+        var failedPairs = assignmentRows
+            .Where(a => a.Trip.Status == TripStatus.Failed)
+            .Select(a => (a.TripId, a.DriverId))
+            .Distinct()
+            .ToArray();
+        var unresolvedCandidateTripIds = distinctTrips
+            .Where(t => t.Status != TripStatus.Failed
+                && t.ActualStartAt != null
+                && t.WorkCompletedAt == null
+                && t.CompletedAt == null
+                && t.CustomerCompletedAt == null)
+            .Select(t => t.Id)
+            .ToArray();
+        var completedTrips = distinctTrips
+            .Where(t => t.Status != TripStatus.Failed
+                && (t.WorkCompletedAt != null || t.CompletedAt != null || t.Status == TripStatus.Completed))
+            .ToArray();
+        var completedTripIds = completedTrips.Select(t => t.Id).ToArray();
+        var completedRequestIds = completedTrips.Select(t => t.RequestId).Distinct().ToArray();
+
+        var returnHandoversByTripId = nonFailedOtherTripIds.Length == 0
+            ? new Dictionary<long, ReturnHandover[]>()
+            : (await db.ReturnHandovers.AsNoTracking()
+                .Where(h => nonFailedOtherTripIds.Contains(h.TripId))
+                .ToArrayAsync(token))
+                .GroupBy(h => h.TripId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var tripStopsByTripId = nonFailedOtherTripIds.Length == 0
+            ? new Dictionary<long, TripStop[]>()
+            : (await db.TripStops.AsNoTracking()
+                .Where(s => nonFailedOtherTripIds.Contains(s.TripId))
+                .ToArrayAsync(token))
+                .GroupBy(s => s.TripId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var tripsWithStopCargoResults = unresolvedCandidateTripIds.Length == 0
+            ? new HashSet<long>()
+            : (await db.StopCargoResults.AsNoTracking()
+                .Where(r => unresolvedCandidateTripIds.Contains(r.TripStop.TripId))
+                .Select(r => r.TripStop.TripId)
+                .Distinct()
+                .ToArrayAsync(token))
+                .ToHashSet();
+
+        var allAssignmentsByTripId = completedTripIds.Length == 0
+            ? new Dictionary<long, TripAssignment[]>()
+            : (await db.TripAssignments.AsNoTracking()
+                .Where(a => completedTripIds.Contains(a.TripId))
+                .ToArrayAsync(token))
+                .GroupBy(a => a.TripId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var requestStopIdsByRequestId = completedRequestIds.Length == 0
+            ? new Dictionary<long, long[]>()
+            : (await db.RequestStops.AsNoTracking()
+                .Where(s => completedRequestIds.Contains(s.RequestId))
+                .Select(s => new { s.RequestId, s.Id })
+                .ToArrayAsync(token))
+                .GroupBy(s => s.RequestId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToArray());
+
+        var failedEndpointsByTripDriver = failedPairs.Length == 0
+            ? new Dictionary<(long TripId, long DriverId), FailedTripLocation.Evidence>()
+            : await FailedTripLocation.ReadManyAsync(db, failedPairs, token);
+
+        return new CandidateBatchInput(
+            accountsById,
+            vehiclesById,
+            dispatch,
+            allShiftsByDriverId,
+            driverAssignmentsByDriverId,
+            returnHandoversByTripId,
+            tripStopsByTripId,
+            tripsWithStopCargoResults,
+            allAssignmentsByTripId,
+            requestStopIdsByRequestId,
+            failedEndpointsByTripDriver);
+    }
+
     private async Task<IReadOnlyList<DriverPlanningResult>> AssessRequestCandidatesAsync(Manifest manifest, PlanningResult plan, CancellationToken token)
     {
-        var trip = new Trip { RequestId = manifest.RequestId, ExecutionStartAt = plan.StartAt?.ToUniversalTime(),
-            ExecutionCompletionAt = plan.CompletionAt?.ToUniversalTime(), OccupiedUntil = plan.OccupiedUntil?.ToUniversalTime(),
-            PlanningBasis = manifest.Basis, PlanningSnapshot = JsonSerializer.Serialize(plan), PlanningPolicyVersion = plan.PolicyVersion };
-        var results = new List<DriverPlanningResult>();
-        var candidateQuery = plan.Outcome == "Calculated" && plan.StartAt.HasValue && plan.CompletionAt.HasValue
-            ? DriversCoveringExecution(plan.StartAt, plan.CompletionAt) : db.Drivers.AsNoTracking();
-        foreach (var driver in await candidateQuery.OrderBy(d => d.Id).ToArrayAsync(token))
-            results.Add(await EvaluateAsync(trip, driver, manifest, token, requireDispatch: false));
+        var trip = new Trip
+        {
+            RequestId = manifest.RequestId,
+            ExecutionStartAt = plan.StartAt?.ToUniversalTime(),
+            ExecutionCompletionAt = plan.CompletionAt?.ToUniversalTime(),
+            OccupiedUntil = plan.OccupiedUntil?.ToUniversalTime(),
+            PlanningBasis = manifest.Basis,
+            PlanningSnapshot = JsonSerializer.Serialize(plan),
+            PlanningPolicyVersion = plan.PolicyVersion
+        };
+        Driver[] drivers;
+        CandidateBatchInput? batch = null;
+        await using (var snapshot = await BeginReadOnlySnapshotAsync(token))
+        {
+            var candidateQuery = plan.Outcome == "Calculated" && plan.StartAt.HasValue && plan.CompletionAt.HasValue
+                ? DriversCoveringExecution(plan.StartAt, plan.CompletionAt)
+                : db.Drivers.AsNoTracking();
+            drivers = await candidateQuery.OrderBy(d => d.Id).ToArrayAsync(token);
+            if (drivers.Length > 0)
+            {
+                batch = await LoadCandidateBatchInputAsync(trip, drivers, requireDispatch: false, token);
+            }
+
+            if (snapshot is not null)
+            {
+                await snapshot.CommitAsync(token);
+            }
+        }
+
+        var results = new List<DriverPlanningResult>(drivers.Length);
+        foreach (var driver in drivers)
+        {
+            results.Add(await EvaluateAsync(trip, driver, manifest, token, requireDispatch: false, batch: batch));
+        }
+
         return results;
     }
 
@@ -257,11 +488,33 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
 
     public async Task<IReadOnlyList<DriverPlanningResult>> CandidatesAsync(long tripId, CancellationToken token)
     {
-        var trip = await db.Trips.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tripId, token) ?? throw new NotFoundException("Không tìm thấy chuyến.");
-        var manifest = await LoadAsync(trip.RequestId, tripId, token);
-        var result = new List<DriverPlanningResult>();
-        foreach (var driver in await db.Drivers.AsNoTracking().OrderBy(d => d.Id).ToArrayAsync(token))
-            result.Add(await EvaluateAsync(trip, driver, manifest, token));
+        Trip trip;
+        Manifest manifest;
+        Driver[] drivers;
+        CandidateBatchInput? batch = null;
+        await using (var snapshot = await BeginReadOnlySnapshotAsync(token))
+        {
+            trip = await db.Trips.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tripId, token)
+                ?? throw new NotFoundException("Không tìm thấy chuyến.");
+            manifest = await LoadAsync(trip.RequestId, tripId, token);
+            drivers = await db.Drivers.AsNoTracking().OrderBy(d => d.Id).ToArrayAsync(token);
+            if (drivers.Length > 0)
+            {
+                batch = await LoadCandidateBatchInputAsync(trip, drivers, requireDispatch: true, token);
+            }
+
+            if (snapshot is not null)
+            {
+                await snapshot.CommitAsync(token);
+            }
+        }
+
+        var result = new List<DriverPlanningResult>(drivers.Length);
+        foreach (var driver in drivers)
+        {
+            result.Add(await EvaluateAsync(trip, driver, manifest, token, batch: batch));
+        }
+
         return result;
     }
 
@@ -276,7 +529,16 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
         }
         return await EvaluateAsync(actual,driver,await LoadAsync(trip.RequestId,trip.Id,ct),ct,replanAssigned:true,departing:true);
     }
-    internal async Task<DriverPlanningResult> EvaluateAsync(Trip trip, Driver driver, Manifest manifest, CancellationToken token, bool allowProvider = true, bool requireDispatch = true, bool replanAssigned = false,bool departing=false)
+    internal async Task<DriverPlanningResult> EvaluateAsync(
+        Trip trip,
+        Driver driver,
+        Manifest manifest,
+        CancellationToken token,
+        bool allowProvider = true,
+        bool requireDispatch = true,
+        bool replanAssigned = false,
+        bool departing = false,
+        CandidateBatchInput? batch = null)
     {
         var issues = new List<PlanningIssue>();
         var connections = new List<ConnectionCheck>();
@@ -291,8 +553,14 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             conditions.Add(new(code, outcome, message, guidance, values ?? [], resources ?? []));
             if (outcome != "Passed") issues.Add(new(code, message));
         }
-        var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == driver.AccountId, token);
-        var vehicle = driver.VehicleTypeId is { } v ? await db.VehicleTypes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == v, token) : null;
+        var account = batch is not null
+            ? batch.AccountsById[driver.AccountId]
+            : await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == driver.AccountId, token);
+        var vehicle = driver.VehicleTypeId is { } v
+            ? (batch is not null
+                ? batch.VehiclesById.GetValueOrDefault(v)
+                : await db.VehicleTypes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == v, token))
+            : null;
         Add("AccountRole", account.Role == AccountRole.Driver ? "Passed" : "Failed", account.Role == AccountRole.Driver ? "Tài khoản có vai trò tài xế." : "Tài khoản không có vai trò tài xế.", "Kiểm tra tài khoản tài xế.");
         Add("AccountStatus", account.Status == AccountStatus.Active ? "Passed" : "Failed", account.Status == AccountStatus.Active ? "Tài khoản đang hoạt động." : "Tài khoản chưa ở trạng thái hoạt động.", "Kiểm tra trạng thái tài khoản tài xế.");
         Add("PasswordChange", !account.MustChangePassword ? "Passed" : "Failed", !account.MustChangePassword ? "Tài khoản đã hoàn tất yêu cầu đổi mật khẩu." : "Tài xế chưa hoàn tất yêu cầu đổi mật khẩu.", "Tài xế cần hoàn tất đổi mật khẩu tại chức năng tài khoản.");
@@ -302,19 +570,28 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             "Kiểm tra loại xe trong hồ sơ tài xế và danh mục xe.", resources: vehicle is null ? [] : [new("VehicleType",vehicle.Id,vehicle.Name)]);
         if (requireDispatch)
         {
-            var request = await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == trip.RequestId, token);
+            var request = batch?.Dispatch is { } preloadedDispatch
+                ? preloadedDispatch.Request
+                : await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == trip.RequestId, token);
             var dispatchable=request.Status==TransportRequestStatus.ReadyForDispatch
                 || replanAssigned&&request.Status==TransportRequestStatus.Dispatched;
             Add("RequestStatus",dispatchable?"Passed":"Failed",dispatchable?"Yêu cầu đủ điều kiện điều phối.":"Yêu cầu chưa đủ điều kiện điều phối.","Kiểm tra yêu cầu vận chuyển.");
             Add("RequestApproval",request.ApprovedAt is not null ? "Passed" : "Failed",request.ApprovedAt is not null ? "Yêu cầu đã được duyệt." : "Yêu cầu chưa được duyệt.","Kiểm tra bước duyệt yêu cầu.");
             var requireActiveAgreement = !replanAssigned && !departing && request.RequestType == TransportRequestType.Normal;
-            var paid = await TripDepositGuard.HasDispatchAuthorizationAsync(
-                db,
-                trip.RequestId,
-                requireActiveAgreement,
-                clock.GetUtcNow(),
-                token);
-            if(request.RequestType==TransportRequestType.Redelivery){var source=await TripManagementService.WarehouseManifestReadyAsync(db,request.Id,token);Add("WarehouseSource",source?"Passed":"Failed",source?"Nguồn Kho và lượng/kg giữ chỗ hợp lệ.":"Nguồn Kho, điểm giao hoặc lượng/kg giữ chỗ không còn hợp lệ.","Kiểm tra hồ sơ Quản lý giao bổ sung.");}
+            var paid = batch?.Dispatch is { } preloadedPaid
+                ? preloadedPaid.Paid
+                : await TripDepositGuard.HasDispatchAuthorizationAsync(
+                    db,
+                    trip.RequestId,
+                    requireActiveAgreement,
+                    clock.GetUtcNow(),
+                    token);
+            if(request.RequestType==TransportRequestType.Redelivery)
+            {
+                var source = batch?.Dispatch?.WarehouseSourceReady
+                    ?? await TripManagementService.WarehouseManifestReadyAsync(db, request.Id, token);
+                Add("WarehouseSource",source?"Passed":"Failed",source?"Nguồn Kho và lượng/kg giữ chỗ hợp lệ.":"Nguồn Kho, điểm giao hoặc lượng/kg giữ chỗ không còn hợp lệ.","Kiểm tra hồ sơ Quản lý giao bổ sung.");
+            }
             Add("ContractDeposit",paid ? "Passed" : "Failed",paid ? "Hợp đồng/cọc đáp ứng điều kiện phân công." : "Chưa có hợp đồng và khoản cọc đáp ứng điều kiện phân công.","Kiểm tra hợp đồng và xác nhận cọc của yêu cầu.");
             var waiting=trip.ActualStartAt is null && (replanAssigned
                 ? trip.Status == TripStatus.Assigned && trip.CurrentDriverId == driver.Id && trip.WorkCompletedAt is null
@@ -343,16 +620,65 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             if(!departing)Add("PlanElapsed",start > clock.GetUtcNow() ? "Passed" : "Failed",start > clock.GetUtcNow() ? "Giờ bắt đầu thực hiện chưa qua." : "Giờ thực hiện đã qua; cần xử lý lại kế hoạch.","Kiểm tra phương án thời gian của chuyến.");
             var license=driver.LicenseExpiresAt >= DateOnly.FromDateTime(completion.ToOffset(TimeSpan.FromHours(7)).DateTime);
             Add("License",license ? "Passed" : "Failed",$"Giấy phép hết hạn {driver.LicenseExpiresAt:dd/MM/yyyy}; hoàn tất thực hiện {Local(completion)}: {(license ? "đáp ứng" : "không đáp ứng")}.","Kiểm tra giấy phép trong hồ sơ tài xế.");
-            var shift = await db.WorkScheduleEntries.AsNoTracking().Where(e => e.DriverId == driver.Id && e.EntryType == ScheduleEntryType.Shift
-                && e.WorkSchedule.Status == WorkScheduleStatus.Published && e.StartAt <= start && e.EndAt >= completion)
-                .OrderBy(e => e.StartAt).ThenBy(e => e.Id)
-                .Select(e => new { e.Id, e.StartAt, e.EndAt, e.ShiftType }).FirstOrDefaultAsync(token);
+            ShiftEntryProjection[]? batchDriverShifts = batch is not null
+                ? (batch.AllShiftsByDriverId.TryGetValue(driver.Id, out var loadedDriverShifts) ? loadedDriverShifts : [])
+                : null;
+            var shift = batchDriverShifts is not null
+                ? batchDriverShifts
+                    .Where(e => e.EntryType == ScheduleEntryType.Shift
+                        && e.ScheduleStatus == WorkScheduleStatus.Published
+                        && e.StartAt <= start
+                        && e.EndAt >= completion)
+                    .OrderBy(e => e.StartAt)
+                    .ThenBy(e => e.Id)
+                    .Select(e => new { e.Id, e.StartAt, e.EndAt, e.ShiftType })
+                    .FirstOrDefault()
+                : await db.WorkScheduleEntries.AsNoTracking().Where(e => e.DriverId == driver.Id && e.EntryType == ScheduleEntryType.Shift
+                    && e.WorkSchedule.Status == WorkScheduleStatus.Published && e.StartAt <= start && e.EndAt >= completion)
+                    .OrderBy(e => e.StartAt).ThenBy(e => e.Id)
+                    .Select(e => new { e.Id, e.StartAt, e.EndAt, e.ShiftType }).FirstOrDefaultAsync(token);
             shiftId = shift?.Id; shiftStart = shift?.StartAt; shiftEnd = shift?.EndAt; shiftType = shift?.ShiftType?.ToString();
             if (shiftId is not null)
+            {
                 conditions.Add(new("Shift","Passed",$"Ca công bố bao phủ khoảng thực hiện {Local(start)} – {Local(completion)} (chưa gồm dự phòng).","",[],[new("Shift",shiftId.Value,$"Ca #{shiftId}")],start,completion,shiftStart,shiftEnd,shiftType));
+                if (!WorkScheduleShiftRules.IsShiftAllowedForVehicle(
+                    "SHIFT",
+                    shiftType,
+                    vehicle?.Code,
+                    vehicle?.MaximumWeightKg))
+                {
+                    var heavyMessage = WorkScheduleShiftRules.HeavyVehicleNightOnlyMessage(driver.FullName);
+                    issues.Add(new("HeavyVehicleShift", heavyMessage));
+                    conditions.Add(new(
+                        "HeavyVehicleShift",
+                        "Failed",
+                        heavyMessage,
+                        "Kiểm tra lại lịch làm việc (Ca tối 22:00–06:00) hoặc loại xe của tài xế.",
+                        [],
+                        [new("Shift", shiftId.Value, $"Ca #{shiftId}")],
+                        start,
+                        completion,
+                        shiftStart,
+                        shiftEnd,
+                        shiftType));
+                }
+            }
             else
             {
-                var related=await db.WorkScheduleEntries.AsNoTracking().Where(e=>e.DriverId==driver.Id && e.EntryType==ScheduleEntryType.Shift && e.WorkSchedule.Status==WorkScheduleStatus.Published && e.StartAt < completion && e.EndAt > start).OrderBy(e=>e.StartAt).ToArrayAsync(token);
+                var related = batchDriverShifts is not null
+                    ? batchDriverShifts
+                        .Where(e => e.EntryType == ScheduleEntryType.Shift
+                            && e.ScheduleStatus == WorkScheduleStatus.Published
+                            && e.StartAt < completion
+                            && e.EndAt > start)
+                        .OrderBy(e => e.StartAt)
+                        .Select(e => new { e.Id, e.StartAt, e.EndAt, e.ShiftType })
+                        .ToArray()
+                    : await db.WorkScheduleEntries.AsNoTracking()
+                        .Where(e => e.DriverId == driver.Id && e.EntryType == ScheduleEntryType.Shift && e.WorkSchedule.Status == WorkScheduleStatus.Published && e.StartAt < completion && e.EndAt > start)
+                        .OrderBy(e => e.StartAt)
+                        .Select(e => new { e.Id, e.StartAt, e.EndAt, e.ShiftType })
+                        .ToArrayAsync(token);
                 if(related.Length==0)
                 {
                     Fail("Shift",$"Chưa có ca đã công bố bao phủ khoảng thực hiện {Local(start)} – {Local(completion)} (chưa gồm dự phòng).");
@@ -366,11 +692,11 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                 }
             }
             await EvaluateConnectionsAsync(trip, driver.Id, manifest, start, occupied, issues, conditions, connections, warnings, shiftStart, shiftEnd,
-                allowProvider && !conditions.Any(c => c.Outcome == "Failed"), token);
+                allowProvider && !conditions.Any(c => c.Outcome == "Failed"), token, batch: batch);
             if(replanAssigned) chainUpdates=await RecheckOtherChainConnectionsAsync(trip,driver.Id,issues,conditions,warnings,allowProvider,token);
         }
         var chainBasis = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
-            Source = await ChainBasisAsync(driver.Id, trip.Id, token),
+            Source = await ChainBasisAsync(driver.Id, trip.Id, token, batch),
             Routes = connections.Select(c=>new {c.TripId,c.Direction,c.TimeBasis,c.Mode,c.TravelSeconds,c.FromLatitude,c.FromLongitude,c.ToLatitude,c.ToLongitude}), chainUpdates
         })));
         return new(driver.Id, driver.DriverCode, driver.FullName, driver.VehicleTypeId, vehicle?.Name,
@@ -383,7 +709,8 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
 
     private async Task EvaluateConnectionsAsync(Trip trip, long driverId, Manifest manifest,
         DateTimeOffset start, DateTimeOffset occupied, List<PlanningIssue> issues, List<DriverCondition> conditions, List<ConnectionCheck> connections,
-        List<PlanningWarning> warnings, DateTimeOffset? shiftStart, DateTimeOffset? shiftEnd, bool allowProvider, CancellationToken token, Trip? proposed = null)
+        List<PlanningWarning> warnings, DateTimeOffset? shiftStart, DateTimeOffset? shiftEnd, bool allowProvider, CancellationToken token, Trip? proposed = null,
+        CandidateBatchInput? batch = null)
     {
         void Fail(string code, string message, bool insufficient = false, Trip? related = null)
         {
@@ -391,8 +718,10 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             conditions.Add(new(code, insufficient ? "InsufficientData" : "Failed", message,
                 "Mở chuyến liên quan để kiểm tra kế hoạch hoặc bằng chứng hoàn tất tại chức năng phụ trách; không tự suy giờ từ dữ liệu cũ.",[], related is null ? [] : [Resource(related)]));
         }
-        var history = await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driverId && a.TripId != trip.Id)
-            .Include(a => a.Trip).ToArrayAsync(token);
+        var history = batch is not null
+            ? (batch.DriverAssignmentsByDriverId.TryGetValue(driverId, out var loadedHistory) ? loadedHistory : [])
+            : await db.TripAssignments.AsNoTracking().Where(a => a.DriverId == driverId && a.TripId != trip.Id)
+                .Include(a => a.Trip).ToArrayAsync(token);
         var active = new List<Trip>();
         var previousWork = new List<PreviousWork>();
         foreach (var group in history.GroupBy(a => a.TripId))
@@ -402,7 +731,9 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             {
                 // Termination releases the assignment, but is not a location fix.
                 // Handover and explicit no-cargo arrival are separate evidence, with one shared reader.
-                var location=await FailedTripLocation.ReadAsync(db,other.Id,driverId,token);
+                var location = batch is not null
+                    ? (batch.FailedEndpointsByTripDriver.TryGetValue((other.Id, driverId), out var cachedLocation) ? cachedLocation : null)
+                    : await FailedTripLocation.ReadAsync(db, other.Id, driverId, token);
                 ActualCompletionEvidence.Basis? endpoint=null;
                 if(location is {} actual)
                     endpoint=new(actual.At,new TripStop{Latitude=actual.Latitude,Longitude=actual.Longitude,Address=actual.Address,ArrivedAt=actual.At,CompletedAt=actual.At});
@@ -410,7 +741,7 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
                     endpoint,true,endpoint!=null,"Chuyến giao thất bại chưa có vị trí thực tế. Tài xế mở chuyến thất bại: bàn giao nếu còn hàng; nếu không còn hàng, chỉ bấm Đã về Kho khi thực tế đã tới Kho, rồi điều phối kiểm lại nối chuyến."));
                 continue;
             }
-            if (await CompanyWorkUnresolvedAsync(other, token))
+            if (await CompanyWorkUnresolvedAsync(other, token, batch))
             {
                 Fail("CompanyWorkUnresolved", $"Chuyến {other.TripCode} còn công việc bàn giao công ty hoặc thiếu căn cứ kết thúc. Cần hoàn tất bàn giao/kết thúc công việc; chưa xác định được giờ và địa điểm nối tiếp.", true, other);
                 connections.Add(new(other.Id, "Previous", null, null, "CompanyWorkUnresolved", TripCode: other.TripCode,
@@ -419,9 +750,15 @@ internal sealed partial class TripPlanningService(LogisticsDbContext db, IRoutin
             }
             if (other.WorkCompletedAt is not null || other.CompletedAt is not null || other.Status == TripStatus.Completed)
             {
-                var stops = await db.TripStops.AsNoTracking().Where(s => s.TripId == other.Id).ToArrayAsync(token);
-                var assignments = await db.TripAssignments.AsNoTracking().Where(a => a.TripId == other.Id).ToArrayAsync(token);
-                var expectedStops = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == other.RequestId).Select(s => s.Id).ToArrayAsync(token);
+                var stops = batch is not null
+                    ? (batch.TripStopsByTripId.TryGetValue(other.Id, out var loadedStops) ? loadedStops : [])
+                    : await db.TripStops.AsNoTracking().Where(s => s.TripId == other.Id).ToArrayAsync(token);
+                var assignments = batch is not null
+                    ? (batch.AllAssignmentsByTripId.TryGetValue(other.Id, out var loadedAssignments) ? loadedAssignments : [])
+                    : await db.TripAssignments.AsNoTracking().Where(a => a.TripId == other.Id).ToArrayAsync(token);
+                var expectedStops = batch is not null
+                    ? (batch.RequestStopIdsByRequestId.TryGetValue(other.RequestId, out var loadedExpected) ? loadedExpected : [])
+                    : await db.RequestStops.AsNoTracking().Where(s => s.RequestId == other.RequestId).Select(s => s.Id).ToArrayAsync(token);
                 var actual = ActualCompletionEvidence.Resolve(other, driverId, assignments, stops, expectedStops, clock.GetUtcNow());
                 // An earlier driver's handover is not the endpoint of a later driver's completion.
                 var ended = group.Where(a => !a.IsCurrent).Select(a => a.EndedAt).Max();

@@ -32,6 +32,7 @@ public partial class ScheduleView : UserControl
     private readonly ScheduleOperationState _operations = new();
     private bool _busy => _operations.IsBusy;
     private bool _loadSucceeded;
+    private bool _outcomeUnknown;
     private bool _updatingDriverFilter;
     private bool _dialogOpen;
     private bool _redrawAfterOperation;
@@ -167,13 +168,13 @@ public partial class ScheduleView : UserControl
     {
         if (!_busy)
         {
-            await LoadWeekAsync();
+            await LoadWeekAsync(clearOutcomeUnknown: true);
         }
     }
 
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
-        if (_week?.Schedule is not null)
+        if (_outcomeUnknown || _week?.Schedule is not null)
         {
             return;
         }
@@ -181,13 +182,19 @@ public partial class ScheduleView : UserControl
         var weekStart = _weekStart;
         await RunOperationAsync(async current =>
         {
-            var input = await OpenEntryDialogAsync(current, requireShift: true);
-            if (input is null || !current())
-            {
-                return;
-            }
+            await OpenEntryDialogAsync(
+                current,
+                requireShift: true,
+                submitAsync: async input =>
+                {
+                    if (!current())
+                    {
+                        return false;
+                    }
 
-            await WriteAsync(() => _client.CreateAsync(new CreateWorkScheduleRequest(weekStart, [input])), current);
+                    await WriteAsync(() => _client.CreateAsync(new CreateWorkScheduleRequest(weekStart, [input])), current);
+                    return true;
+                });
         });
     }
 
@@ -196,7 +203,7 @@ public partial class ScheduleView : UserControl
 
     private async Task AddEntryAsync(DateOnly? prefillDate = null, string? prefillShift = null)
     {
-        if (!_loaded || !_loadSucceeded || _week?.Schedule is not { } schedule)
+        if (_outcomeUnknown || !_loaded || !_loadSucceeded || _week?.Schedule is not { } schedule)
         {
             return;
         }
@@ -212,31 +219,41 @@ public partial class ScheduleView : UserControl
 
         await RunOperationAsync(async current =>
         {
-            var input = await OpenEntryDialogAsync(
+            await OpenEntryDialogAsync(
                 current,
                 existing: null,
                 requireShift: false,
                 prefillDate: prefillDate,
-                prefillShift: prefillShift);
-            if (input is null || !current())
-            {
-                return;
-            }
+                prefillShift: prefillShift,
+                submitAsync: async input =>
+                {
+                    if (!current())
+                    {
+                        return false;
+                    }
 
-            var reason = AskReasonIfPublished(schedule, "Lý do thêm mục vào lịch đã công bố");
-            if (!current() || (schedule.Status == "PUBLISHED" && reason is null))
-            {
-                return;
-            }
+                    var reason = AskReasonIfPublished(schedule, "Lý do thêm mục vào lịch đã công bố");
+                    if (!current() || (schedule.Status == "PUBLISHED" && reason is null))
+                    {
+                        return false;
+                    }
 
-            await WriteAsync(
-                () => _client.AddEntryAsync(schedule.Id, new AddWorkScheduleEntryRequest(input, reason)),
-                current);
+                    await WriteAsync(
+                        () => _client.AddEntryAsync(schedule.Id, new AddWorkScheduleEntryRequest(input, reason)),
+                        current);
+                    return true;
+                });
         });
     }
 
     private async void Holiday_Click(object sender, RoutedEventArgs e)
     {
+        if (_outcomeUnknown)
+        {
+            return;
+        }
+
+        var savedHoliday = false;
         await RunOperationAsync(async current =>
         {
             var drivers = await _drivers.GetDriversAsync();
@@ -245,29 +262,49 @@ public partial class ScheduleView : UserControl
                 return;
             }
 
-            var dialog = new HolidayDayOffDialog(drivers, _weekStart) { Owner = Window.GetWindow(this) };
-            if (dialog.ShowDialog() != true || dialog.Result is null || !current())
+            CreateScheduleDayOffResponse? result = null;
+            var dialog = new HolidayDayOffDialog(
+                drivers,
+                _weekStart,
+                submitAsync: async request =>
+                {
+                    if (!current())
+                    {
+                        return false;
+                    }
+
+                    result = await _client.CreateDayOffAsync(request);
+                    return true;
+                })
+            {
+                Owner = Window.GetWindow(this)
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                if (dialog.OutcomeUnknown && current())
+                {
+                    MarkOutcomeUnknown("Chưa rõ kết quả lưu ngày nghỉ lễ. Hãy bấm Làm mới để đối chiếu lịch trước khi thao tác tiếp.");
+                }
+                return;
+            }
+
+            if (!current() || result is null)
             {
                 return;
             }
 
-            var result = await _client.CreateDayOffAsync(dialog.Result);
-            if (!current())
-            {
-                return;
-            }
-
+            savedHoliday = true;
             MessageBox.Show(
                 Window.GetWindow(this),
                 $"Đã thêm {result.CreatedEntries} mục nghỉ vào lịch của {result.WeekStarts.Count} tuần.",
                 "Đã lưu ngày nghỉ lễ",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
-            if (current())
-            {
-                await LoadWeekAsync();
-            }
         });
+        if (savedHoliday && _loaded)
+        {
+            await LoadWeekAsync();
+        }
     }
 
     private async void Edit_Click(object sender, RoutedEventArgs e)
@@ -280,31 +317,37 @@ public partial class ScheduleView : UserControl
 
     private async Task EditEntryAsync(WorkScheduleEntryResponse entry)
     {
-        if (!_loaded || !_loadSucceeded || _week?.Schedule is not { } schedule)
+        if (_outcomeUnknown || !_loaded || !_loadSucceeded || _week?.Schedule is not { } schedule)
         {
             return;
         }
 
         await RunOperationAsync(async current =>
         {
-            var input = await OpenEntryDialogAsync(current, entry);
-            if (input is null || !current())
-            {
-                return;
-            }
+            await OpenEntryDialogAsync(
+                current,
+                entry,
+                submitAsync: async input =>
+                {
+                    if (!current())
+                    {
+                        return false;
+                    }
 
-            var reason = AskReasonIfPublished(schedule, "Lý do sửa lịch đã công bố");
-            if (!current() || (schedule.Status == "PUBLISHED" && reason is null))
-            {
-                return;
-            }
+                    var reason = AskReasonIfPublished(schedule, "Lý do sửa lịch đã công bố");
+                    if (!current() || (schedule.Status == "PUBLISHED" && reason is null))
+                    {
+                        return false;
+                    }
 
-            await WriteAsync(
-                () => _client.UpdateEntryAsync(
-                    schedule.Id,
-                    entry.Id,
-                    new UpdateWorkScheduleEntryRequest(entry.RowVersion, input, reason)),
-                current);
+                    await WriteAsync(
+                        () => _client.UpdateEntryAsync(
+                            schedule.Id,
+                            entry.Id,
+                            new UpdateWorkScheduleEntryRequest(entry.RowVersion, input, reason)),
+                        current);
+                    return true;
+                });
         });
     }
 
@@ -437,7 +480,8 @@ public partial class ScheduleView : UserControl
         WorkScheduleEntryResponse? existing = null,
         bool requireShift = false,
         DateOnly? prefillDate = null,
-        string? prefillShift = null)
+        string? prefillShift = null,
+        Func<WorkScheduleEntryInput, Task<bool>>? submitAsync = null)
     {
         if (_dialogOpen)
         {
@@ -459,11 +503,21 @@ public partial class ScheduleView : UserControl
                 existing,
                 requireShift,
                 prefillDate,
-                prefillShift)
+                prefillShift,
+                submitAsync)
             {
                 Owner = Window.GetWindow(this)
             };
-            return dialog.ShowDialog() == true ? dialog.Result : null;
+            if (dialog.ShowDialog() == true)
+            {
+                return dialog.Result;
+            }
+
+            if (dialog.OutcomeUnknown && current())
+            {
+                MarkOutcomeUnknown("Chưa rõ kết quả lưu mục lịch. Hãy bấm Làm mới để đối chiếu lịch trước khi thao tác tiếp.");
+            }
+            return null;
         }
         catch (Exception ex)
         {
@@ -501,7 +555,7 @@ public partial class ScheduleView : UserControl
 
     private async Task RunOperationAsync(Func<Func<bool>, Task> action)
     {
-        if (!_loaded || !_loadSucceeded || !_operations.TryBegin(out var version))
+        if (_outcomeUnknown || !_loaded || !_loadSucceeded || !_operations.TryBegin(out var version))
         {
             return;
         }
@@ -514,11 +568,16 @@ public partial class ScheduleView : UserControl
         {
             await action(Current);
         }
-        catch (Exception ex)
+        catch (AuthenticationApiException ex)
         {
             if (!Current())
             {
                 return;
+            }
+
+            if (ex.OutcomeUnknown)
+            {
+                MarkOutcomeUnknown(ex.Message + " Hãy bấm Làm mới để đối chiếu lịch trước khi thao tác tiếp.");
             }
 
             MessageBox.Show(
@@ -527,10 +586,25 @@ public partial class ScheduleView : UserControl
                 "Không thể cập nhật lịch",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
-            if (Current())
+            if (!ex.OutcomeUnknown && Current())
             {
                 await LoadWeekAsync();
             }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            if (!Current())
+            {
+                return;
+            }
+
+            MarkOutcomeUnknown("Chưa xác định được kết quả cập nhật lịch. Hãy bấm Làm mới để đối chiếu lịch trước khi thao tác tiếp.");
+            MessageBox.Show(
+                Window.GetWindow(this),
+                ex.Message,
+                "Không thể cập nhật lịch",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
         finally
         {
@@ -549,6 +623,13 @@ public partial class ScheduleView : UserControl
         }
     }
 
+    private void MarkOutcomeUnknown(string message)
+    {
+        _outcomeUnknown = true;
+        InfoText.Text = message;
+        UpdateButtons();
+    }
+
     private void UpdateButtons()
     {
         if (CreateButton is null)
@@ -560,12 +641,13 @@ public partial class ScheduleView : UserControl
         var weekStartInstant = new DateTimeOffset(_weekStart.ToDateTime(TimeOnly.MinValue), VietnamOffset);
         var beforeWeek = DateTimeOffset.UtcNow < weekStartInstant;
         var hasSchedule = _week?.Schedule is not null;
-        CreateButton.IsEnabled = !_busy && _loadSucceeded && !hasSchedule && beforeWeek;
-        AddButton.IsEnabled = !_busy && _loadSucceeded && hasSchedule;
-        HolidayButton.IsEnabled = !_busy && _loadSucceeded;
-        PublishButton.IsEnabled = !_busy && _loadSucceeded && _week?.Schedule?.Status == "DRAFT" && beforeWeek;
+        var canMutate = !_busy && !_outcomeUnknown && _loadSucceeded;
+        CreateButton.IsEnabled = canMutate && !hasSchedule && beforeWeek;
+        AddButton.IsEnabled = canMutate && hasSchedule;
+        HolidayButton.IsEnabled = canMutate;
+        PublishButton.IsEnabled = canMutate && _week?.Schedule?.Status == "DRAFT" && beforeWeek;
         var selected = EntryGrid.SelectedItem as EntryRow;
-        var canEdit = !_busy && _loadSucceeded && hasSchedule && selected?.Entry.StartAt > DateTimeOffset.UtcNow;
+        var canEdit = canMutate && hasSchedule && selected?.Entry.StartAt > DateTimeOffset.UtcNow;
         EditButton.IsEnabled = canEdit;
         DeleteButton.IsEnabled = canEdit;
     }
@@ -690,7 +772,7 @@ public partial class ScheduleView : UserControl
         UpdateButtons();
     }
 
-    private async Task LoadWeekAsync()
+    private async Task LoadWeekAsync(bool clearOutcomeUnknown = false)
     {
         var version = _operations.Invalidate();
         var requestedWeek = _weekStart;
@@ -708,7 +790,15 @@ public partial class ScheduleView : UserControl
 
             _week = result;
             _loadSucceeded = true;
+            if (clearOutcomeUnknown)
+            {
+                _outcomeUnknown = false;
+            }
             Draw();
+            if (_outcomeUnknown)
+            {
+                InfoText.Text = "Chưa rõ kết quả thao tác trước đó. Hãy bấm Làm mới để đối chiếu lịch trước khi thao tác tiếp.";
+            }
         }
         catch (Exception ex)
         {
@@ -770,7 +860,7 @@ public partial class ScheduleView : UserControl
             AddDayHeader(day, date, isToday: date == todayVn, isSunday: day == 6);
         }
 
-        var canQuickAddBase = _loaded && _loadSucceeded && !_busy && _week?.Schedule is not null;
+        var canQuickAddBase = _loaded && _loadSucceeded && !_busy && !_outcomeUnknown && _week?.Schedule is not null;
 
         for (var shiftIndex = 0; shiftIndex < Shifts.Length; shiftIndex++)
         {

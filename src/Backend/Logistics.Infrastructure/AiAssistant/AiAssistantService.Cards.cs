@@ -171,8 +171,9 @@ internal sealed partial class AiAssistantService
         string actionSource = "Action"; Guid? parentTurn = null;
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AiJson.Write(new { input.Action, input.CustomerId, input.Location }))));
         long version;
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        try
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             var c = await LockAsync(id, ct); RequireIdle(c);
             var card = await db.Set<AiConversationCard>().SingleOrDefaultAsync(k => k.Id == cardId && k.ConversationId == id, ct)
                 ?? throw new NotFoundException("Không tìm thấy thẻ trong hội thoại.");
@@ -277,6 +278,11 @@ internal sealed partial class AiAssistantService
             }
             version = c.Version;
             await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
         }
         if (continuation is not null && Config.Ready)
         {

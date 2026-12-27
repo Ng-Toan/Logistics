@@ -19,8 +19,19 @@ public sealed class RequestDeliveryTimingReader(LogisticsDbContext db, IDashboar
         var roots = await db.TransportRequests.AsNoTracking().Where(r => r.DeletedAt == null &&
             r.ParentRequestId == null && r.RequestType == TransportRequestType.Normal && r.Status != TransportRequestStatus.Cancelled)
             .Select(r => new { r.Id, r.RequestCode, r.RequestedDeliveryAt }).ToArrayAsync(ct);
+        if (roots.Length == 0)
+        {
+            return [];
+        }
+
         var rootIds = roots.Select(r => r.Id).ToArray();
-        var rootTrips = await db.Trips.AsNoTracking().Where(t => rootIds.Contains(t.RequestId)).ToArrayAsync(ct);
+        var rootTrips = (await db.Trips.AsNoTracking()
+            .Where(t => rootIds.Contains(t.RequestId))
+            .OrderBy(t => t.Id)
+            .Select(t => new { t.Id, t.RequestId, t.TripCode, t.ActualStartAt })
+            .ToArrayAsync(ct))
+            .DistinctBy(t => t.RequestId)
+            .ToDictionary(t => t.RequestId);
         var result = new List<RequestDeliveryTiming>();
         foreach (var batch in roots.Chunk(100))
         {
@@ -49,7 +60,7 @@ public sealed class RequestDeliveryTimingReader(LogisticsDbContext db, IDashboar
                 }
 
                 var trip = progress?.Executions.LastOrDefault(e => e.TripId != null);
-                var rootTrip = rootTrips.FirstOrDefault(t => t.RequestId == root.Id);
+                rootTrips.TryGetValue(root.Id, out var rootTrip);
                 result.Add(new(
                     root.Id,
                     root.RequestCode,

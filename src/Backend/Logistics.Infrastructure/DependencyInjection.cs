@@ -114,6 +114,7 @@ public static class DependencyInjection
         services.AddSingleton<Logistics.Application.Contracts.IContractFileStore, Logistics.Infrastructure.Contracts.ContractFileStore>();
         services.AddScoped<Logistics.Infrastructure.Contracts.ContractDepositGateway>();
         services.AddScoped<Logistics.Application.Contracts.IContractDepositGateway>(p => p.GetRequiredService<Logistics.Infrastructure.Contracts.ContractDepositGateway>());
+        services.AddSingleton<Logistics.Infrastructure.Contracts.DepositRecoveryCursor>();
         services.AddScoped<Logistics.Application.Contracts.IDepositPaymentService, Logistics.Infrastructure.Contracts.DepositPaymentService>();
         services.AddScoped<Logistics.Application.Contracts.ITripDepositGuard, Logistics.Infrastructure.Contracts.TripDepositGuard>();
         services.AddHttpClient<Logistics.Infrastructure.Contracts.VnPayQueryClient>(client =>
@@ -125,7 +126,8 @@ public static class DependencyInjection
             .Bind(configuration.GetSection(Logistics.Infrastructure.Contracts.VnPayOptions.Section));
         services.AddOptions<Logistics.Infrastructure.Contracts.DepositExpiryOptions>()
             .Bind(configuration.GetSection(Logistics.Infrastructure.Contracts.DepositExpiryOptions.Section))
-            .Validate(options => options.IsValid, "DepositExpiry:PollSeconds must be between 30 and 3600.");
+            .Validate(options => options.IsValid, "DepositExpiry:PollSeconds must be between 30 and 3600.")
+            .ValidateOnStart();
         services.AddScoped<Logistics.Application.Contracts.IContractEmailTransport, Logistics.Infrastructure.Contracts.ContractEmailTransport>();
         services.AddScoped<Logistics.Infrastructure.Contracts.ContractEmailProcessor>();
         services.AddScoped<Logistics.Infrastructure.Contracts.ContractOrphanInventory>();

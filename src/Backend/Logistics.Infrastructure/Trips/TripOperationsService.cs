@@ -22,22 +22,80 @@ public sealed partial class TripOperationsService(
     IOptions<CompanyHandoverOptions> depot,
     INotificationWriter? notifications = null) : ITripOperationsService
 {
+    private sealed record SourceWeightRow(long Id, decimal? WeightKg);
+    private sealed record RequestAncestorNode(
+        long Id,
+        string RequestCode,
+        long CustomerId,
+        TransportRequestType RequestType,
+        long? ParentRequestId);
+
     public async Task<IReadOnlyList<RedeliveryRecord>> RecordsAsync(CancellationToken ct)
     {
-        await using var snapshot=await Fulfillment.ReadSnapshotAsync(db,ct);
-        var requests=await db.TransportRequests.AsNoTracking().Where(r=>r.RequestType==TransportRequestType.Redelivery&&r.DeletedAt==null)
-            .OrderByDescending(r=>r.CreatedAt).ThenByDescending(r=>r.Id)
-            .Select(r=>new{r.Id,r.RequestCode,r.Customer.CustomerName,r.Status,r.ParentRequestId}).ToArrayAsync(ct);
-        var ids=requests.Select(r=>r.Id).ToArray();
-        var parentIds=requests.Select(x=>x.ParentRequestId).ToArray();
-        var parents=await db.TransportRequests.AsNoTracking().Where(r=>parentIds.Contains(r.Id)).Select(r=>new{r.Id,r.RequestCode}).ToArrayAsync(ct);
-        var allIds=ids.Concat(parentIds.Where(x=>x!=null).Select(x=>x!.Value)).Distinct().ToArray();
-        var trips=await db.Trips.AsNoTracking().Where(t=>allIds.Contains(t.RequestId)).Select(t=>new{t.Id,t.RequestId,t.TripCode,t.Status}).ToArrayAsync(ct);
-        var progress=await Fulfillment.LoadAsync(db,ids,null,ct);
-        return requests.Select(r=>{var p=progress.GetValueOrDefault(r.Id);var t=trips.SingleOrDefault(t=>t.RequestId==r.Id);
-            return new RedeliveryRecord(r.Id,r.RequestCode,r.CustomerName,r.Status.ToString(),r.ParentRequestId,
-                parents.SingleOrDefault(x=>x.Id==r.ParentRequestId)?.RequestCode,p?.RootRequestId,p?.RootRequestCode,t?.Id,t?.TripCode,t?.Status.ToString())
-                {SourceTripId=trips.SingleOrDefault(t=>t.RequestId==r.ParentRequestId)?.Id,SourceTripCode=trips.SingleOrDefault(t=>t.RequestId==r.ParentRequestId)?.TripCode};}).ToArray();
+        await using var snapshot = await Fulfillment.ReadSnapshotAsync(db, ct);
+        var requests = await db.TransportRequests.AsNoTracking()
+            .Where(r => r.RequestType == TransportRequestType.Redelivery && r.DeletedAt == null)
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .Select(r => new
+            {
+                r.Id,
+                r.RequestCode,
+                r.Customer.CustomerName,
+                r.Status,
+                r.ParentRequestId
+            })
+            .ToArrayAsync(ct);
+        if (requests.Length == 0)
+        {
+            return [];
+        }
+
+        var ids = requests.Select(r => r.Id).ToArray();
+        var parentIds = requests
+            .Where(x => x.ParentRequestId.HasValue)
+            .Select(x => x.ParentRequestId!.Value)
+            .Distinct()
+            .ToArray();
+        var parentsById = parentIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await db.TransportRequests.AsNoTracking()
+                .Where(r => parentIds.Contains(r.Id))
+                .Select(r => new { r.Id, r.RequestCode })
+                .ToDictionaryAsync(r => r.Id, r => r.RequestCode, ct);
+        var allIds = ids.Concat(parentIds).Distinct().ToArray();
+        var tripsByRequestId = await db.Trips.AsNoTracking()
+            .Where(t => allIds.Contains(t.RequestId))
+            .Select(t => new { t.Id, t.RequestId, t.TripCode, t.Status })
+            .ToDictionaryAsync(t => t.RequestId, ct);
+        var progress = await Fulfillment.LoadAsync(db, ids, null, ct);
+        return requests.Select(r =>
+        {
+            var p = progress.GetValueOrDefault(r.Id);
+            var trip = tripsByRequestId.GetValueOrDefault(r.Id);
+            var parentCode = r.ParentRequestId is { } parentId
+                ? parentsById.GetValueOrDefault(parentId)
+                : null;
+            var sourceTrip = r.ParentRequestId is { } sourceParentId
+                ? tripsByRequestId.GetValueOrDefault(sourceParentId)
+                : null;
+            return new RedeliveryRecord(
+                r.Id,
+                r.RequestCode,
+                r.CustomerName,
+                r.Status.ToString(),
+                r.ParentRequestId,
+                parentCode,
+                p?.RootRequestId,
+                p?.RootRequestCode,
+                trip?.Id,
+                trip?.TripCode,
+                trip?.Status.ToString())
+            {
+                SourceTripId = sourceTrip?.Id,
+                SourceTripCode = sourceTrip?.TripCode
+            };
+        }).ToArray();
     }
     private static async Task<T> Guard<T>(Func<Task<T>> work)
     {
@@ -122,20 +180,183 @@ public sealed partial class TripOperationsService(
     }
     public async Task<IReadOnlyList<WarehouseSource>> SourcesAsync(CancellationToken ct)
     {
-        var items=await db.ReturnHandoverItems.AsNoTracking().Include(i=>i.CargoLot).ThenInclude(c=>c.DeliveryStop)
-            .Include(i=>i.CargoLot).ThenInclude(c=>c.Request).ThenInclude(r=>r.Customer)
-            .Include(i=>i.ReturnHandover).ThenInclude(h=>h.Trip).Where(i=>i.ReturnHandover.HandedOverAt!=null).OrderBy(i=>i.Id).ToListAsync(ct);
-        var origins=items.Select(i=>i.CargoLotId).ToArray();
-        var children=await db.CargoLots.AsNoTracking().Include(c=>c.Request).Where(c=>c.OriginCargoLotId!=null&&origins.Contains(c.OriginCargoLotId.Value)&&c.SupplementSource==SupplementSource.WarehouseReturn).ToListAsync(ct);
-        var requestIds=children.Select(c=>c.RequestId).Distinct().ToArray();
-        var trips=await db.Trips.AsNoTracking().Where(t=>requestIds.Contains(t.RequestId)).ToListAsync(ct);
-        foreach(var item in items)item.WeightKg=await SourceWeight(item.Id,ct);
-        var rows=items.Select(i=>{var all=children.Where(c=>c.OriginCargoLotId==i.CargoLotId).ToArray();var active=all.Where(c=>c.Request.DeletedAt==null&&c.Request.Status!=TransportRequestStatus.Cancelled).ToArray();return new WarehouseSource(i.Id,i.ReturnHandover.RowVersion,i.ReturnHandover.TripId,i.ReturnHandover.Trip.TripCode,i.CargoLot.RequestId,i.CargoLot.Request.RequestCode,i.CargoLot.Request.Customer.CustomerName,i.CargoLot.CargoCode,i.CargoLot.CargoName,i.CargoLot.Unit,i.Quantity,i.WeightKg,active.Sum(c=>c.Quantity),active.Sum(c=>c.WeightKg),i.ReturnHandover.Status.ToString(),i.CargoLot.DeliveryStop.Address,all.Select(c=>new RedeliveryLink(c.RequestId,c.Request.RequestCode,c.Request.Status.ToString(),trips.SingleOrDefault(t=>t.RequestId==c.RequestId)?.Id,c.Quantity,c.WeightKg,trips.SingleOrDefault(t=>t.RequestId==c.RequestId)?.TripCode,trips.SingleOrDefault(t=>t.RequestId==c.RequestId)?.Status.ToString())).ToArray());}).ToArray();
-        for(var index=0;index<rows.Length;index++){
-            var current=items[index].CargoLot.Request;var seen=new HashSet<long>();
-            while(current.ParentRequestId is {} parent&&seen.Add(current.Id)){var next=await db.TransportRequests.AsNoTracking().SingleOrDefaultAsync(r=>r.Id==parent,ct);if(next==null||next.CustomerId!=current.CustomerId)break;current=next;}
-            if(current.RequestType==TransportRequestType.Normal&&current.ParentRequestId==null){var contract=await (from active in db.CurrentContractRecords.AsNoTracking() join c in db.Contracts.AsNoTracking() on active.ContractId equals c.Id where active.RequestId==current.Id select new {ContractId=c.Id,ContractCode=c.ContractNumber}).SingleOrDefaultAsync(ct);rows[index]=rows[index] with{RootRequestId=current.Id,RootRequestCode=current.RequestCode,RootContractId=contract?.ContractId,RootContractCode=contract?.ContractCode};}
+        await using var snapshot = await Fulfillment.ReadSnapshotAsync(db, ct);
+        var items = await db.ReturnHandoverItems.AsNoTracking()
+            .Include(i => i.CargoLot)
+            .ThenInclude(c => c.DeliveryStop)
+            .Include(i => i.CargoLot)
+            .ThenInclude(c => c.Request)
+            .ThenInclude(r => r.Customer)
+            .Include(i => i.ReturnHandover)
+            .ThenInclude(h => h.Trip)
+            .Where(i => i.ReturnHandover.HandedOverAt != null)
+            .OrderBy(i => i.Id)
+            .ToListAsync(ct);
+        if (items.Count == 0)
+        {
+            return await UncollectedSourcesAsync(ct);
         }
+
+        var origins = items.Select(i => i.CargoLotId).Distinct().ToArray();
+        var children = await db.CargoLots.AsNoTracking()
+            .Include(c => c.Request)
+            .Where(c => c.OriginCargoLotId != null
+                && origins.Contains(c.OriginCargoLotId.Value)
+                && c.SupplementSource == SupplementSource.WarehouseReturn)
+            .ToListAsync(ct);
+        var childrenByOrigin = children.ToLookup(c => c.OriginCargoLotId!.Value);
+        var requestIds = children.Select(c => c.RequestId).Distinct().ToArray();
+        var tripsByRequestId = requestIds.Length == 0
+            ? new Dictionary<long, Trip>()
+            : await db.Trips.AsNoTracking()
+                .Where(t => requestIds.Contains(t.RequestId))
+                .ToDictionaryAsync(t => t.RequestId, ct);
+
+        var itemIds = items.Select(i => i.Id).ToArray();
+        var weights = await db.Database.SqlQuery<SourceWeightRow>($"""
+            SELECT id AS "Id", public.log33_source_weight(id) AS "WeightKg"
+            FROM unnest({itemIds}) AS u(id)
+            """).ToDictionaryAsync(x => x.Id, x => x.WeightKg, ct);
+        foreach (var item in items)
+        {
+            item.WeightKg = weights.GetValueOrDefault(item.Id);
+        }
+
+        var rows = items.Select(i =>
+        {
+            var all = childrenByOrigin[i.CargoLotId].ToArray();
+            var active = all
+                .Where(c => c.Request.DeletedAt == null && c.Request.Status != TransportRequestStatus.Cancelled)
+                .ToArray();
+            var links = all.Select(c =>
+            {
+                var childTrip = tripsByRequestId.GetValueOrDefault(c.RequestId);
+                return new RedeliveryLink(
+                    c.RequestId,
+                    c.Request.RequestCode,
+                    c.Request.Status.ToString(),
+                    childTrip?.Id,
+                    c.Quantity,
+                    c.WeightKg,
+                    childTrip?.TripCode,
+                    childTrip?.Status.ToString());
+            }).ToArray();
+            return new WarehouseSource(
+                i.Id,
+                i.ReturnHandover.RowVersion,
+                i.ReturnHandover.TripId,
+                i.ReturnHandover.Trip.TripCode,
+                i.CargoLot.RequestId,
+                i.CargoLot.Request.RequestCode,
+                i.CargoLot.Request.Customer.CustomerName,
+                i.CargoLot.CargoCode,
+                i.CargoLot.CargoName,
+                i.CargoLot.Unit,
+                i.Quantity,
+                i.WeightKg,
+                active.Sum(c => c.Quantity),
+                active.Sum(c => c.WeightKg),
+                i.ReturnHandover.Status.ToString(),
+                i.CargoLot.DeliveryStop.Address,
+                links);
+        }).ToArray();
+
+        var nodes = new Dictionary<long, RequestAncestorNode>();
+        foreach (var item in items)
+        {
+            var req = item.CargoLot.Request;
+            nodes.TryAdd(req.Id, new RequestAncestorNode(
+                req.Id,
+                req.RequestCode,
+                req.CustomerId,
+                req.RequestType,
+                req.ParentRequestId));
+        }
+
+        var frontier = nodes.Values
+            .Where(n => n.ParentRequestId.HasValue && !nodes.ContainsKey(n.ParentRequestId.Value))
+            .Select(n => n.ParentRequestId!.Value)
+            .Distinct()
+            .ToArray();
+        while (frontier.Length > 0)
+        {
+            var batch = await db.TransportRequests.AsNoTracking()
+                .Where(r => frontier.Contains(r.Id))
+                .Select(r => new RequestAncestorNode(
+                    r.Id,
+                    r.RequestCode,
+                    r.CustomerId,
+                    r.RequestType,
+                    r.ParentRequestId))
+                .ToArrayAsync(ct);
+            if (batch.Length == 0)
+            {
+                break;
+            }
+
+            foreach (var node in batch)
+            {
+                nodes[node.Id] = node;
+            }
+
+            frontier = batch
+                .Where(n => n.ParentRequestId.HasValue && !nodes.ContainsKey(n.ParentRequestId.Value))
+                .Select(n => n.ParentRequestId!.Value)
+                .Distinct()
+                .ToArray();
+        }
+
+        var resolvedRoots = new RequestAncestorNode?[rows.Length];
+        for (var index = 0; index < rows.Length; index++)
+        {
+            var current = nodes[items[index].CargoLot.RequestId];
+            var seen = new HashSet<long>();
+            while (current.ParentRequestId is { } parent && seen.Add(current.Id))
+            {
+                if (!nodes.TryGetValue(parent, out var next) || next.CustomerId != current.CustomerId)
+                {
+                    break;
+                }
+
+                current = next;
+            }
+
+            if (current.RequestType == TransportRequestType.Normal && current.ParentRequestId == null)
+            {
+                resolvedRoots[index] = current;
+            }
+        }
+
+        var resolvedRootIds = resolvedRoots
+            .Where(r => r != null)
+            .Select(r => r!.Id)
+            .Distinct()
+            .ToArray();
+        var contractsByRootId = resolvedRootIds.Length == 0
+            ? new Dictionary<long, (long ContractId, string ContractCode)>()
+            : (await (
+                from active in db.CurrentContractRecords.AsNoTracking()
+                join c in db.Contracts.AsNoTracking() on active.ContractId equals c.Id
+                where resolvedRootIds.Contains(active.RequestId)
+                select new { active.RequestId, ContractId = c.Id, ContractCode = c.ContractNumber })
+                .ToListAsync(ct))
+                .ToDictionary(x => x.RequestId, x => (x.ContractId, x.ContractCode));
+
+        for (var index = 0; index < rows.Length; index++)
+        {
+            if (resolvedRoots[index] is { } root)
+            {
+                var hasContract = contractsByRootId.TryGetValue(root.Id, out var contract);
+                rows[index] = rows[index] with
+                {
+                    RootRequestId = root.Id,
+                    RootRequestCode = root.RequestCode,
+                    RootContractId = hasContract ? contract.ContractId : null,
+                    RootContractCode = hasContract ? contract.ContractCode : null
+                };
+            }
+        }
+
         return rows.Concat(await UncollectedSourcesAsync(ct)).ToArray();
     }
     public Task<RedeliverySaved> CreateAsync(CreateRedelivery input,long actor,CancellationToken ct)=>Guard(()=>CreateCore(input,actor,ct));
@@ -270,7 +491,56 @@ public sealed partial class TripOperationsService(
         await tx.CommitAsync(ct);return await Saved(id,ct);
     }
     private async Task Admin(long actor,CancellationToken ct){if(!await db.Accounts.AnyAsync(a=>a.Id==actor&&a.Role==AccountRole.Admin&&a.Status==AccountStatus.Active&&!a.MustChangePassword,ct))throw new ForbiddenException("Chỉ Admin được thực hiện.");}
-    private async Task<RedeliverySaved> Saved(long id,CancellationToken ct){var r=await db.TransportRequests.AsNoTracking().SingleAsync(r=>r.Id==id,ct);var lots=await db.CargoLots.AsNoTracking().Where(c=>c.RequestId==id).ToListAsync(ct);var origins=lots.Select(c=>c.OriginCargoLotId).ToArray();var sources=await db.ReturnHandoverItems.AsNoTracking().Include(i=>i.ReturnHandover).Where(i=>origins.Contains(i.CargoLotId)).ToListAsync(ct);return new(r.Id,r.RequestCode,r.Status.ToString(),r.RowVersion,lots.Where(c=>c.OriginCargoLotId!=null).Select(c=>{if(c.SupplementSource==SupplementSource.Uncollected){var originTrip=db.Trips.AsNoTracking().Single(t=>t.RequestId==r.ParentRequestId);return new RedeliveryLine(c.OriginCargoLotId!.Value,originTrip.RowVersion,c.Quantity,c.WeightKg,c.VolumeM3,"Uncollected");}var s=sources.Single(i=>i.CargoLotId==c.OriginCargoLotId);return new RedeliveryLine(s.Id,s.ReturnHandover.RowVersion,c.Quantity,c.WeightKg,c.VolumeM3);}).ToArray()){OriginalStockConfirmed=lots.All(c=>c.SupplementSource!=SupplementSource.Uncollected||c.SupplierStockConfirmedAt!=null)};}
+    private async Task<RedeliverySaved> Saved(long id, CancellationToken ct)
+    {
+        await using var snapshot = await Fulfillment.ReadSnapshotAsync(db, ct);
+        var r = await db.TransportRequests.AsNoTracking().SingleAsync(r => r.Id == id, ct);
+        var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == id).ToListAsync(ct);
+        var linkedLots = lots.Where(c => c.OriginCargoLotId != null).ToArray();
+        var warehouseOriginIds = linkedLots
+            .Where(c => c.SupplementSource != SupplementSource.Uncollected)
+            .Select(c => c.OriginCargoLotId!.Value)
+            .Distinct()
+            .ToArray();
+        var sourcesByLotId = warehouseOriginIds.Length == 0
+            ? new Dictionary<long, ReturnHandoverItem>()
+            : await db.ReturnHandoverItems.AsNoTracking()
+                .Include(i => i.ReturnHandover)
+                .Where(i => warehouseOriginIds.Contains(i.CargoLotId))
+                .ToDictionaryAsync(i => i.CargoLotId, ct);
+        long? originTripRowVersion = linkedLots.Any(c => c.SupplementSource == SupplementSource.Uncollected)
+            ? await db.Trips.AsNoTracking()
+                .Where(t => t.RequestId == r.ParentRequestId)
+                .Select(t => t.RowVersion)
+                .SingleAsync(ct)
+            : null;
+        var items = linkedLots.Select(c =>
+        {
+            if (c.SupplementSource == SupplementSource.Uncollected)
+            {
+                return new RedeliveryLine(
+                    c.OriginCargoLotId!.Value,
+                    originTripRowVersion!.Value,
+                    c.Quantity,
+                    c.WeightKg,
+                    c.VolumeM3,
+                    "Uncollected");
+            }
+
+            var source = sourcesByLotId[c.OriginCargoLotId!.Value];
+            return new RedeliveryLine(
+                source.Id,
+                source.ReturnHandover.RowVersion,
+                c.Quantity,
+                c.WeightKg,
+                c.VolumeM3);
+        }).ToArray();
+        return new(r.Id, r.RequestCode, r.Status.ToString(), r.RowVersion, items)
+        {
+            OriginalStockConfirmed = lots.All(c =>
+                c.SupplementSource != SupplementSource.Uncollected || c.SupplierStockConfirmedAt != null)
+        };
+    }
     private static string Hash(object input)
     {
         // Keep the released warehouse-command hash when the additive LOG-39

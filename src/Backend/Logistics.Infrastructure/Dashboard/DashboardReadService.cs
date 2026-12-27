@@ -33,9 +33,13 @@ public sealed class DashboardReadService(
         var end = start.AddDays(1);
 
         // One read snapshot keeps the totals, aggregates, pending work, and limited list consistent.
-        await using var transaction = db.Database.IsRelational()
+        await using var transaction = db.Database.IsRelational() && db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
             : null;
+        if (transaction is not null && db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", cancellationToken);
+        }
 
         var visibleTrips = db.Trips.AsNoTracking().Where(t => t.Request.DeletedAt == null);
         var tripsToday = await visibleTrips.CountAsync(t =>

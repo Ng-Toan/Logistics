@@ -19,14 +19,24 @@ internal sealed class HolidayDayOffDialog : Window
     private readonly DatePicker _endDate = new();
     private readonly TextBox _holidayName = new() { MaxLength = 500 };
     private readonly TextBlock _error;
+    private readonly Button? _saveButton;
+    private readonly Func<CreateScheduleDayOffRequest, Task<bool>>? _submitAsync;
+    private bool _isSaving;
 
+    public bool OutcomeUnknown { get; private set; }
     public CreateScheduleDayOffRequest? Result { get; private set; }
 
-    public HolidayDayOffDialog(IReadOnlyList<DriverListItemResponse> drivers, DateOnly selectedWeek)
+    public HolidayDayOffDialog(
+        IReadOnlyList<DriverListItemResponse> drivers,
+        DateOnly selectedWeek,
+        Func<CreateScheduleDayOffRequest, Task<bool>>? submitAsync = null)
     {
+        _submitAsync = submitAsync;
         Title = "Thêm ngày nghỉ lễ";
+        Closing += (_, e) => e.Cancel = _isSaving;
         var fields = new StackPanel();
         _error = ScheduleDialogLayout.Build(this,Title,"Ngày nghỉ tính trọn ngày. Kỳ nghỉ qua nhiều tuần sẽ tự chia vào lịch của từng tuần.",fields,Save_Click);
+        _saveButton = FindName("SaveScheduleButton") as Button;
         fields.Children.Add(_allDrivers);
         ScheduleDialogLayout.Name(this,"AllDriversBox",_allDrivers);
         _allDrivers.Checked += (_, _) => _driver.IsEnabled = false;
@@ -60,8 +70,13 @@ internal sealed class HolidayDayOffDialog : Window
         ScheduleDialogLayout.Field(this,parent,label,name,control);
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender, RoutedEventArgs e)
     {
+        if (_isSaving || OutcomeUnknown)
+        {
+            return;
+        }
+
         if (ScheduleTextValidation.HolidayNameError(_holidayName.Text) is {} nameError)
         {
             ScheduleDialogLayout.Error(_error,nameError);
@@ -94,6 +109,54 @@ internal sealed class HolidayDayOffDialog : Window
             DateOnly.FromDateTime(start), DateOnly.FromDateTime(end),
             all ? null : (_driver.SelectedItem as DriverOption)!.Driver.Id,
             all, name, name);
-        DialogResult = true;
+        if (_submitAsync is null)
+        {
+            DialogResult = true;
+            return;
+        }
+
+        _isSaving = true;
+        if (_saveButton is not null)
+        {
+            _saveButton.IsEnabled = false;
+        }
+
+        try
+        {
+            if (await _submitAsync(Result))
+            {
+                _isSaving = false;
+                DialogResult = true;
+            }
+        }
+        catch (Logistics.Admin.Wpf.Services.AuthenticationApiException ex)
+        {
+            if (ex.OutcomeUnknown)
+            {
+                OutcomeUnknown = true;
+                ScheduleDialogLayout.Error(
+                    _error,
+                    ex.Message + " Dữ liệu đã nhập được giữ lại; hãy đóng cửa sổ và bấm Làm mới để đối chiếu.");
+            }
+            else
+            {
+                ScheduleDialogLayout.Error(_error, ex.Message);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            OutcomeUnknown = true;
+            ScheduleDialogLayout.Error(
+                _error,
+                "Chưa xác định được kết quả lưu ngày nghỉ lễ. Dữ liệu đã nhập được giữ lại; hãy đóng cửa sổ và bấm Làm mới để đối chiếu.");
+        }
+        finally
+        {
+            _isSaving = false;
+            if (_saveButton is not null)
+            {
+                _saveButton.IsEnabled = !OutcomeUnknown;
+            }
+        }
     }
 }

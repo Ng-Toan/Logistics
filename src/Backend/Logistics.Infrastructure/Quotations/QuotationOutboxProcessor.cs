@@ -41,7 +41,7 @@ public sealed class QuotationOutboxProcessor(LogisticsDbContext db, IQuotationPa
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(config.SmtpTimeoutSeconds));
         var result = await QuotationSmtpAttempt.SendAsync(sender, payload, deadline.Token);
-        await Finish(job, result, ct);
+        await Finish(job, result, CancellationToken.None);
         return true;
     }
 

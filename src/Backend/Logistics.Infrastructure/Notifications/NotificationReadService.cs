@@ -17,8 +17,12 @@ public sealed class NotificationReadService(LogisticsDbContext db, TimeProvider 
             throw new BadRequestException("Bộ lọc thông báo không hợp lệ. Trang từ 1 đến 10000, tối đa 50 dòng/trang; từ khóa tối đa 100 ký tự.");
         var now = clock.GetUtcNow();
         var date = DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(7)).DateTime);
-        await using var transaction = db.Database.IsRelational()
+        await using var transaction = db.Database.IsRelational() && db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
+        if (transaction is not null && db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+        }
         var current = kind == NotificationKinds.Assignment ? [] : (await alerts.ReadAsync(now, date, ct)).Items;
         var selected = current.Where(n => (kind == NotificationKinds.All || n.Kind == kind) &&
             (search.Length == 0 || n.TripCode.Contains(search, StringComparison.OrdinalIgnoreCase) ||

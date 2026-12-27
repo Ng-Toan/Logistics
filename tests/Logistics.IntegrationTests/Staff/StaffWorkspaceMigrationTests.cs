@@ -63,7 +63,7 @@ public sealed class StaffWorkspaceMigrationTests
         using var owned = new DatabaseMigrationTests.OwnedDatabase();
         var catalog = new MigrationCatalog();
         var staffMigration = Assert.Single(catalog.Scripts, s => s.Name.Contains("LOG_41", StringComparison.Ordinal));
-        var previous = new MigrationCatalog(catalog.Scripts.Where(s => s.Name != staffMigration.Name), catalog.ExpectedLegacySchemaHash);
+        var previous = new MigrationCatalog(catalog.Scripts.TakeWhile(s => s.Name != staffMigration.Name), catalog.ExpectedLegacySchemaHash);
         owned.Run(previous, MigrationOperation.Bootstrap);
         long id;
         await using (var db = new LogisticsDbContext(new DbContextOptionsBuilder<LogisticsDbContext>().UseNpgsql(owned.ConnectionString).Options))

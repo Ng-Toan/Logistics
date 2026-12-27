@@ -168,7 +168,22 @@ public partial class SettingsView : UserControl
             var saved=await _api.UpdateAsync(new(value,_loaded.Version),ct);if(!Current(ct))return;
             Apply(saved);Feedback.Text="Đã lưu thay đổi. Các dịch vụ cập nhật trong tối đa 30 giây.";
         }catch(OperationCanceledException) when(ct.IsCancellationRequested) { }
-        catch(SystemSettingsApiException ex) {if(Current(ct)) {Feedback.Text=ex.Message;RenderErrors(ex.Errors);if(ex.Errors.Count>0)_valid=false;if(ex.StatusCode==HttpStatusCode.Conflict)_stale=true;}}
+        catch(SystemSettingsApiException ex)
+        {
+            if (Current(ct))
+            {
+                Feedback.Text = ex.Message;
+                RenderErrors(ex.Errors);
+                if (ex.Errors.Count > 0)
+                {
+                    _valid = false;
+                }
+                if (ex.StatusCode is null or HttpStatusCode.Conflict || (int)ex.StatusCode >= 500)
+                {
+                    _stale = true;
+                }
+            }
+        }
         finally {if(Current(ct)){_busy=false;UpdateActions();}}
     }
     private async void PreviewQuotation_Click(object sender,RoutedEventArgs e)=>await PreviewAsync(false);

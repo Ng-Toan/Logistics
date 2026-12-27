@@ -194,9 +194,32 @@ namespace Logistics.Admin.Wpf
             services.AddTransient<MainWindow>();
 
             _serviceProvider = services.BuildServiceProvider();
+            Commands.AsyncRelayCommand.DefaultErrorHandler = HandleUnexpectedCommandError;
             var loginWindow = _serviceProvider.GetRequiredService<LoginWindow>();
             MainWindow = loginWindow;
             loginWindow.Show();
+        }
+
+        private void HandleUnexpectedCommandError(Exception ex)
+        {
+            if (Dispatcher.HasShutdownStarted)
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (Dispatcher.HasShutdownStarted)
+                {
+                    return;
+                }
+
+                MessageBox.Show(
+                    "Không thể hoàn tất thao tác. Vui lòng thử lại hoặc làm mới dữ liệu.",
+                    "Lỗi thao tác",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            });
         }
 
         protected override void OnExit(ExitEventArgs e)

@@ -122,6 +122,7 @@ internal sealed partial class AiAssistantService
                 try { prepared = await SaveProposalAsync(c.Id, payload, null, lease, ct); }
                 catch (Exception e) when (e is DbUpdateException or NpgsqlException)
                 {
+                    db.ChangeTracker.Clear();
                     return AiJson.Element(new { error = "ProposalPersistenceFailed",
                         guidance = "Chưa xác định được kết quả lưu đề xuất. Đọc lại hội thoại trước khi thao tác tiếp." });
                 }
@@ -152,7 +153,9 @@ internal sealed partial class AiAssistantService
                             Math.Round(candidate.Coordinate.Longitude, 6, MidpointRounding.AwayFromZero))
                     }),
                     locationConfirmed = false,
-                    guidance = "Ứng viên chưa xác nhận; Admin dùng thẻ bản đồ để xác nhận."
+                    guidance = "Chỉ là ứng viên chưa xác nhận; geocode chưa tạo đề xuất hay thẻ bản đồ. " +
+                        "Nếu Admin đang soạn, tiếp tục bằng prepare_request_draft từ dữ kiện đã biết để backend phát lựa chọn/thẻ thực. " +
+                        "Nếu chỉ tra cứu, trả kết quả tra cứu, không chuyển thành soạn. Không bảo Admin bấm/chọn thẻ chưa có."
                 });
             default: return AiJson.Element(new { error = "UnknownTool" });
         }
@@ -330,30 +333,41 @@ internal sealed partial class AiAssistantService
         long? expected, Guid? lease, CancellationToken ct)
     {
         var validation = await ValidateAsync(input, ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var c = await LockAsync(id, ct);
-        if (c.RequestId is not null) throw new BadRequestException("Ngữ cảnh chỉ đọc.");
-        if (lease is { } l) await RequireLeaseAsync(id, l, ct); else RequireIdle(c);
-        var p = await ProposalForUpdateAsync(id, ct);
-        if (p?.Status == "Created") throw new ConflictException("Đề xuất đã tạo yêu cầu; bắt đầu cuộc trao đổi mới.");
-        if (expected.HasValue && (p?.Version ?? 0) != expected) throw new ConflictException("Phiên bản đề xuất đã đổi.");
-        if (p is not null) input = KeepLegacyVolumes(input, AiJson.Read<CreateTransportRequestDraftRequest>(p.Payload));
-        if (p is null) { p = new() { Id = Guid.NewGuid(), ConversationId = id }; db.Add(p); }
-        var changed = ApplyProposal(p, input, validation);
-        if (lease is null)
+        AiProposal? savedProposal = null;
+        try
         {
-            c.SelectedCustomerId = validation.Customer?.Eligible == true ? input.CustomerId : null;
-            var choices = await db.Set<AiConversationCard>().Where(k => k.ConversationId == id && k.Kind == "CustomerChoice" && k.Status == "Pending").ToArrayAsync(ct);
-            foreach (var choice in choices) { choice.Status = "Invalidated"; choice.UpdatedAt = clock.GetUtcNow(); }
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var c = await LockAsync(id, ct);
+            if (c.RequestId is not null) throw new BadRequestException("Ngữ cảnh chỉ đọc.");
+            if (lease is { } l) await RequireLeaseAsync(id, l, ct); else RequireIdle(c);
+            var p = await ProposalForUpdateAsync(id, ct);
+            if (p?.Status == "Created") throw new ConflictException("Đề xuất đã tạo yêu cầu; bắt đầu cuộc trao đổi mới.");
+            if (expected.HasValue && (p?.Version ?? 0) != expected) throw new ConflictException("Phiên bản đề xuất đã đổi.");
+            if (p is not null) input = KeepLegacyVolumes(input, AiJson.Read<CreateTransportRequestDraftRequest>(p.Payload));
+            if (p is null) { p = new() { Id = Guid.NewGuid(), ConversationId = id }; db.Add(p); }
+            var changed = ApplyProposal(p, input, validation);
+            if (lease is null)
+            {
+                c.SelectedCustomerId = validation.Customer?.Eligible == true ? input.CustomerId : null;
+                var choices = await db.Set<AiConversationCard>().Where(k => k.ConversationId == id && k.Kind == "CustomerChoice" && k.Status == "Pending").ToArrayAsync(ct);
+                foreach (var choice in choices) { choice.Status = "Invalidated"; choice.UpdatedAt = clock.GetUtcNow(); }
+            }
+            if (changed || !(await DraftCardsAsync(c.Id, p.Id, p.Version, p.Fingerprint, ct)).Any(k => k.Kind == "DraftConfirmation"))
+            {
+                await AddProposalCardsAsync(c, p, lease, ct);
+                c.Version++;
+                c.UpdatedAt = clock.GetUtcNow();
+            }
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            savedProposal = p;
         }
-        if (changed || !(await DraftCardsAsync(c.Id, p.Id, p.Version, p.Fingerprint, ct)).Any(k => k.Kind == "DraftConfirmation"))
+        catch
         {
-            await AddProposalCardsAsync(c, p, lease, ct);
-            c.Version++;
-            c.UpdatedAt = clock.GetUtcNow();
+            db.ChangeTracker.Clear();
+            throw;
         }
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return Response(p)!;
+        return Response(savedProposal)!;
     }
     private static CreateTransportRequestDraftRequest KeepReceipts(CreateTransportRequestDraftRequest input, CreateTransportRequestDraftRequest previous)
     {

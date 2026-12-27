@@ -11,6 +11,8 @@ namespace Logistics.Admin.Wpf.Views.Incidents;
 internal sealed class IncidentTextWindow : Window
 {
     private readonly TextBox input = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(8), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 110, MaxLength = 4000 };
+    private bool isSaving;
+    public bool OutcomeUnknown { get; private set; }
     public string Value => input.Text.Trim();
 
     public IncidentTextWindow(string title, string label, Func<string, Task> saveAsync)
@@ -19,6 +21,7 @@ internal sealed class IncidentTextWindow : Window
         Width = 480;
         Height = 270;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Closing += (_, e) => e.Cancel = isSaving;
         RedeliveryUi.Resources(Resources);
         Background = RedeliveryUi.Background;
         var content = new StackPanel { Margin = new Thickness(22) };
@@ -29,11 +32,29 @@ internal sealed class IncidentTextWindow : Window
         save.SetResourceReference(StyleProperty, "WorkspacePrimaryButton");
         save.Click += async (_, _) =>
         {
+            if (isSaving || OutcomeUnknown) return;
             if (string.IsNullOrWhiteSpace(Value)) { MessageBox.Show("Hãy nhập nội dung.", title); return; }
+            isSaving = true;
             save.IsEnabled = false;
-            try { await saveAsync(Value); DialogResult = true; }
-            catch (Exception error) { MessageBox.Show(error.Message + " Nội dung vẫn được giữ để bạn kiểm tra.", title); }
-            finally { save.IsEnabled = true; }
+            try { await saveAsync(Value); isSaving = false; DialogResult = true; }
+            catch (AuthenticationApiException error)
+            {
+                if (error.OutcomeUnknown)
+                {
+                    OutcomeUnknown = true;
+                    MessageBox.Show(error.Message + " Nội dung vẫn được giữ; hãy đóng cửa sổ và bấm Làm mới để đối chiếu.", title);
+                }
+                else
+                {
+                    MessageBox.Show(error.Message + " Nội dung vẫn được giữ để bạn kiểm tra.", title);
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
+            {
+                OutcomeUnknown = true;
+                MessageBox.Show("Chưa xác định được kết quả lưu. Nội dung vẫn được giữ; hãy đóng cửa sổ và bấm Làm mới để đối chiếu.", title);
+            }
+            finally { isSaving = false; save.IsEnabled = !OutcomeUnknown; }
         };
         content.Children.Add(save);
         Content = content;
@@ -53,6 +74,8 @@ internal sealed class IncidentCreateWindow : Window
     private readonly TextBlock feedback = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Guid requestId = Guid.NewGuid();
     private bool confirmAdditional;
+    private bool isSaving;
+    public bool OutcomeUnknown { get; private set; }
 
     public IncidentCreateWindow(IIncidentApiClient incidents, ITripApiClient trips)
     {
@@ -62,6 +85,7 @@ internal sealed class IncidentCreateWindow : Window
         Width = 580;
         Height = 680;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Closing += (_, e) => e.Cancel = isSaving;
         RedeliveryUi.Resources(Resources);
         Background = RedeliveryUi.Background;
         foreach (var choice in new[] { trip, type, stop, continuation, injuries })
@@ -91,20 +115,29 @@ internal sealed class IncidentCreateWindow : Window
         save.SetResourceReference(StyleProperty, "WorkspacePrimaryButton");
         save.Click += async (_, _) =>
         {
+            if (isSaving || OutcomeUnknown) return;
             if (trip.SelectedItem is not TripSummaryResponse selected || type.SelectedValue is not string selectedType)
             { feedback.Text = "Hãy chọn chuyến và loại sự cố."; return; }
             if (string.IsNullOrWhiteSpace(description.Text)) { feedback.Text = "Hãy nhập mô tả sự cố."; return; }
             if (selectedType == "STOP_ISSUE" && stop.SelectedValue is not long) { feedback.Text = "Hãy chọn điểm lấy hoặc giao."; return; }
+            isSaving = true;
             save.IsEnabled = false;
             try
             {
                 await incidents.CreateAsync(new IncidentCreateRequest(selected.Id, stop.SelectedValue as long?, selectedType,
                     description.Text, (string)continuation.SelectedValue, selectedType == "ACCIDENT" ? (string)injuries.SelectedValue : null,
                     requestId, confirmAdditional));
+                isSaving = false;
                 DialogResult = true;
             }
             catch (AuthenticationApiException error)
             {
+                if (error.OutcomeUnknown)
+                {
+                    OutcomeUnknown = true;
+                    feedback.Text = error.Message + " Hãy đóng cửa sổ và bấm Làm mới để đối chiếu danh sách trước khi gửi lại.";
+                    return;
+                }
                 feedback.Text = error.Message;
                 if (error.StatusCode == System.Net.HttpStatusCode.Conflict && error.Message.Contains("đã có sự cố"))
                 {
@@ -120,8 +153,12 @@ internal sealed class IncidentCreateWindow : Window
                     catch (Exception listError) { feedback.Text = listError.Message + " Hãy tải lại danh sách để kiểm tra."; }
                 }
             }
-            catch (Exception error) { feedback.Text = error.Message; }
-            finally { save.IsEnabled = true; }
+            catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
+            {
+                OutcomeUnknown = true;
+                feedback.Text = "Chưa xác định được kết quả tạo sự cố. Hãy đóng cửa sổ và bấm Làm mới để đối chiếu danh sách.";
+            }
+            finally { isSaving = false; save.IsEnabled = !OutcomeUnknown; }
         };
         content.Children.Add(save);
         Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content };

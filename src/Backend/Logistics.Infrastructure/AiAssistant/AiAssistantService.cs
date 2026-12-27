@@ -170,8 +170,9 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
         AiTurn turn;
         AiConversation conversation;
         var lease = Guid.NewGuid();
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        try
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             conversation = await LockAsync(id, ct);
             var duplicate = await db.Set<AiTurn>().AsNoTracking().SingleOrDefaultAsync(t => t.ConversationId == id && t.ClientMessageId == input.ClientMessageId, ct);
             if (duplicate is not null)
@@ -227,6 +228,13 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
+        var conversationId = conversation.Id;
+        var turnId = turn.Id;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Config.TurnTimeoutSeconds));
         AiChatResult? result = null;
@@ -236,7 +244,7 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
         var checkpointHealthy = true;
         try
         {
-            var recovered = source == "Retry" ? await ReadRetryDraftAsync(id, parentTurn, timeout.Token) : null;
+            var recovered = source == "Retry" ? await ReadRetryDraftAsync(conversationId, parentTurn, timeout.Token) : null;
             if (recovered is not null)
             {
                 invocations.Add(new("Recovery", "PersistedDraft", "Completed", 0, DraftAction: recovered));
@@ -245,27 +253,42 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
             }
             else
             {
-            await using var session = await mcp.OpenAsync(async token => { await AdminAsync(token); await RequireLeaseAsync(id, lease, token); },
+            await using var session = await mcp.OpenAsync(async token => { await AdminAsync(token); await RequireLeaseAsync(conversationId, lease, token); },
                 (name, args, token) => ToolAsync(conversation, lease, name, args, token), timeout.Token);
             var contents = await ContextAsync(conversation, input.Text, timeout.Token);
-            var proposalEditing = conversation.RequestId is null && await db.Set<AiProposal>().AsNoTracking()
-                .AnyAsync(p => p.ConversationId == id && p.Status == "Prepared", timeout.Token);
+            var proposalStatus = await db.Set<AiProposal>().AsNoTracking()
+                .Where(p => p.ConversationId == conversationId).Select(p => p.Status).SingleOrDefaultAsync(timeout.Token);
+            var proposalPrepared = proposalStatus == "Prepared";
+            var proposalEditing = conversation.RequestId is null && proposalPrepared;
             result = await orchestrator.RunAsync(SystemInstruction(), contents, session, Config, timeout.Token, invocations.Add, async action =>
             {
-                await using var progressTx = await db.Database.BeginTransactionAsync(timeout.Token);
-                await LockAsync(id, timeout.Token); await RequireLeaseAsync(id, lease, timeout.Token);
-                turn.Action = action;
-                await db.SaveChangesAsync(timeout.Token); await progressTx.CommitAsync(timeout.Token);
+                db.ChangeTracker.Clear();
+                try
+                {
+                    await using var progressTx = await db.Database.BeginTransactionAsync(timeout.Token);
+                    await LockAsync(conversationId, timeout.Token);
+                    await RequireLeaseAsync(conversationId, lease, timeout.Token);
+                    var trackedTurn = await db.Set<AiTurn>().SingleAsync(t => t.Id == turnId, timeout.Token);
+                    trackedTurn.Action = action;
+                    await db.SaveChangesAsync(timeout.Token);
+                    await progressTx.CommitAsync(timeout.Token);
+                }
+                catch
+                {
+                    db.ChangeTracker.Clear();
+                    throw;
+                }
             }, lease, async _ =>
             {
                 if (!checkpointHealthy) return;
                 try { await CheckpointAsync(lease, invocations); } catch { checkpointHealthy = false; }
             },
-                (name, args, token) => ToolBasisAsync(id, lease, name, args, token),
+                (name, args, token) => ToolBasisAsync(conversationId, lease, name, args, token),
                 (answer, _) => Task.FromResult(AiProposalSpeech.Ground(answer, false, false, false)), draftContinuation, proposalEditing,
                 new AiAnalysisTurn(input.Text, proposalEditing || conversation.RequestId.HasValue),
-                new(conversation.SelectedCustomerId.HasValue, proposalEditing, conversation.RequestId.HasValue, draftContinuation));
-            result = result with { Answer = await GroundRouteScopeAsync(input.Text, result.Answer, id, timeout.Token) };
+                new(conversation.SelectedCustomerId.HasValue, proposalEditing, conversation.RequestId.HasValue, draftContinuation),
+                new(conversation.SelectedCustomerId.HasValue, proposalPrepared, proposalStatus is not null, conversation.RequestId.HasValue));
+            result = result with { Answer = await GroundRouteScopeAsync(input.Text, result.Answer, conversationId, timeout.Token) };
             }
         }
         catch (AiAssistantException ex) { error = ex.Code; httpStatus = ex.HttpStatus; retryAfter = ex.RetryAfterSeconds; }
@@ -273,11 +296,16 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
         catch (Exception) { error = "AssistantUnavailable"; }
         // Independent short token allows persisting a cancelled turn without retrying business writes.
         using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using (var tx = await db.Database.BeginTransactionAsync(finish.Token))
+        db.ChangeTracker.Clear();
+        try
         {
-            var current = await LockAsync(id, finish.Token);
-            if (current.LeaseId != lease) throw new ConflictException("Lượt trả lời đã hết hiệu lực. Tải lại hội thoại.");
-            if (result is not null && !await TurnPlanSourcesAreCurrentAsync(id, lease, finish.Token, invocations))
+            await using var tx = await db.Database.BeginTransactionAsync(finish.Token);
+            var current = await LockAsync(conversationId, finish.Token);
+            if (current.LeaseId != lease)
+            {
+                throw new ConflictException("Lượt trả lời đã hết hiệu lực. Tải lại hội thoại.");
+            }
+            if (result is not null && !await TurnPlanSourcesAreCurrentAsync(conversationId, lease, finish.Token, invocations))
             {
                 result = null;
                 error = "RequestSourceChanged";
@@ -287,19 +315,27 @@ internal sealed partial class AiAssistantService(LogisticsDbContext db, IStaffWo
                 var verified = AiProposalSpeech.Ground(result.Answer, false, false, false);
                 if (verified != result.Answer) result = result with { Answer = verified, StopReason = "UnverifiedProposalReply" };
             }
-            turn.Answer = result?.Answer is { Length: > 0 } answer ? answer : null;
-            turn.Status = error is not null ? "Failed" : result?.State == "Completed" ? "Completed" : "Waiting";
-            turn.ErrorCode = error;
-            turn.Action = null;
-            invocations.Add(new("Turn", "Assistant", turn.Status, 0, TurnId: lease, Code: error ?? result?.StopReason,
+            var trackedTurn = await db.Set<AiTurn>().SingleAsync(t => t.Id == turnId, finish.Token);
+            trackedTurn.Answer = result?.Answer is { Length: > 0 } answer ? answer : null;
+            trackedTurn.Status = error is not null ? "Failed" : result?.State == "Completed" ? "Completed" : "Waiting";
+            trackedTurn.ErrorCode = error;
+            trackedTurn.Action = null;
+            invocations.Add(new("Turn", "Assistant", trackedTurn.Status, 0, TurnId: lease, Code: error ?? result?.StopReason,
                 HttpStatus: httpStatus, RetryAfterSeconds: retryAfter, Source: source, ActionId: actionId, ParentTurnId: parentTurn));
-            turn.Invocations = AiJson.Write(invocations);
-            current.LeaseId = null; current.LeaseUntil = null; current.Version++;
+            trackedTurn.Invocations = AiJson.Write(invocations);
+            current.LeaseId = null;
+            current.LeaseUntil = null;
+            current.Version++;
             current.UpdatedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(finish.Token);
             await tx.CommitAsync(finish.Token);
         }
-        return await GetAsync(id, finish.Token);
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
+        return await GetAsync(conversationId, finish.Token);
     }
     private void RequireIdle(AiConversation c)
     {

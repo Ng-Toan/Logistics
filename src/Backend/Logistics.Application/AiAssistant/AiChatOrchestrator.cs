@@ -12,16 +12,30 @@ public sealed class AiChatOrchestrator(IAiModel model)
         Guid? turnId = null, Func<AiInvocation, Task>? checkpoint = null,
         Func<string, JsonElement, CancellationToken, Task<string>>? sourceBasis = null,
         Func<string, CancellationToken, Task<string>>? groundAnswer = null, bool draftContinuation = false,
-        bool proposalEditing = false, AiAnalysisTurn? analysis = null, AiModelContextState? diagnosticContext = null)
+        bool proposalEditing = false, AiAnalysisTurn? analysis = null, AiModelContextState? diagnosticContext = null,
+        AiToolContext? toolContext = null)
     {
         var tools = await session.ListAsync(ct);
+        if (toolContext is not null)
+        {
+            tools = tools.Where(t => t.Name switch
+            {
+                "prepare_request_draft" => !toolContext.ExistingRequest &&
+                    (!toolContext.HasProposal || toolContext.PreparedProposal),
+                "update_proposal_contacts" or "create_request_draft" =>
+                    !toolContext.ExistingRequest && toolContext.PreparedProposal,
+                "present_request_result" => toolContext.HasProposal,
+                _ => true
+            }).ToArray();
+        }
         if (draftContinuation)
         {
             tools = tools.Where(t => t.Name is "prepare_request_draft" or "geocode_address" or "validate_request_proposal").ToArray();
             system += "\nAdmin đã chọn khách cho đề xuất. Tiếp tục soạn với khách đã chọn và dữ kiện của tin nhắn trước. " +
                 "Nếu đã rõ điểm lấy/giao, có thể chuẩn bị bản xem trước với địa chỉ đã biết và để vị trí cho Admin kiểm tra.";
         }
-        var names = tools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var activeTools = tools;
+        string? recoveryInstruction = null;
         var invocations = new List<AiInvocation>(); var identity = new AiCallIdentity(); var seen = new HashSet<string>(); var calls = 0;
         var turn = turnId ?? Guid.NewGuid();
         var argumentFailures = new HashSet<(string Tool, AiToolArgumentIssue Issue)>();
@@ -29,6 +43,8 @@ public sealed class AiChatOrchestrator(IAiModel model)
         string? lastProposalError = null;
         var correctedAnswer = false;
         JsonElement? draftResponseSchema = null;
+        long? lookupCustomerId = null;
+        var allowRecoveryAnswer = false;
         const string proposalErrorText = "Chưa chuẩn bị được bản xem trước vì dữ liệu kỹ thuật từ AI chưa hợp lệ. Dữ kiện bạn đã cung cấp vẫn còn trong hội thoại; bạn không cần tự nhập hay sửa mã nội bộ.";
         var structuredRepairs = 0;
         var recoveryGeocodes = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -49,6 +65,8 @@ public sealed class AiChatOrchestrator(IAiModel model)
         for (var round = 0; round < limits.MaxModelCalls; round++)
         {
             ct.ThrowIfCancellationRequested();
+            // Validate each response against the exact tools offered for that model call.
+            var names = activeTools.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
             if (contents.ToJsonString().Length > limits.MaxContextChars) throw new AiAssistantException("ContextLimit");
             if (progress is not null) await progress("Đang trao đổi với Gemini");
             var timer = Stopwatch.StartNew(); var call = Guid.NewGuid(); var started = DateTimeOffset.UtcNow;
@@ -57,7 +75,7 @@ public sealed class AiChatOrchestrator(IAiModel model)
             AiModelReply reply;
             try
             {
-                reply = await model.GenerateObservedAsync(system, contents, draftResponseSchema.HasValue ? [] : tools,
+                reply = await model.GenerateObservedAsync(system + recoveryInstruction, contents, draftResponseSchema.HasValue ? [] : activeTools,
                     new(turn, call, round + 1, Emit, draftResponseSchema,
                         draftResponseSchema.HasValue ? "StructuredDraftRecovery" : correctedAnswer ? "Correction" : "Initial", diagnosticContext), ct);
                 ct.ThrowIfCancellationRequested();
@@ -72,14 +90,26 @@ public sealed class AiChatOrchestrator(IAiModel model)
                     StartedAt: started, Code: code));
                 // A malformed candidate executes no tools, even after earlier rounds geocoded
                 // stops successfully. Switch to JSON once, within the existing call budgets.
-                if (!correctedAnswer && (draftContinuation || proposalEditing) && analysis?.Expected != true && !draftResponseSchema.HasValue && round + 1 < limits.MaxModelCalls &&
+                var lookupRecovery = !draftContinuation && !proposalEditing && analysis?.Task is null && analysis?.Attempted != true &&
+                    toolContext is { SelectedCustomer: false, PreparedProposal: false, HasProposal: false, ExistingRequest: false } &&
+                    lookupCustomerId.HasValue && invocations.Any(i => i.Kind == "Tool" && i.Name == "geocode_address" && i.Outcome == "Completed");
+                if (!correctedAnswer && (draftContinuation || proposalEditing || lookupRecovery) && analysis?.Expected != true && !draftResponseSchema.HasValue && round + 1 < limits.MaxModelCalls &&
                     calls < limits.MaxToolCalls && code == "IncompleteModelOutput" &&
                     names.Contains("prepare_request_draft") && invocations.Any(i => i.Kind == "Http" && i.CallId == call &&
                         i.ProviderResponse?.FinishReason == "MALFORMED_FUNCTION_CALL"))
                 {
                     correctedAnswer = true;
-                    draftResponseSchema = DraftResponseSchema(tools.Single(t => t.Name == "prepare_request_draft").Schema);
-                    system += "\nTrong lượt này chỉ trích xuất dữ kiện, không gọi công cụ. " +
+                    allowRecoveryAnswer = lookupRecovery;
+                    draftResponseSchema = DraftResponseSchema(tools.Single(t => t.Name == "prepare_request_draft").Schema,
+                        lookupRecovery ? lookupCustomerId : null);
+                    system += lookupRecovery
+                        ? "\nPhản hồi gọi công cụ vừa lỗi; chưa có đề xuất hay thẻ bản đồ. Chỉ trả một thuộc tính JSON, không gọi công cụ. " +
+                            "Nếu Admin đang soạn yêu cầu, trả payload từ toàn bộ dữ kiện đã trao đổi, dùng đúng customerId của kết quả tra cứu duy nhất. " +
+                            "Tra cứu không phải đã chọn khách: backend vẫn yêu cầu Admin chọn khách trước khi tiếp tục. " +
+                            "Nếu chỉ tra cứu/giải thích, trả answer, không tạo payload. Nếu thiếu hoặc mơ hồ dữ kiện, trả question là câu hỏi ngắn. " +
+                            "Không hướng dẫn chọn vị trí hay bấm thẻ chưa có. Điểm/lô mới dùng clientKey ngắn; giữ mọi điểm, lô, liên hệ và thời gian đã biết. " +
+                            "Bỏ dữ kiện chưa biết, không bịa tọa độ hoặc bên bốc/dỡ; backend tái dùng geocode đã có và cấp UUID."
+                        : "\nTrong lượt này chỉ trích xuất dữ kiện, không gọi công cụ. " +
                         "Trả đúng một thuộc tính JSON: payload để điền bản xem trước từ khách đã chọn và dữ kiện chắc chắn, " +
                         "hoặc question để hỏi đúng một dữ kiện cơ bản còn thiếu. Bỏ trường chưa biết, nhất là tọa độ hoặc liên hệ. " +
                         "Giữ mọi điểm và lô đã rõ. Điểm/lô mới dùng clientKey ngắn như lay_1, giao_1, lo_1; backend cấp UUID. " +
@@ -100,6 +130,19 @@ public sealed class AiChatOrchestrator(IAiModel model)
                     await Emit(new("Recovery", "MalformedFunctionCall", "Requested", 0, Code: "IncompleteModelOutput"));
                     system += "\nPhản hồi vừa rồi có function call không hợp lệ, chưa thực thi công cụ nào từ phản hồi đó. " +
                         "Sửa một lần theo schema công cụ. Dùng dữ kiện đã có trong context; chưa rõ thì hỏi ngắn. Không lặp thao tác đã có kết quả backend.";
+                    if (!draftContinuation && !proposalEditing && analysis?.Expected != true &&
+                        toolContext is { SelectedCustomer: false, PreparedProposal: false, HasProposal: false, ExistingRequest: false })
+                    {
+                        // An empty context does not establish draft intent. Keep lookup and
+                        // analysis available while avoiding both large proposal grammars once.
+                        activeTools = tools.Where(t => t.Name is "search_customers" or "get_request_context" or
+                            "geocode_address" or "analyze_transport" or "preview_transport_plan" or "preview_handling_price").ToArray();
+                        recoveryInstruction = "\nTrong lượt sửa này dùng nhóm công cụ nhẹ để làm rõ bước tiếp theo theo đúng ý định hiện hành. " +
+                            "Chỉ khi Admin đang soạn yêu cầu mới và cần chọn khách, gọi search_customers với purpose SelectForDraft từ tên/mã đã cung cấp. " +
+                            "Nếu chỉ tra cứu khách, giữ purpose Lookup hoặc ClarifyLookup, không chuyển sang soạn. " +
+                            "Nếu đang phân tích hồ sơ, giữ tác vụ và mã yêu cầu đã được chỉ rõ. " +
+                            "Thiếu tên/mã hoặc chưa rõ mục tiêu thì hỏi ngắn, không bịa query, không tự chọn khách. Giữ toàn bộ dữ kiện điểm/lô và thời gian đã biết.";
+                    }
                     continue;
                 }
                 throw;
@@ -111,18 +154,26 @@ public sealed class AiChatOrchestrator(IAiModel model)
             if (draftResponseSchema.HasValue)
             {
                 if (functions.Length != 0) throw new AiAssistantException("InvalidModelOutput");
-                var data = ReadDraftResponse(ModelText(parts));
-                if (data.Question is { } question)
-                    return new(groundAnswer is null ? question : await groundAnswer(question, ct), invocations);
-
-                // The model returned data only. Backend tool calls remain local to this turn.
-                // Editing known cargo data never triggers fresh geocoding as a side effect.
-                recoveryStops = !proposalEditing && names.Contains("geocode_address") ? DraftStopsToGeocode(data.Arguments!) : [];
-                foreach (var (address, stops) in recoveryStops)
-                    if (recoveryGeocodes.TryGetValue(address, out var cached)) ApplyGeocodeSuggestion(address, stops, cached);
-                functions = [.. recoveryStops.Keys.Where(address => !recoveryGeocodes.ContainsKey(address)).Take(limits.MaxToolCalls - calls - 1)
-                    .Select(address => LocalCall("geocode_address", new JsonObject { ["address"] = address })),
-                    LocalCall("prepare_request_draft", data.Arguments!)];
+                var data = ReadDraftResponse(ModelText(parts), allowRecoveryAnswer);
+                if ((data.Question ?? data.Answer) is { } responseText)
+                {
+                    // Structured prose has the same grounding checks as ordinary prose.
+                    parts = new JsonArray(new JsonObject { ["text"] = responseText });
+                }
+                else
+                {
+                    if (allowRecoveryAnswer && (data.Arguments!["payload"] is not JsonObject payload ||
+                        payload["customerId"] is not JsonValue customer || !customer.TryGetValue<long>(out var id) || id != lookupCustomerId))
+                        throw new AiAssistantException("InvalidModelOutput");
+                    // Backend tool calls remain local; lookup does not select the customer.
+                    // Editing known cargo data never triggers fresh geocoding as a side effect.
+                    recoveryStops = !proposalEditing && names.Contains("geocode_address") ? DraftStopsToGeocode(data.Arguments!) : [];
+                    foreach (var (address, stops) in recoveryStops)
+                        if (recoveryGeocodes.TryGetValue(address, out var cached)) ApplyGeocodeSuggestion(address, stops, cached);
+                    functions = [.. recoveryStops.Keys.Where(address => !recoveryGeocodes.ContainsKey(address)).Take(limits.MaxToolCalls - calls - 1)
+                        .Select(address => LocalCall("geocode_address", new JsonObject { ["address"] = address })),
+                        LocalCall("prepare_request_draft", data.Arguments!)];
+                }
             }
             if (functions.Length == 0)
             {
@@ -136,7 +187,7 @@ public sealed class AiChatOrchestrator(IAiModel model)
                 var grounded = groundAnswer is null ? answer : await groundAnswer(answer, ct);
                 if (grounded == answer) return new(answer, invocations);
                 if (correctedAnswer || round + 1 >= limits.MaxModelCalls)
-                    return new(grounded, invocations, StopReason: "UnverifiedProposalReply");
+                    return Stop("UnverifiedProposalReply", grounded);
 
                 // Give this turn one chance to call prepare or ask a concrete question. Never publish
                 // the unsupported statement or add it to the history as an actual outcome.
@@ -217,6 +268,7 @@ public sealed class AiChatOrchestrator(IAiModel model)
                 var outputBytes = System.Text.Encoding.UTF8.GetByteCount(output.GetRawText());
                 if (size > limits.MaxToolOutputChars) output = JsonSerializer.SerializeToElement(new { error = "ToolOutputLimit" });
                 var code = output.TryGetProperty("error", out var errorCode) ? errorCode.GetString() : null;
+                if (name == "search_customers") lookupCustomerId = ReadLookupCustomer(args, output, code);
                 analysisMismatch |= code == "AnalysisTaskMismatch";
                 analysis?.Observe(name, args, output);
                 if (name is "analyze_transport" or "preview_transport_plan")
@@ -319,6 +371,10 @@ public sealed class AiChatOrchestrator(IAiModel model)
                 results.Add(new JsonObject { ["functionResponse"] = response });
             }
             contents.Add(new JsonObject { ["role"] = "user", ["parts"] = results });
+            // Restore only after validating/executing the recovery batch and pairing its
+            // responses. Human-choice branches above still end the turn as before.
+            activeTools = tools;
+            recoveryInstruction = null;
             if (analysisMismatch && analysis?.RequestedTaskCompleted != true || analysis?.Expected == true && !analysis.HasResult && !analysis.Attempted)
             {
                 if (!await RepairAnalysis(round)) return Stop("AnalysisTaskMismatch", AiAnalysisTurn.Failure);
@@ -382,11 +438,32 @@ public sealed class AiChatOrchestrator(IAiModel model)
         .Where(p => p["thought"]?.GetValue<bool>() != true)
         .Select(p => p["text"]?.GetValue<string>()));
 
-    private static JsonElement DraftResponseSchema(JsonElement prepareSchema)
+    private static long? ReadLookupCustomer(JsonElement args, JsonElement output, string? error)
+    {
+        if (error is not null) return null;
+        var purpose = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("purpose", out var value)
+            ? value.ValueKind == JsonValueKind.String ? value.GetString() : null : "Lookup";
+        if (purpose is not ("Lookup" or "ClarifyLookup") ||
+            !output.TryGetProperty("hasMore", out var more) || more.ValueKind != JsonValueKind.False ||
+            !output.TryGetProperty("customers", out var customers) || customers.ValueKind != JsonValueKind.Array || customers.GetArrayLength() != 1)
+            return null;
+        var customer = customers[0];
+        return customer.ValueKind == JsonValueKind.Object && customer.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var customerId) &&
+            customerId > 0 && customer.TryGetProperty("eligible", out var eligible) && eligible.ValueKind == JsonValueKind.True ? customerId : null;
+    }
+
+    private static JsonElement DraftResponseSchema(JsonElement prepareSchema, long? lookupCustomer = null)
     {
         var schema = JsonNode.Parse(prepareSchema.GetRawText())!.AsObject();
         schema.Remove("required");
         schema["properties"]!["question"] = new JsonObject { ["type"] = "string" };
+        if (lookupCustomer is { } id)
+        {
+            schema["properties"]!["answer"] = new JsonObject { ["type"] = "string" };
+            var payload = schema["properties"]!["payload"]!.AsObject();
+            payload["required"] = new JsonArray(JsonValue.Create("customerId"));
+            payload["properties"]!["customerId"]!["enum"] = new JsonArray(JsonValue.Create(id));
+        }
         SimplifyResponseGrammar(schema);
         return JsonSerializer.SerializeToElement(schema);
     }
@@ -403,7 +480,7 @@ public sealed class AiChatOrchestrator(IAiModel model)
         if (schema["items"] is JsonObject items) SimplifyResponseGrammar(items);
     }
 
-    private static (JsonObject? Arguments, string? Question) ReadDraftResponse(string text)
+    private static (JsonObject? Arguments, string? Question, string? Answer) ReadDraftResponse(string text, bool allowAnswer)
     {
         if (text.Length is < 2 or > 30000) throw new AiAssistantException("InvalidModelOutput");
         try
@@ -413,10 +490,13 @@ public sealed class AiChatOrchestrator(IAiModel model)
             {
                 var fields = response.RootElement.EnumerateObject().ToArray();
                 if (fields.Length == 1 && fields[0].NameEquals("payload") && fields[0].Value.ValueKind == JsonValueKind.Object)
-                    return (JsonNode.Parse(text)!.AsObject(), null);
+                    return (JsonNode.Parse(text)!.AsObject(), null, null);
                 if (fields.Length == 1 && fields[0].NameEquals("question") && fields[0].Value.ValueKind == JsonValueKind.String &&
                     fields[0].Value.GetString()?.Trim() is { Length: > 1 and <= 500 } question && question.EndsWith('?'))
-                    return (null, question);
+                    return (null, question, null);
+                if (allowAnswer && fields.Length == 1 && fields[0].NameEquals("answer") && fields[0].Value.ValueKind == JsonValueKind.String &&
+                    fields[0].Value.GetString()?.Trim() is { Length: > 0 and <= 16000 } answer)
+                    return (null, null, answer);
             }
         }
         catch (JsonException) { throw new AiAssistantException("InvalidModelOutput"); }

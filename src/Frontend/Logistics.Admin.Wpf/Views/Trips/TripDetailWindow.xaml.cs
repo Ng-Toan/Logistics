@@ -105,24 +105,52 @@ public partial class TripDetailWindow : Window
         CancelFramework.Click += async (_, _) =>
         {
             if (!isAdmin || cancelling || operations.Detail is not { CancellationOption: { } option } detail) return;
-            var reason = AskCancellationReason(detail.Trip, option);
-            if (reason == null) return;
+            var dialog = new FrameworkCancellationReasonDialog(
+                detail.Trip,
+                option,
+                async reason =>
+                {
+                    try
+                    {
+                        await api.CancelFrameworkAsync(id, new(detail.Trip.RowVersion, option.RequestVersion, reason));
+                        return ModalSubmitResult.Success();
+                    }
+                    catch (AuthenticationApiException ex) when (ex.OutcomeUnknown)
+                    {
+                        return ModalSubmitResult.UncertainResult(
+                            UserFacingError.Format(ex, "Chưa xác định được kết quả hủy chuyến và đơn. Hãy tải lại để đối chiếu."));
+                    }
+                    catch (AuthenticationApiException ex)
+                    {
+                        return ModalSubmitResult.Rejected(
+                            UserFacingError.Format(ex, "Không thể hủy chuyến và đơn."));
+                    }
+                    catch (Exception ex)
+                    {
+                        return ModalSubmitResult.UncertainResult(
+                            UserFacingError.Format(ex, "Chưa xác định được kết quả hủy chuyến và đơn. Hãy tải lại để đối chiếu."));
+                    }
+                })
+            {
+                Owner = this
+            };
+
             cancelling = true;
-            IsEnabled = false;
             try
             {
-                await api.CancelFrameworkAsync(id, new(detail.Trip.RowVersion, option.RequestVersion, reason));
-                MessageBox.Show(this, "Đã hủy chuyến và đơn. Nếu cần tiếp tục, hãy nhân bản đơn trong Yêu cầu vận chuyển.", "Đã hủy");
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, $"Cần kiểm tra lại trạng thái chuyến và đơn. {ex.Message}", "Hủy chuyến và đơn");
+                if (dialog.ShowDialog() == true)
+                {
+                    CancelFramework.Visibility = Visibility.Collapsed;
+                    MessageBox.Show(this, "Đã hủy chuyến và đơn. Nếu cần tiếp tục, hãy nhân bản đơn trong Yêu cầu vận chuyển.", "Đã hủy");
+                }
+                else if (dialog.OutcomeUnknown)
+                {
+                    CancelFramework.IsEnabled = false;
+                }
             }
             finally
             {
-                CancelFramework.Visibility = Visibility.Collapsed;
                 cancelling = false;
-                IsEnabled = true;
                 await operations.ReloadAsync();
             }
         };
@@ -136,29 +164,6 @@ public partial class TripDetailWindow : Window
         };
         Loaded+=async(_,_)=>{if(RegisterWindow(id))await operations.SelectTripAsync(id);};
         Closed+=(_,_)=>{ForgetWindow(id,this);operations.Dispose();};
-    }
-    private string? AskCancellationReason(TripSummaryResponse trip, FrameworkCancellation option)
-    {
-        var dialog = new Window { Owner = this, Title = "Hủy chuyến và đơn", Width = 490,
-            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var form = new StackPanel { Margin = new Thickness(20) };
-        form.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Text = $"{trip.TripCode} · {trip.RequestCode} · {trip.CustomerName}\n" +
-                $"{option.AgreementNumber} · {option.Status} · {option.Amount:N0} đ\n\n" +
-                "Không thể phân công lần đầu. Bạn có thể quay lại để chờ hợp đồng có hiệu lực. " +
-                "Xác nhận sẽ hủy cả chuyến và đơn, giữ lịch sử và giá đã duyệt.\n\nLý do hủy (bắt buộc)" });
-        var reason = new TextBox { MinHeight = 68, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
-        form.Children.Add(reason);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 12, 0, 0) };
-        buttons.Children.Add(new Button { Content = "Quay lại", IsCancel = true, Padding = new Thickness(12, 6, 12, 6) });
-        var confirm = new Button { Content = "Xác nhận hủy", IsEnabled = false, Padding = new Thickness(12, 6, 12, 6) };
-        reason.TextChanged += (_, _) => confirm.IsEnabled = !string.IsNullOrWhiteSpace(reason.Text);
-        confirm.Click += (_, _) => dialog.DialogResult = true;
-        buttons.Children.Add(confirm);
-        form.Children.Add(buttons);
-        dialog.Content = form;
-        return dialog.ShowDialog() == true ? reason.Text.Trim() : null;
     }
 
     internal TripDetailWindow(TripDetailResponse detail)

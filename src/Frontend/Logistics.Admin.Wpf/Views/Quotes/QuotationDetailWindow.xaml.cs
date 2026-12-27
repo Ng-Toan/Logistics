@@ -61,6 +61,14 @@ namespace Logistics.Admin.Wpf.Views.Quotes
         {
             if (DataContext is QuotationListViewModel model) model.CancelReturnReview();
         }
+        private async void ReloadDetail_Click(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is QuotationListViewModel model) await model.LoadDetailAsync();
+        }
+        private async void RetryPendingReview_Click(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is QuotationListViewModel model) await model.RetryPendingReviewAsync();
+        }
 
         private async void Revision_Click(object sender, RoutedEventArgs e)
         {

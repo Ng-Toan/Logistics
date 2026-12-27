@@ -50,7 +50,7 @@ public sealed class DatabaseMigrationTests
         using var db = new OwnedDatabase();
         var catalog = new MigrationCatalog();
         db.Run(catalog, MigrationOperation.Bootstrap);
-        Assert.Equal(61L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+        Assert.Equal(84L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
         Assert.Equal((long)catalog.Scripts.Count, db.Scalar("SELECT count(*) FROM logistics_migrations.history"));
         Assert.Equal(MigrationCatalog.Log25Name, db.Scalar("SELECT script_name FROM logistics_migrations.history WHERE ordinal=1"));
         Assert.Equal(MigrationCatalog.Log25Sha256, db.Scalar("SELECT sha256 FROM logistics_migrations.history WHERE ordinal=1"));
@@ -133,7 +133,7 @@ public sealed class DatabaseMigrationTests
         foreach (var operation in new[] { MigrationOperation.Migrate, MigrationOperation.VerifyLegacy, MigrationOperation.AdoptLegacy })
             Assert.Throws<MigrationValidationException>(() => db.Run(catalog, operation));
         Assert.Equal(true, db.Scalar("SELECT to_regclass('logistics_migrations.history') IS NULL"));
-        Assert.Equal(61L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
+        Assert.Equal(84L, db.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname='public'"));
     }
 
     [DbUpFact]
@@ -315,7 +315,10 @@ public sealed class DatabaseMigrationTests
             admin = source.ConnectionString;
             using var connection = new NpgsqlConnection(admin);
             connection.Open();
-            using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\" TEMPLATE template0", connection);
+            using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\" TEMPLATE template0", connection)
+            {
+                CommandTimeout = 120
+            };
             command.ExecuteNonQuery(); // No IF NOT EXISTS: ownership only after successful CREATE.
             source.Database = name;
             ConnectionString = source.ConnectionString;
@@ -341,7 +344,10 @@ public sealed class DatabaseMigrationTests
         {
             using var connection = new NpgsqlConnection(admin);
             connection.Open();
-            using var command = new NpgsqlCommand($"DROP DATABASE \"{name}\"", connection);
+            using var command = new NpgsqlCommand($"DROP DATABASE \"{name}\"", connection)
+            {
+                CommandTimeout = 120
+            };
             command.ExecuteNonQuery();
         }
     }

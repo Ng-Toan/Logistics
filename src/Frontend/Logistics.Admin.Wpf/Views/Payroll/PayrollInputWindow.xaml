@@ -10,8 +10,8 @@
   <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
    <TextBlock x:Name="Error" Foreground="#A52222" TextWrapping="Wrap" Margin="0,0,0,8"/>
    <WrapPanel HorizontalAlignment="Right">
-    <Button IsCancel="True" Content="Hủy" Margin="0,0,8,0"/>
-    <Button IsDefault="True" Content="Xác nhận" Style="{StaticResource Primary}" Click="Confirm_Click"/>
+    <Button x:Name="CancelButton" IsCancel="True" Content="Hủy" Margin="0,0,8,0"/>
+    <Button x:Name="ConfirmButton" IsDefault="True" Content="Xác nhận" Style="{StaticResource Primary}" Click="Confirm_Click"/>
    </WrapPanel>
   </StackPanel>
   <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Fields"/></ScrollViewer>

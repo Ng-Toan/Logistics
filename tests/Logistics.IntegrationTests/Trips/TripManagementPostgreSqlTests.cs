@@ -429,24 +429,36 @@ internal static class TripManagementRegressionChecks
         await VerifyAssignmentNotification(connectionString, stored.Id, driver);
     }
 
+    private sealed class AssignmentClock(DateTimeOffset current) : TimeProvider
+    {
+        public DateTimeOffset Current { get; set; } = current.ToUniversalTime();
+        public override DateTimeOffset GetUtcNow() => Current.ToUniversalTime();
+    }
+
     private static async Task VerifyAssignmentNotification(string connectionString, long assignmentId, long driverId)
     {
         var publisher = new AssignmentPublisher();
+        var clock = new AssignmentClock(DateTimeOffset.UtcNow);
         await using var services = new ServiceCollection()
             .AddDbContext<LogisticsDbContext>(o => o.UseNpgsql(connectionString))
             .AddSingleton<IRealtimeEventPublisher>(publisher).BuildServiceProvider();
         var worker = new Logistics.Api.Realtime.DirectAssignmentOutboxWorker(
             services.GetRequiredService<IServiceScopeFactory>(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<Logistics.Api.Realtime.DirectAssignmentOutboxWorker>.Instance);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => worker.ProcessOneAsync(default));
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Logistics.Api.Realtime.DirectAssignmentOutboxWorker>.Instance,
+            clock);
+        var deferred = await worker.ProcessOneAsync(default);
+        Assert.Equal(Logistics.Api.Realtime.DirectAssignmentProcessResult.Deferred, deferred);
         await using var check = new LogisticsDbContext(Options(connectionString));
-        Assert.Equal(1, await check.Database.SqlQuery<long>($"SELECT count(*) AS \"Value\" FROM public.direct_assignment_outbox WHERE assignment_id={assignmentId} AND published_at IS NULL").SingleAsync());
+        Assert.Equal(1, await check.Database.SqlQuery<long>($"SELECT count(*) AS \"Value\" FROM public.direct_assignment_outbox WHERE assignment_id={assignmentId} AND published_at IS NULL AND attempt_count=1").SingleAsync());
         publisher.Fail = false;
-        await worker.ProcessOneAsync(default);
+        Assert.Equal(Logistics.Api.Realtime.DirectAssignmentProcessResult.Empty, await worker.ProcessOneAsync(default));
+        clock.Current = clock.Current.AddSeconds(5);
+        var published = await worker.ProcessOneAsync(default);
+        Assert.Equal(Logistics.Api.Realtime.DirectAssignmentProcessResult.Published, published);
         Assert.Equal(assignmentId, publisher.Delivered!.AssignmentId);
         Assert.Equal(driverId, publisher.Delivered.DriverId);
         Assert.Equal(0, await check.Database.SqlQuery<long>($"SELECT count(*) AS \"Value\" FROM public.direct_assignment_outbox WHERE assignment_id={assignmentId} AND published_at IS NULL").SingleAsync());
-        await worker.ProcessOneAsync(default);
+        Assert.Equal(Logistics.Api.Realtime.DirectAssignmentProcessResult.Empty, await worker.ProcessOneAsync(default));
         Assert.Equal(1, publisher.Deliveries);
     }
 

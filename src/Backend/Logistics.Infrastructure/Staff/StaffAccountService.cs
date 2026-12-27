@@ -92,6 +92,10 @@ internal sealed class StaffAccountService(LogisticsDbContext db, IPasswordHasher
         StaffScope.Audit(db, actor, clock.GetUtcNow(), "ACCOUNT", id, "STAFF_PROFILE_UPDATED",
             new { profile.StaffCode, profile.RowVersion });
         await db.SaveChangesAsync(ct);
+        if (db.Database.IsNpgsql())
+        {
+            await db.Entry(profile).ReloadAsync(ct);
+        }
         await tx.CommitAsync(ct);
         return Summary(account, profile);
     }

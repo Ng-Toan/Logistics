@@ -99,13 +99,13 @@ internal sealed class CustomerOrderTemplateLotConfiguration : IEntityTypeConfigu
             .HasForeignKey(e => new { e.TemplateId, e.PickupTemplateStopId, e.PickupStopType })
             .HasPrincipalKey(s => new { s.TemplateId, s.Id, s.StopType })
             .HasConstraintName("fk_template_lots_pickup_stop")
-            .OnDelete(DeleteBehavior.Restrict);
+            .OnDelete(DeleteBehavior.NoAction);
 
         builder.HasOne(e => e.DeliveryStop)
             .WithMany()
             .HasForeignKey(e => new { e.TemplateId, e.DeliveryTemplateStopId, e.DeliveryStopType })
             .HasPrincipalKey(s => new { s.TemplateId, s.Id, s.StopType })
             .HasConstraintName("fk_template_lots_delivery_stop")
-            .OnDelete(DeleteBehavior.Restrict);
+            .OnDelete(DeleteBehavior.NoAction);
     }
 }

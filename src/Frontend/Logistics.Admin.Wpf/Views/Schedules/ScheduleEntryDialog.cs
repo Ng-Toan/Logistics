@@ -47,10 +47,14 @@ internal sealed class ScheduleEntryDialog : Window
     private readonly IReadOnlyList<DriverListItemResponse> _drivers;
     private readonly long? _existingDriverId;
     private readonly bool _isNewEntry;
+    private readonly Func<WorkScheduleEntryInput, Task<bool>>? _submitAsync;
     private readonly TextBlock _error;
+    private readonly Button? _saveButton;
     private bool _populatingDrivers;
     private bool _initializing = true;
+    private bool _isSaving;
 
+    public bool OutcomeUnknown { get; private set; }
     public WorkScheduleEntryInput? Result { get; private set; }
 
     public ScheduleEntryDialog(
@@ -59,13 +63,16 @@ internal sealed class ScheduleEntryDialog : Window
         WorkScheduleEntryResponse? existing = null,
         bool requireShift = false,
         DateOnly? prefillDate = null,
-        string? prefillShift = null)
+        string? prefillShift = null,
+        Func<WorkScheduleEntryInput, Task<bool>>? submitAsync = null)
     {
         _weekStart = weekStart;
         _drivers = drivers;
         _existingDriverId = existing?.DriverId;
         _isNewEntry = existing is null;
+        _submitAsync = submitAsync;
         Title = existing is null ? "Thêm phân ca hoặc nghỉ phép" : "Sửa mục lịch";
+        Closing += (_, e) => e.Cancel = _isSaving;
 
         var fields = new StackPanel();
         _error = ScheduleDialogLayout.Build(
@@ -74,6 +81,7 @@ internal sealed class ScheduleEntryDialog : Window
             $"Kỳ {weekStart:dd/MM/yyyy} – {weekStart.AddDays(6):dd/MM/yyyy}",
             fields,
             Save_Click);
+        _saveButton = FindName("SaveScheduleButton") as Button;
 
         _driver.SelectionChanged += (_, _) =>
         {
@@ -303,8 +311,13 @@ internal sealed class ScheduleEntryDialog : Window
         _heavyNotice.Visibility = Visibility.Visible;
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender, RoutedEventArgs e)
     {
+        if (_isSaving || OutcomeUnknown)
+        {
+            return;
+        }
+
         ScheduleDialogLayout.Error(_error, null);
         if (_driver.SelectedItem is not DriverOption selectedDriver
             || _kind.SelectedItem is not Option kind
@@ -408,6 +421,54 @@ internal sealed class ScheduleEntryDialog : Window
             start,
             end,
             _note.Text.Trim());
-        DialogResult = true;
+        if (_submitAsync is null)
+        {
+            DialogResult = true;
+            return;
+        }
+
+        _isSaving = true;
+        if (_saveButton is not null)
+        {
+            _saveButton.IsEnabled = false;
+        }
+
+        try
+        {
+            if (await _submitAsync(Result))
+            {
+                _isSaving = false;
+                DialogResult = true;
+            }
+        }
+        catch (Logistics.Admin.Wpf.Services.AuthenticationApiException ex)
+        {
+            if (ex.OutcomeUnknown)
+            {
+                OutcomeUnknown = true;
+                ScheduleDialogLayout.Error(
+                    _error,
+                    ex.Message + " Dữ liệu đã nhập được giữ lại; hãy đóng cửa sổ và bấm Làm mới để đối chiếu.");
+            }
+            else
+            {
+                ScheduleDialogLayout.Error(_error, ex.Message);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            OutcomeUnknown = true;
+            ScheduleDialogLayout.Error(
+                _error,
+                "Chưa xác định được kết quả lưu mục lịch. Dữ liệu đã nhập được giữ lại; hãy đóng cửa sổ và bấm Làm mới để đối chiếu.");
+        }
+        finally
+        {
+            _isSaving = false;
+            if (_saveButton is not null)
+            {
+                _saveButton.IsEnabled = !OutcomeUnknown;
+            }
+        }
     }
 }

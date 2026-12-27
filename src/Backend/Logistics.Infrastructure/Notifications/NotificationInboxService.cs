@@ -33,9 +33,13 @@ public sealed class NotificationInboxService(
 
         var now = clock.GetUtcNow();
 
-        await using var transaction = db.Database.IsRelational()
+        await using var transaction = db.Database.IsRelational() && db.Database.CurrentTransaction is null
             ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct)
             : null;
+        if (transaction is not null && db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+        }
 
         var accountNotifications = db.Notifications
             .AsNoTracking()

@@ -9,7 +9,11 @@ public sealed class DepositExpiryWorker(IServiceScopeFactory scopes, IOptions<De
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.Enabled) return;
+        var cfg = options.Value;
+        if (!cfg.Enabled)
+        {
+            return;
+        }
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -18,11 +22,23 @@ public sealed class DepositExpiryWorker(IServiceScopeFactory scopes, IOptions<De
                 var payments = scope.ServiceProvider.GetRequiredService<IDepositPaymentService>();
                 await payments.ExpireDueAsync(stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception e) when (e is not OutOfMemoryException)
-            { logger.LogWarning("Deposit expiry cycle needs recovery ({ErrorType}).", e.GetType().Name); }
-            try { await Task.Delay(TimeSpan.FromSeconds(options.Value.PollSeconds), stoppingToken); }
-            catch (OperationCanceledException) { break; }
+            {
+                logger.LogWarning("Deposit expiry cycle needs recovery ({ErrorType}).", e.GetType().Name);
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(cfg.PollSeconds), stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 }

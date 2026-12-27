@@ -6,6 +6,14 @@ using Logistics.Contracts.Staff;
 
 namespace Logistics.Admin.Wpf.Views.Staff;
 
+internal sealed record PendingStaffUncertainty(
+    long? AccountId,
+    string Operation,
+    string? ExpectedUsername,
+    long PriorRowVersion,
+    long PriorProfileRowVersion,
+    StaffProfileInput? SubmittedProfile);
+
 public partial class StaffEditorWindow : Window
 {
     private static readonly Brush DefaultBorderBrush = CreateFrozenBrush("#CBD5E1");
@@ -22,8 +30,13 @@ public partial class StaffEditorWindow : Window
     private readonly StaffAccountsApiClient api;
     private readonly StaffAccountResponse? original;
     private bool busy;
+    private bool uncertainLocked;
+    private bool closeRequestedDuringSubmit;
     private bool syncingPassword;
     private bool passwordVisible;
+
+    internal PendingStaffUncertainty? UncertainWrite { get; private set; }
+    internal bool CloseRequestedDuringSubmit => closeRequestedDuringSubmit;
 
     public StaffEditorWindow(StaffAccountsApiClient api, StaffAccountResponse? original = null)
     {
@@ -46,7 +59,18 @@ public partial class StaffEditorWindow : Window
             JobTitle.Text = original.JobTitle ?? string.Empty;
             Height = 520;
         }
-        Closing += (_, e) => e.Cancel = busy;
+        Closing += (_, e) =>
+        {
+            if (!busy)
+            {
+                return;
+            }
+
+            e.Cancel = true;
+            closeRequestedDuringSubmit = true;
+            Feedback.Foreground = MutedTextBrush;
+            Feedback.Text = "Đang lưu hồ sơ lên máy chủ, vui lòng chờ kết quả…";
+        };
     }
 
     private string CurrentPassword => passwordVisible ? TemporaryPasswordVisible.Text : TemporaryPassword.Password;
@@ -181,11 +205,13 @@ public partial class StaffEditorWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (busy) return;
+        if (busy || uncertainLocked) return;
         if (!ValidateInputs(out var normalizedUsername, out var temporaryPassword, out var profile))
             return;
 
+        var submittedProfile = profile!;
         busy = true;
+        closeRequestedDuringSubmit = false;
         Fields.IsEnabled = SaveButton.IsEnabled = CancelButton.IsEnabled = false;
         Feedback.Foreground = MutedTextBrush;
         Feedback.Text = "Đang lưu hồ sơ…";
@@ -193,32 +219,49 @@ public partial class StaffEditorWindow : Window
         {
             if (original is null)
             {
-                var created = await api.CreateAsync(new(normalizedUsername, temporaryPassword, profile));
+                var created = await api.CreateAsync(new(normalizedUsername, temporaryPassword, submittedProfile));
                 new StaffCredentialsWindow(created.Username, temporaryPassword) { Owner = this }.ShowDialog();
             }
             else
             {
-                await api.UpdateAsync(original.AccountId, new(original.ProfileRowVersion, profile!));
+                await api.UpdateAsync(original.AccountId, new(original.ProfileRowVersion, submittedProfile));
             }
             TemporaryPassword.Clear();
             TemporaryPasswordVisible.Clear();
             busy = false;
             DialogResult = true;
         }
+        catch (AuthenticationApiException error) when (error.OutcomeUnknown)
+        {
+            uncertainLocked = true;
+            UncertainWrite = original is null
+                ? new PendingStaffUncertainty(null, "create", normalizedUsername, 0, 0, submittedProfile)
+                : new PendingStaffUncertainty(original.AccountId, "update", original.Username, original.RowVersion, original.ProfileRowVersion, submittedProfile);
+            Feedback.Foreground = ErrorBorderBrush;
+            Feedback.Text = original is null
+                ? "Chưa xác định được kết quả tạo tài khoản (nếu đã tạo, mật khẩu tạm không thể xem lại). Hãy bấm Làm mới ở danh sách để kiểm tra."
+                : "Chưa xác định được kết quả lưu hồ sơ. Dữ liệu đang nhập được giữ lại; hãy đóng hộp thoại và bấm Làm mới để đối chiếu.";
+        }
         catch (AuthenticationApiException error)
         {
             Feedback.Foreground = ErrorBorderBrush;
-            Feedback.Text = error.Message;
+            Feedback.Text = UserFacingError.Format(error, "Không thể lưu hồ sơ nhân viên.");
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            uncertainLocked = true;
+            UncertainWrite = original is null
+                ? new PendingStaffUncertainty(null, "create", normalizedUsername, 0, 0, submittedProfile)
+                : new PendingStaffUncertainty(original.AccountId, "update", original.Username, original.RowVersion, original.ProfileRowVersion, submittedProfile);
             Feedback.Foreground = ErrorBorderBrush;
-            Feedback.Text = "Chưa xác nhận được kết quả lưu. Hãy tải lại danh sách trước khi thử tiếp.";
+            Feedback.Text = UserFacingError.Format(error, "Chưa xác nhận được kết quả lưu. Hãy tải lại danh sách trước khi thử tiếp.");
         }
         finally
         {
             busy = false;
-            Fields.IsEnabled = SaveButton.IsEnabled = CancelButton.IsEnabled = true;
+            Fields.IsEnabled = !uncertainLocked;
+            SaveButton.IsEnabled = !uncertainLocked;
+            CancelButton.IsEnabled = true;
         }
     }
 

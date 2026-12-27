@@ -18,6 +18,7 @@ async function setup() {
             if(options.method==='POST'){writes++;if(loseResponse){loseResponse=false;throw new TypeError('network timeout');}return {status:503,ok:false,json:async()=>({message:'uncertain save'})};}
             return {status:200,ok:true,json:async()=>url.endsWith('/limits')?{maxFiles:10,maxFileBytes:5000000,maxTotalBytes:10000000}:url.endsWith('/execution')?all:all.find(p=>url.endsWith('/'+p.tripId))};
         }};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../../src/Frontend/Logistics.Driver.Web/wwwroot/js/driver-ui-shared.js'),'utf8'),context);
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../../src/Frontend/Logistics.Driver.Web/wwwroot/js/driver-execution.js'),'utf8'),context);
     await new Promise(setImmediate); ids.executionTrip.value='31'; await ids.executionTrip.onchange();
     const fields=()=>ids.executionDetail.querySelectorAll('input,textarea,select');
@@ -83,4 +84,21 @@ test('Historical return source shows backend refusal and exposes no return actio
     assert.equal(buttons.find(b=>b.textContent==='Bắt đầu về Kho'),undefined);
     assert.equal(buttons.find(b=>b.textContent==='Đã về Kho'),undefined);
     assert.ok(s.ids.executionDetail.querySelectorAll('p').some(p=>p.textContent===reason));assert.equal(s.writes(),0);
+});
+
+test('Handover command submits valid RFC-4122 UUID via shared helper when randomUUID is missing', async () => {
+    const ids=Object.fromEntries(['executionTrip','executionDetail','executionMessage','executionGps','executionRefresh'].map(id=>[id,new Element('div')]));
+    const p={tripId:31,tripCode:'TRIP-000031',customer:'Fixture',status:'InProgress',rowVersion:1,canStart:false,canWrite:true,stops:[],companyAddress:'Company'};
+    let submittedCommandId='';
+    const context={document:{hidden:false,getElementById:id=>ids[id],querySelector:s=>s==='[data-execution]'?{}:{value:'synthetic-csrf'},createElement:tag=>new Element(tag),addEventListener(){}},navigator:{},window:{addEventListener(){}},
+        crypto:{getRandomValues(arr){for(let i=0;i<arr.length;i++)arr[i]=(i*31+9)&255;return arr;}},AbortController,AbortSignal,setTimeout,clearTimeout,setInterval:(fn,ms)=>{const timer=setInterval(fn,ms);timer.unref();return timer;},clearInterval,
+        fetch:async(url,options={})=>{
+            if(options.method==='POST'){submittedCommandId=JSON.parse(options.body).commandId;return {status:200,ok:true,json:async()=>({...p,workCompletedAt:'2026-11-25T01:00:00Z',canWrite:false,status:'AwaitingReconciliation'})};}
+            return {status:200,ok:true,json:async()=>url.endsWith('/limits')?{maxFiles:10,maxFileBytes:5000000,maxTotalBytes:10000000}:url.endsWith('/execution')?[p]:p};
+        }};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../../src/Frontend/Logistics.Driver.Web/wwwroot/js/driver-ui-shared.js'),'utf8'),context);
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../../../src/Frontend/Logistics.Driver.Web/wwwroot/js/driver-execution.js'),'utf8'),context);
+    await new Promise(setImmediate); ids.executionTrip.value='31'; await ids.executionTrip.onchange();
+    await ids.executionDetail.querySelectorAll('button').find(b=>b.textContent==='Kết thúc công việc — không còn hàng').onclick();
+    assert.match(submittedCommandId,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });

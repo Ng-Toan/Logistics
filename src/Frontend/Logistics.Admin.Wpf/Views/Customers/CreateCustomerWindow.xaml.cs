@@ -16,6 +16,7 @@ public partial class CreateCustomerWindow : Window
     private string? _emailInUse;
     private const string DuplicateEmailMessage = "Email này đã được sử dụng cho khách hàng khác. Vui lòng nhập email khác.";
 
+    public bool OutcomeUnknown { get; private set; }
     public CustomerResponse? CreatedCustomer { get; private set; }
 
     public CreateCustomerWindow() : this(App.Services.GetRequiredService<ICustomerApiClient>()) { }
@@ -76,7 +77,7 @@ public partial class CreateCustomerWindow : Window
         object sender,
         RoutedEventArgs e)
     {
-        if (_isSaving)
+        if (_isSaving || OutcomeUnknown)
         {
             return;
         }
@@ -138,34 +139,45 @@ public partial class CreateCustomerWindow : Window
         }
         catch (InvalidOperationException exception)
         {
-            ShowError(exception.Message);
+            if (exception.Data["OutcomeUnknown"] is true)
+            {
+                OutcomeUnknown = true;
+                ShowError(exception.Message + " Hãy đóng cửa sổ và bấm Làm mới để đối chiếu danh sách trước khi tạo lại.");
+            }
+            else
+            {
+                ShowError(exception.Message);
+            }
         }
         catch (HttpRequestException)
         {
+            OutcomeUnknown = true;
             ShowError(
-                "Kết nối bị lỗi. Hãy làm mới danh sách để kiểm tra "
+                "Kết nối bị lỗi. Hãy đóng cửa sổ và làm mới danh sách để kiểm tra "
                 + "khách hàng đã được tạo hay chưa trước khi thử lại.");
         }
         catch (OperationCanceledException)
         {
+            OutcomeUnknown = true;
             ShowError(
-                "API phản hồi quá thời gian chờ. Hãy làm mới danh sách "
+                "API phản hồi quá thời gian chờ. Hãy đóng cửa sổ và làm mới danh sách "
                 + "để kiểm tra khách hàng đã được tạo hay chưa trước khi thử lại.");
         }
         catch (Exception)
         {
+            OutcomeUnknown = true;
             ShowError(
                 "Không đọc được kết quả tạo khách hàng. "
-                + "Hãy kiểm tra lại danh sách trước khi thử lại.");
+                + "Hãy đóng cửa sổ và kiểm tra lại danh sách trước khi thử lại.");
         }
         finally
         {
             _isSaving = false;
-            FormPanel.IsEnabled = true;
-            SaveButton.IsEnabled = true;
+            FormPanel.IsEnabled = !OutcomeUnknown;
+            SaveButton.IsEnabled = !OutcomeUnknown;
             CancelButton.IsEnabled = true;
             SaveButton.Content = "Tạo khách hàng";
-            if (_emailInUse != null && EmailErrorText.Text.Length > 0)
+            if (!OutcomeUnknown && _emailInUse != null && EmailErrorText.Text.Length > 0)
             {
                 EmailBox.BringIntoView();
                 EmailBox.Focus();

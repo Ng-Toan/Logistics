@@ -5,9 +5,13 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 
 namespace Logistics.Driver.Web.Services;
 
-public sealed class DriverCookieEvents(DriverAuthApiClient api, DriverSessionStore sessions) : CookieAuthenticationEvents
+public sealed class DriverCookieEvents(
+    DriverAuthApiClient api,
+    DriverSessionStore sessions,
+    IHostApplicationLifetime? appLifetime = null) : CookieAuthenticationEvents
 {
     public const string SessionId = "driver_session_id";
+    private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(15);
 
     public override async Task ValidatePrincipal(CookieValidatePrincipalContext context)
     {
@@ -19,27 +23,85 @@ public sealed class DriverCookieEvents(DriverAuthApiClient api, DriverSessionSto
             context.RejectPrincipal();
             return;
         }
-        if (session.MustChangePassword) return;
+        if (session.MustChangePassword)
+        {
+            return;
+        }
 
-        await session.Gate.WaitAsync(context.HttpContext.RequestAborted);
+        var callerAborted = context.HttpContext.RequestAborted;
+        await session.Gate.WaitAsync(callerAborted);
         try
         {
+            if (!sessions.TryGet(id, out _))
+            {
+                context.RejectPrincipal();
+                return;
+            }
+
             if (session.AccessExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1))
             {
-                if (session.RefreshToken is null) { Reject(); return; }
-                var renewed = await api.RefreshAsync(session.RefreshToken, context.HttpContext.RequestAborted);
+                if (session.RefreshToken is null)
+                {
+                    Reject();
+                    return;
+                }
+
+                var stopping = appLifetime?.ApplicationStopping ?? CancellationToken.None;
+                using var refreshTimeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+                refreshTimeout.CancelAfter(RefreshTimeout);
+
+                LoginResponse renewed;
+                try
+                {
+                    renewed = await api.RefreshAsync(session.RefreshToken, refreshTimeout.Token);
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException) when (refreshTimeout.IsCancellationRequested)
+                {
+                    Reject();
+                    return;
+                }
+
                 if (renewed.Role != "Driver" || renewed.MustChangePassword || renewed.RefreshToken is null ||
-                    renewed.RefreshTokenExpiresAt is null) { Reject(); return; }
+                    renewed.RefreshTokenExpiresAt is null)
+                {
+                    Reject();
+                    return;
+                }
+
                 session.Update(renewed);
                 sessions.Renew(id!, session);
                 context.Properties.ExpiresUtc = renewed.RefreshTokenExpiresAt;
                 context.ShouldRenew = true;
+
+                // Preserve the rotated session even if the triggering client aborted mid-refresh.
+                callerAborted.ThrowIfCancellationRequested();
             }
-            if (!await api.IsActiveDriverAsync(session.AccessToken, context.HttpContext.RequestAborted)) Reject();
+
+            if (!await api.IsActiveDriverAsync(session.AccessToken, callerAborted))
+            {
+                Reject();
+            }
         }
-        catch (HttpRequestException) { Reject(); }
-        catch (DriverApiException) { Reject(); }
-        finally { session.Gate.Release(); }
+        catch (OperationCanceledException) when (callerAborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException)
+        {
+            Reject();
+        }
+        catch (DriverApiException)
+        {
+            Reject();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
 
         void Reject()
         {

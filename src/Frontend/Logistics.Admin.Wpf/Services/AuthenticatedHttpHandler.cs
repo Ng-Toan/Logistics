@@ -17,7 +17,31 @@ public sealed class AuthenticatedHttpHandler(AuthenticationRefreshCoordinator re
         if (access is null) return new(HttpStatusCode.Unauthorized) { RequestMessage = request };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
         if (request.Options.TryGetValue(RefreshContent, out var contentFactory))
-        { request.Content?.Dispose(); request.Content = contentFactory(); }
+        {
+            request.Content?.Dispose();
+            request.Content = contentFactory();
+        }
+        var noReplay = request.Options.TryGetValue(NoReplay, out var noReplayFlag) && noReplayFlag;
+        if (noReplay)
+        {
+            var singleResponse = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (refresh.IsStaff && singleResponse.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                try
+                {
+                    await refresh.GetTokenAsync(access, true, cancellationToken).ConfigureAwait(false);
+                }
+                catch (AuthenticationRefreshException)
+                {
+                }
+                catch
+                {
+                    singleResponse.Dispose();
+                    throw;
+                }
+            }
+            return singleResponse;
+        }
         // Clone before first send: request/content cannot be resent as the same message.
         using var retry = new HttpRequestMessage(request.Method, request.RequestUri) { Version = request.Version, VersionPolicy = request.VersionPolicy };
         foreach (var header in request.Headers) retry.Headers.TryAddWithoutValidation(header.Key, header.Value);
@@ -27,16 +51,6 @@ public sealed class AuthenticatedHttpHandler(AuthenticationRefreshCoordinator re
             foreach (var header in request.Content.Headers) retry.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (request.Options.TryGetValue(NoReplay, out var noReplay) && noReplay)
-        {
-            if (refresh.IsStaff && response.StatusCode == HttpStatusCode.Unauthorized)
-            {
-                try { await refresh.GetTokenAsync(access, true, cancellationToken).ConfigureAwait(false); }
-                catch (AuthenticationRefreshException) { }
-                catch { response.Dispose(); throw; }
-            }
-            return response;
-        }
         if (response.StatusCode != HttpStatusCode.Unauthorized) return response;
         if (access != attempted)
         {
