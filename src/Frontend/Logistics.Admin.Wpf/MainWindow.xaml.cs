@@ -43,9 +43,11 @@ namespace Logistics.Admin.Wpf
         private Button? _activeMenu;
         private Dictionary<Expander, bool>? _expandedGroupsBeforeSearch;
         private bool _simulationEnabled;
-        private readonly CancellationTokenSource _simulationLifetime=new();
-        private readonly DispatcherTimer _simulationCapabilityTimer=new(){Interval=TimeSpan.FromSeconds(15)};
+        private readonly CancellationTokenSource _simulationLifetime = new();
+        private readonly DispatcherTimer _simulationCapabilityTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+        private readonly EventHandler _simulationTickHandler;
         private bool _capabilityBusy;
+        private bool _windowClosed;
 
         public MainWindow(
             IAuthenticationApiClient authenticationApiClient,
@@ -105,9 +107,47 @@ namespace Logistics.Admin.Wpf
 
                 ShowDashboard();
             }
-            Loaded+=async(_,_)=>{await RefreshSimulationCapability();_simulationCapabilityTimer.Start();};
-            _simulationCapabilityTimer.Tick+=async(_,_)=>await RefreshSimulationCapability();
-            Closed+=(_,_)=>{DeactivateAuditLogView(clearSessionData:true);_simulationCapabilityTimer.Stop();_simulationLifetime.Cancel();};
+            _simulationTickHandler = async (_, _) =>
+            {
+                if (_windowClosed || _simulationLifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await RefreshSimulationCapability();
+            };
+            Loaded += async (_, _) =>
+            {
+                if (_windowClosed || _simulationLifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await RefreshSimulationCapability();
+                if (!_windowClosed && !_simulationLifetime.IsCancellationRequested)
+                {
+                    _simulationCapabilityTimer.Start();
+                }
+            };
+            _simulationCapabilityTimer.Tick += _simulationTickHandler;
+            Closed += (_, _) =>
+            {
+                _windowClosed = true;
+                DeactivateAuditLogView(clearSessionData: true);
+                _simulationCapabilityTimer.Stop();
+                _simulationCapabilityTimer.Tick -= _simulationTickHandler;
+                try
+                {
+                    _simulationLifetime.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                if (!_capabilityBusy)
+                {
+                    _simulationLifetime.Dispose();
+                }
+            };
         }
 
         private bool CanOpen(Button button)
@@ -124,23 +164,72 @@ namespace Logistics.Admin.Wpf
         }
         private async Task RefreshSimulationCapability()
         {
-            if(_capabilityBusy)return;_capabilityBusy=true;
+            if (_capabilityBusy || _windowClosed)
+            {
+                return;
+            }
+
+            CancellationToken token;
             try
             {
-                _simulationEnabled=_authenticationSession.IsAuthenticated&&_authenticationSession.Role=="Admin"
-                    && Application.Current is App
-                    && App.Services.GetService<ISimulationMonitoringClient>() is {} api
-                    && (await api.CapabilityAsync(_simulationLifetime.Token)).Enabled;
+                token = _simulationLifetime.Token;
             }
-            catch{_simulationEnabled=false;}
-            finally{_capabilityBusy=false;}
-            if(!_simulationLifetime.IsCancellationRequested)ApplyNavigationFilter();
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _capabilityBusy = true;
+            try
+            {
+                _simulationEnabled = _authenticationSession.IsAuthenticated && _authenticationSession.Role == "Admin"
+                    && Application.Current is App
+                    && App.Services.GetService<ISimulationMonitoringClient>() is { } api
+                    && (await api.CapabilityAsync(token)).Enabled;
+            }
+            catch
+            {
+                _simulationEnabled = false;
+            }
+            finally
+            {
+                _capabilityBusy = false;
+                if (_windowClosed)
+                {
+                    try
+                    {
+                        _simulationLifetime.Dispose();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                }
+            }
+
+            if (!_windowClosed && !token.IsCancellationRequested)
+            {
+                ApplyNavigationFilter();
+            }
         }
         private void Redelivery_Click(object sender,RoutedEventArgs e)
         {if(_authenticationSession.Role=="Admin")ShowPage(()=>new RedeliveryView(App.Services.GetRequiredService<ITripApiClient>()),"Quản lý giao bổ sung",RedeliveryButton);}
         private async void Simulation_Click(object sender,RoutedEventArgs e)
         {
-            await RefreshSimulationCapability();if(!CanOpen(SimulationButton))return;
+            if (_windowClosed || _simulationLifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await RefreshSimulationCapability();
+            if (_windowClosed || _simulationLifetime.IsCancellationRequested || !CanOpen(SimulationButton))
+            {
+                return;
+            }
             ShowPage(()=>{
                 var view=App.Services.GetRequiredService<SimulationMonitoringView>();
                 view.OpenTripRequested+=id=>new TripDetailWindow(App.Services.GetRequiredService<ITripApiClient>(),id,true){Owner=this}.Show();

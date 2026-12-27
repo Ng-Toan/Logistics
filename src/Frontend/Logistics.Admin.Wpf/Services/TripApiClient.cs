@@ -39,11 +39,12 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
     public async Task<ExecutionFile> AdminHandoverEvidenceAsync(long id,string name,string mime,byte[] bytes,CancellationToken token=default)
     {
         using var request=new HttpRequestMessage(HttpMethod.Post,$"api/trip-execution/{id}/admin-evidence");
+        request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",session.AccessToken);
         using var form=new MultipartFormDataContent();var data=new ByteArrayContent(bytes);data.Headers.ContentType=new MediaTypeHeaderValue(mime);
         form.Add(data,"file",name);request.Content=form;
         using var response=await http.SendAsync(request,token);
-        if(!response.IsSuccessStatusCode)throw new AuthenticationApiException("Không tải được ảnh bàn giao. Tải lại để đối chiếu trạng thái trước khi gửi lại.",response.StatusCode);
+        if(!response.IsSuccessStatusCode)throw new AuthenticationApiException("Không tải được ảnh bàn giao. Tải lại để đối chiếu trạng thái trước khi gửi lại.",response.StatusCode) { OutcomeUnknown = (int)response.StatusCode >= 500 };
         return (await response.Content.ReadFromJsonAsync<ExecutionFile>(JsonOptions,token))!;
     }
     public Task<Logistics.Contracts.Realtime.TripRealtimeSnapshot> ExecutionGpsAsync(long id, CancellationToken token = default)
@@ -101,6 +102,10 @@ internal sealed class TripApiClient(HttpClient http, IAuthenticationSession sess
         var accessToken = session.AccessToken
             ?? throw new AuthenticationApiException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
         using var request = new HttpRequestMessage(method, path);
+        if (writing)
+        {
+            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        }
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
         try

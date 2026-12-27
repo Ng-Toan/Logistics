@@ -212,7 +212,11 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
         Assert.Equal(2, fake.LogicalCalls);
         c = await service.ChatAsync(c.Id, new(Guid.NewGuid(), c.Version, "Đâu, cho tôi nút xác nhận"), None);
         Assert.Contains("số liên hệ", c.Turns[^1].Answer);
-        Assert.Equal("ProposalNotPrepared", c.Turns[^1].Details!.Tools!.Single().Code);
+        var rejected = Assert.Single(c.Turns[^1].Details!.Tools!);
+        Assert.Equal("UnknownTool", rejected.Name);
+        Assert.Equal("UnknownTool", rejected.Code);
+        Assert.DoesNotContain(fake.Bodies[2]["tools"]![0]!["functionDeclarations"]!.AsArray(),
+            tool => tool!["name"]!.GetValue<string>() == "create_request_draft");
         Assert.Null(c.Proposal); Assert.Empty(c.Cards!);
     }
 
@@ -763,9 +767,9 @@ public sealed class AiPrepareWorkflowTests(AiPostgreSqlFixture fixture) : IClass
           "requestedPickupAt": "2026-12-08T08:00:00+07:00",
           "requestedDeliveryAt": "2026-12-08T13:00:00+07:00",
           "stops": [
-            {"clientKey":"11111111-1111-4111-8111-111111111111","stopType":"PICKUP","sequenceNumber":1,
+            {"clientKey":"11111111-1111-4111-8111-111111111111","stopType":"PICKUP","sequenceNumber":1,"handlingProvider":"CUSTOMER",
              "address":"Chùa Vạn Đức, Tam Bình, TP.HCM","contactName":"Liên hệ lấy fixture","contactPhone":"0901234567","latitude":10.77,"longitude":106.69},
-            {"clientKey":"22222222-2222-4222-8222-222222222222","stopType":"DELIVERY","sequenceNumber":2,
+            {"clientKey":"22222222-2222-4222-8222-222222222222","stopType":"DELIVERY","sequenceNumber":2,"handlingProvider":"CUSTOMER",
              "address":"Vincom Plaza Thủ Đức, 216 Võ Văn Ngân","contactName":"Liên hệ giao fixture","contactPhone":"0901234568","latitude":10.78,"longitude":106.70}
           ],
           "cargoLots": [

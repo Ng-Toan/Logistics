@@ -229,11 +229,11 @@ public sealed class ContractOperationsPostgreSqlTests
         {
             Assert.Equal(verified, (await db.Customers.SingleAsync(c => c.Id == id)).EmailVerifiedAt);
             db.Customers.Add(new() { CustomerCode = "LOG38-DUP", CustomerName = "Other synthetic customer", Type = CustomerType.Individual,
-                Phone = "0901234567", Email = "used@outlook.com" }); await db.SaveChangesAsync();
+                Phone = "0901234567", Email = "used1@outlook.com" }); await db.SaveChangesAsync();
         }
         await Assert.ThrowsAsync<ConflictException>(() => Update("owner@company.vn", version));
-        await Assert.ThrowsAsync<ConflictException>(() => Update("used@outlook.com", updated.RowVersion));
-        var changed = await Update("new@outlook.com", updated.RowVersion);
+        await Assert.ThrowsAsync<ConflictException>(() => Update("used1@outlook.com", updated.RowVersion));
+        var changed = await Update("fresh@outlook.com", updated.RowVersion);
         await using (var db = await f.Data.Db()) Assert.Null((await db.Customers.SingleAsync(c => c.Id == id)).EmailVerifiedAt);
     }
 

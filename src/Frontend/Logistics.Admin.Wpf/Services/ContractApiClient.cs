@@ -13,20 +13,21 @@ internal sealed class ContractApiClient(HttpClient http,IAuthenticationSession s
     {
         if(string.IsNullOrEmpty(session.AccessToken))throw new AuthenticationApiException("Cần đăng nhập lại.");
         var request=new HttpRequestMessage(method,path){Content=content};request.Headers.Authorization=new("Bearer",session.AccessToken);
-        if(key is not null){request.Headers.Add("Idempotency-Key",key);request.Options.Set(AuthenticatedHttpHandler.NoReplay,true);}return request;
+        if(method != HttpMethod.Get) request.Options.Set(AuthenticatedHttpHandler.NoReplay,true);
+        if(key is not null){request.Headers.Add("Idempotency-Key",key);}return request;
     }
     private async Task<T> Send<T>(HttpRequestMessage request)
     {
-        using(request)using(var response=await http.SendAsync(request))
+        using (request)
         {
-            if(!response.IsSuccessStatusCode)
-            {
-                var problem=await ApiProblemDetails.ReadAsync(response,default);
-                Dictionary<string,string[]>? errors=null;
-                try{using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync());if(json.RootElement.TryGetProperty("errors",out var fields))errors=fields.Deserialize<Dictionary<string,string[]>>(Json);}catch(JsonException){}
-                throw new AuthenticationApiException(problem.FirstValidationError??problem.Detail??"Không xử lý được hợp đồng.",response.StatusCode){ValidationErrors=errors};
-            }
-            return await response.Content.ReadFromJsonAsync<T>(Json)??throw new AuthenticationApiException("Kết quả rỗng; cần kiểm tra lại trước khi thử lưu.");
+            return await ApiWriteTransport.SendJsonAsync<T>(
+                http,
+                request,
+                Json,
+                readFallback: "Không tải được dữ liệu hợp đồng. Vui lòng thử lại.",
+                writeFallback: "Không xử lý được hợp đồng.",
+                uncertainMessage: "Chưa xác định được kết quả lưu hợp đồng. Hãy tải lại trạng thái để kiểm tra trước khi thực hiện thao tác mới.",
+                parseValidationErrors: true);
         }
     }
     public Task<ContractPage> ListAsync(string? search, int page, string? status = null) =>

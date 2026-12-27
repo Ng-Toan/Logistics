@@ -13,9 +13,9 @@ function harness(options = {}) {
   const messages = [], layers = new Set(), handlers = {};
   const container = {style:{},classList:{toggle(){}}};
   let zoom=12; const panes={}, subscriptions={};
-  const stats = {fits:0, views:0, bounds:[], fetches:0, invalidations:[]};
+  const stats = {fits:0, views:0, bounds:[], fetches:0, invalidations:[], pans:[]};
   const frames=new Map(), windowEvents={}; let frameId=0, resizeObserver;
-  let token = 0; const documentHandlers = {};
+  let token = 0; const documentHandlers = {}; const documentSubscriptions = {};
   const element = tag => ({
     tag, style:{}, children:[], handlers:{}, attributes:{}, value:'', hidden:false,
     _text:'', get textContent(){return this._text + this.children.map(c=>c.textContent).join('');},
@@ -24,9 +24,11 @@ function harness(options = {}) {
     append(...nodes){this.children.push(...nodes);}, setAttribute(k,v){this.attributes[k]=v;},
     addEventListener(k,v){this.handlers[k]=v;}, focus(){context.document.activeElement=this;}
   });
+  const errorNode = element('div');
   const zoomBar=element('bar');
   const map = {
     invalidateSize(options) { stats.invalidations.push(JSON.parse(JSON.stringify(options))); },
+    panTo(coords, options) { stats.pans.push({ coords, options }); },
     setView(_,z) { stats.views++; zoom=z; return this; }, createPane(name){panes[name]=element();}, getPane(name){return panes[name];},
     getZoom:()=>zoom, getSize:()=>({x:800,y:600}),
     latLngToContainerPoint:c=>({x:400+(c[1]-106.69)*20000,y:300-(c[0]-10.77)*20000}),
@@ -37,31 +39,59 @@ function harness(options = {}) {
   };
   const layer = (kind, coordinates, options) => ({
     kind, coordinates, options, handlers:{},
+    bindTooltipCalls: 0, unbindTooltipCalls: 0, setTooltipContentCalls: 0,
     addTo(target){layers.add(this);if(target.members)target.members.add(this);return this;}, on(name,fn){this.handlers[name]=fn;return this;},
-    bindTooltip(node){this.tooltip=node;return this;},
+    bindTooltip(node){this.bindTooltipCalls++;this.tooltip=node;return this;},
+    unbindTooltip(){this.unbindTooltipCalls++;this.tooltip=null;return this;},
+    setTooltipContent(node){this.setTooltipContentCalls++;this.tooltip=node;return this;},
     bindPopup(node){this.popup=node;return this;}, openPopup(){this.open=true;return this;},
     setIcon(value){this.options.icon=value;return this;}, setZIndexOffset(value){this.selectedZ=value;},
     setLatLng(value){this.coordinates=value;}, getLatLng(){return this.coordinates;},
     setStyle(){}, getBounds(){return {extend(c){stats.bounds.push(c);return this;}};}
   });
+  const emitWindowEvent = name => (windowEvents[name] || []).forEach(fn => fn());
+  const addDocumentListener = (k, v) => {
+    const list = (documentSubscriptions[k] ||= []);
+    if (!list.includes(v)) list.push(v);
+    documentHandlers[k] = e => (documentSubscriptions[k] || []).slice().forEach(fn => fn(e));
+  };
+  const removeDocumentListener = (k, v) => {
+    if (!documentSubscriptions[k]) return;
+    documentSubscriptions[k] = documentSubscriptions[k].filter(fn => fn !== v);
+    documentHandlers[k] = documentSubscriptions[k].length
+      ? e => (documentSubscriptions[k] || []).slice().forEach(fn => fn(e))
+      : undefined;
+  };
   const context = {
-    document:{createElement:element,createElementNS:(_,tag)=>element(tag),getElementById:element,addEventListener:(k,v)=>documentHandlers[k]=v}, crypto:{randomUUID:()=> '00000000-0000-0000-0000-' + String(++token).padStart(12,'0')},
-    window:{fetch:async()=>{stats.fetches++;throw new Error('Unexpected data fetch');},chrome:{webview:{postMessage:m=>messages.push(m),addEventListener:(_,fn)=>receive=fn}}},
+    document:{
+      createElement:element,
+      createElementNS:(_,tag)=>element(tag),
+      getElementById:id=>id==='error'?errorNode:element(id),
+      addEventListener:addDocumentListener,
+      removeEventListener:removeDocumentListener
+    },
+    crypto:{randomUUID:()=> '00000000-0000-0000-0000-' + String(++token).padStart(12,'0')},
+    window:{
+      fetch:async()=>{stats.fetches++;throw new Error('Unexpected data fetch');},
+      addEventListener:(name,callback)=>{ (windowEvents[name] ||= []).push(callback); },
+      chrome:{webview:{postMessage:m=>messages.push(m),addEventListener:(_,fn)=>receive=fn}}
+    },
     Date:{now:()=>clock}, console,
     L:{DomEvent:{disableClickPropagation(){},disableScrollPropagation(){}}, control:()=>({addTo(){return this;}}), map:()=>map,
       layerGroup:()=>({members:new Set(),addTo(){return this;},clearLayers(){for(const m of this.members)layers.delete(m);this.members.clear();}}),
       marker:(c,o)=>layer(o.pane==='poiPane'?'poi':o.pane==='routeArrowPane'?'arrow':'marker',c,o), circleMarker:(c,o)=>layer('preview',c,o),
+      latLngBounds:coords=>coords,
       divIcon:o=>o, polyline:(c,o)=>layer('route',c,o),tileLayer:(url,o)=>layer('tiles',[],o)}
   };
   if(options.resize) Object.assign(context.window, {
     ResizeObserver: class { constructor(callback){this.callback=callback;resizeObserver=this;} observe(target){this.target=target;} disconnect(){this.disconnected=true;} },
     requestAnimationFrame:callback=>{frames.set(++frameId,callback);return frameId;},
-    cancelAnimationFrame:id=>frames.delete(id), addEventListener:(name,callback)=>windowEvents[name]=callback
+    cancelAnimationFrame:id=>frames.delete(id)
   });
   vm.runInNewContext(visuals,context);vm.runInNewContext(script,context);
   const send = message => receive({data:message});
   send({type:'configure',options:{UrlTemplate:'https://example.invalid/{z}/{x}/{y}.png',Attributions:[],MaxZoom:19}});
-  return {resize:()=>resizeObserver.callback(), flushResize:()=>{const callbacks=[...frames.values()];frames.clear();callbacks.forEach(c=>c());}, pagehide:()=>windowEvents.pagehide(), observer:()=>resizeObserver, frames, send,messages,layers,handlers,stats,container,zoomBar,documentHandlers,subscriptions,panes,document:context.document, tick:()=>clock+=300,
+  return {resize:()=>resizeObserver.callback(), flushResize:()=>{const callbacks=[...frames.values()];frames.clear();callbacks.forEach(c=>c());}, pagehide:()=>emitWindowEvent('pagehide'), pageshow:()=>emitWindowEvent('pageshow'), observer:()=>resizeObserver, errorNode, frames, send,messages,layers,handlers,stats,container,zoomBar,documentHandlers,documentSubscriptions,subscriptions,panes,document:context.document, tick:()=>clock+=300,
     zoom:z=>{zoom=z;handlers.zoomend();}, flush:()=>new Promise(resolve=>setImmediate(resolve)),
     snapshot:state=>send({type:'snapshot',state:{PickEnabled:false,Points:[],Preview:null,Geometry:null,RouteRevision:0,FocusRevision:0,...state}})};
 }
@@ -240,4 +270,94 @@ test('map container resize invalidates once per frame without moving view and de
   h.flushResize();assert.deepEqual(h.stats.invalidations,[{pan:false,animate:false,debounceMoveend:true}]);
   assert.equal(h.stats.views,views);assert.equal(h.stats.fits,fits);
   h.resize();h.pagehide();assert.ok(h.observer().disconnected);assert.equal(h.frames.size,0);
+});
+
+test('simulation marker tooltip binds once and updates via setTooltipContent only when text changes',()=>{
+  const h=harness();
+  const simPoint=(address,area,lat=10.77)=>({Id:'drv-1',Kind:'Driver',Label:'TX1',Address:address,Area:area,Latitude:lat,Longitude:106.69,Selected:true});
+  h.snapshot({SimulationMode:true,FocusId:'drv-1',FocusRevision:1,Follow:false,Points:[simPoint('Đường A','Đang di chuyển')]});
+  const layer=[...h.layers].find(l=>l.kind==='preview');
+  assert.equal(layer.bindTooltipCalls,1);
+  assert.equal(layer.unbindTooltipCalls,0);
+  assert.equal(layer.setTooltipContentCalls,0);
+
+  // Same tooltip text on next GPS poll does not rebind or rewrite tooltip.
+  h.snapshot({SimulationMode:true,FocusId:'drv-1',FocusRevision:1,Follow:false,Points:[simPoint('Đường A','Đang di chuyển',10.771)]});
+  assert.equal(layer.bindTooltipCalls,1);
+  assert.equal(layer.unbindTooltipCalls,0);
+  assert.equal(layer.setTooltipContentCalls,0);
+
+  // Changed tooltip text updates content in place without unbinding.
+  h.snapshot({SimulationMode:true,FocusId:'drv-1',FocusRevision:1,Follow:false,Points:[simPoint('Đường B','Gần đến',10.772)]});
+  assert.equal(layer.bindTooltipCalls,1);
+  assert.equal(layer.unbindTooltipCalls,0);
+  assert.equal(layer.setTooltipContentCalls,1);
+  assert.match(layer.tooltip.textContent,/Đường B/);
+});
+
+test('ResizeObserver only pans simulation marker when Follow is true',()=>{
+  const h=harness({resize:true});
+  const simPoint={Id:'drv-1',Kind:'Driver',Label:'TX1',Address:'A',Area:'Đang di chuyển',Latitude:10.77,Longitude:106.69,Selected:true};
+  h.snapshot({SimulationMode:true,FocusId:'drv-1',FocusRevision:1,Follow:false,Points:[simPoint]});
+  assert.equal(h.stats.pans.length,1);
+
+  h.resize();
+  h.flushResize();
+  assert.equal(h.stats.pans.length,1);
+
+  h.snapshot({SimulationMode:true,FocusId:'drv-1',FocusRevision:1,Follow:true,Points:[simPoint]});
+  const pansBeforeResize=h.stats.pans.length;
+  h.resize();
+  h.flushResize();
+  assert.equal(h.stats.pans.length,pansBeforeResize+1);
+});
+
+test('Escape ignores form controls and editable targets',()=>{
+  const h=harness();
+  const escapeCount=()=>h.messages.filter(m=>m.action==='escape').length;
+  const targets=[
+    {tagName:'INPUT'},
+    {tagName:'SELECT'},
+    {tagName:'TEXTAREA'},
+    {tagName:'DIV',isContentEditable:true},
+    {tagName:'SPAN',closest:selector=>selector.includes('[contenteditable]')?{}:null}
+  ];
+  for(const target of targets){
+    let prevented=false;
+    h.documentHandlers.keydown({key:'Escape',target,preventDefault(){prevented=true;}});
+    assert.equal(prevented,false);
+  }
+  assert.equal(escapeCount(),0);
+
+  let prevented=false;
+  h.documentHandlers.keydown({key:'Escape',target:{tagName:'DIV'},preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.equal(escapeCount(),1);
+});
+
+test('pagehide detaches keydown listener and pageshow re-attaches it once',()=>{
+  const h=harness();
+  const escapeCount=()=>h.messages.filter(m=>m.action==='escape').length;
+
+  h.pagehide();
+  assert.equal(h.documentHandlers.keydown,undefined);
+  assert.equal(escapeCount(),0);
+
+  h.pageshow();
+  h.pageshow();
+  assert.equal(h.documentSubscriptions.keydown.length,1);
+  h.documentHandlers.keydown({key:'Escape',target:{tagName:'BODY'},preventDefault(){}});
+  assert.equal(escapeCount(),1);
+});
+
+test('tile error messages stay Vietnamese without raw HTTP status or network codes',()=>{
+  const networkHarness=harness();
+  networkHarness.send({type:'tile-network-error',error:'net::ERR_CONNECTION_REFUSED'});
+  assert.doesNotMatch(networkHarness.errorNode.textContent,/ERR_CONNECTION_REFUSED|HTTP/i);
+  assert.match(networkHarness.errorNode.textContent,/Không kết nối được máy chủ bản đồ/);
+
+  const httpHarness=harness();
+  httpHarness.send({type:'tile-http-error',status:403});
+  assert.doesNotMatch(httpHarness.errorNode.textContent,/HTTP|403|provider/i);
+  assert.match(httpHarness.errorNode.textContent,/Không tải được nền bản đồ/);
 });

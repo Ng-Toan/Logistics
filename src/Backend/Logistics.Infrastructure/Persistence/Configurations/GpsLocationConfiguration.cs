@@ -68,12 +68,22 @@ internal sealed class GpsLocationConfiguration : IEntityTypeConfiguration<GpsLoc
             .HasColumnType("timestamptz")
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+        builder.Property(e => e.SampleId)
+            .HasColumnName("sample_id");
+
         builder.HasIndex(e => new { e.DriverId, e.RecordedAt }, "ix_gps_driver_time")
             .HasDatabaseName("ix_gps_driver_time")
             .IsDescending(false, true);
 
         builder.HasIndex(e => new { e.TripId, e.RecordedAt }, "ix_gps_trip_time")
             .HasDatabaseName("ix_gps_trip_time")
+            .IsDescending(false, true);
+
+        builder.HasIndex(e => new { e.TripId, e.SampleId }, "uq_execution_gps_sample")
+            .IsUnique()
+            .HasFilter("sample_id IS NOT NULL");
+
+        builder.HasIndex(e => new { e.TripId, e.ReceivedAt }, "ix_execution_gps_received")
             .IsDescending(false, true);
 
         builder.HasOne(e => e.Trip)

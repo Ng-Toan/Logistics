@@ -28,7 +28,7 @@ function base(){
 function journey(){return {enabled:true,canSend:true,basis:'driver-assignment-plan-1',segment:{key:'stop:2',from:'Pickup fixture',to:'Delivery fixture',routeBasis:'SavedPlanningLeg/AdditionalRoutingGeometry',durationSeconds:1800,distanceMeters:1000,geometry:[{latitude:10,longitude:106},{latitude:10.01,longitude:106.01}]}};}
 async function panelFixture(){
     const b=base(),sent=[],notices=[];let j=journey(),respond=null;
-    for(const name of ['driver-execution-gps.js','driver-gps-simulation.js','driver-gps-panel.js'])vm.runInContext(scripts(name),b.context);
+    for(const name of ['driver-ui-shared.js','driver-execution-gps.js','driver-gps-simulation.js','driver-gps-panel.js'])vm.runInContext(scripts(name),b.context);
     const panel=new b.context.window.LogisticsGpsPanel(new Element('aside'),{csrf:'csrf-fixture',notice:m=>notices.push(m),request:async(url,opts)=>{
         if(!opts?.method)return structuredClone(j);sent.push(JSON.parse(opts.body));if(respond)return await respond();return {recordedAt:new Date(b.now()).toISOString(),isSimulated:true};
     }});
@@ -101,6 +101,7 @@ async function executionFixture({complete=true,lost=false}={}){
         const body=url.endsWith('/limits')?{maxFiles:10,maxFileBytes:5000000,maxTotalBytes:10000000}:url.endsWith('/execution')?all:all.find(p=>url.endsWith('/'+p.tripId));
         return {ok:true,status:200,json:async()=>structuredClone(body)};
     };
+    vm.runInContext(scripts('driver-ui-shared.js'),b.context);
     vm.runInContext(scripts('driver-execution.js'),b.context);await flush();return {...b,a,next,posts:()=>posts};
 }
 test('Completion dialog blocks Escape, validates successor, acknowledges once and never starts it',async()=>{
@@ -181,4 +182,24 @@ test('Admin Pending requires an explicit Driver arrival before showing self-hand
     await f.tick(5000);const buttons=f.ids.executionDetail.querySelectorAll('button').map(b=>b.textContent);
     assert.ok(buttons.includes('Tôi đã thực tế đến Kho để tự bàn giao'));assert.ok(!buttons.includes('Xác nhận bàn giao hàng còn giữ'));
     assert.equal(f.posts(),0);assert.equal(f.a.workCompletedAt,null);f.events.pagehide();
+});
+
+test('Shared newRequestId falls back to getRandomValues and Math.random when crypto.randomUUID is undefined', () => {
+    const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const b1 = base();
+    b1.context.crypto = {
+        getRandomValues(arr) {
+            for (let i = 0; i < arr.length; i++) arr[i] = (i * 17 + 5) & 255;
+            return arr;
+        }
+    };
+    vm.runInContext(scripts('driver-ui-shared.js'), b1.context);
+    const id1 = b1.context.LogisticsDriverUi.newRequestId();
+    assert.match(id1, uuidV4);
+
+    const b2 = base();
+    b2.context.crypto = undefined;
+    vm.runInContext(scripts('driver-ui-shared.js'), b2.context);
+    const id2 = b2.context.LogisticsDriverUi.newRequestId();
+    assert.match(id2, uuidV4);
 });

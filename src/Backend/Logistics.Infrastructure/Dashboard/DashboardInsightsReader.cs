@@ -56,7 +56,7 @@ public sealed class DashboardInsightsReader(
         var start = new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), vietnamOffset).ToUniversalTime();
         var end = start.AddDays(1);
 
-        var (values, exclusions) = await FinanceAsync(now, date, trendDays, ct);
+        var (values, exclusions, hasTodayOrUnknownExclusion) = await FinanceAsync(now, date, trendDays, ct);
         var timing = await new RequestDeliveryTimingReader(db, completion).ReadAsync(now, ct);
         var deliveries = timing.Where(r =>
             r.FinishedAt >= start && r.FinishedAt < end
@@ -104,7 +104,7 @@ public sealed class DashboardInsightsReader(
         var pendingWork = await ReadPendingWorkAsync(ct);
 
         return new(
-            exclusions.Length == 0 ? values[^1].Amount : null,
+            hasTodayOrUnknownExclusion ? null : values[^1].Amount,
             exclusions.Length,
             onTime,
             evaluated.Length,
@@ -288,7 +288,7 @@ public sealed class DashboardInsightsReader(
             awaitingReconciliationTrips);
     }
 
-    private async Task<(DashboardDailyValue[] Values, DashboardFinanceExclusion[] Exclusions)> FinanceAsync(
+    private async Task<(DashboardDailyValue[] Values, DashboardFinanceExclusion[] Exclusions, bool HasTodayOrUnknownExclusion)> FinanceAsync(
         DateTimeOffset now,
         DateOnly date,
         int trendDays,
@@ -306,7 +306,7 @@ public sealed class DashboardInsightsReader(
 
         if (roots.Length == 0)
         {
-            return (Days(), []);
+            return (Days(), [], false);
         }
 
         var rootIds = roots.Select(r => r.Id).ToArray();
@@ -334,6 +334,7 @@ public sealed class DashboardInsightsReader(
         }
 
         var exclusions = new List<DashboardFinanceExclusion>();
+        var excludedCandidates = new List<(long RootId, RequestFulfillment? Progress, string Issue)>();
         var eligible = new List<(long RootId, RequestFulfillment Progress, decimal Amount)>();
         foreach (var root in roots)
         {
@@ -386,39 +387,65 @@ public sealed class DashboardInsightsReader(
 
             if (issue != null)
             {
-                exclusions.Add(new(root.Id, issue));
+                excludedCandidates.Add((root.Id, progress, issue));
                 continue;
             }
 
             eligible.Add((root.Id, progress!, amount));
         }
 
-        if (eligible.Count > 0)
+        var progressesToDate = eligible
+            .Select(x => x.Progress)
+            .Concat(excludedCandidates
+                .Where(x => x.Progress is not null && x.Progress.RootRequestId == x.RootId)
+                .Select(x => x.Progress!))
+            .ToArray();
+
+        IReadOnlyDictionary<long, FulfillmentCompletionEvidence> datesByRequestId = progressesToDate.Length == 0
+            ? new Dictionary<long, FulfillmentCompletionEvidence>()
+            : await FulfillmentCompletionEvidence.ReadManyAsync(db, progressesToDate, now, ct);
+
+        var vietnamOffset = TimeSpan.FromHours(7);
+        var hasTodayOrUnknownExclusion = false;
+
+        foreach (var (rootId, progress, issue) in excludedCandidates)
         {
-            var datesByRequestId = await FulfillmentCompletionEvidence.ReadManyAsync(
-                db,
-                eligible.Select(x => x.Progress).ToArray(),
-                now,
-                ct);
-
-            foreach (var item in eligible)
+            exclusions.Add(new(rootId, issue));
+            if (progress is null
+                || progress.RootRequestId != rootId
+                || !datesByRequestId.TryGetValue(progress.RequestId, out var dates)
+                || dates.OperationsFinishedAt is not { } finished)
             {
-                if (!datesByRequestId.TryGetValue(item.Progress.RequestId, out var dates)
-                    || dates.OperationsFinishedAt is not { } finished)
+                hasTodayOrUnknownExclusion = true;
+            }
+            else
+            {
+                var finishedDay = DateOnly.FromDateTime(finished.ToOffset(vietnamOffset).DateTime);
+                if (finishedDay == date)
                 {
-                    exclusions.Add(new(item.RootId, dates?.Issue ?? "MissingOperationalCompletionTime"));
-                    continue;
-                }
-
-                var day = DateOnly.FromDateTime(finished.ToOffset(TimeSpan.FromHours(7)).DateTime);
-                if (amounts.ContainsKey(day))
-                {
-                    amounts[day] += item.Amount;
+                    hasTodayOrUnknownExclusion = true;
                 }
             }
         }
 
-        return (Days(), exclusions.ToArray());
+        foreach (var item in eligible)
+        {
+            if (!datesByRequestId.TryGetValue(item.Progress.RequestId, out var dates)
+                || dates.OperationsFinishedAt is not { } finished)
+            {
+                exclusions.Add(new(item.RootId, dates?.Issue ?? "MissingOperationalCompletionTime"));
+                hasTodayOrUnknownExclusion = true;
+                continue;
+            }
+
+            var day = DateOnly.FromDateTime(finished.ToOffset(vietnamOffset).DateTime);
+            if (amounts.ContainsKey(day))
+            {
+                amounts[day] += item.Amount;
+            }
+        }
+
+        return (Days(), exclusions.ToArray(), hasTodayOrUnknownExclusion);
 
         DashboardDailyValue[] Days() =>
             amounts.OrderBy(p => p.Key).Select(p => new DashboardDailyValue(p.Key, p.Value)).ToArray();

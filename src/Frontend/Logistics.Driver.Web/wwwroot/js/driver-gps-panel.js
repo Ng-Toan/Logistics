@@ -459,7 +459,7 @@
                         longitude: sample.coords.longitude,
                         accuracyMeters: sample.coords.accuracy,
                         capturedAt: new Date(sample.timestamp).toISOString(),
-                        sampleId: crypto.randomUUID(),
+                        sampleId: globalThis.LogisticsDriverUi?.newRequestId?.() || crypto.randomUUID(),
                         isSimulated,
                         journeyBasis: isSimulated ? basis : null
                     })

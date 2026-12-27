@@ -148,6 +148,52 @@ public sealed class TripDepositGuard(LogisticsDbContext db, TimeProvider? clock 
         return (standard, activeFramework, frozenFramework);
     }
 
+    internal static async Task<(HashSet<long> StandardPaid, HashSet<long> ActiveFramework, HashSet<long> FrozenFramework)>
+        AuthorizedDispatchRootIdsAsync(
+            LogisticsDbContext db,
+            IReadOnlyCollection<long> rootIds,
+            DateTimeOffset decisionNow,
+            CancellationToken ct)
+    {
+        if (rootIds.Count == 0)
+        {
+            return (new HashSet<long>(), new HashSet<long>(), new HashSet<long>());
+        }
+
+        var standard = (await PaidRequestIds(db)
+            .Where(id => rootIds.Contains(id))
+            .ToArrayAsync(ct))
+            .ToHashSet();
+
+        var frameworkRows = await (
+            from req in db.TransportRequests.AsNoTracking()
+            join fa in db.CustomerFrameworkAgreements.AsNoTracking() on req.FrameworkAgreementId equals (long?)fa.Id
+            where rootIds.Contains(req.Id)
+                && req.DeletedAt == null
+                && req.RequestType == TransportRequestType.Normal
+                && req.ParentRequestId == null
+                && req.ApprovedAt != null
+                && req.AgreedTotalAmount != null
+                && req.AgreedTotalAmount > 0
+                && fa.CustomerId == req.CustomerId
+                && fa.Status != FrameworkAgreementStatus.Draft
+            select new { req.Id, fa.Status, fa.EffectiveFrom, fa.EffectiveTo }
+        ).ToArrayAsync(ct);
+
+        var activeFramework = new HashSet<long>();
+        var frozenFramework = new HashSet<long>();
+        foreach (var row in frameworkRows)
+        {
+            frozenFramework.Add(row.Id);
+            if (FrameworkAgreementRules.IsCurrentlyValid(row.Status, row.EffectiveFrom, row.EffectiveTo, decisionNow))
+            {
+                activeFramework.Add(row.Id);
+            }
+        }
+
+        return (standard, activeFramework, frozenFramework);
+    }
+
     internal static async Task<bool> HasDispatchAuthorizationAsync(
         LogisticsDbContext db,
         long requestId,

@@ -27,14 +27,37 @@ internal sealed class DriverApiClient(HttpClient httpClient, IAuthenticationSess
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
+        var isWrite = method != HttpMethod.Get;
         using var request = new HttpRequestMessage(method, path);
+        if (isWrite)
+        {
+            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        }
         var token = session.AccessToken ?? throw new AuthenticationApiException("Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
         HttpResponseMessage response;
-        try { response = await httpClient.SendAsync(request, cancellationToken); }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new AuthenticationApiException("Máy chủ phản hồi quá lâu. Vui lòng thử lại."); }
-        catch (HttpRequestException) { throw new AuthenticationApiException("Không thể kết nối tới API Logistics."); }
+        try
+        {
+            response = await httpClient.SendAsync(request, cancellationToken);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AuthenticationApiException(
+                isWrite ? "Máy chủ phản hồi quá lâu. Chưa rõ thao tác tài xế đã lưu chưa; hãy làm mới để đối chiếu." : "Máy chủ phản hồi quá lâu. Vui lòng thử lại.",
+                isTimeout: true)
+            {
+                OutcomeUnknown = isWrite
+            };
+        }
+        catch (HttpRequestException)
+        {
+            throw new AuthenticationApiException(
+                isWrite ? "Mất kết nối tới máy chủ. Chưa rõ thao tác tài xế đã lưu chưa; hãy làm mới để đối chiếu." : "Không thể kết nối tới API Logistics.")
+            {
+                OutcomeUnknown = isWrite
+            };
+        }
         using (response)
         {
             if (!response.IsSuccessStatusCode)
@@ -48,10 +71,26 @@ internal sealed class DriverApiClient(HttpClient httpClient, IAuthenticationSess
                         message = errors.EnumerateObject().SelectMany(p => p.Value.EnumerateArray()).Select(x => x.GetString()).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? message;
                 }
                 catch (JsonException) { }
-                throw new AuthenticationApiException(message, response.StatusCode);
+                throw new AuthenticationApiException(message, response.StatusCode)
+                {
+                    OutcomeUnknown = isWrite && (int)response.StatusCode >= 500
+                };
             }
-            return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
-                ?? throw new AuthenticationApiException("API trả về dữ liệu không hợp lệ.", response.StatusCode);
+            try
+            {
+                return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
+                    ?? throw new AuthenticationApiException("API trả về dữ liệu không hợp lệ.", response.StatusCode)
+                    {
+                        OutcomeUnknown = isWrite
+                    };
+            }
+            catch (JsonException)
+            {
+                throw new AuthenticationApiException("Không đọc được phản hồi tài xế từ máy chủ. Hãy làm mới để đối chiếu.", response.StatusCode)
+                {
+                    OutcomeUnknown = isWrite
+                };
+            }
         }
     }
 }

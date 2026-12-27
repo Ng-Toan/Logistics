@@ -13,6 +13,7 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
         builder.ToTable("trip_stops", table =>
         {
             table.HasCheckConstraint("ck_trip_stop_failure", "(((status)::text <> 'FAILED'::text) OR (COALESCE(length(btrim(failure_reason)), 0) > 0))");
+            table.HasCheckConstraint("ck_execution_skipped", "NOT skipped_no_cargo OR (stop_type='DELIVERY' AND arrived_at IS NULL AND service_started_at IS NULL AND status='FAILED' AND completed_at IS NOT NULL)");
             table.HasCheckConstraint("trip_stops_actual_sequence_check", "((actual_sequence IS NULL) OR (actual_sequence > 0))");
             table.HasCheckConstraint("trip_stops_latitude_check", "((latitude >= ('-90'::integer)::numeric) AND (latitude <= (90)::numeric))");
             table.HasCheckConstraint("trip_stops_longitude_check", "((longitude >= ('-180'::integer)::numeric) AND (longitude <= (180)::numeric))");
@@ -84,6 +85,10 @@ internal sealed class TripStopConfiguration : IEntityTypeConfiguration<TripStop>
         builder.Property(e => e.FailureReason)
             .HasColumnName("failure_reason")
             .HasColumnType("text");
+
+        builder.Property(s => s.SkippedNoCargo)
+            .HasColumnName("skipped_no_cargo")
+            .HasDefaultValueSql("false");
 
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")

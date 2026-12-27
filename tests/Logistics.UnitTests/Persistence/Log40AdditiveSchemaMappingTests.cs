@@ -122,13 +122,13 @@ public sealed class Log40AdditiveSchemaMappingTests
         Assert.Equal(
             new[] { "template_id", "pickup_template_stop_id", "pickup_stop_type" },
             pickupFk.Properties.Select(p => p.GetColumnName()).ToArray());
-        Assert.Equal(DeleteBehavior.Restrict, pickupFk.DeleteBehavior);
+        Assert.Equal(DeleteBehavior.NoAction, pickupFk.DeleteBehavior);
 
         var deliveryFk = lot.GetForeignKeys().Single(f => f.GetConstraintName() == "fk_template_lots_delivery_stop");
         Assert.Equal(
             new[] { "template_id", "delivery_template_stop_id", "delivery_stop_type" },
             deliveryFk.Properties.Select(p => p.GetColumnName()).ToArray());
-        Assert.Equal(DeleteBehavior.Restrict, deliveryFk.DeleteBehavior);
+        Assert.Equal(DeleteBehavior.NoAction, deliveryFk.DeleteBehavior);
     }
 
     [Fact]

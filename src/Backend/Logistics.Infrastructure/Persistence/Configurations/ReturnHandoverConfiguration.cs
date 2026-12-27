@@ -48,6 +48,28 @@ internal sealed class ReturnHandoverConfiguration : IEntityTypeConfiguration<Ret
             .HasColumnName("note")
             .HasColumnType("text");
 
+        builder.Property(h => h.ArrivedAt)
+            .HasColumnName("arrived_at")
+            .HasColumnType("timestamptz");
+
+        builder.Property(h => h.CompanyAddress)
+            .HasColumnName("company_address");
+
+        builder.Property(h => h.CompanyLatitude)
+            .HasColumnName("company_latitude")
+            .HasPrecision(9, 6);
+
+        builder.Property(h => h.CompanyLongitude)
+            .HasColumnName("company_longitude")
+            .HasPrecision(9, 6);
+
+        builder.Property(h => h.LocationSource)
+            .HasColumnName("location_source");
+
+        builder.HasIndex(h => h.TripId, "uq_execution_company_handover")
+            .IsUnique()
+            .HasFilter("company_address IS NOT NULL");
+
         builder.Property(e => e.RowVersion)
             .HasColumnName("row_version")
             .IsConcurrencyToken()

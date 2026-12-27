@@ -13,6 +13,7 @@ public partial class CustomerView : UserControl
 {
     private readonly ICustomerApiClient _customerApiClient;
     private bool _isLoading;
+    private bool _outcomeUnknown;
     private readonly bool _isStaff;
     private bool _loaded;
     private bool _hasSnapshot;
@@ -113,7 +114,7 @@ public partial class CustomerView : UserControl
     object sender,
     RoutedEventArgs e)
     {
-        if (_isLoading)
+        if (_isLoading || _outcomeUnknown)
         {
             return;
         }
@@ -127,13 +128,17 @@ public partial class CustomerView : UserControl
         {
             await LoadCustomersAsync();
         }
+        else if (window.OutcomeUnknown)
+        {
+            MarkOutcomeUnknown("Chưa rõ kết quả tạo khách hàng. Hãy bấm Làm mới để đối chiếu danh sách.");
+        }
     }
 
     private async void UpdateCustomer_Click(
     object sender,
     RoutedEventArgs e)
     {
-        if (_isStaff || _isLoading)
+        if (_isStaff || _isLoading || _outcomeUnknown)
         {
             return;
         }
@@ -158,13 +163,17 @@ public partial class CustomerView : UserControl
         {
             await LoadCustomersAsync();
         }
+        else if (window.OutcomeUnknown)
+        {
+            MarkOutcomeUnknown("Chưa rõ kết quả cập nhật khách hàng. Hãy bấm Làm mới để đối chiếu danh sách.");
+        }
     }
 
     private async void SendVerification_Click(
     object sender,
     RoutedEventArgs e)
     {
-        if (_isStaff || _isLoading)
+        if (_isStaff || _isLoading || _outcomeUnknown)
         {
             return;
         }
@@ -226,25 +235,36 @@ public partial class CustomerView : UserControl
         }
         catch (InvalidOperationException exception)
         {
-            StatusText.Text = exception.Message;
+            if (exception.Data["OutcomeUnknown"] is true)
+            {
+                _outcomeUnknown = true;
+                StatusText.Text = exception.Message + " Hãy bấm Làm mới để đối chiếu.";
+            }
+            else
+            {
+                StatusText.Text = exception.Message;
+            }
         }
         catch (HttpRequestException)
         {
+            _outcomeUnknown = true;
             StatusText.Text =
                 "Kết nối bị lỗi. Chưa xác định được email đã gửi hay chưa. "
-                + "Hãy kiểm tra hộp thư trước khi gửi lại.";
+                + "Hãy kiểm tra hộp thư và bấm Làm mới trước khi gửi lại.";
         }
         catch (OperationCanceledException)
         {
+            _outcomeUnknown = true;
             StatusText.Text =
                 "API phản hồi quá thời gian chờ. "
-                + "Hãy kiểm tra hộp thư trước khi gửi lại.";
+                + "Hãy kiểm tra hộp thư và bấm Làm mới trước khi gửi lại.";
         }
         catch (Exception)
         {
+            _outcomeUnknown = true;
             StatusText.Text =
                 "Không hoàn tất thao tác gửi email. "
-                + "Hãy kiểm tra backend và hộp thư.";
+                + "Hãy kiểm tra backend, hộp thư và bấm Làm mới.";
         }
         finally
         {
@@ -289,6 +309,7 @@ public partial class CustomerView : UserControl
                 CustomersGrid.ItemsSource = lookup;
                 _appliedSearch = search;
                 _hasSnapshot = true;
+                _outcomeUnknown = false;
                 ShowResult(CustomersGrid.Items.Count, $"Tìm thấy {CustomersGrid.Items.Count} khách hàng (tối đa 50 kết quả).");
                 return;
             }
@@ -297,6 +318,7 @@ public partial class CustomerView : UserControl
             _allCustomers = customers;
             _appliedSearch = search;
             _hasSnapshot = true;
+            _outcomeUnknown = false;
             ApplyAdminFilters();
         }
         catch (InvalidOperationException exception)
@@ -338,10 +360,18 @@ public partial class CustomerView : UserControl
     private void UpdateAvailableActions()
     {
         var selected = CustomersGrid.SelectedItem as CustomerResponse;
-        AddCustomerButton.IsEnabled = RefreshButton.IsEnabled = LookupButton.IsEnabled = !_isLoading;
-        UpdateCustomerButton.IsEnabled = !_isLoading && !_isStaff && selected is not null;
-        SendVerificationButton.IsEnabled = !_isLoading && !_isStaff
+        RefreshButton.IsEnabled = LookupButton.IsEnabled = !_isLoading;
+        AddCustomerButton.IsEnabled = !_isLoading && !_outcomeUnknown;
+        UpdateCustomerButton.IsEnabled = !_isLoading && !_outcomeUnknown && !_isStaff && selected is not null;
+        SendVerificationButton.IsEnabled = !_isLoading && !_outcomeUnknown && !_isStaff
             && selected is { IsActive: true, IsEmailVerified: false };
+    }
+
+    private void MarkOutcomeUnknown(string message)
+    {
+        _outcomeUnknown = true;
+        StatusText.Text = message;
+        UpdateAvailableActions();
     }
 
     private void ShowResult(int count, string summary)

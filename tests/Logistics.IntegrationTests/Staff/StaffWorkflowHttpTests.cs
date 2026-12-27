@@ -265,14 +265,16 @@ public sealed partial class StaffWorkflowHttpTests
         await Expect(admin, contractPath + "/export", new ContractVersionInput(contract.Contract.RowVersion), HttpStatusCode.Conflict);
         contract = await ApproveContract(author, admin, contract, contractPath);
         var previousVersion = contract.Contract.RowVersion;
-        await Expect(author, contractPath + "/draft",
-            new UpdateContractInput(previousVersion, terms with { Notes = "Edited after approval" }),HttpStatusCode.Conflict);
-        contract = (await admin.GetFromJsonAsync<ContractDetail>(contractPath))!;
-        Assert.Equal("APPROVED", contract.Contract.InternalReview!.Status);
-        Assert.Equal(previousVersion, contract.Contract.RowVersion);
+        contract = await Send<ContractDetail>(author, contractPath + "/draft",
+            new UpdateContractInput(previousVersion, terms with { Notes = "Edited after approval" }));
+        Assert.Equal("NOT_SUBMITTED", contract.Contract.InternalReview!.Status);
+        Assert.True(contract.Contract.RowVersion > previousVersion);
         Assert.Equal("DRAFT", contract.Contract.Status);
         Assert.Null(contract.Contract.CompletedSigningAt);
         Assert.Null(contract.Contract.DepositDueAt);
+        await Expect(admin, contractPath + "/export", new ContractVersionInput(contract.Contract.RowVersion), HttpStatusCode.Conflict);
+        contract = await ApproveContract(author, admin, contract, contractPath);
+        Assert.Equal("APPROVED", contract.Contract.InternalReview!.Status);
         await Expect(staffA, contractPath + "/sign", new { }, HttpStatusCode.Forbidden);
         await Expect(staffA, contractPath + "/deposit/check", new { }, HttpStatusCode.Forbidden);
         var tripInput = new CreateTripRequest(request.Request.Id, DateTimeOffset.UtcNow.AddHours(3), DateTimeOffset.UtcNow.AddHours(4));

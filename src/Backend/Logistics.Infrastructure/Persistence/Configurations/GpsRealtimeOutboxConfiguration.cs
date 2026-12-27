@@ -19,5 +19,7 @@ internal sealed class GpsRealtimeOutboxConfiguration : IEntityTypeConfiguration<
             .OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(x => new { x.NextAttemptAt, x.GpsLocationId }, "ix_gps_realtime_outbox_pending")
             .HasFilter("published_at IS NULL");
+        builder.HasIndex(o => o.PublishedAt, "ix_execution_outbox_published")
+            .HasFilter("published_at IS NOT NULL");
     }
 }

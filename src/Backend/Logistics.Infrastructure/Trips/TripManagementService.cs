@@ -17,37 +17,262 @@ namespace Logistics.Infrastructure.Trips;
 
 public sealed class TripManagementService(LogisticsDbContext db, TimeProvider clock, IStaffWorkflowActor? actor = null) : ITripManagementService
 {
+    private sealed record EligibleCandidateRow(
+        long Id,
+        string RequestCode,
+        long CustomerId,
+        string CustomerName,
+        long? ParentRequestId,
+        TransportRequestType RequestType,
+        DateTimeOffset? RequestedPickupAt,
+        DateTimeOffset? RequestedDeliveryAt,
+        decimal TotalWeightKg,
+        decimal TotalVolumeM3);
+
+    private sealed record AncestorNode(
+        long Id,
+        long? ParentRequestId,
+        long CustomerId,
+        TransportRequestType RequestType,
+        DateTimeOffset? DeletedAt,
+        TransportRequestStatus Status);
+
+    private sealed record WarehouseReadyRow(long Id, bool Ready);
+
+    private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginReadOnlySnapshotAsync(CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is not null || !db.Database.IsNpgsql())
+        {
+            return null;
+        }
+
+        var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
+    }
+
     public async Task<IReadOnlyList<EligibleTripRequestResponse>> EligibleRequestsAsync(CancellationToken token)
     {
-        var paidRequests = await PaidDispatchRequestsAsync(token);
-        return await db.TransportRequests.AsNoTracking()
-            .Where(r => (r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null || r.RequestType == TransportRequestType.Redelivery && r.ParentRequestId != null)
+        await using var snapshot = await BeginReadOnlySnapshotAsync(token);
+
+        var candidates = await db.TransportRequests.AsNoTracking()
+            .Where(r => (r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null
+                    || r.RequestType == TransportRequestType.Redelivery && r.ParentRequestId != null)
                 && r.Status == TransportRequestStatus.ReadyForDispatch
-                && r.ApprovedAt != null && r.DeletedAt == null
-                && paidRequests.Contains(r.Id)
+                && r.ApprovedAt != null
+                && r.DeletedAt == null
                 && !db.Trips.Any(t => t.RequestId == r.Id))
-            .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
-            .Select(r => new EligibleTripRequestResponse(r.Id, r.RequestCode,
-                r.Customer.CustomerName, r.RequestedPickupAt, r.RequestedDeliveryAt,
-                r.TotalWeightKg, r.TotalVolumeM3))
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .Select(r => new EligibleCandidateRow(
+                r.Id,
+                r.RequestCode,
+                r.CustomerId,
+                r.Customer.CustomerName,
+                r.ParentRequestId,
+                r.RequestType,
+                r.RequestedPickupAt,
+                r.RequestedDeliveryAt,
+                r.TotalWeightKg,
+                r.TotalVolumeM3))
             .ToListAsync(token);
+
+        if (candidates.Count == 0)
+        {
+            if (snapshot is not null)
+            {
+                await snapshot.CommitAsync(token);
+            }
+
+            return [];
+        }
+
+        var nodesById = new Dictionary<long, AncestorNode>(candidates.Count);
+        foreach (var candidate in candidates)
+        {
+            nodesById[candidate.Id] = new AncestorNode(
+                candidate.Id,
+                candidate.ParentRequestId,
+                candidate.CustomerId,
+                candidate.RequestType,
+                null,
+                TransportRequestStatus.ReadyForDispatch);
+        }
+
+        // Batch-load ancestor closure strictly for redelivery candidates without filtering out
+        // IN_PROGRESS/DISPATCHED/COMPLETED/CLOSED parents or roots.
+        var frontier = candidates
+            .Where(c => c.RequestType == TransportRequestType.Redelivery && c.ParentRequestId.HasValue)
+            .Select(c => c.ParentRequestId!.Value)
+            .Where(id => !nodesById.ContainsKey(id))
+            .Distinct()
+            .ToArray();
+
+        while (frontier.Length > 0)
+        {
+            var fetched = await db.TransportRequests.AsNoTracking()
+                .Where(r => frontier.Contains(r.Id))
+                .Select(r => new AncestorNode(
+                    r.Id,
+                    r.ParentRequestId,
+                    r.CustomerId,
+                    r.RequestType,
+                    r.DeletedAt,
+                    r.Status))
+                .ToArrayAsync(token);
+
+            foreach (var node in fetched)
+            {
+                nodesById[node.Id] = node;
+            }
+
+            frontier = fetched
+                .Where(n => n.DeletedAt == null
+                    && n.Status != TransportRequestStatus.Cancelled
+                    && n.RequestType == TransportRequestType.Redelivery
+                    && n.ParentRequestId.HasValue
+                    && !nodesById.ContainsKey(n.ParentRequestId.Value))
+                .Select(n => n.ParentRequestId!.Value)
+                .Distinct()
+                .ToArray();
+        }
+
+        var resolvedRoots = new Dictionary<long, long>(candidates.Count);
+        foreach (var candidate in candidates)
+        {
+            if (candidate.RequestType == TransportRequestType.Normal && candidate.ParentRequestId is null)
+            {
+                resolvedRoots[candidate.Id] = candidate.Id;
+                continue;
+            }
+
+            var current = nodesById[candidate.Id];
+            var seen = new HashSet<long> { current.Id };
+            var valid = true;
+            while (current.RequestType == TransportRequestType.Redelivery)
+            {
+                if (current.ParentRequestId is not { } parentId
+                    || !seen.Add(parentId)
+                    || !nodesById.TryGetValue(parentId, out var ancestor)
+                    || ancestor.DeletedAt != null
+                    || ancestor.Status == TransportRequestStatus.Cancelled
+                    || ancestor.CustomerId != candidate.CustomerId)
+                {
+                    valid = false;
+                    break;
+                }
+
+                current = ancestor;
+            }
+
+            if (valid && current.RequestType == TransportRequestType.Normal && current.ParentRequestId is null)
+            {
+                resolvedRoots[candidate.Id] = current.Id;
+            }
+        }
+
+        var (standardPaid, activeFramework, frozenFramework) = await TripDepositGuard.AuthorizedDispatchRootIdsAsync(
+            db,
+            resolvedRoots.Values.Distinct().ToArray(),
+            clock.GetUtcNow(),
+            token);
+
+        var authorizedIds = new HashSet<long>();
+        var pendingRedeliveryIds = new List<long>();
+        foreach (var candidate in candidates)
+        {
+            if (!resolvedRoots.TryGetValue(candidate.Id, out var rootId))
+            {
+                continue;
+            }
+
+            if (candidate.RequestType == TransportRequestType.Normal)
+            {
+                if (standardPaid.Contains(rootId) || activeFramework.Contains(rootId))
+                {
+                    authorizedIds.Add(candidate.Id);
+                }
+            }
+            else if (standardPaid.Contains(rootId) || frozenFramework.Contains(rootId))
+            {
+                pendingRedeliveryIds.Add(candidate.Id);
+            }
+        }
+
+        if (pendingRedeliveryIds.Count > 0)
+        {
+            var readyRedeliveries = await WarehouseManifestReadyBatchAsync(pendingRedeliveryIds.ToArray(), token);
+            authorizedIds.UnionWith(readyRedeliveries);
+        }
+
+        if (snapshot is not null)
+        {
+            await snapshot.CommitAsync(token);
+        }
+
+        return candidates
+            .Where(c => authorizedIds.Contains(c.Id))
+            .Select(c => new EligibleTripRequestResponse(
+                c.Id,
+                c.RequestCode,
+                c.CustomerName,
+                c.RequestedPickupAt,
+                c.RequestedDeliveryAt,
+                c.TotalWeightKg,
+                c.TotalVolumeM3))
+            .ToArray();
     }
 
     public async Task<TripCreatePreviewResponse> PreviewAsync(long requestId, CancellationToken token)
     {
-        var paidRequests = await PaidDispatchRequestsAsync(token);
-        var request = await db.TransportRequests.AsNoTracking().Include(r => r.Customer)
-            .SingleOrDefaultAsync(r => r.Id == requestId && r.DeletedAt == null
-                && (r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null || r.RequestType == TransportRequestType.Redelivery && r.ParentRequestId != null)
+        await using var snapshot = await BeginReadOnlySnapshotAsync(token);
+
+        var request = await db.TransportRequests.AsNoTracking()
+            .Include(r => r.Customer)
+            .SingleOrDefaultAsync(r => r.Id == requestId
+                && r.DeletedAt == null
+                && (r.RequestType == TransportRequestType.Normal && r.ParentRequestId == null
+                    || r.RequestType == TransportRequestType.Redelivery && r.ParentRequestId != null)
                 && r.Status == TransportRequestStatus.ReadyForDispatch
-                && r.ApprovedAt != null && paidRequests.Contains(r.Id), token)
+                && r.ApprovedAt != null, token)
             ?? throw new NotFoundException("Yêu cầu không còn đủ điều kiện tạo chuyến.");
+
+        var authorized = await TripDepositGuard.HasDispatchAuthorizationAsync(
+            db,
+            request.Id,
+            requireActiveAgreement: request.RequestType == TransportRequestType.Normal,
+            clock.GetUtcNow(),
+            token);
+        if (!authorized
+            || (request.RequestType == TransportRequestType.Redelivery
+                && !await WarehouseManifestReadyAsync(db, request.Id, token)))
+        {
+            throw new NotFoundException("Yêu cầu không còn đủ điều kiện tạo chuyến.");
+        }
+
         if (await db.Trips.AnyAsync(t => t.RequestId == requestId, token))
+        {
             throw new ConflictException("Yêu cầu này đã có chuyến.");
+        }
+
         var stops = await db.RequestStops.AsNoTracking().Where(s => s.RequestId == requestId)
             .OrderBy(s => s.SequenceNumber).ThenBy(s => s.Id).ToListAsync(token);
         var lots = await db.CargoLots.AsNoTracking().Where(c => c.RequestId == requestId)
             .OrderBy(c => c.Id).ToListAsync(token);
+
+        if (snapshot is not null)
+        {
+            await snapshot.CommitAsync(token);
+        }
+
         return new TripCreatePreviewResponse(request.Id, request.RequestCode,
             request.Customer.CustomerName, request.RequestedPickupAt, request.RequestedDeliveryAt,
             request.TotalWeightKg, request.TotalVolumeM3,
@@ -388,46 +613,34 @@ public sealed class TripManagementService(LogisticsDbContext db, TimeProvider cl
         => summary with { DeliveryOutcome = facts.Outcome, PerformedDriverName = facts.PerformedDriverName,
             WorkCompletedAt = completed, HasAssignmentHistory = facts.HasAssignmentHistory };
 
-    private async Task<long[]> PaidDispatchRequestsAsync(CancellationToken ct)
+    private async Task<HashSet<long>> WarehouseManifestReadyBatchAsync(long[] redeliveryIds, CancellationToken ct)
     {
-        var (standardPaid, activeFramework, frozenFramework) =
-            await TripDepositGuard.AuthorizedDispatchRootIdsAsync(db, clock.GetUtcNow(), ct);
-        var requests = await db.TransportRequests.AsNoTracking()
-            .Where(r => r.DeletedAt == null && r.Status != TransportRequestStatus.Cancelled)
-            .Select(r => new { r.Id, r.ParentRequestId, r.CustomerId, r.RequestType })
-            .ToListAsync(ct);
-        var byId = requests.ToDictionary(r => r.Id);
-        var eligible = new List<long>();
-        foreach (var request in requests)
+        if (redeliveryIds.Length == 0)
         {
-            var current = request;
-            var seen = new HashSet<long>();
-            while (current.RequestType == TransportRequestType.Redelivery
-                && current.ParentRequestId is { } parent
-                && seen.Add(current.Id)
-                && byId.TryGetValue(parent, out var ancestor)
-                && ancestor.CustomerId == request.CustomerId)
-            {
-                current = ancestor;
-            }
+            return new HashSet<long>();
+        }
 
-            if (current.RequestType != TransportRequestType.Normal || current.ParentRequestId != null)
-            {
-                continue;
-            }
+        if (db.Database.IsNpgsql())
+        {
+            var rows = await db.Database.SqlQuery<WarehouseReadyRow>($"""
+                SELECT id AS "Id", public.log33_warehouse_manifest_ready(id) AS "Ready"
+                FROM unnest({redeliveryIds}) AS id
+                """).ToArrayAsync(ct);
+            return rows.Where(r => r.Ready).Select(r => r.Id).ToHashSet();
+        }
 
-            var authorized = request.RequestType == TransportRequestType.Normal
-                ? standardPaid.Contains(current.Id) || activeFramework.Contains(current.Id)
-                : standardPaid.Contains(current.Id) || frozenFramework.Contains(current.Id);
-
-            if (authorized && (request.RequestType == TransportRequestType.Normal || await WarehouseManifestReadyAsync(db, request.Id, ct)))
+        var ready = new HashSet<long>();
+        foreach (var id in redeliveryIds)
+        {
+            if (await WarehouseManifestReadyAsync(db, id, ct))
             {
-                eligible.Add(request.Id);
+                ready.Add(id);
             }
         }
 
-        return eligible.ToArray();
+        return ready;
     }
+
     internal static Task<bool> WarehouseManifestReadyAsync(LogisticsDbContext context,long request,CancellationToken ct)=>
         context.Database.SqlQuery<bool>($"SELECT public.log33_warehouse_manifest_ready({request}) AS \"Value\"").SingleAsync(ct);
     private static TripSummaryResponse Summary(Trip t, string code, string customer,

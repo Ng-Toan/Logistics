@@ -60,6 +60,10 @@ public sealed class SystemSettingsApiClient(HttpClient http, IAuthenticationSess
     }
     private async Task<T> Send<T>(HttpMethod method,string url,object? input,CancellationToken ct) {
         using var request = new HttpRequestMessage(method,url);
+        if (method != HttpMethod.Get)
+        {
+            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        }
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",session.AccessToken);
         if(input is not null) request.Content = JsonContent.Create(input);
         try {

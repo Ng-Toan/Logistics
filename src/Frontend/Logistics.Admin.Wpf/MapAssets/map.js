@@ -6,18 +6,42 @@
   const points = new Map(), controllers = new Map();
   let requestMode = false;
   let depotLayer, depotPopup, depotCentered = false;
-  let simulationMode=false,simulationFit=-1,simulationSelected=null;
-  const simulationLayers=new Map();
-  const renderSimulation=state=>{
-    simulationMode=true;pickEnabled=false;pin.hidden=true;hint.hidden=true;
-    const items=(state.Points||[]).filter(valid),ids=new Set(items.map(p=>p.Id));
-    for(const [id,layer]of simulationLayers)if(!ids.has(id)){map.removeLayer(layer);simulationLayers.delete(id);}
-    for(const p of items){
-      let layer=simulationLayers.get(p.Id);
-      if(!layer){layer=L.circleMarker([p.Latitude,p.Longitude],{radius:9,weight:3}).addTo(map);
-        layer.on('click',()=>send({type:'point-selected',id:p.Id}));simulationLayers.set(p.Id,layer);}
-      layer.setLatLng([p.Latitude,p.Longitude]);layer.setStyle({color:p.Selected?'#5b21b6':p.Kind==='Driver'?'#7c3aed':p.Kind==='Pickup'?'#047857':'#b45309',fillColor:p.Area==='Vị trí cũ'?'#fde68a':p.Selected?'#c4b5fd':'#fff',fillOpacity:1,radius:p.Selected?12:9});
-      const text=document.createElement('span');text.textContent=p.Label+' · '+(p.Address||'')+' · '+(p.Area||'');layer.unbindTooltip();layer.bindTooltip(text);
+  let simulationMode = false, simulationFit = -1, simulationSelected = null, simulationFollow = false;
+  const simulationLayers = new Map();
+  const renderSimulation = state => {
+    simulationMode = true;
+    simulationFollow = state.Follow === true;
+    pickEnabled = false;
+    pin.hidden = true;
+    hint.hidden = true;
+    const items = (state.Points || []).filter(valid), ids = new Set(items.map(p => p.Id));
+    for (const [id, layer] of simulationLayers) if (!ids.has(id)) { map.removeLayer(layer); simulationLayers.delete(id); }
+    for (const p of items) {
+      let layer = simulationLayers.get(p.Id);
+      const tooltipText = p.Label + ' · ' + (p.Address || '') + ' · ' + (p.Area || '');
+      if (!layer) {
+        layer = L.circleMarker([p.Latitude, p.Longitude], { radius: 9, weight: 3 }).addTo(map);
+        layer.on('click', () => send({ type: 'point-selected', id: p.Id }));
+        const tooltipNode = document.createElement('span');
+        tooltipNode.textContent = tooltipText;
+        layer.bindTooltip(tooltipNode);
+        layer._tooltipNode = tooltipNode;
+        layer._tooltipText = tooltipText;
+        simulationLayers.set(p.Id, layer);
+      } else if (layer._tooltipText !== tooltipText) {
+        layer._tooltipText = tooltipText;
+        layer._tooltipNode.textContent = tooltipText;
+        if (typeof layer.setTooltipContent === 'function') {
+          layer.setTooltipContent(layer._tooltipNode);
+        }
+      }
+      layer.setLatLng([p.Latitude, p.Longitude]);
+      layer.setStyle({
+        color: p.Selected ? '#5b21b6' : p.Kind === 'Driver' ? '#7c3aed' : p.Kind === 'Pickup' ? '#047857' : '#b45309',
+        fillColor: p.Area === 'Vị trí cũ' ? '#fde68a' : p.Selected ? '#c4b5fd' : '#fff',
+        fillOpacity: 1,
+        radius: p.Selected ? 12 : 9
+      });
     }
     if(state.RouteRevision!==routeRevision){
       if(routeLine)map.removeLayer(routeLine);if(routeOutline)map.removeLayer(routeOutline);routeLine=routeOutline=null;
@@ -128,7 +152,7 @@
         }
         error.textContent = state.DraftError || '';
       } else {
-        details.textContent = [p.Address || 'Chưa có địa chỉ từ provider', 'Latitude: ' + p.Latitude, 'Longitude: ' + p.Longitude].join('\n');
+        details.textContent = [p.Address || 'Chưa có địa chỉ chi tiết', 'Vĩ độ: ' + p.Latitude, 'Kinh độ: ' + p.Longitude].join('\n');
         if (state.ErrorPointId === p.Id) error.textContent = state.PointError || '';
         if (state.PopupPointId === p.Id && requestedMode !== state.PopupRevision) { requestedMode = state.PopupRevision; setMode(state.PopupMode || 'view'); }
       }
@@ -251,11 +275,11 @@
     const message = event.data;
     if (message.type === 'snapshot') { render(message.state); return; }
     if (message.type === 'tile-http-error') {
-      fail(`Không tải được tile (HTTP ${message.status}). Kiểm tra provider/cấu hình trước khi mở lại.`);
+      fail('Không tải được nền bản đồ từ máy chủ. Kiểm tra cấu hình bản đồ rồi mở lại.');
       return;
     }
     if (message.type === 'tile-network-error') {
-      fail(`Không tải được tile: ${message.error}. Chưa nhận phản hồi HTTP. Kiểm tra mạng/provider trước khi mở lại.`);
+      fail('Không kết nối được máy chủ bản đồ. Kiểm tra mạng hoặc cấu hình bản đồ rồi mở lại.');
       return;
     }
     if (message.type !== 'configure' || map) return;
@@ -270,7 +294,9 @@
         resizeFrame = window.requestAnimationFrame(() => {
           resizeFrame = 0;
           map.invalidateSize({pan:false, animate:false, debounceMoveend:true});
-          if(simulationMode&&simulationSelected)map.panTo(simulationSelected,{animate:false});
+          if (simulationMode && simulationSelected && simulationFollow) {
+            map.panTo(simulationSelected, { animate: false });
+          }
         });
       });
       observer.observe(map.getContainer());
@@ -300,7 +326,39 @@
     map.zoomControl.getContainer().append(pin);
     hint = el('div','pick-hint','Nhấn bản đồ để thêm điểm'); hint.hidden = true;
     const hintControl = L.control({position:'topleft'}); hintControl.onAdd = () => hint; hintControl.addTo(map);
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); action('escape'); } });
+    const isEditableTarget = target => {
+      if (!target) return false;
+      const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+      if (target.isContentEditable === true) return true;
+      if (typeof target.closest === 'function' && target.closest('input,select,textarea,[contenteditable]')) {
+        return true;
+      }
+      return false;
+    };
+    const onKeyDown = e => {
+      if (e.key !== 'Escape' || isEditableTarget(e.target)) return;
+      e.preventDefault();
+      action('escape');
+    };
+    let keydownAttached = false;
+    const attachKeyDown = () => {
+      if (keydownAttached) return;
+      document.addEventListener('keydown', onKeyDown);
+      keydownAttached = true;
+    };
+    const detachKeyDown = () => {
+      if (!keydownAttached) return;
+      if (typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', onKeyDown);
+      }
+      keydownAttached = false;
+    };
+    attachKeyDown();
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', detachKeyDown);
+      window.addEventListener('pageshow', attachKeyDown);
+    }
     map.createPane('previewPane'); map.getPane('previewPane').style.zIndex = 590;
     visuals = window.LogisticsMapVisuals.attach(map,document,L);
     for (const attribution of config.Attributions) {
@@ -316,7 +374,7 @@
       updateWhenZooming: false, noWrap: true, detectRetina: false
     });
     tiles.on('tileload', () => { if (!failed) send({type: 'tile-loaded', count: ++loaded}); });
-    tiles.on('tileerror', () => fail('Không tải được tile. Provider có thể đã chặn hoặc mạng đang lỗi. Mở Chẩn đoán để kiểm tra.'));
+    tiles.on('tileerror', () => fail('Không tải được nền bản đồ. Dịch vụ bản đồ có thể tạm gián đoạn hoặc mạng đang lỗi.'));
     tiles.addTo(map);
     send({type: 'map-ready'});
   });

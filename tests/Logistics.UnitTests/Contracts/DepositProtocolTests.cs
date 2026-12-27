@@ -187,4 +187,25 @@ public sealed class DepositProtocolTests
         var catalog = new MigrationCatalog();
         Assert.Contains(catalog.Scripts, s => s.Name == MigrationCatalog.Log26Name && s.Sha256 == MigrationCatalog.Log26Sha256);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(29)]
+    [InlineData(3601)]
+    public void DepositExpiryOptions_ValidateOnStart_rejects_invalid_PollSeconds(int pollSeconds)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=unused.invalid;Database=unused;Username=unused",
+            ["DepositExpiry:Enabled"] = "true",
+            ["DepositExpiry:PollSeconds"] = pollSeconds.ToString()
+        }).Build();
+
+        var services = new ServiceCollection().AddLogging().AddInfrastructure(configuration);
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<DepositExpiryOptions>>();
+
+        Assert.Throws<OptionsValidationException>(() => options.Value);
+    }
 }

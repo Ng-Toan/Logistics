@@ -75,6 +75,11 @@ public partial class ContractEditorWindow : Window
  {if(e.Key==System.Windows.Input.Key.Enter){e.Handled=true;await FindQuotesAsync(newSearch:true);}}
  private void QuoteSelected(object sender,SelectionChangedEventArgs e){_model.NewQuotationId=(Quotes.SelectedItem as QuotationSummaryResponse)?.Id;}
  private async void Save_Click(object sender,RoutedEventArgs e){await _model.SaveAsync();if(_model.Detail is not null)QuotePicker.Visibility=Visibility.Collapsed;}
+ private async void RetryPendingWrite_Click(object sender,RoutedEventArgs e)
+ {
+  await _model.RetryPendingWriteAsync();
+  if(_model.Detail is not null)QuotePicker.Visibility=Visibility.Collapsed;
+ }
  private async void Review_Click(object sender,RoutedEventArgs e)
  {
   if(sender is Button {Tag:string action})await _model.ReviewAsync(action);

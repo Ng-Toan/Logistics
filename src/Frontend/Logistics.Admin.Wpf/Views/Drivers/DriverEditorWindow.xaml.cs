@@ -11,11 +11,15 @@ public partial class DriverEditorWindow : Window
 {
  private readonly DriverDetailResponse? _driver;
  private readonly TimeProvider _clock;
+ private readonly Func<DriverEditorWindow, Task<bool>>? _submitAsync;
  private readonly HashSet<string> _touched=[];
  private bool _validateAll;
- public DriverEditorWindow(IReadOnlyList<VehicleTypeOptionResponse> vehicleTypes,DriverDetailResponse? driver,TimeProvider? clock=null)
+ private bool _isSaving;
+ public bool OutcomeUnknown { get; private set; }
+ public DriverEditorWindow(IReadOnlyList<VehicleTypeOptionResponse> vehicleTypes,DriverDetailResponse? driver,TimeProvider? clock=null,Func<DriverEditorWindow,Task<bool>>? submitAsync=null)
  {
-  InitializeComponent();_driver=driver;_clock=clock??TimeProvider.System;
+  InitializeComponent();_driver=driver;_clock=clock??TimeProvider.System;_submitAsync=submitAsync;
+  Closing += (_, e) => e.Cancel = _isSaving;
   var available=Math.Max(300,SystemParameters.WorkArea.Height-24);MinHeight=Math.Min(MinHeight,available);MaxHeight=available;
   VehicleTypeBox.ItemsSource=new[]{new RequestStatusOption("",driver is null?"Chọn loại xe":"Chưa gán loại xe")}.Concat(vehicleTypes.Select(t=>new RequestStatusOption(t.Id.ToString(CultureInfo.InvariantCulture),t.Name))).ToArray();
   VehicleTypeBox.SelectedValue=driver?.VehicleTypeId?.ToString(CultureInfo.InvariantCulture)??"";
@@ -41,10 +45,14 @@ public partial class DriverEditorWindow : Window
   LicenseExpiryBox.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,_)=>Changed("LicenseExpiresAt")));
   VehicleTypeBox.SelectionChanged+=(_,_)=>Changed("VehicleTypeId");
  }
- public string TemporaryPassword=>PasswordBox.Text;
+ public string TemporaryPassword => CreateRequest?.TemporaryPassword ?? PasswordBox.Text;
  public CreateDriverRequest? CreateRequest{get;private set;}
  public UpdateDriverRequest? UpdateRequest{get;private set;}
- private void GeneratePassword_Click(object sender,RoutedEventArgs e)=>GenerateTemporaryPassword();
+ private void GeneratePassword_Click(object sender, RoutedEventArgs e)
+ {
+  if (_isSaving || OutcomeUnknown) return;
+  GenerateTemporaryPassword();
+ }
  private void GenerateTemporaryPassword()
  {
   const string alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@$%";
@@ -69,13 +77,55 @@ public partial class DriverEditorWindow : Window
    pair.Text.Text=(_validateAll||_touched.Contains(pair.Field))&&errors.TryGetValue(pair.Field,out var messages)?string.Join("\n",messages):"";
   if(errors.Count==0)ValidationText.Text="";
  }
- private void Save_Click(object sender,RoutedEventArgs e)
+ private async void Save_Click(object sender,RoutedEventArgs e)
  {
+  if(_isSaving || OutcomeUnknown)return;
   _validateAll=true;RefreshErrors();if(Errors().Count>0){ValidationText.Text="Vui lòng kiểm tra các ô được đánh dấu.";return;}
   ReadExpiry(out var expiry);
   var vehicleId=SelectedVehicleTypeId();
   if(_driver is null)CreateRequest=new(){TemporaryPassword=PasswordBox.Text,FullName=FullNameBox.Text.Trim(),Phone=DriverProfileValidation.NormalizePhone(PhoneBox.Text),Email=EmailBox.Text.Trim(),LicenseNumber=LicenseBox.Text.Trim(),LicenseExpiresAt=expiry,VehicleTypeId=vehicleId,HiredAt=DriverProfileValidation.Today(_clock)};
   else UpdateRequest=new(){FullName=FullNameBox.Text.Trim(),Phone=DriverProfileValidation.NormalizePhone(PhoneBox.Text),Email=EmailBox.Text.Trim(),LicenseNumber=LicenseBox.Text.Trim(),LicenseExpiresAt=expiry,VehicleTypeId=vehicleId,EmploymentStatus=EmploymentBox.SelectedValue as string??"ACTIVE",HiredAt=_driver.HiredAt};
-  DialogResult=true;
+  if(_submitAsync is null)
+  {
+   DialogResult=true;
+   return;
+  }
+
+  _isSaving=true;
+  SaveDriverButton.IsEnabled=false;
+  if (GeneratePasswordButton is not null)
+   GeneratePasswordButton.IsEnabled=false;
+  try
+  {
+   if(await _submitAsync(this))
+   {
+    _isSaving=false;
+    DialogResult=true;
+   }
+  }
+  catch(Logistics.Admin.Wpf.Services.AuthenticationApiException ex)
+  {
+   if(ex.OutcomeUnknown)
+   {
+    OutcomeUnknown=true;
+    ValidationText.Text=ex.Message+" Vui lòng đóng cửa sổ và bấm Làm mới để đối chiếu trước khi lưu tiếp.";
+   }
+   else
+   {
+    ValidationText.Text=ex.Message;
+   }
+  }
+  catch(Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+  {
+   OutcomeUnknown=true;
+   ValidationText.Text="Chưa xác định được kết quả lưu tài xế. Vui lòng đóng cửa sổ và bấm Làm mới để đối chiếu.";
+  }
+  finally
+  {
+   _isSaving=false;
+   SaveDriverButton.IsEnabled=!OutcomeUnknown;
+   if (GeneratePasswordButton is not null)
+    GeneratePasswordButton.IsEnabled=!OutcomeUnknown;
+  }
  }
 }

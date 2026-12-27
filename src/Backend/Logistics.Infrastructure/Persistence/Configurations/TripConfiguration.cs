@@ -18,6 +18,8 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
         builder.ToTable("trips", table =>
         {
             table.HasCheckConstraint("ck_trip_explicit_plan", "(execution_start_at IS NULL AND execution_completion_at IS NULL AND occupied_until IS NULL AND planning_basis IS NULL AND planning_snapshot IS NULL AND planning_policy_version IS NULL) OR (execution_start_at IS NOT NULL AND execution_completion_at IS NOT NULL AND occupied_until IS NOT NULL AND execution_completion_at>execution_start_at AND planning_basis IS NOT NULL AND planning_snapshot IS NOT NULL AND planning_policy_version IS NOT NULL AND ((planning_policy_version=1 AND occupied_until=execution_completion_at+INTERVAL '60 minutes') OR (planning_policy_version=2 AND occupied_until=execution_completion_at+INTERVAL '30 minutes')))");
+            table.HasCheckConstraint("ck_trip_depot_return", "(depot_return_started_at IS NULL AND depot_return_driver_id IS NULL AND depot_return_estimated_at IS NULL AND depot_returned_at IS NULL AND depot_latitude IS NULL AND depot_longitude IS NULL AND depot_location_source IS NULL AND depot_return_route_seconds IS NULL) OR (depot_return_started_at IS NOT NULL AND depot_return_driver_id IS NOT NULL AND work_completed_at IS NOT NULL AND depot_return_started_at>=work_completed_at AND depot_return_estimated_at IS NOT NULL AND depot_return_route_seconds IS NOT NULL AND depot_return_route_seconds>=0 AND depot_return_route_seconds<'Infinity'::double precision AND depot_return_estimated_at=depot_return_started_at+make_interval(secs=>depot_return_route_seconds) AND (depot_returned_at IS NULL OR depot_returned_at>=depot_return_started_at) AND depot_latitude IS NOT NULL AND depot_latitude BETWEEN -90 AND 90 AND depot_longitude IS NOT NULL AND depot_longitude BETWEEN -180 AND 180 AND NOT(depot_latitude=0 AND depot_longitude=0) AND depot_location_source IS NOT NULL AND length(btrim(depot_location_source))>0)");
+            table.HasCheckConstraint("ck_execution_work_time", "work_completed_at IS NULL OR (actual_start_at IS NOT NULL AND customer_completed_at IS NOT NULL AND work_completed_at>=customer_completed_at AND customer_completed_at>=actual_start_at)");
             table.HasCheckConstraint("ck_trip_actual_time", "((completed_at IS NULL) OR ((actual_start_at IS NOT NULL) AND (completed_at >= actual_start_at)))");
             table.HasCheckConstraint("ck_trip_planned_time", "((planned_end_at IS NULL) OR (planned_end_at > planned_start_at))");
             table.HasCheckConstraint("trips_actual_distance_km_check", "((actual_distance_km IS NULL) OR (actual_distance_km >= (0)::numeric))");
@@ -117,5 +119,31 @@ internal sealed class TripConfiguration : IEntityTypeConfiguration<Trip>
             .HasForeignKey(e => e.CurrentDriverId)
             .HasConstraintName("trips_current_driver_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.Property(t => t.PlanningPolicyVersion).HasColumnName("planning_policy_version");
+        builder.Property(t => t.DepotReturnDriverId).HasColumnName("depot_return_driver_id");
+        builder.HasOne<Driver>()
+            .WithMany()
+            .HasForeignKey(t => t.DepotReturnDriverId)
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("trips_depot_return_driver_id_fkey");
+        builder.HasIndex(t => t.DepotReturnDriverId, "uq_driver_open_depot_return")
+            .IsUnique()
+            .HasFilter("depot_return_started_at IS NOT NULL AND depot_returned_at IS NULL");
+        builder.Property(t => t.DepotReturnStartedAt).HasColumnName("depot_return_started_at");
+        builder.Property(t => t.DepotReturnEstimatedAt).HasColumnName("depot_return_estimated_at");
+        builder.Property(t => t.DepotReturnedAt).HasColumnName("depot_returned_at");
+        builder.Property(t => t.DepotLatitude).HasColumnName("depot_latitude").HasPrecision(9, 6);
+        builder.Property(t => t.DepotLongitude).HasColumnName("depot_longitude").HasPrecision(9, 6);
+        builder.Property(t => t.DepotLocationSource).HasColumnName("depot_location_source");
+        builder.Property(t => t.DepotReturnRouteSeconds).HasColumnName("depot_return_route_seconds");
+        builder.Property(t => t.CustomerCompletedAt).HasColumnName("customer_completed_at").HasColumnType("timestamptz");
+        builder.Property(t => t.WorkCompletedAt).HasColumnName("work_completed_at").HasColumnType("timestamptz");
+        builder.Property(t => t.WorkEndLatitude).HasColumnName("work_end_latitude").HasPrecision(9, 6);
+        builder.Property(t => t.WorkEndLongitude).HasColumnName("work_end_longitude").HasPrecision(9, 6);
+        builder.Property(t => t.WorkEndAddress).HasColumnName("work_end_address");
+        builder.Property(t => t.WorkEndSource).HasColumnName("work_end_source");
+        builder.HasIndex(t => t.WorkCompletedAt, "ix_execution_work_completed")
+            .HasFilter("work_completed_at IS NOT NULL");
     }
 }

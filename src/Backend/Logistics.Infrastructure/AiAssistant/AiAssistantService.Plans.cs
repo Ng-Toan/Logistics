@@ -102,23 +102,32 @@ internal sealed partial class AiAssistantService
                 throw new ConflictException("Phương án không còn khớp yêu cầu vận chuyển này.");
             var scenario = (await planner.PreviewAiRequestAsync(requestId, input, area, routeSuggestion, ct, reference)) with
                 { SourceRequestCode = request.Code, SourceRequestId = request.Id };
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            var current = await LockAsync(c.Id, ct);
-            await RequireLeaseAsync(c.Id, lease, ct);
-            // Protect the final version check through the short conversation-only commit.
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={requestId} FOR SHARE", ct);
-            var latest = await VisibleRequests().Where(r => r.Id == requestId)
-                .Select(r => new RequestSource(r.Id, r.RequestCode, r.RowVersion)).SingleOrDefaultAsync(ct);
-            if (latest != request || scenario.SourceVersion != request.Version)
-                throw new ConflictException("Yêu cầu đã thay đổi khi tính; không công bố phương án cũ.");
-            if (current.RequestId == requestId)
+            try
             {
-                if (current.RequestVersion != request.Version) current.Plan = null;
-                current.RequestVersion = request.Version;
-                current.Plan = AiPlanHistory.Append(current.Plan, scenario);
+                await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                var current = await LockAsync(c.Id, ct);
+                await RequireLeaseAsync(c.Id, lease, ct);
+                // Protect the final version check through the short conversation-only commit.
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM public.transport_requests WHERE request_id={requestId} FOR SHARE", ct);
+                var latest = await VisibleRequests().Where(r => r.Id == requestId)
+                    .Select(r => new RequestSource(r.Id, r.RequestCode, r.RowVersion)).SingleOrDefaultAsync(ct);
+                if (latest != request || scenario.SourceVersion != request.Version)
+                    throw new ConflictException("Yêu cầu đã thay đổi khi tính; không công bố phương án cũ.");
+                if (current.RequestId == requestId)
+                {
+                    if (current.RequestVersion != request.Version) current.Plan = null;
+                    current.RequestVersion = request.Version;
+                    current.Plan = AiPlanHistory.Append(current.Plan, scenario);
+                }
+                await AddCardAsync(c.Id, lease, "TransportPlan", new(Plan: scenario), null, ct);
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
             }
-            await AddCardAsync(c.Id, lease, "TransportPlan", new(Plan: scenario), null, ct);
-            await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
+            catch
+            {
+                db.ChangeTracker.Clear();
+                throw;
+            }
             return scenario;
         }
         var proposal = await db.Set<AiProposal>().AsNoTracking().SingleOrDefaultAsync(p => p.ConversationId == c.Id, ct)
@@ -132,16 +141,24 @@ internal sealed partial class AiAssistantService
             validation.Issues.Where(issue => !issue.Field.EndsWith(".HandlingProvider", StringComparison.Ordinal) && !issue.Field.EndsWith(".ContactName", StringComparison.Ordinal) &&
                 !issue.Field.EndsWith(".ContactPhone", StringComparison.Ordinal))
                 .Select(i => new PlanningIssue(i.Field, i.Message)).ToArray(), area, routeSuggestion, ct, reference);
-        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        try
         {
-            await LockAsync(c.Id, ct); await RequireLeaseAsync(c.Id, lease, ct);
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            await LockAsync(c.Id, ct);
+            await RequireLeaseAsync(c.Id, lease, ct);
             var current = await ProposalForUpdateAsync(c.Id, ct);
             if (current is null || current.Version != proposal.Version || current.Fingerprint != proposal.Fingerprint)
                 throw new ConflictException("Đề xuất đã đổi trong lúc tính.");
             // A preview only appends a scenario. It never changes the payload, version or approval evidence.
             current.Plan = AiPlanHistory.Append(current.Plan, result);
             await AddCardAsync(c.Id, lease, "TransportPlan", new(Plan: result), current, ct);
-            await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
         }
         return result;
     }

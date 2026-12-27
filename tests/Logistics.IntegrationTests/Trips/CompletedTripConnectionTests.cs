@@ -159,6 +159,19 @@ public sealed class CompletedTripConnectionTests
     }
 
     [Fact]
+    public async Task HeavyVehicleInMorningShiftIsRejected()
+    {
+        using var f = new Fixture();
+        f.Db.VehicleTypes.Local.Single(v => v.Id == 90).MaximumWeightKg = 2500;
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Evaluate(180);
+        Assert.Equal("Ineligible", result.Outcome);
+        var check = Assert.Single(result.Conditions!, c => c.Code == "HeavyVehicleShift");
+        Assert.Equal("Failed", check.Outcome);
+    }
+
+    [Fact]
     public async Task MissingRelatedPlanStillBlocksDespiteIgnoringLegacyVolume()
     {
         using var f=new Fixture();f.Prior.CompletedAt=null;f.Prior.Status=TripStatus.Assigned;
@@ -380,7 +393,7 @@ public sealed class CompletedTripConnectionTests
         {
             Db=InMemoryDbFactory.Create();
             Db.Accounts.Add(new Account { Id=1001,Username="driver-connection",PasswordHash=new string('x',60),Role=AccountRole.Driver,Status=AccountStatus.Active,MustChangePassword=false });
-            Db.VehicleTypes.Add(new VehicleType { Id=90,Code="CONNECTION",Name="Connection",IsActive=true,MaximumWeightKg=2500,MaximumVolumeM3=100 });
+            Db.VehicleTypes.Add(new VehicleType { Id=90,Code="CONNECTION",Name="Connection",IsActive=true,MaximumWeightKg=1500,MaximumVolumeM3=100 });
             Db.Drivers.Add(new Driver { Id=7,AccountId=1001,DriverCode="CONNECTION",FullName="Connection",VehicleTypeId=90,
                 EmploymentStatus=DriverEmploymentStatus.Active,LicenseExpiresAt=new(2031,1,1) });
             Db.WorkSchedules.Add(new WorkSchedule {Id=90,ScheduleCode="CONNECTION",PeriodStart=new(2030,1,7),PeriodEnd=new(2030,1,13),Status=WorkScheduleStatus.Published});

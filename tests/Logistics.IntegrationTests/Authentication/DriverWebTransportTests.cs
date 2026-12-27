@@ -208,4 +208,226 @@ public sealed partial class DriverWebAuthTests
             return Task.FromCanceled<HttpResponseMessage>(caller.Token);
         }
     }
+
+    private sealed class ScriptedCookieHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
+    }
+
+    private static (
+        DriverWeb::Logistics.Driver.Web.Services.DriverCookieEvents Events,
+        DriverWeb::Logistics.Driver.Web.Services.DriverSessionStore Store,
+        string SessionId,
+        Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext Context)
+        BuildCookieValidation(
+            HttpMessageHandler handler,
+            DriverWeb::Logistics.Driver.Web.Services.DriverSessionStore? existingStore = null,
+            string? existingSessionId = null,
+            CancellationToken requestAborted = default,
+            bool expiringSoon = true)
+    {
+        var store = existingStore ?? new DriverWeb::Logistics.Driver.Web.Services.DriverSessionStore(
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var login = new Logistics.Contracts.Authentication.LoginResponse(
+            1,
+            "driver.test",
+            "Driver",
+            "access-old",
+            DateTimeOffset.UtcNow.AddSeconds(expiringSoon ? 10 : 600),
+            "refresh-old",
+            DateTimeOffset.UtcNow.AddDays(1),
+            false);
+        var sessionId = existingSessionId ?? store.Add(login);
+        var http = new HttpClient(handler) { BaseAddress = new Uri("https://backend.test/") };
+        var api = new DriverAuthApiClient(http);
+        var events = new DriverWeb::Logistics.Driver.Web.Services.DriverCookieEvents(api, store);
+        var claims = new[]
+        {
+            new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Driver"),
+            new System.Security.Claims.Claim(DriverWeb::Logistics.Driver.Web.Services.DriverCookieEvents.SessionId, sessionId)
+        };
+        var principal = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(claims, "Cookies"));
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            RequestAborted = requestAborted
+        };
+        var scheme = new Microsoft.AspNetCore.Authentication.AuthenticationScheme(
+            "Cookies",
+            "Cookies",
+            typeof(Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationHandler));
+        var props = new Microsoft.AspNetCore.Authentication.AuthenticationProperties();
+        var ticket = new Microsoft.AspNetCore.Authentication.AuthenticationTicket(principal, props, "Cookies");
+        var context = new Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext(
+            httpContext,
+            scheme,
+            new Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions(),
+            ticket);
+        return (events, store, sessionId, context);
+    }
+
+    private static Logistics.Contracts.Authentication.LoginResponse RenewedLogin(
+        string access = "access-rotated",
+        string refresh = "refresh-rotated") =>
+        new(1, "driver.test", "Driver", access, DateTimeOffset.UtcNow.AddMinutes(30), refresh, DateTimeOffset.UtcNow.AddDays(2), false);
+
+    [Fact]
+    public async Task CookieEvents_TwoConcurrentValidations_TriggerExactlyOneRefresh()
+    {
+        var refreshCalls = 0;
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new ScriptedCookieHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/auth/refresh")
+            {
+                Interlocked.Increment(ref refreshCalls);
+                refreshStarted.TrySetResult();
+                await releaseRefresh.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(RenewedLogin()) };
+            }
+            Assert.Equal("access-rotated", req.Headers.Authorization?.Parameter);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new Logistics.Contracts.Authentication.CurrentUserResponse(1, "driver.test", "Driver", false))
+            };
+        });
+
+        var first = BuildCookieValidation(handler);
+        var second = BuildCookieValidation(handler, first.Store, first.SessionId);
+        var task1 = first.Events.ValidatePrincipal(first.Context);
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var task2 = second.Events.ValidatePrincipal(second.Context);
+        await Task.Delay(50);
+        releaseRefresh.SetResult();
+        await Task.WhenAll(task1, task2);
+
+        Assert.Equal(1, refreshCalls);
+        Assert.True(first.Store.TryGet(first.SessionId, out var session));
+        Assert.Equal("access-rotated", session!.AccessToken);
+        Assert.Equal("refresh-rotated", session.RefreshToken);
+        Assert.NotNull(first.Context.Principal);
+        Assert.NotNull(second.Context.Principal);
+    }
+
+    [Fact]
+    public async Task CookieEvents_CallerCancelledWhileWaitingOnGate_TriggersNoExtraRefresh()
+    {
+        var refreshCalls = 0;
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new ScriptedCookieHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/auth/refresh")
+            {
+                Interlocked.Increment(ref refreshCalls);
+                refreshStarted.TrySetResult();
+                await releaseRefresh.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(RenewedLogin()) };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new Logistics.Contracts.Authentication.CurrentUserResponse(1, "driver.test", "Driver", false))
+            };
+        });
+
+        var first = BuildCookieValidation(handler);
+        using var waiterCts = new CancellationTokenSource();
+        var second = BuildCookieValidation(handler, first.Store, first.SessionId, waiterCts.Token);
+        var task1 = first.Events.ValidatePrincipal(first.Context);
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var task2 = second.Events.ValidatePrincipal(second.Context);
+        await Task.Delay(50);
+        waiterCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task2);
+        releaseRefresh.SetResult();
+        await task1;
+
+        Assert.Equal(1, refreshCalls);
+        Assert.True(first.Store.TryGet(first.SessionId, out var session));
+        Assert.Equal("refresh-rotated", session!.RefreshToken);
+    }
+
+    [Fact]
+    public async Task CookieEvents_CallerCancelledMidRefresh_PersistsRotatedToken()
+    {
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var meCalls = 0;
+        var handler = new ScriptedCookieHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/auth/refresh")
+            {
+                refreshStarted.TrySetResult();
+                await releaseRefresh.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(RenewedLogin("access-mid", "refresh-mid")) };
+            }
+            Interlocked.Increment(ref meCalls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new Logistics.Contracts.Authentication.CurrentUserResponse(1, "driver.test", "Driver", false))
+            };
+        });
+
+        using var callerCts = new CancellationTokenSource();
+        var f = BuildCookieValidation(handler, requestAborted: callerCts.Token);
+        var task = f.Events.ValidatePrincipal(f.Context);
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        callerCts.Cancel();
+        releaseRefresh.SetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.Equal(0, meCalls);
+        Assert.True(f.Store.TryGet(f.SessionId, out var session));
+        Assert.Equal("access-mid", session!.AccessToken);
+        Assert.Equal("refresh-mid", session.RefreshToken);
+    }
+
+    [Fact]
+    public async Task CookieEvents_CallerCancelledPostRenewal_PreservesRotatedSession()
+    {
+        using var callerCts = new CancellationTokenSource();
+        var handler = new ScriptedCookieHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/auth/refresh")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(RenewedLogin("access-post", "refresh-post"))
+                });
+            }
+            callerCts.Cancel();
+            return Task.FromCanceled<HttpResponseMessage>(callerCts.Token);
+        });
+
+        var f = BuildCookieValidation(handler, requestAborted: callerCts.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => f.Events.ValidatePrincipal(f.Context));
+        Assert.True(f.Store.TryGet(f.SessionId, out var session));
+        Assert.Equal("access-post", session!.AccessToken);
+        Assert.Equal("refresh-post", session.RefreshToken);
+    }
+
+    [Fact]
+    public async Task CookieEvents_DedicatedRefreshTimeout_RejectsFailClosedWithZeroRetries()
+    {
+        var refreshCalls = 0;
+        var handler = new ScriptedCookieHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/auth/refresh")
+            {
+                Interlocked.Increment(ref refreshCalls);
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var f = BuildCookieValidation(handler);
+        await f.Events.ValidatePrincipal(f.Context).WaitAsync(TimeSpan.FromSeconds(25));
+
+        Assert.Equal(1, refreshCalls);
+        Assert.Null(f.Context.Principal);
+        Assert.False(f.Store.TryGet(f.SessionId, out _));
+    }
 }

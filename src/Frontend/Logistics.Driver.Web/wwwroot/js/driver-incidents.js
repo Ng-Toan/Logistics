@@ -119,6 +119,7 @@
     };
 
     function newRequestId() {
+        if (typeof ui?.newRequestId === 'function') return ui.newRequestId();
         if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
         const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
         bytes[6] = (bytes[6] & 15) | 64;

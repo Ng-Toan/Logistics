@@ -783,4 +783,55 @@ public sealed class DashboardInsightsTests
         Assert.Equal(2, pending.CannotContinueIncidents);
         Assert.Equal(1, pending.AwaitingReconciliationTrips);
     }
+
+    [Theory]
+    [InlineData("prior-day-known")]
+    [InlineData("today-known")]
+    [InlineData("prior-day-root-mismatch")]
+    public async Task PriorDayExcludedRootDoesNotNullCompletedValueTodayWhileTodayOrUnknownExclusionStillDoes(string scenario)
+    {
+        await using var db = InMemoryDbFactory.Create();
+        var vietnamMidnight = DateTimeOffset.Parse("2026-12-10T17:00:00Z"); // 2026-12-11 00:00 UTC+7
+
+        var todayTrip = SeedTrip(db, 1, vietnamMidnight, TripStatus.Completed);
+        todayTrip.WorkCompletedAt = Now.AddMinutes(-30);
+        ContractFor(db, todayTrip, 1, 200000m);
+
+        var excludedTrip = SeedTrip(
+            db,
+            2,
+            scenario == "today-known" ? vietnamMidnight.AddHours(1) : vietnamMidnight.AddDays(-2),
+            TripStatus.Completed);
+        excludedTrip.WorkCompletedAt = scenario == "today-known"
+            ? Now.AddMinutes(-15)
+            : vietnamMidnight.AddHours(-2);
+        // Intentionally omit active contract so excludedTrip is excluded for MissingCurrentActiveContract.
+        db.TransportRequests.Local.Single(r => r.Id == excludedTrip.RequestId).Status = TransportRequestStatus.Completed;
+
+        var excludedProgress = Fulfilled(excludedTrip.RequestId, 99, excludedTrip.Id);
+        if (scenario == "prior-day-root-mismatch")
+        {
+            excludedProgress = excludedProgress with { RootRequestId = excludedTrip.RequestId + 999 };
+        }
+
+        var evidence = new Evidence
+        {
+            Items =
+            {
+                [todayTrip.RequestId] = Fulfilled(todayTrip.RequestId, 1, todayTrip.Id),
+                [excludedTrip.RequestId] = excludedProgress
+            }
+        };
+
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var result = await new DashboardInsightsReader(db, evidence)
+            .ReadAsync(Now, Today, [], default);
+
+        Assert.Equal(1, result.FinanceExcluded);
+        Assert.Equal(excludedTrip.RequestId, Assert.Single(result.FinanceExclusions).RootRequestId);
+        Assert.Equal(200000m, result.DailyValues[^1].Amount);
+        Assert.Equal(scenario == "prior-day-known" ? 200000m : (decimal?)null, result.CompletedValueToday);
+    }
 }

@@ -42,6 +42,8 @@ internal sealed class CustomerApiClient(
             HttpMethod.Post,
             "api/customers");
 
+        request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
 
@@ -122,14 +124,19 @@ internal sealed class CustomerApiClient(
                 // Giữ thông báo theo mã HTTP nếu API không trả JSON.
             }
 
-            throw new InvalidOperationException(message);
+            var createError = new InvalidOperationException(message);
+            if ((int)response.StatusCode >= 500)
+            {
+                createError.Data["OutcomeUnknown"] = true;
+            }
+            throw createError;
         }
 
         return await response.Content
             .ReadFromJsonAsync<CreateCustomerResponse>(
                 cancellationToken: cancellationToken)
-            ?? throw new InvalidOperationException(
-                "API trả về kết quả tạo Customer không hợp lệ.");
+            ?? throw MarkOutcomeUnknown(new InvalidOperationException(
+                "API trả về kết quả tạo Customer không hợp lệ."));
     }
 
     public async Task<CustomerResponse> UpdateAsync(
@@ -148,6 +155,8 @@ internal sealed class CustomerApiClient(
         using var request = new HttpRequestMessage(
             HttpMethod.Put,
             $"api/customers/{id}");
+
+        request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
@@ -231,14 +240,19 @@ internal sealed class CustomerApiClient(
                 // Giữ thông báo theo mã HTTP.
             }
 
-            throw new InvalidOperationException(message);
+            var updateError = new InvalidOperationException(message);
+            if ((int)response.StatusCode >= 500)
+            {
+                updateError.Data["OutcomeUnknown"] = true;
+            }
+            throw updateError;
         }
 
         return await response.Content
             .ReadFromJsonAsync<CustomerResponse>(
                 cancellationToken: cancellationToken)
-            ?? throw new InvalidOperationException(
-                "API trả về kết quả cập nhật không hợp lệ.");
+            ?? throw MarkOutcomeUnknown(new InvalidOperationException(
+                "API trả về kết quả cập nhật không hợp lệ."));
     }
     public async Task SendVerificationEmailAsync(
     long id,
@@ -255,6 +269,8 @@ internal sealed class CustomerApiClient(
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             $"api/customers/{id}/verification-email");
+
+        request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
@@ -305,7 +321,12 @@ internal sealed class CustomerApiClient(
             // Giữ thông báo theo mã HTTP.
         }
 
-        throw new InvalidOperationException(message);
+        var sendEmailError = new InvalidOperationException(message);
+        if ((int)response.StatusCode >= 500)
+        {
+            sendEmailError.Data["OutcomeUnknown"] = true;
+        }
+        throw sendEmailError;
     }
 
     public async Task DeactivateAsync(
@@ -327,6 +348,8 @@ internal sealed class CustomerApiClient(
         using var request = new HttpRequestMessage(
             HttpMethod.Delete,
             path);
+
+        request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", accessToken);
@@ -381,7 +404,18 @@ internal sealed class CustomerApiClient(
             // Giữ thông báo theo mã HTTP.
         }
 
-        throw new InvalidOperationException(message);
+        var deactivateError = new InvalidOperationException(message);
+        if ((int)response.StatusCode >= 500)
+        {
+            deactivateError.Data["OutcomeUnknown"] = true;
+        }
+        throw deactivateError;
+    }
+
+    private static InvalidOperationException MarkOutcomeUnknown(InvalidOperationException error)
+    {
+        error.Data["OutcomeUnknown"] = true;
+        return error;
     }
 
     public async Task<IReadOnlyList<CustomerResponse>> GetListAsync(

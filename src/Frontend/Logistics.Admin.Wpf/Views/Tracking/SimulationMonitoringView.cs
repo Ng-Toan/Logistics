@@ -209,7 +209,9 @@ public sealed class SimulationMonitoringView : UserControl
         catch{if(!token.IsCancellationRequested)status.Text="Lỗi tải danh sách. Dữ liệu cuối được giữ, chưa xác nhận là mới. Bấm Làm mới để thử lại.";}
         finally{if(!token.IsCancellationRequested)loading=false;}
     }
-    private void OnConnection(string message)=>Dispatcher.InvokeAsync(()=>{if(!enabled)return;mapStatus.Text=message;if(message.Contains("kết nối lại"))_ = RefreshAsync();});
+    private void OnConnection(string message)=>Dispatcher.InvokeAsync(()=>{if(!enabled)return;mapStatus.Text=message;if(ShouldRefreshOnConnectionMessage(message))_ = RefreshAsync();});
+    internal static bool ShouldRefreshOnConnectionMessage(string? message) =>
+        !string.IsNullOrEmpty(message) && message.StartsWith("Đã kết nối lại", StringComparison.Ordinal);
     private void OnLocation(DriverLocationUpdated e)=>Dispatcher.InvokeAsync(()=>{if(enabled&&state.Location(e))RenderRows();});
     public async Task SelectAsync(long driver)
     {if(state.SelectedId!=driver)SetEvidenceContext(null);state.SelectedId=driver;SetEvidenceContext(state.Selected);selectedDetail=null;routeFingerprint=null;routeRevision++;rightColumn.Width=new(360);focusRevision++;RenderRows();await LoadDetailAsync(driver);}
@@ -887,13 +889,28 @@ public sealed class SimulationMonitoringView : UserControl
         {
             var btn = Button("Xem / tải · " + file.Name, async () => await LoadEvidenceAsync(row, trip, file.Id, bytes =>
             {
-                using var stream = new MemoryStream(bytes);
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.StreamSource = stream;
-                bitmap.EndInit();
-                bitmap.Freeze();
+                BitmapImage bitmap;
+                try
+                {
+                    using var stream = new MemoryStream(bytes);
+                    bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.StreamSource = stream;
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    MessageBox.Show(
+                        Window.GetWindow(this),
+                        "Không đọc được nội dung ảnh bằng chứng. Tệp có thể bị lỗi hoặc không đúng định dạng ảnh.",
+                        "Không thể xem ảnh",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return;
+                }
+
                 var body = new DockPanel();
                 var save = Button("Lưu ảnh", () =>
                 {
@@ -904,7 +921,19 @@ public sealed class SimulationMonitoringView : UserControl
                     };
                     if (dialog.ShowDialog() == true)
                     {
-                        File.WriteAllBytes(dialog.FileName, bytes);
+                        try
+                        {
+                            File.WriteAllBytes(dialog.FileName, bytes);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                        {
+                            MessageBox.Show(
+                                Window.GetWindow(this),
+                                "Không lưu được tệp ảnh xuống vị trí đã chọn. Hãy kiểm tra quyền ghi hoặc dung lượng ổ đĩa.",
+                                "Không thể lưu ảnh",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Warning);
+                        }
                     }
                 });
                 DockPanel.SetDock(save, Dock.Top);

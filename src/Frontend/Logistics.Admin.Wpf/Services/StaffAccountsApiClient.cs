@@ -22,20 +22,23 @@ public sealed class StaffAccountsApiClient(HttpClient http, IAuthenticationSessi
     private async Task<T> ReadAsync<T>(HttpMethod method, string path, object? input = null)
     {
         if (!session.IsAuthenticated || !string.Equals(session.Role, "Admin", StringComparison.OrdinalIgnoreCase))
+        {
             throw new AuthenticationApiException("Chỉ quản trị viên được quản lý nhân viên.");
+        }
+
         using var request = new HttpRequestMessage(method, "api/staff-accounts" + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
         if (input is not null)
         {
             request.Content = JsonContent.Create(input);
-            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
         }
-        using var response = await http.SendAsync(request);
-        if (!response.IsSuccessStatusCode)
-        {
-            var details = await ApiProblemDetails.ReadAsync(response, default);
-            throw new AuthenticationApiException(details.FirstValidationError ?? details.Detail ?? "Không thực hiện được thao tác tài khoản.", response.StatusCode);
-        }
-        return await response.Content.ReadFromJsonAsync<T>() ?? throw new AuthenticationApiException("Kết quả tài khoản không hợp lệ.");
+
+        return await ApiWriteTransport.SendJsonAsync<T>(
+            http,
+            request,
+            jsonOptions: null,
+            readFallback: "Không tải được danh sách tài khoản nhân viên. Vui lòng thử lại.",
+            writeFallback: "Không thực hiện được thao tác tài khoản.",
+            uncertainMessage: "Chưa xác định được kết quả thao tác tài khoản. Hãy bấm Làm mới để đối chiếu trước khi thực hiện tiếp.");
     }
 }

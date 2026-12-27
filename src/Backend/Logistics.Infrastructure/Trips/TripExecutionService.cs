@@ -26,7 +26,7 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
             throw new ForbiddenException("Phiên không còn quyền sử dụng.");
         return a;
     }
-    private async Task<Trip> AccessAsync(long actor, long id, bool writing, CancellationToken ct)
+    private async Task<(Account Account, Trip Trip)> AccessWithAccountAsync(long actor, long id, bool writing, CancellationToken ct)
     {
         var account = await ActorAsync(actor, ct);
         var trip = await db.Trips.Include(t => t.Request).ThenInclude(r => r.Customer)
@@ -50,8 +50,11 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
                 throw new ForbiddenException("Không có quyền trên chuyến này.");
         }
         else if (account.Role != AccountRole.Admin) throw new ForbiddenException("Không có quyền.");
-        return trip;
+        return (account, trip);
     }
+
+    private async Task<Trip> AccessAsync(long actor, long id, bool writing, CancellationToken ct)
+        => (await AccessWithAccountAsync(actor, id, writing, ct)).Trip;
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
 
     private IQueryable<Trip> DriverOwnedTrips(long actor) =>
@@ -103,15 +106,38 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
 
     public async Task<IReadOnlyList<ExecutionProgress>> ListAsync(long actor, CancellationToken ct)
     {
+        await using var snapshot = await RequestFulfillmentService.ReadSnapshotAsync(db, ct);
         var account = await ActorAsync(actor, ct);
         var query = db.Trips.AsNoTracking();
         if (account.Role == AccountRole.Driver)
+        {
             query = DriverOwnedTrips(actor);
-        else if (account.Role == AccountRole.Staff) query = query.Where(t => t.Request.CreatedByAccountId == actor);
-        else if (account.Role != AccountRole.Admin) throw new ForbiddenException("Không có quyền.");
-        var ids = await query.OrderByDescending(t => t.Id).Take(100).Select(t => t.Id).ToListAsync(ct);
-        var result = new List<ExecutionProgress>();
-        foreach (var id in ids) result.Add(await ReadAsync(actor, id, ct));
+        }
+        else if (account.Role == AccountRole.Staff)
+        {
+            query = query.Where(t => t.Request.CreatedByAccountId == actor);
+        }
+        else if (account.Role != AccountRole.Admin)
+        {
+            throw new ForbiddenException("Không có quyền.");
+        }
+
+        var trips = await query
+            .Include(t => t.Request)
+            .ThenInclude(r => r.Customer)
+            .OrderByDescending(t => t.Id)
+            .Take(100)
+            .ToListAsync(ct);
+
+        IReadOnlyList<ExecutionProgress> result = trips.Count == 0
+            ? []
+            : await ReadManyCoreAsync(account, trips, ct);
+
+        if (snapshot is not null)
+        {
+            await snapshot.CommitAsync(ct);
+        }
+
         return result;
     }
 
@@ -198,7 +224,8 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
         }
 
         var filtered = DriverOwnedTrips(actor)
-            .Where(t => t.PlannedStartAt >= fromUtc && t.PlannedStartAt < toExclusiveUtc);
+            .Where(t => (t.ExecutionStartAt ?? t.PlannedStartAt) >= fromUtc
+                && (t.ExecutionStartAt ?? t.PlannedStartAt) < toExclusiveUtc);
 
         if (allowedStatuses is not null)
         {
@@ -332,82 +359,402 @@ internal sealed partial class TripExecutionService(LogisticsDbContext db, TimePr
     internal static bool Terminal(TripStop s) => s.Status is TripStopStatus.Completed or TripStopStatus.Partial or TripStopStatus.Failed;
     private Task<bool> FailurePerformerAsync(long trip,long actor,CancellationToken ct)=>db.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT 1 FROM public.trips t JOIN public.trip_assignments a ON a.trip_id=t.trip_id JOIN public.drivers d USING(driver_id) WHERE t.trip_id={trip} AND t.status='FAILED' AND a.ended_at=t.failed_at AND a.started_at IS NOT NULL AND d.account_id={actor} AND d.employment_status='ACTIVE') AS \"Value\"").SingleAsync(ct);
     private static ExecutionFile FileDto(Attachment a) => new(a.Id, a.FileName, a.ContentType, a.FileSizeBytes, a.FileHash);
+    private sealed record FailureIncidentRow(long TripId, long? IncidentId);
+    private sealed record NextConnectionRow(
+        long SourceTripId,
+        long AssignmentId,
+        long TripId,
+        string TripCode,
+        string? ConnectionMode,
+        DateTimeOffset? ExecutionStartAt);
+
     public async Task<ExecutionProgress> ReadAsync(long actor, long id, CancellationToken ct)
     {
-        var t = await AccessAsync(actor, id, false, ct);
-        var stops = await db.TripStops.AsNoTracking().Include(s => s.RequestStop).Where(s => s.TripId == id)
-            .OrderBy(s => s.StopType == StopType.Pickup ? 0 : 1).ThenBy(s => s.PlannedSequence).ToListAsync(ct);
-        var lots = await db.CargoLots.AsNoTracking().Where(l => l.RequestId == t.RequestId).ToListAsync(ct);
-        var stopIds = stops.Select(s => s.Id).ToArray();
-        var results = await db.StopCargoResults.AsNoTracking().Where(r => stopIds.Contains(r.TripStopId)).ToListAsync(ct);
-        var h = await db.ReturnHandovers.AsNoTracking().SingleOrDefaultAsync(h => h.TripId == id, ct);
-        var attachments = await db.Attachments.AsNoTracking().Where(a =>
-            (a.EntityType == AttachmentEntityType.TripStop && stopIds.Contains(a.EntityId))
-            || (a.EntityType == AttachmentEntityType.ReturnHandover && h != null && a.EntityId == h.Id)).ToListAsync(ct);
-        decimal Actual(CargoLot l, StopType kind, bool weight) => results.Where(r => r.CargoLotId == l.Id
-            && stops.Any(s => s.Id == r.TripStopId && s.StopType == kind)).Sum(r => (weight ? r.ActualWeightKg : r.ActualQuantity) ?? 0);
-        var views = stops.Select(s => new ExecutionStop(s.Id, s.StopType.ToString(), s.Status.ToString(), s.Address,
-            s.RequestStop.ContactName, s.RequestStop.ContactPhone, s.Latitude, s.Longitude,
-            s.ArrivedAt, s.ServiceStartedAt, s.CompletedAt, s.SkippedNoCargo,
+        var (account, trip) = await AccessWithAccountAsync(actor, id, false, ct);
+        return (await ReadManyCoreAsync(account, [trip], ct))[0];
+    }
+
+    private async Task<IReadOnlyList<ExecutionProgress>> ReadManyCoreAsync(
+        Account account,
+        IReadOnlyList<Trip> trips,
+        CancellationToken ct)
+    {
+        var tripIds = trips.Select(t => t.Id).ToArray();
+        var requestIds = trips.Select(t => t.RequestId).Distinct().ToArray();
+
+        var allStops = await db.TripStops.AsNoTracking()
+            .Include(s => s.RequestStop)
+            .Where(s => tripIds.Contains(s.TripId))
+            .OrderBy(s => s.StopType == StopType.Pickup ? 0 : 1)
+            .ThenBy(s => s.PlannedSequence)
+            .ThenBy(s => s.Id)
+            .ToListAsync(ct);
+        var stopsByTripId = allStops
+            .GroupBy(s => s.TripId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var lotsByRequestId = (await db.CargoLots.AsNoTracking()
+            .Where(l => requestIds.Contains(l.RequestId))
+            .ToListAsync(ct))
+            .GroupBy(l => l.RequestId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var stopIds = allStops.Select(s => s.Id).ToArray();
+        var resultsByStopId = stopIds.Length == 0
+            ? new Dictionary<long, StopCargoResult[]>()
+            : (await db.StopCargoResults.AsNoTracking()
+                .Where(r => stopIds.Contains(r.TripStopId))
+                .ToListAsync(ct))
+                .GroupBy(r => r.TripStopId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var handoversByTripId = (await db.ReturnHandovers.AsNoTracking()
+            .Where(h => tripIds.Contains(h.TripId))
+            .ToListAsync(ct))
+            .ToDictionary(h => h.TripId);
+
+        var handoverIds = handoversByTripId.Values.Select(h => h.Id).ToArray();
+        var handoverItemsByHandoverId = handoverIds.Length == 0
+            ? new Dictionary<long, ReturnHandoverItem[]>()
+            : (await db.ReturnHandoverItems.AsNoTracking()
+                .Where(i => handoverIds.Contains(i.ReturnHandoverId))
+                .ToListAsync(ct))
+                .GroupBy(i => i.ReturnHandoverId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var recordingsByHandoverId = await RecordingManyAsync(handoverIds, ct);
+
+        var allAttachments = (stopIds.Length == 0 && handoverIds.Length == 0)
+            ? []
+            : await db.Attachments.AsNoTracking()
+                .Where(a => (a.EntityType == AttachmentEntityType.TripStop && stopIds.Contains(a.EntityId))
+                    || (a.EntityType == AttachmentEntityType.ReturnHandover && handoverIds.Contains(a.EntityId)))
+                .ToListAsync(ct);
+        var stopAttachmentsByStopId = allAttachments
+            .Where(a => a.EntityType == AttachmentEntityType.TripStop)
+            .GroupBy(a => a.EntityId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        var handoverAttachmentsByHandoverId = allAttachments
+            .Where(a => a.EntityType == AttachmentEntityType.ReturnHandover)
+            .GroupBy(a => a.EntityId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+
+        var driver = await db.Drivers.AsNoTracking().SingleOrDefaultAsync(d => d.AccountId == account.Id, ct);
+        var driverActiveTrips = driver is null
+            ? []
+            : await db.TripAssignments.AsNoTracking()
+                .Where(a => a.DriverId == driver.Id
+                    && a.IsCurrent
+                    && a.Trip.WorkCompletedAt == null
+                    && (a.Trip.ActualStartAt != null || a.Trip.Status == TripStatus.Assigned))
+                .Select(a => new
+                {
+                    a.TripId,
+                    HasActualStart = a.Trip.ActualStartAt != null,
+                    StartAt = a.Trip.ExecutionStartAt ?? a.Trip.PlannedStartAt
+                })
+                .ToArrayAsync(ct);
+
+        var nextConnectionsBySourceTripId = new Dictionary<long, NextConnectionRow[]>();
+        var nextPickupAddressByTripId = new Dictionary<long, string?>();
+        if (driver?.EmploymentStatus == DriverEmploymentStatus.Active || account.Role == AccountRole.Admin)
+        {
+            var nextQuery = db.TripAssignments.AsNoTracking()
+                .Where(a => a.ConnectionSourceTripId != null
+                    && tripIds.Contains(a.ConnectionSourceTripId.Value)
+                    && a.IsCurrent
+                    && (driver == null || a.DriverId == driver.Id)
+                    && a.Trip.CurrentDriverId == a.DriverId
+                    && a.Driver.EmploymentStatus == DriverEmploymentStatus.Active
+                    && a.Driver.Account.Status == AccountStatus.Active
+                    && !a.Driver.Account.MustChangePassword
+                    && a.Trip.Status == TripStatus.Assigned
+                    && a.StartedAt == null
+                    && a.EndedAt == null);
+
+            var nextRows = await nextQuery
+                .Select(a => new NextConnectionRow(
+                    a.ConnectionSourceTripId!.Value,
+                    a.Id,
+                    a.TripId,
+                    a.Trip.TripCode,
+                    a.ConnectionMode,
+                    a.Trip.ExecutionStartAt))
+                .ToArrayAsync(ct);
+
+            nextConnectionsBySourceTripId = nextRows
+                .GroupBy(r => r.SourceTripId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+            var singleNextTripIds = nextConnectionsBySourceTripId.Values
+                .Where(g => g.Length == 1)
+                .Select(g => g[0].TripId)
+                .Distinct()
+                .ToArray();
+            if (singleNextTripIds.Length > 0)
+            {
+                nextPickupAddressByTripId = (await db.TripStops.AsNoTracking()
+                    .Where(s => singleNextTripIds.Contains(s.TripId) && s.StopType == StopType.Pickup)
+                    .OrderBy(s => s.PlannedSequence)
+                    .ThenBy(s => s.Id)
+                    .Select(s => new { s.TripId, s.Address })
+                    .ToArrayAsync(ct))
+                    .GroupBy(s => s.TripId)
+                    .ToDictionary(g => g.Key, g => (string?)g.First().Address);
+            }
+        }
+
+        var lastGpsByTripId = await db.GpsLocations.AsNoTracking()
+            .Where(g => tripIds.Contains(g.TripId))
+            .GroupBy(g => g.TripId)
+            .Select(g => new { TripId = g.Key, MaxAt = g.Max(x => (DateTimeOffset?)x.ReceivedAt) })
+            .ToDictionaryAsync(x => x.TripId, x => x.MaxAt, ct);
+
+        var performedDriverByTripId = (await db.TripAssignments.AsNoTracking()
+            .Where(a => tripIds.Contains(a.TripId) && a.StartedAt != null)
+            .OrderByDescending(a => a.StartedAt)
+            .ThenByDescending(a => a.Id)
+            .Select(a => new { a.TripId, a.Driver.FullName })
+            .ToListAsync(ct))
+            .GroupBy(x => x.TripId)
+            .ToDictionary(g => g.Key, g => g.First().FullName);
+
+        var failedTripIds = trips
+            .Where(t => t.Status == TripStatus.Failed)
+            .Select(t => t.Id)
+            .Distinct()
+            .ToArray();
+
+        var failureIncidentByTripId = new Dictionary<long, long?>();
+        var failurePerformerTripIds = new HashSet<long>();
+        if (failedTripIds.Length > 0 && db.Database.IsNpgsql())
+        {
+            var incidentRows = await db.Database.SqlQuery<FailureIncidentRow>($"""
+                SELECT t.trip_id AS "TripId", (to_jsonb(t)->>'failure_incident_id')::bigint AS "IncidentId"
+                FROM public.trips t
+                WHERE t.trip_id = ANY({failedTripIds})
+                """).ToArrayAsync(ct);
+            failureIncidentByTripId = incidentRows.ToDictionary(r => r.TripId, r => r.IncidentId);
+
+            if (driver?.EmploymentStatus == DriverEmploymentStatus.Active)
+            {
+                failurePerformerTripIds = (await db.Database.SqlQuery<long>($"""
+                    SELECT DISTINCT t.trip_id AS "Value"
+                    FROM public.trips t
+                    JOIN public.trip_assignments a ON a.trip_id = t.trip_id
+                    JOIN public.drivers d ON d.driver_id = a.driver_id
+                    WHERE t.trip_id = ANY({failedTripIds})
+                      AND t.status = 'FAILED'
+                      AND a.ended_at = t.failed_at
+                      AND a.started_at IS NOT NULL
+                      AND d.account_id = {account.Id}
+                      AND d.employment_status = 'ACTIVE'
+                    """).ToArrayAsync(ct))
+                    .ToHashSet();
+            }
+        }
+
+        var depotReturnBatch = await LoadDepotReturnBatchAsync(trips, driver, failurePerformerTripIds, ct);
+
+        var responses = new List<ExecutionProgress>(trips.Count);
+        foreach (var t in trips)
+        {
+            var stops = stopsByTripId.TryGetValue(t.Id, out var loadedStops) ? loadedStops : [];
+            var lots = lotsByRequestId.TryGetValue(t.RequestId, out var loadedLots) ? loadedLots : [];
+            var tripResults = stops
+                .SelectMany(s => resultsByStopId.TryGetValue(s.Id, out var sr) ? sr : [])
+                .ToArray();
+            var handoverEntity = handoversByTripId.GetValueOrDefault(t.Id);
+            var handoverItems = handoverEntity is not null && handoverItemsByHandoverId.TryGetValue(handoverEntity.Id, out var loadedItems)
+                ? loadedItems
+                : [];
+            var handoverAttachments = handoverEntity is not null && handoverAttachmentsByHandoverId.TryGetValue(handoverEntity.Id, out var loadedHandoverFiles)
+                ? loadedHandoverFiles
+                : [];
+            var recording = handoverEntity is not null && recordingsByHandoverId.TryGetValue(handoverEntity.Id, out var loadedRecording)
+                ? loadedRecording
+                : null;
+
+            var current = driver is not null
+                && t.CurrentDriverId == driver.Id
+                && driver.EmploymentStatus == DriverEmploymentStatus.Active;
+            var tripStart = t.ExecutionStartAt ?? t.PlannedStartAt;
+            var competing = driver is not null
+                && driverActiveTrips.Any(a => a.TripId != t.Id && (a.HasActualStart || a.StartAt < tripStart));
+
+            ExecutionNextConnection? nextConnection = null;
+            if (nextConnectionsBySourceTripId.TryGetValue(t.Id, out var matchingNext) && matchingNext.Length == 1)
+            {
+                var next = matchingNext[0];
+                nextConnection = new(
+                    next.TripId,
+                    next.TripCode,
+                    next.ConnectionMode!,
+                    next.ExecutionStartAt,
+                    t.Status == TripStatus.Failed
+                        ? "Chuyến đã kết thúc thất bại; cần kiểm tra căn cứ địa điểm và nối chuyến trước khi khởi hành nhiệm vụ tiếp theo."
+                        : next.ConnectionMode == "Direct" && t.WorkCompletedAt is null && t.CustomerCompletedAt is not null
+                            ? "Công việc chưa kết thúc; cần hoàn tất bàn giao hàng còn giữ và để điều phối kiểm lại ảnh hưởng tới chuyến nối tiếp."
+                            : null,
+                    next.AssignmentId,
+                    nextPickupAddressByTripId.GetValueOrDefault(next.TripId));
+            }
+
+            var depotReturn = await DepotReturnViewAsync(t, driver, ct, depotReturnBatch);
+            var lastGpsAt = lastGpsByTripId.TryGetValue(t.Id, out var gpsAt) ? gpsAt : null;
+            var performedDriverName = performedDriverByTripId.GetValueOrDefault(t.Id);
+            var failureIncidentId = t.Status == TripStatus.Failed
+                ? failureIncidentByTripId.GetValueOrDefault(t.Id)
+                : null;
+            var canHandover = t.Status == TripStatus.Failed
+                && driver?.EmploymentStatus == DriverEmploymentStatus.Active
+                && failurePerformerTripIds.Contains(t.Id)
+                && (handoverEntity == null || handoverEntity.Status == ReturnHandoverStatus.Pending);
+
+            responses.Add(BuildExecutionProgress(
+                t,
+                stops,
+                lots,
+                tripResults,
+                stopAttachmentsByStopId,
+                handoverEntity,
+                handoverItems,
+                handoverAttachments,
+                recording,
+                current && !competing && t.Status == TripStatus.Assigned,
+                current && t.WorkCompletedAt == null && t.Status != TripStatus.Failed,
+                lastGpsAt,
+                depotReturn,
+                nextConnection,
+                performedDriverName,
+                failureIncidentId,
+                canHandover));
+        }
+
+        return responses;
+    }
+
+    private ExecutionProgress BuildExecutionProgress(
+        Trip t,
+        IReadOnlyList<TripStop> stops,
+        IReadOnlyList<CargoLot> lots,
+        IReadOnlyList<StopCargoResult> results,
+        IReadOnlyDictionary<long, Attachment[]> stopAttachmentsByStopId,
+        ReturnHandover? h,
+        IReadOnlyList<ReturnHandoverItem> handoverItems,
+        IReadOnlyList<Attachment> handoverAttachments,
+        Recording? recorded,
+        bool canStart,
+        bool canWork,
+        DateTimeOffset? lastGpsAt,
+        ExecutionDepotReturn depotReturn,
+        ExecutionNextConnection? nextConnection,
+        string? performedDriverName,
+        long? failureIncidentId,
+        bool canHandover)
+    {
+        decimal Actual(CargoLot l, StopType kind, bool weight) => results
+            .Where(r => r.CargoLotId == l.Id && stops.Any(s => s.Id == r.TripStopId && s.StopType == kind))
+            .Sum(r => (weight ? r.ActualWeightKg : r.ActualQuantity) ?? 0);
+
+        var views = stops.Select(s => new ExecutionStop(
+            s.Id,
+            s.StopType.ToString(),
+            s.Status.ToString(),
+            s.Address,
+            s.RequestStop.ContactName,
+            s.RequestStop.ContactPhone,
+            s.Latitude,
+            s.Longitude,
+            s.ArrivedAt,
+            s.ServiceStartedAt,
+            s.CompletedAt,
+            s.SkippedNoCargo,
             lots.Where(l => s.StopType == StopType.Pickup ? l.PickupStopId == s.RequestStopId : l.DeliveryStopId == s.RequestStopId)
-                .Select(l => { var r = results.SingleOrDefault(r => r.TripStopId == s.Id && r.CargoLotId == l.Id);
-                    return new ExecutionCargo(l.Id, l.CargoCode, l.CargoName, l.Unit, l.Quantity, l.WeightKg,
-                        Actual(l, StopType.Pickup, false), Actual(l, StopType.Pickup, true), Actual(l, StopType.Delivery, false),
-                        Actual(l, StopType.Delivery, true), r?.ActualQuantity, r?.ActualWeightKg, r?.Note); }).ToArray(),
-            attachments.Where(a => a.EntityType == AttachmentEntityType.TripStop && a.EntityId == s.Id).Select(FileDto).ToArray())).ToArray();
+                .Select(l =>
+                {
+                    var r = results.SingleOrDefault(r => r.TripStopId == s.Id && r.CargoLotId == l.Id);
+                    return new ExecutionCargo(
+                        l.Id,
+                        l.CargoCode,
+                        l.CargoName,
+                        l.Unit,
+                        l.Quantity,
+                        l.WeightKg,
+                        Actual(l, StopType.Pickup, false),
+                        Actual(l, StopType.Pickup, true),
+                        Actual(l, StopType.Delivery, false),
+                        Actual(l, StopType.Delivery, true),
+                        r?.ActualQuantity,
+                        r?.ActualWeightKg,
+                        r?.Note);
+                })
+                .ToArray(),
+            (stopAttachmentsByStopId.TryGetValue(s.Id, out var filesForStop) ? filesForStop : [])
+                .Select(FileDto)
+                .ToArray()))
+            .ToArray();
+
         ExecutionHandover? handover = null;
-        if (h is not null) handover = new(h.Id, h.Status.ToString(), h.CompanyAddress ?? "Hồ sơ lịch sử chưa ghi nhận địa điểm", h.CompanyLatitude, h.CompanyLongitude,
-            h.ArrivedAt, h.HandedOverAt, h.ConfirmedAt,
-            (await db.ReturnHandoverItems.Where(i => i.ReturnHandoverId == h.Id).ToListAsync(ct))
-                .Select(i => new CargoActual(i.CargoLotId, i.Quantity, i.WeightKg??0, i.Reason)).ToArray(),
-            attachments.Where(a => a.EntityType == AttachmentEntityType.ReturnHandover && a.EntityId == h.Id).Select(FileDto).ToArray(), h.CompanyAddress is null);
-        if(handover is not null&&h is not null)
+        if (h is not null)
         {
-            var recorded=await RecordingAsync(h.Id,ct);
-            handover=handover with{RecordedSource=recorded.Source,RecordedByAccountId=recorded.Actor,
-                RecordedByName=recorded.Name,RecordedReason=recorded.Reason,RecordedAt=recorded.At};
+            handover = new(
+                h.Id,
+                h.Status.ToString(),
+                h.CompanyAddress ?? "Hồ sơ lịch sử chưa ghi nhận địa điểm",
+                h.CompanyLatitude,
+                h.CompanyLongitude,
+                h.ArrivedAt,
+                h.HandedOverAt,
+                h.ConfirmedAt,
+                handoverItems.Select(i => new CargoActual(i.CargoLotId, i.Quantity, i.WeightKg ?? 0, i.Reason)).ToArray(),
+                handoverAttachments.Select(FileDto).ToArray(),
+                h.CompanyAddress is null);
+            if (recorded is not null)
+            {
+                handover = handover with
+                {
+                    RecordedSource = recorded.Source,
+                    RecordedByAccountId = recorded.Actor,
+                    RecordedByName = recorded.Name,
+                    RecordedReason = recorded.Reason,
+                    RecordedAt = recorded.At
+                };
+            }
         }
-        var driver = await db.Drivers.AsNoTracking().SingleOrDefaultAsync(d => d.AccountId == actor, ct);
-        var current = driver is not null && t.CurrentDriverId == driver.Id && driver.EmploymentStatus == DriverEmploymentStatus.Active;
-        var competing = driver is not null && await db.TripAssignments.AnyAsync(a => a.DriverId == driver.Id
-            && a.IsCurrent && a.TripId != id && a.Trip.WorkCompletedAt == null
-            && (a.Trip.ActualStartAt != null || (a.Trip.Status == TripStatus.Assigned
-                && (a.Trip.ExecutionStartAt ?? a.Trip.PlannedStartAt) < (t.ExecutionStartAt ?? t.PlannedStartAt))), ct);
-        ExecutionNextConnection? nextConnection = null;
-        if (driver?.EmploymentStatus == DriverEmploymentStatus.Active || (await ActorAsync(actor,ct)).Role == AccountRole.Admin)
-        {
-            var nextAssignments = await db.TripAssignments.AsNoTracking().Where(a=>a.ConnectionSourceTripId==id && a.IsCurrent
-                && (driver == null || a.DriverId == driver.Id) && a.Trip.CurrentDriverId == a.DriverId
-                && a.Driver.EmploymentStatus == DriverEmploymentStatus.Active && a.Driver.Account.Status == AccountStatus.Active
-                && !a.Driver.Account.MustChangePassword
-                && a.Trip.Status == TripStatus.Assigned && a.StartedAt == null && a.EndedAt == null)
-                .Select(a=>new {a.Id,a.TripId,a.Trip.TripCode,a.ConnectionMode,a.Trip.ExecutionStartAt}).ToArrayAsync(ct);
-            var next = nextAssignments.Length == 1 ? nextAssignments[0] : null;
-            if(next is not null) nextConnection=new(next.TripId,next.TripCode,next.ConnectionMode!,next.ExecutionStartAt,
-                t.Status==TripStatus.Failed?"Chuyến đã kết thúc thất bại; cần kiểm tra căn cứ địa điểm và nối chuyến trước khi khởi hành nhiệm vụ tiếp theo.":
-                next.ConnectionMode=="Direct" && t.WorkCompletedAt is null && t.CustomerCompletedAt is not null
-                    ? "Công việc chưa kết thúc; cần hoàn tất bàn giao hàng còn giữ và để điều phối kiểm lại ảnh hưởng tới chuyến nối tiếp." : null,
-                next.Id, await db.TripStops.AsNoTracking().Where(s => s.TripId == next.TripId && s.StopType == StopType.Pickup)
-                    .OrderBy(s => s.PlannedSequence).Select(s => s.Address).FirstOrDefaultAsync(ct));
-        }
-        return new(id, t.TripCode, t.Request.Customer.CustomerName, t.Status.ToString(), t.RowVersion,
-            t.ExecutionStartAt ?? t.PlannedStartAt, t.ExecutionCompletionAt ?? t.PlannedEndAt, t.ActualStartAt,
-            t.CustomerCompletedAt, t.WorkCompletedAt, views, handover, CompanyHandoverOptions.Address,
-            company.Value.Verified ? company.Value.Latitude : null, company.Value.Verified ? company.Value.Longitude : null,
+
+        return new(
+            t.Id,
+            t.TripCode,
+            t.Request.Customer.CustomerName,
+            t.Status.ToString(),
+            t.RowVersion,
+            t.ExecutionStartAt ?? t.PlannedStartAt,
+            t.ExecutionCompletionAt ?? t.PlannedEndAt,
+            t.ActualStartAt,
+            t.CustomerCompletedAt,
+            t.WorkCompletedAt,
+            views,
+            handover,
+            CompanyHandoverOptions.Address,
+            company.Value.Verified ? company.Value.Latitude : null,
+            company.Value.Verified ? company.Value.Longitude : null,
             company.Value.Verified ? company.Value.VerificationSource : null,
-            current && !competing && t.Status == TripStatus.Assigned, current && t.WorkCompletedAt == null&&t.Status!=TripStatus.Failed,
-            await db.GpsLocations.Where(g => g.TripId == id).MaxAsync(g => (DateTimeOffset?)g.ReceivedAt, ct),
-            await DepotReturnViewAsync(t, driver, ct), nextConnection,
+            canStart,
+            canWork,
+            lastGpsAt,
+            depotReturn,
+            nextConnection,
             ComputeDeliveryOutcome(
                 t.Status,
                 lots.Select(l => (l.Id, l.Quantity, l.WeightKg)).ToArray(),
                 stops.Select(s => (s.Id, s.StopType)).ToArray(),
                 results.Select(r => (r.TripStopId, r.CargoLotId, r.ActualQuantity, r.ActualWeightKg)).ToArray()))
-            { PerformedDriverName=await db.TripAssignments.AsNoTracking().Where(a=>a.TripId==id&&a.StartedAt!=null).OrderByDescending(a=>a.StartedAt).Select(a=>a.Driver.FullName).FirstOrDefaultAsync(ct),
-                FailureIncidentId=t.Status==TripStatus.Failed?await db.Database.SqlQuery<long?>($"SELECT (to_jsonb(t)->>'failure_incident_id')::bigint AS \"Value\" FROM public.trips t WHERE trip_id={id}").SingleAsync(ct):null,
-                CanHandover=t.Status==TripStatus.Failed&&driver?.EmploymentStatus==DriverEmploymentStatus.Active
-                &&await FailurePerformerAsync(id,actor,ct)
-                &&(h==null||h.Status==ReturnHandoverStatus.Pending) };
+        {
+            PerformedDriverName = performedDriverName,
+            FailureIncidentId = failureIncidentId,
+            CanHandover = canHandover
+        };
     }
     private void Audit(long actor, AccountRole role, long trip, string action, object? detail = null) => db.AuditLogs.Add(new()
     { ActorAccountId = actor, ActorType = role == AccountRole.Admin ? AuditActorType.Admin : AuditActorType.Driver,

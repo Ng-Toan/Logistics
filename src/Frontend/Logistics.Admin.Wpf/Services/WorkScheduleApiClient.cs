@@ -42,7 +42,12 @@ internal sealed class WorkScheduleApiClient(
     {
         var token = session.AccessToken
             ?? throw new AuthenticationApiException("Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.");
+        var isWrite = method != HttpMethod.Get;
         using var request = new HttpRequestMessage(method, path);
+        if (isWrite)
+        {
+            request.Options.Set(AuthenticatedHttpHandler.NoReplay, true);
+        }
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is not null) request.Content = JsonContent.Create(body, options: JsonOptions);
 
@@ -53,11 +58,20 @@ internal sealed class WorkScheduleApiClient(
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new AuthenticationApiException("Máy chủ phản hồi quá lâu. Vui lòng thử lại.");
+            throw new AuthenticationApiException(
+                isWrite ? "Máy chủ phản hồi quá lâu. Chưa rõ thao tác lịch đã lưu chưa; hãy bấm Làm mới để đối chiếu." : "Máy chủ phản hồi quá lâu. Vui lòng thử lại.",
+                isTimeout: true)
+            {
+                OutcomeUnknown = isWrite
+            };
         }
         catch (HttpRequestException)
         {
-            throw new AuthenticationApiException("Không thể kết nối tới API Logistics.");
+            throw new AuthenticationApiException(
+                isWrite ? "Mất kết nối tới máy chủ. Chưa rõ thao tác lịch đã lưu chưa; hãy bấm Làm mới để đối chiếu." : "Không thể kết nối tới API Logistics.")
+            {
+                OutcomeUnknown = isWrite
+            };
         }
 
         using (response)
@@ -77,12 +91,28 @@ internal sealed class WorkScheduleApiClient(
                 {
                     // Giữ thông báo HTTP khi API không trả ProblemDetails.
                 }
-                throw new AuthenticationApiException(message, response.StatusCode);
+                throw new AuthenticationApiException(message, response.StatusCode)
+                {
+                    OutcomeUnknown = isWrite && (int)response.StatusCode >= 500
+                };
             }
 
-            return await response.Content.ReadFromJsonAsync<T>(
-                JsonOptions, cancellationToken)
-                ?? throw new AuthenticationApiException("API trả về dữ liệu lịch không hợp lệ.");
+            try
+            {
+                return await response.Content.ReadFromJsonAsync<T>(
+                    JsonOptions, cancellationToken)
+                    ?? throw new AuthenticationApiException("API trả về dữ liệu lịch không hợp lệ.")
+                    {
+                        OutcomeUnknown = isWrite
+                    };
+            }
+            catch (JsonException)
+            {
+                throw new AuthenticationApiException("Không đọc được phản hồi lịch từ máy chủ. Hãy bấm Làm mới để đối chiếu.")
+                {
+                    OutcomeUnknown = isWrite
+                };
+            }
         }
     }
 }

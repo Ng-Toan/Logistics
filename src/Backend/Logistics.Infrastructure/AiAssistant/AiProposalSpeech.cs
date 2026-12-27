@@ -20,7 +20,8 @@ internal static partial class AiProposalSpeech
             var plain = Plain(QuotedText().Replace(clause.Value, " ")).Trim();
             var action = ActionClaim().IsMatch(plain);
             var guidance = !hasPreview && CardReference().IsMatch(plain) || !canConfirm && ConfirmInstruction().IsMatch(plain);
-            if ((action || guidance || removed && FollowUp().IsMatch(plain)) && !Qualified().IsMatch(plain))
+            var unavailableLocation = !hasPreview && LocationInstruction().IsMatch(plain) && !Hypothetical().IsMatch(plain);
+            if (unavailableLocation || (action || guidance || removed && FollowUp().IsMatch(plain)) && !Qualified().IsMatch(plain))
             {
                 removed = true;
                 continue;
@@ -43,6 +44,12 @@ internal static partial class AiProposalSpeech
 
     [GeneratedRegex(@"\b(?:tren|tai|trong|vao)\s+the(?:\s+(?:xac nhan|de xuat|xem truoc|va xac nhan)\b|[.!?]|$)|\bthe\s+(?:xac nhan|de xuat|xem truoc)\s+(?:da|nam|ben duoi|o tren|nay)\b|\b(?:bam|nhan|mo|chon|thao tac|xem)\b[^.!?]{0,45}\b(?:the xac nhan|nut xac nhan|the de xuat|the xem truoc|nut tao nhap)\b")]
     private static partial Regex CardReference();
+
+    [GeneratedRegex(@"\b(?:(?:vui long|hay|moi)\s+|(?:ban|anh|chi)\s+(?:(?:vui long|hay|nen|can(?: phai)?|phai|co the)\s+)?)(?:chon|xac nhan|mo|bam|nhan|ghim|nhap)\b[^.!?]{0,500}\b(?:ban do|the vi tri|the dia diem|nut chon diem|nut chon vi tri)\b|^\W*(?:chon|xac nhan|mo|bam|nhan|ghim|nhap)\b[^.!?]{0,500}\b(?:ban do|the vi tri|the dia diem|nut chon diem|nut chon vi tri)\b|\b(?:tren|tai|trong)\s+the\s+(?:ban do|vi tri|dia diem)\b")]
+    private static partial Regex LocationInstruction();
+
+    [GeneratedRegex(@"^\W*(?:neu|gia su|gia dinh|vi du)\b")]
+    private static partial Regex Hypothetical();
 
     [GeneratedRegex(@"\b(?:bam|nhan|chon|thao tac)\b[^.!?]{0,40}\b(?:xac nhan tao|the xac nhan|nut xac nhan|nut tao nhap)\b|\b(?:ban|anh|chi)\s+(?:(?:vui long|hay|co the)\s+)?xac nhan\s+tao\b")]
     private static partial Regex ConfirmInstruction();

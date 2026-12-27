@@ -27,6 +27,35 @@ public sealed class FinalPaymentGateway(
 
     private const string ManualSettlement = "MANUAL_FINAL_PAYMENT";
 
+    public static bool IsTerminalProviderEvidence(string? responseCode, string? transactionStatus, bool providerCollected) =>
+        responseCode == "00" && (
+            (transactionStatus == "00" && providerCollected)
+            || transactionStatus is "02" or "04" or "06" or "07" or "09");
+
+    private static bool IsTerminalManualSettlementLog(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("settlement", out var settlement)
+            || settlement.ValueKind != JsonValueKind.String
+            || settlement.GetString() != ManualSettlement)
+        {
+            return false;
+        }
+
+        var responseCode = root.TryGetProperty("response", out var responseProp)
+            && responseProp.ValueKind == JsonValueKind.String
+            ? responseProp.GetString()
+            : null;
+        var transactionStatus = root.TryGetProperty("status", out var statusProp)
+            && statusProp.ValueKind == JsonValueKind.String
+            ? statusProp.GetString()
+            : null;
+        var providerCollected = root.TryGetProperty("providerCollected", out var collectedProp)
+            && collectedProp.ValueKind == JsonValueKind.True;
+
+        return IsTerminalProviderEvidence(responseCode, transactionStatus, providerCollected);
+    }
+
     public sealed record ProviderEvent(long PaymentId, string Source, string ResponseCode, string TransactionStatus,
         bool ProviderCollected, decimal Amount, string? ProviderReference, DateTimeOffset? ProviderPaidAt, DateTimeOffset ReceivedAt);
 
@@ -220,10 +249,98 @@ public sealed class FinalPaymentGateway(
     public async Task ReconcileForRequest(long requestId, CancellationToken ct)
     {
         var pending = await db.PaymentTransactions.AsNoTracking()
-            .Where(p => p.RequestId == requestId && p.ContractId == null && p.Purpose == PaymentPurpose.FinalPayment && p.Status == PaymentStatus.Pending)
+            .Where(p => p.RequestId == requestId
+                && p.ContractId == null
+                && p.Purpose == PaymentPurpose.FinalPayment
+                && p.Status == PaymentStatus.Pending)
             .Select(p => new { p.MerchantReference, p.GatewayCreatedAt })
             .SingleOrDefaultAsync(ct);
-        await ReconcilePendingAsync(pending?.MerchantReference, pending?.GatewayCreatedAt, pending != null, ct);
+        if (pending != null)
+        {
+            await ReconcilePendingAsync(pending.MerchantReference, pending.GatewayCreatedAt, true, ct);
+            return;
+        }
+
+        var hasManualSuccess = await db.PaymentTransactions.AsNoTracking()
+            .AnyAsync(p => p.RequestId == requestId
+                && p.ContractId == null
+                && p.Purpose == PaymentPurpose.FinalPayment
+                && p.Provider == "MANUAL"
+                && p.Status == PaymentStatus.Success, ct);
+        if (!hasManualSuccess)
+        {
+            return;
+        }
+
+        var reconciledIds = (await db.PaymentCallbackLogs.AsNoTracking()
+            .Where(l => l.PaymentTransaction!.RequestId == requestId
+                && l.PaymentTransaction.ContractId == null
+                && l.CallbackType == PaymentCallbackType.QueryDr
+                && l.IsSignatureValid
+                && l.ProcessingStatus == PaymentCallbackProcessingStatus.Processed)
+            .Select(l => new { l.PaymentTransactionId, l.RawPayload })
+            .ToListAsync(ct))
+            .Where(l => l.PaymentTransactionId.HasValue
+                && IsTerminalManualSettlementLog(l.RawPayload.RootElement))
+            .Select(l => l.PaymentTransactionId!.Value)
+            .ToHashSet();
+
+        long afterId = 0;
+        var failures = 0;
+        while (true)
+        {
+            var batch = await db.PaymentTransactions.AsNoTracking()
+                .Where(p => p.RequestId == requestId
+                    && p.ContractId == null
+                    && p.Purpose == PaymentPurpose.FinalPayment
+                    && p.Provider == "VNPAY_SANDBOX"
+                    && p.Status == PaymentStatus.Expired
+                    && p.MerchantReference != null
+                    && p.GatewayCreatedAt != null
+                    && p.Id > afterId)
+                .OrderBy(p => p.Id)
+                .Select(p => new { p.Id, p.MerchantReference, p.GatewayCreatedAt })
+                .Take(20)
+                .ToListAsync(ct);
+            if (batch.Count == 0)
+            {
+                break;
+            }
+
+            afterId = batch[^1].Id;
+            foreach (var attempt in batch)
+            {
+                if (reconciledIds.Contains(attempt.Id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await ReconcilePendingAsync(attempt.MerchantReference, attempt.GatewayCreatedAt, true, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    failures++;
+                    db.ChangeTracker.Clear();
+                }
+            }
+
+            if (batch.Count < 20)
+            {
+                break;
+            }
+        }
+
+        if (failures > 0)
+        {
+            throw new ConflictException(
+                $"Có {failures} giao dịch VNPay chưa đối soát xong. Các giao dịch khác đã được kiểm tra; vui lòng thử lại.");
+        }
     }
 
     private async Task ReconcilePendingAsync(string? merchantReference, DateTimeOffset? gatewayCreatedAt, bool exists, CancellationToken ct)

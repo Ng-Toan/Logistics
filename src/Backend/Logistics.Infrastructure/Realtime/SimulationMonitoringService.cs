@@ -26,7 +26,13 @@ internal sealed class SimulationMonitoringService(LogisticsDbContext db, IOption
     {
         await AdminAsync(actor, true, ct);
         // One consistent batch of reads, no row locks and no provider calls per marker.
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await using var tx = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct)
+            : null;
+        if (tx is not null && db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+        }
         var assignments = await db.TripAssignments.AsNoTracking().Include(a => a.Trip)
             .Include(a => a.Driver).ThenInclude(d => d.VehicleType)
             .Where(a => a.Driver.EmploymentStatus == DriverEmploymentStatus.Active && a.Driver.Account.Status == AccountStatus.Active
@@ -83,7 +89,10 @@ internal sealed class SimulationMonitoringService(LogisticsDbContext db, IOption
                 context, state, description, position, group.Where(a => a.IsCurrent).Select(a => a.TripId).Distinct().ToArray(),
                 context=="DepotReturn"?chosen?.Trip.DepotReturnStartedAt:chosen?.Trip.ActualStartAt));
         }
-        await tx.CommitAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
         await AdminAsync(actor, true, ct);
         return new(clock.GetUtcNow(), drivers.OrderBy(d => d.DriverCode, StringComparer.Ordinal).ToArray());
     }

@@ -21,19 +21,23 @@ public sealed class HandlingPricingService(LogisticsDbContext db, TimeProvider c
         var now=clock.GetUtcNow();
         return rows.Where(r=>r.EffectiveFrom>now).Concat(rows.Where(r=>r.EffectiveFrom<=now).Take(1)).Select(Map).ToArray();
     }
-    internal async Task<HandlingTariffResponse?> ActiveAsync(CancellationToken ct)
+    internal async Task<HandlingTariffResponse?> ActiveAsync(CancellationToken ct, DateTimeOffset? evaluatedAt = null)
     {
-        var now=clock.GetUtcNow();
-        var rows=await db.Database.SqlQuery<Row>($"""
+        var now = evaluatedAt ?? clock.GetUtcNow();
+        var rows = await db.Database.SqlQuery<Row>($"""
             SELECT tariff_id AS "Id", effective_from AS "EffectiveFrom", bands::text AS "BandsJson"
             FROM public.handling_tariffs WHERE effective_from<={now} ORDER BY effective_from DESC LIMIT 1
             """).ToArrayAsync(ct);
-        return rows.Length==0?null:Map(rows[0]);
+        return rows.Length == 0 ? null : Map(rows[0]);
     }
-    internal async Task<HandlingPriceBasis> CalculateAsync(IReadOnlyList<HandlingPoint> points,IReadOnlyList<HandlingLot> lots,CancellationToken ct)
+    internal async Task<HandlingPriceBasis> CalculateAsync(
+        IReadOnlyList<HandlingPoint> points,
+        IReadOnlyList<HandlingLot> lots,
+        CancellationToken ct,
+        DateTimeOffset? evaluatedAt = null)
     {
-        var tariff=points.Any(p=>p.Provider=="COMPANY")?await ActiveAsync(ct):null;
-        return HandlingPriceCalculator.Calculate(points,lots,tariff);
+        var tariff = points.Any(p => p.Provider == "COMPANY") ? await ActiveAsync(ct, evaluatedAt) : null;
+        return HandlingPriceCalculator.Calculate(points, lots, tariff);
     }
     public Task<HandlingTariffResponse> AddAsync(HandlingTariffInput input, long accountId, CancellationToken ct)
     {

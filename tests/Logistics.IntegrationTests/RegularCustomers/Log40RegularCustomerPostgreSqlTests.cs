@@ -661,8 +661,8 @@ public sealed class Log40RegularCustomerPostgreSqlTests
             SET status = 'SUSPENDED', status_reason = 'Tạm ngưng kiểm tra'
             WHERE agreement_id = @fa;
             """, ("fa", suspSeed.AgreementId));
-        // Shorten expSeed.effective_to? Wait: trigger blocks shortening active agreement, so test expiry cutoff directly
-        // by verifying querydr succeeds against the completed order after effective_to passes (seed with 2-second window).
+        // Keep the agreement valid throughout setup, then seed expiry only after completion.
+        // A three-second setup window depends on machine speed and can expire before approval.
         var tagExp = Guid.NewGuid().ToString("N")[..8];
         var expCustomerId = await db.ScalarLongAsync("""
             INSERT INTO public.customers(customer_code, customer_name, customer_type, phone, email, email_verified_at, is_active, is_regular)
@@ -675,7 +675,7 @@ public sealed class Log40RegularCustomerPostgreSqlTests
             VALUES (
                 @num, @cus, 'DRAFT',
                 CURRENT_TIMESTAMP - interval '1 hour',
-                CURRENT_TIMESTAMP + interval '3 seconds',
+                CURRENT_TIMESTAMP + interval '1 hour',
                 @vt, NULL, NULL, @adm)
             RETURNING agreement_id;
             """, ("num", "FWAEXP_" + tagExp), ("cus", expCustomerId), ("vt", expSeed.VehicleTypeId), ("adm", expSeed.AdminId));
@@ -686,8 +686,11 @@ public sealed class Log40RegularCustomerPostgreSqlTests
             """, ("adm", expSeed.AdminId), ("fa", expFaId));
         var expOrderSeed = new SeedResult(expSeed.AdminId, expSeed.VehicleTypeId, expSeed.DriverId, expCustomerId, expFaId);
         var orderExp = await CreateAndCompleteFrameworkOrderAsync(db, expOrderSeed, 275_000m);
-        await Task.Delay(3200);
-        await db.ExecuteAsync("UPDATE public.customer_framework_agreements SET status = 'EXPIRED' WHERE agreement_id = @fa;", ("fa", expFaId));
+        await db.ExecuteAsync("""
+            UPDATE public.customer_framework_agreements
+            SET effective_to = clock_timestamp(), status = 'EXPIRED'
+            WHERE agreement_id = @fa;
+            """, ("fa", expFaId));
 
         var queryRef = "";
         await using (var ctx = db.Db())
@@ -822,5 +825,243 @@ public sealed class Log40RegularCustomerPostgreSqlTests
         Assert.Equal(1, await db.ScalarLongAsync(
             "SELECT count(*) FROM public.payment_transactions WHERE request_id = @r AND status = 'SUCCESS';",
             ("r", order2.RequestId)));
+    }
+
+    [DbUpFact]
+    public async Task Wave1_ManualAfterExpiredVnPay_AllowsQueryDrAndPagesOver20ExpiredAttempts()
+    {
+        using var db = new DisposableDb();
+        var clock = new MutableClock(DateTimeOffset.UtcNow);
+        var seed = await SeedBaseAsync(db);
+        var order = await CreateAndCompleteFrameworkOrderAsync(db, seed, 320_000m);
+        var protector = new TestEmailProtector();
+
+        // Seed 21 historical EXPIRED VNPay attempts and create the 22nd via gateway.Begin on the same Framework order.
+        var refs = new List<string>();
+        var ids = new List<long>();
+        await using (var ctx = db.Db())
+        {
+            var fulfillment = new RequestFulfillmentService(ctx, clock);
+            var gateway = new FinalPaymentGateway(ctx, fulfillment, VnPayOpts(), new VnPayQueryClient(new HttpClient(), VnPayOpts(), clock), protector, clock);
+            var controller = CreateController(ctx, fulfillment, gateway, seed.AdminId);
+
+            await gateway.Begin(new FinalPaymentGateway.Grant(order.RequestId, null, seed.AdminId, seed.AgreementId), "127.0.0.1", default);
+            var row22 = await ctx.PaymentTransactions.AsNoTracking()
+                .Where(p => p.RequestId == order.RequestId && p.Status == PaymentStatus.Pending)
+                .SingleAsync();
+
+            for (var i = 0; i < 21; i++)
+            {
+                var txnRef = $"F34WAVE1EXP{i:D2}" + Guid.NewGuid().ToString("N")[..12];
+                var createdAt = clock.GetUtcNow().AddHours(-10).AddMinutes(i * 20);
+                var expiresAt = createdAt.AddMinutes(15);
+                var paymentId = await db.ScalarLongAsync("""
+                    INSERT INTO public.payment_transactions(
+                        request_id, purpose, provider, status, expected_amount,
+                        merchant_reference, gateway_created_at, gateway_expires_at,
+                        gateway_ip, payment_url, collection_requested_by, created_at, updated_at)
+                    VALUES (
+                        @r, 'FINAL_PAYMENT', 'VNPAY_SANDBOX', 'EXPIRED', 320000,
+                        @ref, @gc, @ge,
+                        '127.0.0.1', 'https://example.invalid/pay', @admin, @gc, @ge)
+                    RETURNING payment_transaction_id;
+                    """,
+                    ("r", order.RequestId),
+                    ("ref", txnRef),
+                    ("gc", createdAt),
+                    ("ge", expiresAt),
+                    ("admin", seed.AdminId));
+                refs.Add(txnRef);
+                ids.Add(paymentId);
+            }
+
+            refs.Add(row22.MerchantReference!);
+            ids.Add(row22.Id);
+
+            // While the 22nd attempt is unexpired PENDING, Manual must stay blocked.
+            var detailPending = Assert.IsType<OkObjectResult>(await controller.Detail(order.RequestId, EmailOpts(), default));
+            Assert.False(JsonSerializer.SerializeToElement(detailPending.Value).GetProperty("canRecordManual").GetBoolean());
+            var evPending = await fulfillment.ReadAsync(order.RequestId, default);
+            await Assert.ThrowsAsync<ConflictException>(() => controller.Manual(
+                order.RequestId,
+                new FinalPaymentsController.Confirm(
+                    Guid.NewGuid(),
+                    null,
+                    evPending.RootRowVersion,
+                    evPending.Basis,
+                    FrameworkAgreementId: seed.AgreementId,
+                    OutsidePaymentAttemptId: ids[^1]),
+                default));
+
+            // Advance past expiry of attempt 22 and record Manual settlement closing the order.
+            clock.Advance(TimeSpan.FromMinutes(16));
+            var detailExpired = Assert.IsType<OkObjectResult>(await controller.Detail(order.RequestId, EmailOpts(), default));
+            var expiredJson = JsonSerializer.SerializeToElement(detailExpired.Value);
+            Assert.True(expiredJson.GetProperty("canRecordManual").GetBoolean());
+            var evAfter = await fulfillment.ReadAsync(order.RequestId, default);
+            Assert.IsType<NoContentResult>(await controller.Manual(
+                order.RequestId,
+                new FinalPaymentsController.Confirm(
+                    Guid.NewGuid(),
+                    null,
+                    evAfter.RootRowVersion,
+                    evAfter.Basis,
+                    FrameworkAgreementId: seed.AgreementId,
+                    OutsidePaymentAttemptId: ids[^1]),
+                default));
+
+            // Post-manual Detail must still allow checking VNPay because expired attempts lack QueryDR events.
+            var detailClosed = Assert.IsType<OkObjectResult>(await controller.Detail(order.RequestId, EmailOpts(), default));
+            Assert.True(JsonSerializer.SerializeToElement(detailClosed.Value).GetProperty("canCheckVnPay").GetBoolean());
+        }
+
+        // First attempt throws (HTTP 500), attempts 2..21 report unpaid (status "02"), and 22nd reports paid ("00").
+        var paidRef = refs[21];
+        var failingRef = refs[0];
+        var queriedRefs = new List<string>();
+        await using (var ctx = db.Db())
+        {
+            var fulfillment = new RequestFulfillmentService(ctx, clock);
+            var handler = new FakeQueryHandler(req =>
+            {
+                var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(body)!;
+                var txnRef = parsed["vnp_TxnRef"];
+                queriedRefs.Add(txnRef);
+                if (txnRef == failingRef)
+                {
+                    return new Dictionary<string, string> { ["vnp_ResponseCode"] = "99" };
+                }
+                if (txnRef == paidRef)
+                {
+                    return SignQueryResponse(paidRef, 320_000m, "VNPWAVE1PAID22", clock.GetUtcNow());
+                }
+                return SignQueryResponse(txnRef, 320_000m, "VNPUNPAID", clock.GetUtcNow(), responseCode: "00", transactionStatus: "02");
+            });
+            var gateway = new FinalPaymentGateway(ctx, fulfillment, VnPayOpts(), new VnPayQueryClient(new HttpClient(handler), VnPayOpts(), clock), protector, clock);
+
+            // Must throw ConflictException summarizing failure(s), yet still page through to attempt 22!
+            await Assert.ThrowsAsync<ConflictException>(() => gateway.ReconcileForRequest(order.RequestId, default));
+            Assert.Contains(paidRef, queriedRefs);
+            Assert.Equal(22, queriedRefs.Distinct().Count());
+
+            var events = await gateway.ReadManualSettlementEventsForRequest(order.RequestId, default);
+            var paidEvent = Assert.Single(events, e => e.PaymentId == ids[21]);
+            Assert.True(paidEvent.ProviderCollected);
+            Assert.Equal("VNPWAVE1PAID22", paidEvent.ProviderReference);
+        }
+
+        // Only 1 SUCCESS row (the MANUAL settlement) exists in DB.
+        Assert.Equal(1, await db.ScalarLongAsync(
+            "SELECT count(*) FROM public.payment_transactions WHERE request_id = @r AND status = 'SUCCESS';",
+            ("r", order.RequestId)));
+        Assert.Equal("MANUAL", await db.ScalarStringAsync(
+            "SELECT provider FROM public.payment_transactions WHERE request_id = @r AND status = 'SUCCESS';",
+            ("r", order.RequestId)));
+
+        // Re-running reconcile when remaining attempt 1 now returns unpaid completes idempotently and clears canCheckVnPay.
+        await using (var ctx = db.Db())
+        {
+            var fulfillment = new RequestFulfillmentService(ctx, clock);
+            var handler = new FakeQueryHandler(req =>
+            {
+                var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(body)!;
+                return SignQueryResponse(parsed["vnp_TxnRef"], 320_000m, "VNPUNPAIDRETRY", clock.GetUtcNow(), responseCode: "00", transactionStatus: "02");
+            });
+            var gateway = new FinalPaymentGateway(ctx, fulfillment, VnPayOpts(), new VnPayQueryClient(new HttpClient(handler), VnPayOpts(), clock), protector, clock);
+            var controller = CreateController(ctx, fulfillment, gateway, seed.AdminId);
+
+            await gateway.ReconcileForRequest(order.RequestId, default);
+            var detailFinal = Assert.IsType<OkObjectResult>(await controller.Detail(order.RequestId, EmailOpts(), default));
+            Assert.False(JsonSerializer.SerializeToElement(detailFinal.Value).GetProperty("canCheckVnPay").GetBoolean());
+        }
+    }
+
+    [DbUpFact]
+    public async Task Wave2_ManualAfterExpiredVnPay_NonterminalQueryDr01_KeepsAttemptCheckableUntilTerminalResult()
+    {
+        using var db = new DisposableDb();
+        var clock = new MutableClock(DateTimeOffset.UtcNow);
+        var seed = await SeedBaseAsync(db);
+        var order = await CreateAndCompleteFrameworkOrderAsync(db, seed, 280_000m);
+        var protector = new TestEmailProtector();
+
+        string txnRef;
+        long paymentId;
+        await using (var ctx = db.Db())
+        {
+            var fulfillment = new RequestFulfillmentService(ctx, clock);
+            var gateway = new FinalPaymentGateway(ctx, fulfillment, VnPayOpts(), new VnPayQueryClient(new HttpClient(), VnPayOpts(), clock), protector, clock);
+            var controller = CreateController(ctx, fulfillment, gateway, seed.AdminId);
+
+            await gateway.Begin(new FinalPaymentGateway.Grant(order.RequestId, null, seed.AdminId, seed.AgreementId), "127.0.0.1", default);
+            var attempt = await ctx.PaymentTransactions.AsNoTracking()
+                .Where(p => p.RequestId == order.RequestId && p.Status == PaymentStatus.Pending)
+                .SingleAsync();
+            txnRef = attempt.MerchantReference!;
+            paymentId = attempt.Id;
+
+            clock.Advance(TimeSpan.FromMinutes(16));
+            var ev = await fulfillment.ReadAsync(order.RequestId, default);
+            Assert.IsType<NoContentResult>(await controller.Manual(
+                order.RequestId,
+                new FinalPaymentsController.Confirm(
+                    Guid.NewGuid(),
+                    null,
+                    ev.RootRowVersion,
+                    ev.Basis,
+                    FrameworkAgreementId: seed.AgreementId,
+                    OutsidePaymentAttemptId: paymentId),
+                default));
+            Assert.Equal("CLOSED", (await fulfillment.ReadAsync(order.RequestId, default)).RootStatus);
+        }
+
+        // First QueryDR returns nonterminal transaction status "01" (processing/incomplete).
+        var queriedCount = 0;
+        var currentStatus = "01";
+        var currentProviderNo = "VNPPROCESSING01";
+        await using (var ctx = db.Db())
+        {
+            var fulfillment = new RequestFulfillmentService(ctx, clock);
+            var handler = new FakeQueryHandler(_ =>
+            {
+                queriedCount++;
+                return SignQueryResponse(txnRef, 280_000m, currentProviderNo, clock.GetUtcNow(), responseCode: "00", transactionStatus: currentStatus);
+            });
+            var gateway = new FinalPaymentGateway(ctx, fulfillment, VnPayOpts(), new VnPayQueryClient(new HttpClient(handler), VnPayOpts(), clock), protector, clock);
+            var controller = CreateController(ctx, fulfillment, gateway, seed.AdminId);
+
+            await gateway.ReconcileForRequest(order.RequestId, default);
+            Assert.Equal(1, queriedCount);
+
+            var eventsAfterPending = await gateway.ReadManualSettlementEventsForRequest(order.RequestId, default);
+            var pendingEvent = Assert.Single(eventsAfterPending);
+            Assert.Equal(paymentId, pendingEvent.PaymentId);
+            Assert.Equal("01", pendingEvent.TransactionStatus);
+            Assert.False(pendingEvent.ProviderCollected);
+
+            var detailAfterPending = Assert.IsType<OkObjectResult>(await controller.Detail(order.RequestId, EmailOpts(), default));
+            Assert.True(JsonSerializer.SerializeToElement(detailAfterPending.Value).GetProperty("canCheckVnPay").GetBoolean());
+
+            // Second QueryDR returns terminal success "00"/"00" with provider reference.
+            currentStatus = "00";
+            currentProviderNo = "VNPLATE01TO00";
+            await gateway.ReconcileForRequest(order.RequestId, default);
+            Assert.Equal(2, queriedCount);
+
+            var eventsAfterPaid = await gateway.ReadManualSettlementEventsForRequest(order.RequestId, default);
+            Assert.Equal(2, eventsAfterPaid.Count);
+            var collectedEvent = Assert.Single(eventsAfterPaid, e => e.ProviderCollected);
+            Assert.Equal(paymentId, collectedEvent.PaymentId);
+            Assert.Equal("VNPLATE01TO00", collectedEvent.ProviderReference);
+
+            var detailAfterPaid = Assert.IsType<OkObjectResult>(await controller.Detail(order.RequestId, EmailOpts(), default));
+            Assert.False(JsonSerializer.SerializeToElement(detailAfterPaid.Value).GetProperty("canCheckVnPay").GetBoolean());
+
+            // Third reconcile skips the already terminally reconciled attempt.
+            await gateway.ReconcileForRequest(order.RequestId, default);
+            Assert.Equal(2, queriedCount);
+        }
     }
 }

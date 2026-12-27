@@ -426,6 +426,10 @@ public sealed class RegularCustomerViewModel : BaseViewModel, IDisposable
                 StatusMessage = ex.Message;
             }
         }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            RegisterOutcomeUnknown($"Chưa xác định được kết quả ({ex.Message}). Bấm Làm mới để đối chiếu.");
+        }
         finally
         {
             IsBusy = false;
@@ -456,6 +460,10 @@ public sealed class RegularCustomerViewModel : BaseViewModel, IDisposable
             {
                 StatusMessage = ex.Message;
             }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            RegisterOutcomeUnknown($"Chưa xác định được kết quả ({ex.Message}). Bấm Làm mới để đối chiếu.");
         }
         finally
         {

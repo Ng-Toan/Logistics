@@ -279,6 +279,16 @@ public partial class RequestView : UserControl
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            _draftWriteOutcomeUnknown = true;
+            MessageBox.Show(
+                Window.GetWindow(this),
+                "Chưa xác định được kết quả nhân bản yêu cầu. Hệ thống tạm khóa tạo nhanh/nhân bản; hãy bấm Làm mới để đối chiếu danh sách.",
+                "Nhân bản yêu cầu",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
         finally
         {
             _editorOpen = false;

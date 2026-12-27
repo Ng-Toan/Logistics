@@ -322,7 +322,11 @@
             progress = await request(`execution/${progress.tripId}/${path}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': csrf },
-                body: JSON.stringify({ rowVersion: progress.rowVersion, commandId: crypto.randomUUID(), ...data })
+                body: JSON.stringify({
+                    rowVersion: progress.rowVersion,
+                    commandId: globalThis.LogisticsDriverUi?.newRequestId?.() || crypto.randomUUID(),
+                    ...data
+                })
             });
             uploadContextGen++;
             if (progress.status === 'InProgress' && progress.canWrite) activeProgress = progress;

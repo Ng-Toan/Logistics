@@ -14,6 +14,7 @@ internal sealed class TripAssignmentConfiguration : IEntityTypeConfiguration<Tri
         {
             table.HasCheckConstraint("ck_assignment_end", "(((is_current = true) AND (ended_at IS NULL) AND (unassigned_at IS NULL) AND (unassignment_reason IS NULL)) OR ((is_current = false) AND (ended_at IS NOT NULL) AND (ended_at >= assigned_at) AND (((unassigned_at IS NULL) AND (unassignment_reason IS NULL)) OR ((unassigned_at IS NOT NULL) AND (unassigned_at >= assigned_at) AND (length(TRIM(BOTH FROM unassignment_reason)) > 0)))))");
             table.HasCheckConstraint("ck_assignment_start", "((started_at IS NULL) OR (started_at >= assigned_at))");
+            table.HasCheckConstraint("ck_assignment_connection", "(connection_source_trip_id IS NULL AND connection_mode IS NULL) OR (connection_source_trip_id IS NOT NULL AND connection_source_trip_id<>trip_id AND connection_mode IS NOT NULL AND connection_mode IN ('Direct','ViaDepot','FromDepot'))");
             table.HasCheckConstraint("trip_assignments_approved_distance_km_check", "((approved_distance_km IS NULL) OR (approved_distance_km >= (0)::numeric))");
         });
 
@@ -92,5 +93,15 @@ internal sealed class TripAssignmentConfiguration : IEntityTypeConfiguration<Tri
             .HasForeignKey<TripAssignment>(e => e.AssignmentOfferId)
             .HasConstraintName("trip_assignments_assignment_offer_id_fkey")
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.Property(a => a.ConnectionSourceTripId).HasColumnName("connection_source_trip_id");
+        builder.Property(a => a.ConnectionMode).HasColumnName("connection_mode");
+        builder.Property(a => a.ChainBasis).HasColumnName("chain_basis");
+        builder.HasOne<Trip>()
+            .WithMany()
+            .HasForeignKey(a => a.ConnectionSourceTripId)
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("trip_assignments_connection_source_trip_id_fkey");
+        builder.HasIndex(a => a.ConnectionSourceTripId, "ix_assignment_connection_source");
     }
 }

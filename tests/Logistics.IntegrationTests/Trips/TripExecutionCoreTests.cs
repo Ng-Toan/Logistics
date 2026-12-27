@@ -820,7 +820,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             Assert.Equal(request.RequestedDeliveryAt, afterRequest.RequestedDeliveryAt);
             Assert.False((await planning.ReadTripPlanAsync(tripId, default)).IsCurrent);
 
-            var vehicle = await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Time edit fixture {policy}',2500,100) RETURNING vehicle_type_id");
+            var vehicle = await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Time edit fixture {policy}',1000,100) RETURNING vehicle_type_id");
             var driver = await Id($"INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at) VALUES ({seed.DriverAccount},{vehicle},'{seed.Code}-d','Time driver','090123450{policy}','{seed.Code}-l','2031-01-01') RETURNING driver_id");
             if (schedule == 0)
                 schedule = await Id($"INSERT INTO work_schedules(schedule_code,period_start,period_end,status,published_at) VALUES ('{seed.Code}-s','2030-01-07','2030-01-13','PUBLISHED',CURRENT_TIMESTAMP) RETURNING work_schedule_id");

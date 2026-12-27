@@ -245,7 +245,7 @@ public partial class DashboardView : UserControl
             }
 
             _viewModel.RealtimeStatus = "Đang kết nối GPS…";
-            await _realtime.MonitorAsync(ids, lifetime.Token);
+            await _realtime.MonitorAsync(ids, token);
             if (Current(lifetime))
             {
                 _joined = ids;

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using Logistics.Admin.Wpf.Services;
@@ -149,8 +150,20 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
  public string EvidenceWarning=>EvidenceFiles.Any(e=>!string.IsNullOrWhiteSpace(e.Sha256)&&ExportedFiles.Any(p=>string.Equals(p.Sha256,e.Sha256,StringComparison.OrdinalIgnoreCase)))
   ?"Có bằng chứng trùng nguyên nội dung với PDF xuất để ký. Kiểm tra lại bản đã ký; việc upload lại PDF ban đầu không chứng minh đã ký. Không có tài liệu nào bị tự xóa."
   :"";
+ private sealed record PendingContractWrite(
+  long? ContractId,
+  long? NewQuotationId,
+  string Operation,
+  string IdempotencyKey,
+  long PriorRowVersion,
+  Func<ContractDetail,bool> ResolutionPredicate,
+  Func<string,Task<ContractDetail>> ReplayAction,
+  string SuccessMessage);
+ private long _readGeneration;
+ private PendingContractWrite? _pendingWrite;
  private bool _busy;public bool IsBusy{get=>_busy;private set{SetProperty(ref _busy,value);Notify();}}public bool IsIdle=>!IsBusy;
  private bool _unknown;public bool OutcomeUnknown{get=>_unknown;private set{SetProperty(ref _unknown,value);Notify();}}
+ public bool CanRetryPendingWrite=>!IsBusy&&_pendingWrite is not null;
  private string _message="Nhập thông tin từ nguồn đã kiểm tra. Không tự điền dữ liệu pháp lý.";public string Message{get=>_message;private set=>SetProperty(ref _message,value);}
  public bool CanEdit=>!IsBusy&&!OutcomeUnknown&&(Detail is null||WorkspaceAccess.CanEdit(session,Detail.Contract.InternalReview))&&(Detail is null||Detail.Contract is {Status:"DRAFT",IsCurrent:true}&&Detail.Resolution!="NEEDS_REVIEW");
  public string EditAvailability=>IsBusy?"Đang xử lý…":OutcomeUnknown?"Đang khóa sửa vì kết quả thao tác trước chưa rõ. Tải lại trạng thái để kiểm tra."
@@ -255,22 +268,117 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   LegalTerms=Terms.LegalTerms;LegalTermsVersion=Terms.LegalTermsVersion;Notes=Terms.Notes;
   SelectedDocument=null;Files.Clear();foreach(var f in d.Files)Files.Add(f);OnPropertyChanged("");Notify();
  }
- private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(ExportAvailability),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary),nameof(ReviewVisibility),nameof(CanSubmitReview),nameof(CanDecideReview),nameof(ReviewStatus),nameof(ReturnedReason)})OnPropertyChanged(n);NotifyReturnReview();NotifyDocumentActions();}
+ private void Notify(){foreach(var n in new[]{nameof(IsIdle),nameof(CanEdit),nameof(EditAvailability),nameof(CanExport),nameof(ExportAvailability),nameof(CanPending),nameof(CanUpload),nameof(CanResend),nameof(CanRetryPendingWrite),nameof(Title),nameof(AmountSummary),nameof(DeliverySummary),nameof(ReviewVisibility),nameof(CanSubmitReview),nameof(CanDecideReview),nameof(ReviewStatus),nameof(ReturnedReason)})OnPropertyChanged(n);NotifyReturnReview();NotifyDocumentActions();}
  public async Task LoadAsync(long id)
  {
-  if(IsBusy)return;IsBusy=true;
-  try{Apply(await api.ReadAsync(id));OutcomeUnknown=false;Message=Detail!.Resolution=="NEEDS_REVIEW"?"Dữ liệu lịch sử cần đối soát; không tự suy ra current hoặc snapshot.":"Đã tải dữ liệu từ máy chủ. Chỉ lưu khi bạn bấm thao tác.";}
-  catch(Exception e){Message=e.Message;}finally{IsBusy=false;}
+  if(IsBusy)return;
+  var generation=++_readGeneration;
+  IsBusy=true;
+  try
+  {
+   var loaded=await api.ReadAsync(id);
+   if(generation!=_readGeneration)return;
+   Apply(loaded);
+   if(_pendingWrite is {} pending&&MatchesPendingTarget(pending,loaded))
+   {
+    if(pending.ResolutionPredicate(loaded))
+    {
+     _pendingWrite=null;
+     OutcomeUnknown=false;
+     Message="Đã đối chiếu và xác nhận kết quả thao tác trước đó từ máy chủ.";
+     return;
+    }
+
+    OutcomeUnknown=true;
+    Message=loaded.Contract.RowVersion==pending.PriorRowVersion
+     ?"Dữ liệu tải lại chưa thay đổi. Thao tác trước vẫn tạm khóa và giữ nguyên mã thao tác cũ để tránh tạo lệnh trùng."
+     :"Hợp đồng đã có cập nhật khác nhưng chưa khớp với thao tác đang chờ. Vẫn giữ khóa để đối soát.";
+    return;
+   }
+
+   if(_pendingWrite is null)
+   {
+    OutcomeUnknown=false;
+   }
+   Message=Detail!.Resolution=="NEEDS_REVIEW"?"Dữ liệu lịch sử cần đối soát; không tự suy ra current hoặc snapshot.":"Đã tải dữ liệu từ máy chủ. Chỉ lưu khi bạn bấm thao tác.";
+  }
+  catch(Exception e)when(e is AuthenticationApiException or HttpRequestException or TaskCanceledException or IOException or JsonException)
+  {
+   if(generation!=_readGeneration)return;
+   Message=_pendingWrite is not null
+    ?"Chưa tải lại được hợp đồng. Vẫn giữ khóa thao tác trước cho đến khi đối chiếu xong."
+    :UserFacingError.Format(e,"Không tải được hợp đồng. Vui lòng thử lại.");
+  }
+  catch(Exception e)
+  {
+   if(generation!=_readGeneration)return;
+   Message=UserFacingError.Format(e,"Không tải được hợp đồng. Vui lòng thử lại.");
+  }
+  finally{IsBusy=false;}
  }
- private async Task Execute(Func<string,Task<ContractDetail>> action,string success)
+ private static bool MatchesPendingTarget(PendingContractWrite pending,ContractDetail loaded)
+  =>pending.ContractId.HasValue?loaded.Contract.Id==pending.ContractId.Value:pending.NewQuotationId.HasValue&&loaded.Contract.QuotationId==pending.NewQuotationId.Value;
+ public async Task RetryPendingWriteAsync()
  {
-  if(IsBusy||OutcomeUnknown)return;IsBusy=true;
-  try{Apply(await action(Guid.NewGuid().ToString("N")));Message=success;}
-  catch(Exception e)when(e is TaskCanceledException or HttpRequestException){OutcomeUnknown=true;Message="Chưa xác định kết quả server. Dữ liệu đang nhập được giữ; tải lại để kiểm tra trước khi thao tác mới.";}
-  catch(AuthenticationApiException e)when((int?)e.StatusCode>=500){OutcomeUnknown=true;Message="Máy chủ chưa xác nhận kết quả: "+e.Message+". Kiểm tra lại dữ liệu đã lưu trước khi thực hiện command mới.";}
-  catch(AuthenticationApiException e)when(e.StatusCode==System.Net.HttpStatusCode.Conflict){Message="Hồ sơ vừa thay đổi hoặc trạng thái không còn hợp lệ. Bấm Tải lại trạng thái. "+e.Message;}
-  catch(AuthenticationApiException e)when(e.ValidationErrors is not null){Message=string.Join("\n",e.ValidationErrors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));}
-  catch(Exception e){Message=e.Message;}finally{IsBusy=false;}
+  if(IsBusy||_pendingWrite is not {} pending)return;
+  await ExecuteAttemptAsync(pending);
+ }
+ private Task Execute(string operation,Func<ContractDetail,bool> resolutionPredicate,Func<string,Task<ContractDetail>> action,string success)
+ {
+  if(IsBusy||OutcomeUnknown)return Task.CompletedTask;
+  var pending=new PendingContractWrite(
+   Detail?.Contract.Id,
+   Detail is null?NewQuotationId:null,
+   operation,
+   Guid.NewGuid().ToString("N"),
+   Detail?.Contract.RowVersion??0,
+   resolutionPredicate,
+   action,
+   success);
+  return ExecuteAttemptAsync(pending);
+ }
+ private async Task ExecuteAttemptAsync(PendingContractWrite pending)
+ {
+  if(IsBusy)return;
+  IsBusy=true;
+  try
+  {
+   Apply(await pending.ReplayAction(pending.IdempotencyKey));
+   _pendingWrite=null;
+   OutcomeUnknown=false;
+   Message=pending.SuccessMessage;
+  }
+  catch(AuthenticationApiException e)when(e.OutcomeUnknown||(int?)e.StatusCode>=500)
+  {
+   _pendingWrite=pending;
+   OutcomeUnknown=true;
+   Message="Máy chủ chưa xác nhận kết quả thao tác. Dữ liệu đang nhập và mã thao tác cũ được giữ nguyên; tải lại trạng thái để đối chiếu hoặc thử lại bằng đúng mã cũ.";
+  }
+  catch(Exception e)when(e is TaskCanceledException or HttpRequestException or IOException or JsonException)
+  {
+   _pendingWrite=pending;
+   OutcomeUnknown=true;
+   Message="Chưa xác định kết quả server. Dữ liệu đang nhập và mã thao tác cũ được giữ nguyên; tải lại để kiểm tra trước khi thao tác mới.";
+  }
+  catch(AuthenticationApiException e)when(e.StatusCode==System.Net.HttpStatusCode.Conflict)
+  {
+   _pendingWrite=null;
+   OutcomeUnknown=false;
+   Message="Hồ sơ vừa thay đổi hoặc trạng thái không còn hợp lệ. Bấm Tải lại trạng thái. "+UserFacingError.Format(e,"Dữ liệu không còn khớp.");
+  }
+  catch(AuthenticationApiException e)when(e.ValidationErrors is not null)
+  {
+   _pendingWrite=null;
+   OutcomeUnknown=false;
+   Message=string.Join("\n",e.ValidationErrors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));
+  }
+  catch(Exception e)
+  {
+   _pendingWrite=null;
+   OutcomeUnknown=false;
+   Message=UserFacingError.Format(e,"Không thực hiện được thao tác hợp đồng.");
+  }
+  finally{IsBusy=false;}
  }
  public async Task SaveAsync()
  {
@@ -280,7 +388,26 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(errors.Count>0){Message=string.Join("\n",errors.SelectMany(p=>p.Value.Select(v=>p.Key+": "+v)));return;}
   terms=ContractTermsValidation.Normalize(terms);
   if(Detail is null&&NewQuotationId is not >0){Message="Chọn báo giá đã được khách chấp nhận trước.";return;}
-  await Execute(key=>Detail is null?api.WriteAsync(null,"",new CreateContractInput(NewQuotationId!.Value,terms),key):api.WriteAsync(Detail.Contract.Id,"draft",new UpdateContractInput(Detail.Contract.RowVersion,terms),key),"Đã lưu nháp; chưa xuất PDF hoặc gửi email.");
+  var priorRv=Detail?.Contract.RowVersion??0;
+  var quotationId=NewQuotationId;
+  var savedTerms=terms;
+  if(Detail is null)
+  {
+   await Execute(
+    "create",
+    d=>d.Contract.QuotationId==quotationId&&d.Terms==savedTerms,
+    key=>api.WriteAsync(null,"",new CreateContractInput(quotationId!.Value,savedTerms),key),
+    "Đã lưu nháp; chưa xuất PDF hoặc gửi email.");
+  }
+  else
+  {
+   var contractId=Detail.Contract.Id;
+   await Execute(
+    "draft",
+    d=>d.Contract.RowVersion>priorRv&&d.Terms==savedTerms,
+    key=>api.WriteAsync(contractId,"draft",new UpdateContractInput(priorRv,savedTerms),key),
+    "Đã lưu nháp; chưa xuất PDF hoặc gửi email.");
+  }
  }
  public async Task ReviewAsync(string action)
  {
@@ -291,11 +418,22 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(action=="submit"&&Input()!=Terms){Message="Lưu nội dung nháp trước khi gửi duyệt.";return;}
   if(action=="return"&&ContractReviewValidation.ReasonError(ReviewReason) is {} error)
   {_validateReviewReason=true;NotifyReturnReview();Message=error;return;}
-  object input=action=="return"
-   ?new ReturnInternalReviewRequest{RowVersion=detail.Contract.RowVersion,Reason=ReviewReason.Trim()}
-   :new InternalReviewVersionRequest{RowVersion=detail.Contract.RowVersion};
+  var submittedReason=action=="return"?ReviewReason.Trim():null;
   var previousVersion=detail.Contract.RowVersion;
-  await Execute(key=>api.WriteAsync(detail.Contract.Id,$"internal-review/{action}",input,key),"Đã cập nhật duyệt nội bộ.");
+  object input=action=="return"
+   ?new ReturnInternalReviewRequest{RowVersion=previousVersion,Reason=submittedReason!}
+   :new InternalReviewVersionRequest{RowVersion=previousVersion};
+  Func<ContractDetail,bool> predicate=action switch
+  {
+   "submit"=>d=>d.Contract.InternalReview?.Status=="PENDING_REVIEW",
+   "approve"=>d=>d.Contract.InternalReview?.Status=="APPROVED",
+   _=>d=>d.Contract.InternalReview?.Status=="RETURNED"&&string.Equals(d.Contract.InternalReview?.ReturnReason?.Trim(),submittedReason,StringComparison.Ordinal)
+  };
+  await Execute(
+   $"internal-review/{action}",
+   predicate,
+   key=>api.WriteAsync(detail.Contract.Id,$"internal-review/{action}",input,key),
+   "Đã cập nhật duyệt nội bộ.");
   if(Detail?.Contract.RowVersion!=previousVersion)ResetReturnReview();
  }
  public Task ActionAsync(string action,bool confirmPossibleDuplicate=false)
@@ -312,15 +450,32 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   }
   if(action=="export"&&!CanExport||action=="revisions"&&!CanPending||action=="resend"&&!CanResend)return Task.CompletedTask;
   if(action=="resend"&&!confirmPossibleDuplicate){Message="Cần xác nhận nguy cơ email trùng trước khi gửi lại.";return Task.CompletedTask;}
-  var d=Detail;object input=action=="resend"?new ContractResendInput(d.Contract.RowVersion,confirmPossibleDuplicate):new ContractVersionInput(d.Contract.RowVersion);
-  return Execute(key=>api.WriteAsync(d.Contract.Id,action,input,key),action=="export"?"Đã lưu PDF cố định để ký bên ngoài.":"Đã ghi nhận thao tác; kết quả email được theo dõi riêng.");
+  var d=Detail;
+  var priorContractId=d.Contract.Id;
+  var priorAttempts=d.Delivery?.AttemptCount??0;
+  object input=action=="resend"?new ContractResendInput(d.Contract.RowVersion,confirmPossibleDuplicate):new ContractVersionInput(d.Contract.RowVersion);
+  Func<ContractDetail,bool> predicate=action switch
+  {
+   "export"=>read=>read.Contract.Status=="PENDING_CONFIRMATION"&&read.Files.Any(f=>f.Purpose=="EXPORTED_FOR_SIGNATURE"),
+   "revisions"=>read=>(read.Contract.Id!=priorContractId&&read.Contract.Status=="DRAFT")||(read.Contract.Id==priorContractId&&!read.Contract.IsCurrent),
+   "resend"=>read=>(read.Delivery?.AttemptCount??0)>priorAttempts,
+   _=>_=>false
+  };
+  return Execute(action,predicate,key=>api.WriteAsync(d.Contract.Id,action,input,key),action=="export"?"Đã lưu PDF cố định để ký bên ngoài.":"Đã ghi nhận thao tác; kết quả email được theo dõi riêng.");
  }
  public Task RejectAsync()
  {
   if(!CanPending||Detail is null)return Task.CompletedTask;
   if(string.IsNullOrWhiteSpace(RejectionReason)){Message="Bắt buộc lý do khách từ chối ký.";return Task.CompletedTask;}
   if(RejectionReason.Length>4000){Message="Reason: Lý do từ chối tối đa 4000 ký tự.";return Task.CompletedTask;}
-  return Execute(key=>api.WriteAsync(Detail.Contract.Id,"reject",new ContractRejectionInput(Detail.Contract.RowVersion,RejectionReason.Trim()),key),"Đã ghi nhận khách từ chối ký.");
+  var contractId=Detail.Contract.Id;
+  var rowVersion=Detail.Contract.RowVersion;
+  var reason=RejectionReason.Trim();
+  return Execute(
+   "reject",
+   d=>d.Contract.Status is "REJECTED" or "CANCELLED",
+   key=>api.WriteAsync(contractId,"reject",new ContractRejectionInput(rowVersion,reason),key),
+   "Đã ghi nhận khách từ chối ký.");
  }
  public async Task SignAsync(DateTimeOffset completed,bool confirmed)
  {
@@ -332,12 +487,16 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   if(!Files.Any(f=>f.Purpose=="SIGNED_EVIDENCE")){Invalid("Chưa có bằng chứng đã ký. Bấm Thêm bằng chứng để tải PDF/JPG/PNG; PDF xuất để ký không được tính là bản đã ký.");return;}
   if(completed>_clock.GetUtcNow()){Invalid("CompletedSigningAt: Thời điểm hoàn tất ký không được ở tương lai.");return;}
   var detail=Detail;SigningHasError=false;SigningFeedback="Đang kiểm tra bằng chứng và ghi nhận kết quả ký…";
-  await Execute(async key=>
-  {
-   var result=await api.WriteAsync(detail.Contract.Id,"sign",new ContractSigningInput(detail.Contract.RowVersion,completed,confirmed),key);
-   if(result.Contract.Status!="ACTIVE")throw new AuthenticationApiException("Máy chủ chưa xác nhận hợp đồng ACTIVE; cần tải lại trạng thái trước khi thử lại.",System.Net.HttpStatusCode.BadGateway);
-   return result;
-  },"Đã ghi nhận ký. ACTIVE và công việc email đã lưu; xem kết quả email riêng.");
+  await Execute(
+   "sign",
+   d=>d.Contract.Status=="ACTIVE",
+   async key=>
+   {
+    var result=await api.WriteAsync(detail.Contract.Id,"sign",new ContractSigningInput(detail.Contract.RowVersion,completed,confirmed),key);
+    if(result.Contract.Status!="ACTIVE")throw new AuthenticationApiException("Máy chủ chưa xác nhận hợp đồng ACTIVE; cần tải lại trạng thái trước khi thử lại.",System.Net.HttpStatusCode.BadGateway){OutcomeUnknown=true};
+    return result;
+   },
+   "Đã ghi nhận ký. ACTIVE và công việc email đã lưu; xem kết quả email riêng.");
   SigningHasError=OutcomeUnknown||Detail?.Contract.Status!="ACTIVE";SigningFeedback=Message;
  }
  public Task UploadAsync(string name,string mime,byte[] bytes)
@@ -351,17 +510,38 @@ public sealed class ContractEditorViewModel(IContractApiClient api,TimeProvider?
   var evidence=Files.Where(f=>f.Purpose=="SIGNED_EVIDENCE").ToArray();
   if(bytes.Length==0||bytes.LongLength>limits.MaxFileBytes){Message=$"Files: File phải có nội dung và không vượt {limits.MaxFileBytes:N0} byte.";return Task.CompletedTask;}
   if(evidence.Length>=limits.MaxFiles||evidence.Sum(f=>f.ByteLength)+bytes.LongLength>limits.MaxTotalBytes){Message="Files: Vượt số file hoặc tổng dung lượng bằng chứng cho hợp đồng.";return Task.CompletedTask;}
-  return Execute(key=>api.UploadAsync(Detail.Contract.Id,Detail.Contract.RowVersion,name,mime,bytes,key),"Đã lưu bằng chứng; chưa tự ACTIVE.");
+  var contractId=Detail.Contract.Id;
+  var rowVersion=Detail.Contract.RowVersion;
+  var priorMaxFileId=Detail.Files.Count==0?0L:Detail.Files.Max(f=>f.Id);
+  var expectedLength=bytes.LongLength;
+  return Execute(
+   "evidence",
+   d=>d.Files.Any(f=>f.Purpose=="SIGNED_EVIDENCE"&&string.Equals(f.Name,name,StringComparison.Ordinal)&&f.ByteLength==expectedLength&&f.Id>priorMaxFileId),
+   key=>api.UploadAsync(contractId,rowVersion,name,mime,bytes,key),
+   "Đã lưu bằng chứng; chưa tự ACTIVE.");
  }
  public Task DeleteAsync(long fileId)
  {
   if(!CanPending||Detail is null||!EvidenceFiles.Any(f=>f.Id==fileId))return Task.CompletedTask;
-  return Execute(key=>api.WriteAsync(Detail.Contract.Id,$"evidence/{fileId}/delete",new ContractVersionInput(Detail.Contract.RowVersion),key),"Đã bỏ file khỏi bộ bằng chứng.");
+  var contractId=Detail.Contract.Id;
+  var rowVersion=Detail.Contract.RowVersion;
+  return Execute(
+   $"evidence/{fileId}/delete",
+   d=>d.Files.All(f=>f.Id!=fileId),
+   key=>api.WriteAsync(contractId,$"evidence/{fileId}/delete",new ContractVersionInput(rowVersion),key),
+   "Đã bỏ file khỏi bộ bằng chứng.");
  }
  public Task ReorderAsync(IReadOnlyList<long> ids)
  {
   if(!CanPending||Detail is null)return Task.CompletedTask;
-  return Execute(key=>api.WriteAsync(Detail.Contract.Id,"evidence/order",new ContractFileOrderInput(Detail.Contract.RowVersion,ids),key),"Đã lưu thứ tự bằng chứng.");
+  var contractId=Detail.Contract.Id;
+  var rowVersion=Detail.Contract.RowVersion;
+  var expectedOrder=ids.ToArray();
+  return Execute(
+   "evidence/order",
+   d=>d.Files.Where(f=>f.Purpose=="SIGNED_EVIDENCE").OrderBy(f=>f.Position).Select(f=>f.Id).SequenceEqual(expectedOrder),
+   key=>api.WriteAsync(contractId,"evidence/order",new ContractFileOrderInput(rowVersion,expectedOrder),key),
+   "Đã lưu thứ tự bằng chứng.");
  }
  public async Task<byte[]> DownloadAsync(ContractFileInfo file)
  {
