@@ -139,6 +139,14 @@ try {
     else {
         $values['PATH'] = (Split-Path $dotnet) + ':/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
         $values['LANG'] = 'C.UTF-8'
+        # Installed by the Linux CI job; explicitly forward only these public font paths.
+        $values['LOGISTICS_CONTRACT_FONT_REGULAR'] = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+        $values['LOGISTICS_CONTRACT_FONT_BOLD'] = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+        foreach ($fontKey in @('LOGISTICS_CONTRACT_FONT_REGULAR', 'LOGISTICS_CONTRACT_FONT_BOLD')) {
+            if (!(Test-Path -LiteralPath $values[$fontKey] -PathType Leaf)) {
+                throw 'Linux PDF tests require fonts-dejavu-core. Install it before running this suite.'
+            }
+        }
     }
 
     function Quote-NativeArgument([string]$value) {

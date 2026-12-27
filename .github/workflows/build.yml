@@ -100,6 +100,8 @@ jobs:
           dotnet-version: "10.0.x"
       # The runner clears inherited environment/configuration and only enables
       # LOGISTICS_LOG31_DISPOSABLE in the test child, against the verified fixed endpoint.
+      - name: Install public fonts for PDF regressions
+        run: sudo apt-get update && sudo apt-get install --yes fonts-dejavu-core
       - name: Run isolated LOG-31 PostgreSQL tests (no skipped regressions)
         shell: pwsh
         run: ./tests/Run-Log31Ci.ps1
@@ -136,6 +138,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+      - name: Install public fonts for PDF regressions
+        run: sudo apt-get update && sudo apt-get install --yes fonts-dejavu-core
       - name: Run isolated DbUp PostgreSQL tests (no skipped regressions)
         shell: pwsh
         run: ./tests/Run-DbUpCi.ps1

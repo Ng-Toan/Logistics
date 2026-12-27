@@ -340,7 +340,8 @@ public sealed partial class TripExecutionPostgreSqlTests
             f.Clock = new(f.Day);
             var seed = await TripExecutionSeed.CreateAsync(f.Connection);
             f.Admin = seed.Admin; f.DriverAccount = seed.DriverAccount;
-            var vehicle = await f.Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Return source fixture',2500,100) RETURNING vehicle_type_id");
+            // Daytime execution fixtures must use a vehicle below the night-only threshold.
+            var vehicle = await f.Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Return source fixture',1000,100) RETURNING vehicle_type_id");
             f.Driver = await f.Id($"INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at) VALUES ({seed.DriverAccount},{vehicle},'{seed.Code}-d','Source driver','0901234567','{seed.Code}-l','2031-01-01') RETURNING driver_id");
             var monday = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
             f.Schedule = await f.Id($"INSERT INTO work_schedules(schedule_code,period_start,period_end,status,published_at) VALUES ('{seed.Code}-s','{monday:yyyy-MM-dd}','{monday.AddDays(6):yyyy-MM-dd}','PUBLISHED',CURRENT_TIMESTAMP) RETURNING work_schedule_id");
@@ -459,7 +460,7 @@ public sealed partial class TripExecutionPostgreSqlTests
         Assert.Null(old.DepotReturnStartedAt);Assert.False((await planning.ReadTripPlanAsync(trip,default)).IsCurrent);
         var legacyError=await Assert.ThrowsAsync<PostgresException>(()=>Sql($"UPDATE trips SET execution_start_at=execution_start_at+INTERVAL '1 minute',execution_completion_at=execution_completion_at+INTERVAL '1 minute',occupied_until=occupied_until+INTERVAL '1 minute' WHERE trip_id={trip}"));
         Assert.Equal("P3108",legacyError.SqlState);
-        var vehicle=await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Depot fixture',2500,100) RETURNING vehicle_type_id");
+        var vehicle=await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Depot fixture',1000,100) RETURNING vehicle_type_id");
         var driver=await Id($"INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at) VALUES ({seed.DriverAccount},{vehicle},'{seed.Code}-d','Depot driver','0901234567','{seed.Code}-l','2031-01-01') RETURNING driver_id");
         var schedule=await Id($"INSERT INTO work_schedules(schedule_code,period_start,period_end,status,published_at) VALUES ('{seed.Code}-s','2030-01-07','2030-01-13','PUBLISHED',CURRENT_TIMESTAMP) RETURNING work_schedule_id");
         await Sql($"INSERT INTO work_schedule_entries(work_schedule_id,driver_id,entry_type,shift_type,start_at,end_at) VALUES ({schedule},{driver},'SHIFT','MORNING','2030-01-07T06:00:00+07','2030-01-07T14:00:00+07')");
@@ -772,7 +773,7 @@ public sealed partial class TripExecutionPostgreSqlTests
             {await using var tx=await c.BeginTransactionAsync();await new NpgsqlCommand(migration.Sql,c,tx){CommandTimeout=90}.ExecuteNonQueryAsync();await tx.CommitAsync();}
             var seed=await TripExecutionSeed.CreateAsync(c);
             await Sql($"UPDATE cargo_lots SET quantity=10,weight_kg=10 WHERE request_id={seed.Request}");
-            var vehicle=await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Cargo fixture',2500,100) RETURNING vehicle_type_id");
+            var vehicle=await Id($"INSERT INTO vehicle_types(vehicle_type_code,vehicle_type_name,maximum_weight_kg,maximum_volume_m3) VALUES ('{seed.Code}-v','Cargo fixture',1000,100) RETURNING vehicle_type_id");
             var driver=await Id($"INSERT INTO drivers(account_id,vehicle_type_id,driver_code,full_name,phone,license_number,license_expires_at) VALUES ({seed.DriverAccount},{vehicle},'{seed.Code}-d','Cargo driver','0901234567','{seed.Code}-l','2031-01-01') RETURNING driver_id");
             var schedule=await Id($"INSERT INTO work_schedules(schedule_code,period_start,period_end,status,published_at) VALUES ('{seed.Code}-s','2030-01-07','2030-01-13','PUBLISHED',CURRENT_TIMESTAMP) RETURNING work_schedule_id");
             await Sql($"INSERT INTO work_schedule_entries(work_schedule_id,driver_id,entry_type,shift_type,start_at,end_at) VALUES ({schedule},{driver},'SHIFT','MORNING','2030-01-07T06:00:00+07','2030-01-07T14:00:00+07')");

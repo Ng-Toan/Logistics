@@ -237,8 +237,8 @@ public sealed class Wave2Batch5bFinalPaymentsAndReadOnlyPostgreSqlTests
             ("c", stdCusId), ("a", adminId), ("t", now));
         var q1 = await ExecSeedScalarLongAsync(
             connStr,
-            "INSERT INTO public.quotations(quotation_number,request_id,version_number,subtotal_amount,total_amount,valid_until,status,created_by_account_id) VALUES ('QT-B5B-1',@r,1,1000000,1000000,@v,'ACCEPTED',@a) RETURNING quotation_id;",
-            ("r", req1), ("v", now.AddDays(7)), ("a", adminId));
+            "INSERT INTO public.quotations(quotation_number,request_id,version_number,subtotal_amount,total_amount,valid_until,status,created_by_account_id,created_at) VALUES ('QT-B5B-1',@r,1,1000000,1000000,@v,'ACCEPTED',@a,@t) RETURNING quotation_id;",
+            ("r", req1), ("v", now.AddDays(7)), ("a", adminId), ("t", now));
         var c1 = await ExecSeedScalarLongAsync(
             connStr,
             """
@@ -266,8 +266,8 @@ public sealed class Wave2Batch5bFinalPaymentsAndReadOnlyPostgreSqlTests
             ("c", stdCusId), ("a", adminId), ("t", now));
         var q2 = await ExecSeedScalarLongAsync(
             connStr,
-            "INSERT INTO public.quotations(quotation_number,request_id,version_number,subtotal_amount,total_amount,valid_until,status,created_by_account_id) VALUES ('QT-B5B-2',@r,1,1200000,1200000,@v,'ACCEPTED',@a) RETURNING quotation_id;",
-            ("r", req2), ("v", now.AddDays(7)), ("a", adminId));
+            "INSERT INTO public.quotations(quotation_number,request_id,version_number,subtotal_amount,total_amount,valid_until,status,created_by_account_id,created_at) VALUES ('QT-B5B-2',@r,1,1200000,1200000,@v,'ACCEPTED',@a,@t) RETURNING quotation_id;",
+            ("r", req2), ("v", now.AddDays(7)), ("a", adminId), ("t", now));
         var c2 = await ExecSeedScalarLongAsync(
             connStr,
             """

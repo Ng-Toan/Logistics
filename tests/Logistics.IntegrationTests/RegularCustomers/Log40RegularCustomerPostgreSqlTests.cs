@@ -661,8 +661,8 @@ public sealed class Log40RegularCustomerPostgreSqlTests
             SET status = 'SUSPENDED', status_reason = 'Tạm ngưng kiểm tra'
             WHERE agreement_id = @fa;
             """, ("fa", suspSeed.AgreementId));
-        // Shorten expSeed.effective_to? Wait: trigger blocks shortening active agreement, so test expiry cutoff directly
-        // by verifying querydr succeeds against the completed order after effective_to passes (seed with 2-second window).
+        // Keep the agreement valid throughout setup, then seed expiry only after completion.
+        // A three-second setup window depends on machine speed and can expire before approval.
         var tagExp = Guid.NewGuid().ToString("N")[..8];
         var expCustomerId = await db.ScalarLongAsync("""
             INSERT INTO public.customers(customer_code, customer_name, customer_type, phone, email, email_verified_at, is_active, is_regular)
@@ -675,7 +675,7 @@ public sealed class Log40RegularCustomerPostgreSqlTests
             VALUES (
                 @num, @cus, 'DRAFT',
                 CURRENT_TIMESTAMP - interval '1 hour',
-                CURRENT_TIMESTAMP + interval '3 seconds',
+                CURRENT_TIMESTAMP + interval '1 hour',
                 @vt, NULL, NULL, @adm)
             RETURNING agreement_id;
             """, ("num", "FWAEXP_" + tagExp), ("cus", expCustomerId), ("vt", expSeed.VehicleTypeId), ("adm", expSeed.AdminId));
@@ -686,8 +686,11 @@ public sealed class Log40RegularCustomerPostgreSqlTests
             """, ("adm", expSeed.AdminId), ("fa", expFaId));
         var expOrderSeed = new SeedResult(expSeed.AdminId, expSeed.VehicleTypeId, expSeed.DriverId, expCustomerId, expFaId);
         var orderExp = await CreateAndCompleteFrameworkOrderAsync(db, expOrderSeed, 275_000m);
-        await Task.Delay(3200);
-        await db.ExecuteAsync("UPDATE public.customer_framework_agreements SET status = 'EXPIRED' WHERE agreement_id = @fa;", ("fa", expFaId));
+        await db.ExecuteAsync("""
+            UPDATE public.customer_framework_agreements
+            SET effective_to = clock_timestamp(), status = 'EXPIRED'
+            WHERE agreement_id = @fa;
+            """, ("fa", expFaId));
 
         var queryRef = "";
         await using (var ctx = db.Db())
